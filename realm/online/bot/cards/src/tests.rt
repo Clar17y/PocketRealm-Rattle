@@ -126,19 +126,18 @@ fn pure_helpers_and_duel_numbers()
     panics_only_if { ⊤ }
 {
     let record = object!{"s":"  a ","blank":"\u{feff}","n":-2.0f64};
-    let utils = |name: &str, args: &[Json]| call("utils", name, args).expect("utility");
-    assert!(utils("isRecord", &[record.clone()]) == Json::Flag(true));
-    assert!(utils("isRecord", &[Json::List(vec![])]) == Json::Flag(false));
-    assert!(utils("readString", &[record.clone(), "s".into()]) == Json::from("  a "));
-    assert!(utils("readString", &[record.clone(), "blank".into()]) == Json::Null);
-    assert!(utils("readNumber", &[record.clone(), "n".into()]) == Json::Number(-2.0));
-    assert!(utils("readNumber", &[record, "s".into()]) == Json::Null);
+    assert!(call("utils", "isRecord", &[record.clone()]).expect("utility") == Json::Flag(true));
+    assert!(call("utils", "isRecord", &[Json::List(vec![])]).expect("utility") == Json::Flag(false));
+    assert!(call("utils", "readString", &[record.clone(), "s".into()]).expect("utility") == Json::from("  a "));
+    assert!(call("utils", "readString", &[record.clone(), "blank".into()]).expect("utility") == Json::Null);
+    assert!(call("utils", "readNumber", &[record.clone(), "n".into()]).expect("utility") == Json::Number(-2.0));
+    assert!(call("utils", "readNumber", &[record, "s".into()]).expect("utility") == Json::Null);
     let lines = Json::List(vec!["A".into(), Json::Null, "".into(), "B".into()]);
-    assert!(utils("compactStrings", &[lines.clone()]) == Json::from(vec!["A", "B"]));
+    assert!(call("utils", "compactStrings", &[lines.clone()]).expect("utility") == Json::from(vec!["A", "B"]));
     assert!(call("discord/messageFormat", "compactLines", &[lines.clone()]) == Some("A\nB".into()));
     assert!(call("discord/v2Card", "textCard", &[object!{"lines":lines}]).is_none());
     for (n, expected) in [(1e307, "Infinity%"), (-1e307, "-Infinity%"), (0.75, "75%")] {
-        assert!(utils("formatPercent", &[Json::Number(n)]) == Json::from(expected));
+        assert!(call("utils", "formatPercent", &[Json::Number(n)]).expect("utility") == Json::from(expected));
     }
     let path = "discord/duelEmoji";
     assert!(call(path, "DEFAULT_DUEL_BAR_WIDTH", &[]) == Some(10u32.into()));

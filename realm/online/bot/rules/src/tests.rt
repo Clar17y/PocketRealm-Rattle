@@ -95,24 +95,27 @@ fn pure_inputs()
     assert_eq!(field(&xp(&[bot]).expect("skip"), "reason"), "bot_user");
 }
 
+fn check_room(kind: u32, name: &str, parent: &str, included: Vec<&str>, ignored: Vec<&str>, expected: bool)
+    panics_only_if { ⊤ }
+{
+    let config = object!{"xpEligibleChannelIds":included,"supportCategoryId":"6","xpIgnoredChannelIds":ignored};
+    let message = object!{"id":"30","author":object!{"id":"20"},"guildId":"2","channelId":"3",
+        "channel":object!{"type":kind,"name":name,"parentId":parent},"content":"The first message is long enough"};
+    let result = evaluate(&message, &config);
+    assert_eq!(yes(get(&result, "eligible")), expected);
+    if !expected { assert_eq!(field(&result, "reason"), "ignored_channel"); }
+}
+
 #[test]
 fn eligible_rooms_still_have_exclusions()
     panics_only_if { ⊤ }
 {
-    let check = |kind: u32, name: &str, parent: &str, included: Vec<&str>, ignored: Vec<&str>, expected: bool| {
-        let config = object!{"xpEligibleChannelIds":included,"supportCategoryId":"6","xpIgnoredChannelIds":ignored};
-        let message = object!{"id":"30","author":object!{"id":"20"},"guildId":"2","channelId":"3",
-            "channel":object!{"type":kind,"name":name,"parentId":parent},"content":"The first message is long enough"};
-        let result = evaluate(&message, &config);
-        assert_eq!(yes(get(&result, "eligible")), expected);
-        if !expected { assert_eq!(field(&result, "reason"), "ignored_channel"); }
-    };
     for (kind, name, parent, expected) in [(0,"chat","7",true),(12,"chat","7",false),
         (0,"chat","6",false),(0,"guild-support","7",false)] {
-        check(kind, name, parent, vec!["3","4"], vec!["8","9"], expected);
+        check_room(kind, name, parent, vec!["3","4"], vec!["8","9"], expected);
     }
-    check(0, "chat", "7", vec!["3","4"], vec!["8","3"], false);
-    check(0, "guild-support", "7", vec![], vec![], false);
+    check_room(0, "chat", "7", vec!["3","4"], vec!["8","3"], false);
+    check_room(0, "guild-support", "7", vec![], vec![], false);
 }
 
 #[test]
