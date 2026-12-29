@@ -177,11 +177,11 @@ impl Act for Battle {
 }
 
 impl Battle {
-    /// Only a practice fight and the start of a fight by hand ask. Without Redis nobody sees the other fight, and the room
+    /// Only a practice fight and a fight by hand ask. Without Redis nobody sees the other fight, and the room
     /// still pays once. The wait after a practice fight then counts in the table alone.
     fn look(&self, store: &dyn onlinelink::Store) {
         match &self.action {
-            Action::Enter(id, true) => {
+            Action::Enter(id, true) | Action::Round(id, _) => {
                 self.elsewhere.set(onlinelink::exists(store, &rooms::abroad(&self.player, id)));
             }
             Action::Train(..) | Action::Cooldown =>
