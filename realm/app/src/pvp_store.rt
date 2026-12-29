@@ -2,7 +2,7 @@
 //! fights. A fight keeps what both sides brought instead of its log, so the
 //! replay is computed again and must give the stored result. A pending
 //! decision adds the command and both campaigns, exactly as they were.
-use crate::circle::Circle;
+use crate::circle::{Circle, distinct};
 use crate::playbook;
 use crate::reader::{Reader, words, write_text};
 use crate::state::{BAD_SAVE, Game, Outcome};
@@ -197,8 +197,7 @@ impl Match {
     }
 
     fn valid(&self, spar: bool, players: u32) -> bool {
-        let [a, b] = self.actors;
-        a != b && a != 0 && b != 0 && a <= players && b <= players && self.outcome <= pvp::LOSS && self.level <= 100
+        distinct(self.actors.into_iter(), players) && self.outcome <= pvp::LOSS && self.level <= 100
             && (if spar { self.ratings == [0, 0] && self.level == 0 && !self.revenge && self.read }
                 else { self.level >= pvp::LEVEL })
     }
@@ -378,9 +377,7 @@ impl State {
             .chain(self.notices.iter().map(|n| n.id)).collect();
         ids.sort_unstable();
         if ids.windows(2).any(|w| w[0] == w[1]) { return false; }
-        for (i, s) in self.spars.iter().enumerate() {
-            if self.spars[..i].iter().any(|o| o.actors[0] == s.actors[0]) { return false; }
-        }
+        if !distinct(self.spars.iter().map(|s| s.actors[0]), players) { return false; }
         let (fights, notices, lost) = self.within();
         if fights.contains(&false) || notices.contains(&false) || self.spars.iter().any(|m| m.id <= lost) { return false; }
         self.tables(players) && self.records()
@@ -442,9 +439,7 @@ impl State {
     }
 
     pub fn encode(&self, group: &Circle, decision: Option<&Decision>) -> Vec<u8> {
-        let mut out = b"PRV1".to_vec();
-        group.write_identity(&mut out);
-        if self.system != 0 { out[3] = b'2'; }
+        let mut out = group.header(if self.system != 0 { b"PRV2" } else { b"PRV1" });
         out.push(decision.is_some() as u8);
         words(&mut out, &[self.revision, self.seed, self.lost]);
         out.extend_from_slice(&self.updated.to_le_bytes());

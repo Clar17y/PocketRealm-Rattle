@@ -147,7 +147,7 @@ def known(binary, assets):
             page = player.get("/map")
             ok(player.post("/play/travel", player.form(page, "/play/travel", destination=0)))
             rev["rev"] = int(rev["rev"]) + 1
-            check("nobody yet", "No mobs discovered yet." in player.get("/training").html, True)
+            check("nobody yet", "Beat a monster in a hunt or ambush to train against it." in player.get("/training").html, True)
             player.refuse(TRAIN, rev | dict(mob=0, prefix=0), 400, "MOB_NOT_IN_BESTIARY")
         epoch = forest(player, NOW)
         with player.serve(epoch):

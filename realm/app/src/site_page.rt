@@ -83,7 +83,7 @@ fn template(out: &mut String, g: &Game, round: u32) {
     let _ = write!(out, " · <b>{}</b>", action_label(slot.normal));
     if slot.condition != 0 { let _ = write!(out, "<br>When its condition is met · <b>{}</b>", action_label(slot.then)); }
     out.push_str(r#" · <a href="/templates">Templates</a></p>"#);
-    if g.templates.items.len() < 2 { return; }
+    if g.play_lock.is_some() || g.version == u32::MAX || g.templates.items.len() < 2 { return; }
     let _ = write!(out, r#"<form method="post" action="/play/site-template" class="row"><input type="hidden" name="rev" value="{}">
 <label>Switch template <select name="template">"#, g.version);
     for t in &g.templates.items {
@@ -137,8 +137,13 @@ pub fn fight(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
     let foes = |out: &mut String, chosen: Option<u32>| {
         for (i, foe) in f.foes.iter().enumerate() { enemy(out, &names[i + 1], &f, i as u32 + 1, foe, chosen); }
     };
-    let ready = g.version < u32::MAX && g.hero.recovery == 0;
-    if g.hero.recovery != 0 {
+    let ready = g.play_lock.is_none() && g.version < u32::MAX && g.hero.recovery == 0;
+    if g.play_lock.is_some() || g.version == u32::MAX {
+        let why = g.play_lock.map_or(crate::page::SAVE_LIMIT, |code| crate::page::reason(code, "/play/site-round"));
+        let _ = write!(out, r#"<p class="notice">{}</p><div class="foes">"#, why);
+        foes(out, None);
+        out.push_str("</div>");
+    } else if g.hero.recovery != 0 {
         // Nothing else reaches a character in the middle of a room.
         out.push_str(r#"<p class="notice">A world boss knocked you out. This fight waits as it is until you have recovered.</p><div class="foes">"#);
         foes(out, None);
@@ -152,7 +157,7 @@ pub fn fight(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
         foes(out, Some(chosen));
         out.push_str("</fieldset><button class=\"primary\">Next round</button></form>");
     }
-    let _ = write!(out, r#"<p class="hint">This fight keeps its own health, stamina and mana. The bars of your adventurer show what comes back outside it. This room costs {} turns when the fight ends. With fewer turns left the fight is lost, without a cost or a reward. Travel, hunts, journeys, gathering and crafting have to wait until then.</p>"#, price);
+    let _ = write!(out, r#"<p class="hint">This fight keeps its own health, stamina and mana. The bars of your adventurer show what comes back outside it. This fight still costs {} turns if enemies leave. Only enemies still at the site count for rewards. With fewer turns left the fight is lost, without a cost or a reward. Travel, hunts, journeys, gathering and crafting have to wait until then.</p>"#, price);
     if f.rounds == 0 && ready {
         let live = crate::finds_page::lairs(g, now)?.into_iter().find(|l|
             (l.forest, l.id) == (room.forest(), room.id) && l.plan.count != 0);
@@ -161,7 +166,7 @@ pub fn fight(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
             out.push_str(r#"<p class="hint">Starts over against the current occupants with your active template. Automatic rooms improve the chest.</p>"#);
         }
     }
-    if world::current(g, room.zone) {
+    if g.play_lock.is_none() && world::current(g, room.zone) {
         abandon(out, g.version, room.id, if room.forest() { "/play/abandon" } else { "/play/abandon-world" });
     }
     history(out, &names, &f, true, false);
@@ -178,7 +183,8 @@ fn rooms_root_is_not_a_pin() {
 fn reason(code: u32) -> &'static str {
     match code {
         siteplay::ROOTED => "Rooted",
-        siteplay::REPLACED => "Potion replaced by the other step", siteplay::REFUSED => "Potion unavailable",
+        siteplay::REPLACED => "Potion unavailable. You pay the replacement cost and regain resources twice, now and at round end.",
+        siteplay::REFUSED => "Potion unavailable",
         _ => templates_page::reason(code),
     }
 }
@@ -202,7 +208,7 @@ fn round(out: &mut String, names: &[String], foes: &[Foe], number: usize, row: &
         let _ = write!(out, r#"<p class="rotation-alert">{} · Intended {}</p>"#, reason(row.reason), action_label(row.intended));
     }
     if row.potion < siteplay::data::NO_POTION {
-        let verb = if short { "Simulated (no item deducted)" } else { "Consumed" };
+        let verb = if short { "Simulated (no item deducted)" } else { "Used in combat" };
         let _ = write!(out, "<p>{} 1 × {}", verb, potion_label(row.potion as usize));
         if matches!(row.action, 7 | 8) {
             let _ = write!(out, " · Restored {:.2} {}", f64::from_bits(row.restored.to_bits()),
@@ -221,7 +227,7 @@ fn round(out: &mut String, names: &[String], foes: &[Foe], number: usize, row: &
         odds(out, s.aim);
         let _ = write!(out, " · {} HP</p>", s.after);
     }
-    let _ = write!(out, "<p>After your action · {} HP · {:.2} stamina · {:.2} mana</p>",
+    let _ = write!(out, "<p>After your action · before end-of-round costs · {} HP · {:.2} stamina · {:.2} mana</p>",
         row.action_hp, f64::from_bits(row.action_stamina.to_bits()), f64::from_bits(row.action_mana.to_bits()));
     for r in &row.replies {
         let foe = &foes[r.foe as usize - 1];
@@ -241,7 +247,7 @@ fn round(out: &mut String, names: &[String], foes: &[Foe], number: usize, row: &
     for t in &row.ticks {
         let _ = write!(out, "<p>{} · {} damage from {} · {} HP</p>", names[t.foe as usize], t.damage, escape_html(t.name), t.after);
     }
-    let _ = write!(out, "<p>End of round · {} HP · {} stamina · {} mana", row.hp, whole(row.stamina), whole(row.mana));
+    let _ = write!(out, "<p>End of round · after costs and regeneration · {} HP · {} stamina · {} mana", row.hp, whole(row.stamina), whole(row.mana));
     pills(out, Some(row), 0);
     for (i, hp) in row.foes.iter().enumerate() {
         let _ = write!(out, "<br>{} · ", names[i + 1]);
@@ -306,21 +312,50 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
         }
     }
     if f.consumed != [0; 14] && !end.short {
-        out.push_str("<h3>Potions consumed</h3>");
+        out.push_str("<h3>Potions used in combat</h3><p>When the fight ends, only matching doses still in your bag are taken.</p>");
         potion_list(out, &f.consumed);
     }
     onward(out, g, room.zone, room.id, r#"<a href="/templates">Templates</a>"#);
-    let _ = write!(out, "<h2>Combat summary</h2><p>Hits dealt {} · Hits taken {}<br>Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p>",
-        f.player_hits, f.mob_hits, room.hero.hp, f.hp, room.hero.stamina, whole(f.stamina), room.hero.mana, whole(f.mana));
+    summary(out, room, &f);
     history(out, &names(room), &f, false, end.short);
     out.push_str(r#"<a href="/sites">‹ Back to sites</a></section>"#);
     Ok(())
 }
 
+fn summary(out: &mut String, room: &Entry, f: &Fight) {
+    // A splash wears the weapon twice but lands just one hit.
+    let hits = f.log.iter().flat_map(|row| &row.strikes).filter(|s| s.landed).count();
+    let _ = write!(out, "<h2>Combat summary</h2><p>Hits dealt {} · Hits taken {}<br>Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p>",
+        hits, f.mob_hits, room.hero.hp, f.hp, room.hero.stamina, whole(f.stamina), room.hero.mana, whole(f.mana));
+}
+
+#[test]
+fn rooms_count_landed_strikes_instead_of_weapon_wear() {
+    let now = 1_700_000_000_000;
+    let mut g = Game::create(now, "Hazel").unwrap();
+    site_fight::start(&mut g, true, 3, now).unwrap();
+    let mut room = site_fight::current(&g, now).unwrap().room.clone();
+    room.slots.push(rotations::plain(0));
+    room.rounds.push((0, 0));
+    let mut f = room.fight().unwrap();
+    let strike = f.log[0].strikes[0];
+    f.player_hits = 2;
+    for splash in [true, false] {
+        f.log[0].strikes = vec![siteplay::Strike { landed:!splash, ..strike },
+            siteplay::Strike { foe:2, landed:true, jumped:splash, ..strike }];
+        let mut text = String::new();
+        summary(&mut text, &room, &f);
+        assert!(text.contains(if splash { "Hits dealt 1 ·" } else { "Hits dealt 2 ·" }));
+    }
+}
+
 /// Shown on every page while the fight keeps the player from other actions.
 pub fn banner(out: &mut String, g: &Game, now: u64) {
     if site_fight::locked(g, now) {
-        out.push_str(r#"<div class="notice"><a href="/site-fight">A site fight is in progress</a> · Travel, hunts, journeys, gathering and crafting have to wait until it ends.</div>"#);
+        // A world boss can knock the player out in the middle of a room.
+        let rest = if g.hero.recovery != 0 { "Recover at camp to continue it." }
+            else { "Rest after it, because a fight by hand ends with its own health, stamina and mana." };
+        let _ = write!(out, r#"<div class="notice"><a href="/site-fight">A site fight is in progress</a> · Travel, hunts, journeys, gathering and crafting have to wait until it ends. {}</div>"#, rest);
     }
 }
 

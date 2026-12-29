@@ -38,7 +38,7 @@ A step request is checked in the original's order. A request other than a skip o
 
 At step 6 the next accepted exploration is special, whatever its form asked for. Every ordinary refusal still comes first and in its usual order: a site fight that is not over, recovering, a full backpack, no health, the wrong place, turns outside the allowed range and a locked tier. The turns of the form are checked and then replaced.
 
-* It costs 100 turns. A bank with fewer refuses it.
+* Starting it requires 100 turns. A bank with fewer refuses it.
 * Nothing is drawn for the route. Exactly one ambush happens, at turn 50. There is no site, deposit, cache, regional event or random exit.
 * The enemy is a Field Mouse without a prefix in its normal role. None of this uses a random draw, so the fight starts with the character's current random state. In a wild region without a Field Mouse it is the first enemy of that region's list.
 * [World events](../worldevents/CONTRACT.md) change neither the route nor the enemy. The original [strengthens or weakens](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/explorationOutcome/ambush.ts#L93-L181) only the enemies of an ordinary exploration. It still lists the active events next to the guided fight. The native report names none, because none applied. The clock of the events runs on as with any other action.
@@ -69,7 +69,7 @@ The unnamed first campaign has no guide, as before.
 
 ## Pages
 
-While the guide is active, every page of the character shows the original's banner for the step and a skip. The page of the current location also shows the original's dialog as an ordinary section. The tab that the original highlights gets a visible and spoken mark. The banner links to the page where the step is done. The original opens that page by itself.
+While the guide is active, every page of the character shows the original's banner for the step and a skip. The page of the current location also shows the original's dialog as an ordinary section. Their words are adapted to the local pages and to the place where the character is. The tab that the original highlights gets a visible and spoken mark. The banner links to the page where the step is done. The original opens that page by itself.
 
 Pages that a party shares, such as Friends, Mail, Rankings and the account page, hold no forms of a campaign. Their banner only links to the guide.
 

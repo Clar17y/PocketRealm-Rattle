@@ -89,6 +89,9 @@ impl Shared {
         }
     }
 }
+/// Replacement never started. The previous snapshot is still current.
+pub const TEMP_FAILED: &str = "failed to prepare temporary save file";
+
 const TEMP_PREFIX: &str = ".realm.save.tmp.";
 const READ_CHUNK_LEN: usize = 4_096;
 const MAX_TEMP_ATTEMPTS: u32 = 1_024;
@@ -486,11 +489,11 @@ impl Store {
     }
 
     fn replace_locked(&self, path: &Path, next: &[u8], seq: &mut u64) -> Result<bool, &'static str> {
-        let (tmp_path, tmp_file) = create_temp_file(&self.dir_path, seq)?;
+        let (tmp_path, tmp_file) = create_temp_file(&self.dir_path, seq).map_err(|_| TEMP_FAILED)?;
 
-        if let Err(msg) = write_and_sync_temp(tmp_file, next) {
+        if write_and_sync_temp(tmp_file, next).is_err() {
             let _ = fs::remove_file(&tmp_path);
-            return Err(msg);
+            return Err(TEMP_FAILED);
         }
 
         if fs::rename(&tmp_path, path).is_err() {

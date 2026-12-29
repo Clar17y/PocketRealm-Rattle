@@ -562,7 +562,7 @@ def characters(binary, assets, start, timeline):
                     balance(named.view(port, name, body["rev"]+1, "/talents"), 14, 0)
             with named.untouched(save), resume(binary, assets, save, NOW+WINDOW) as port:
                 skills = named.view(port, name, 8, "/skills").html
-                for label in ("Tanning · Level 10", "10,016 XP · 9 skill points",
+                for label in ("Tanning · Level 10", "10,016 XP · 9 talent points earned",
                               "Weaving · Level 1", "Refining · Level 1"):
                     check(label, label in skills, True)
                 check("second campaign", named.api(port, other, "turns")["currentTurns"], 64800)

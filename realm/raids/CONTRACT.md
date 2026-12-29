@@ -33,7 +33,7 @@ Sign-up is refused in this order: unknown expedition, not recruiting, another gu
 
 At the deadline an expedition with at least five members starts. With fewer it fails, gives no lockout, returns nothing and still begins the 18 hour pause. An officer may start early with one member or more. The first round follows after the interval of the first room.
 
-A weekly lockout lasts seven days from the end of the expedition for its tier. It falls on everyone signed up when the expedition is completed, fails by its third wipe or is abandoned, even while recruiting. It has passed when the clock reaches it. The pause of 18 hours counts from every end, whatever the reason. Each officer sees the weekly wait or, once that expires, the guild pause, even for unavailable tiers.
+A weekly lockout lasts seven days from the end of the expedition for its tier. It falls on everyone signed up when the expedition is completed, fails by its third wipe or is abandoned, even while recruiting. It has passed when the clock reaches it. The pause of 18 hours counts from every end, whatever the reason. Each officer sees the weekly wait and the guild pause while they last, even for unavailable tiers.
 
 A member of a running expedition cannot start a fight, exploration, gathering, crafting, forging, salvage, training, travel, a duel or a quest shop purchase. Recruiting does not lock. Equipment, templates, talents and potions may change at any time. Leaving the guild does not leave the expedition. Explain the lock in terms of the player's participation until the expedition ends.
 

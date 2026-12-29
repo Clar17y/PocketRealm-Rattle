@@ -41,6 +41,8 @@ class Chat(unittest.TestCase):
                                            "pages": 30, "rows": 169}),
             ("worldevents", "event_restart", {"kills": 1}),
             ("vex", "vex_restart", {"saves_sha256": None}),
+            # The home page guidance, talent point labels and skill reset text have changed.
+            ("wiki", "arrival_compare", {"replay_sha256": "551bdbe97673daca41859815fbae002b360cb248a3ef63fb2715d148793e9f4b"}),
         ):
             with self.subTest(campaign=name):
                 before = read(name, realm / area / "results")
@@ -48,14 +50,16 @@ class Chat(unittest.TestCase):
                 self.assertEqual(before.keys(), after.keys())
                 self.assertEqual({k for k in before if before[k] != after[k]}, set(changes))
                 for key, extra in changes.items():
-                    if extra is None:
+                    if isinstance(extra, str):
+                        self.assertEqual(after[key], extra)
+                    elif extra is None:
                         self.assertRegex(after[key], r"^[0-9a-f]{64}$")
                     else:
                         self.assertEqual(after[key], before[key] + extra)
 
     def test_areas_measured_with_chat_keep_the_same_records(self):
         realm = check.HERE.parents[1]
-        for area, name in (("accounts", "account_restart"), ("seasons", "season_restart"), ("wiki", "arrival_compare")):
+        for area, name in (("accounts", "account_restart"), ("seasons", "season_restart")):
             self.assertEqual(read(name, realm / area / "results"), read(name, check.HERE), name)
 
     def test_report_quotes_the_records(self):

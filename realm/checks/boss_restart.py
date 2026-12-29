@@ -34,7 +34,7 @@ TEXT = dict(
     soon="The next round starts as soon as somebody signs up.", threat="<h2>Threat</h2>",
     place="You are signed up for round {n}.", paid="Signed up for round {n} · Spent 200 turns",
     choice="Auto re-signup is {what}", round="Boss dealt {taken:,} dmg | Players dealt {dealt:,} dmg",
-    people="Participants ({n})", queued="<strong>{name}</strong>{notes}",
+    people="Round entries ({n})", queued="<strong>{name}</strong>{notes}",
     left="HP: {percent}% | Alive: {alive} Dead: {dead}", turn="<strong>{name}</strong>{notes}<br>{action}{damage:,} dmg",
     fallen=' <span class="wear-alert">[KO]</span>', won="Boss Defeated!", credit="Kill credit: {name}",
     reward="{name}</b> x{n:,}", xp="+{n:,} {skill} XP", level="(Level up! Lv.{n})", recipe="Recipe learned: {name}",

@@ -158,11 +158,18 @@ pub mod tests {
     const HOUR: u64 = 3_600_000;
 
     // Follows the older steps and spends all attribute points.
-    pub fn pupil(mut g: Game, at: u64) -> Game {
+    pub fn pupil(g: Game, at: u64) -> Game {
+        let g = at_attributes(g, at);
+        let next = act(&g, Action::Allocate(0, g.field.attributes), at);
+        assert!(next.guide.is_none() && !crate::past::tests::older(&next).starts_with(b"PR50 "));
+        next
+    }
+
+    pub fn at_attributes(mut g: Game, at: u64) -> Game {
         for action in [Action::Tutorial(1), Action::Starter(0), Action::Tutorial(2)] { g = act(&g, action, at); }
-        let (weapon, points) = (crate::discipline::owned(&g).unwrap(), g.field.attributes);
+        let weapon = crate::discipline::owned(&g).unwrap();
         for action in [Action::Equip(weapon), Action::Tutorial(3), Action::Talent(0), Action::Tutorial(4),
-            Action::Template(Edit::New("First".to_string(), plain(1))), Action::Tutorial(5), Action::Allocate(0, points)] {
+            Action::Template(Edit::New("First".to_string(), plain(1))), Action::Tutorial(5)] {
             g = act(&g, action, at);
             assert!(g.guide.is_none() && !crate::past::tests::older(&g).starts_with(b"PR50 "));
         }
@@ -295,6 +302,25 @@ pub mod tests {
     }
 
     #[test]
+    fn recovery_precedes_overload_on_both_journeys() {
+        let pupil = pupil(Game::create(NOW, "Rowan").unwrap(), NOW);
+        let first = act(&pupil, Action::Tutorial(6), NOW);
+        assert_eq!(step(&first), Some(6));
+        let (hunter, at) = crate::boss_log::tests::hunter("Hazel", NOW);
+        for (mut g, action, now) in [(first, Action::Explore(100, 1), NOW), (hunter, Action::Scout(100, 1, 0), at)] {
+            let free = crate::cargo::capacity(&g, now).available;
+            g.journey.as_mut().unwrap().gear[0] += free;
+            assert_eq!(crate::gear::used(&g), crate::cargo::capacity(&g, now).slots);
+            assert_eq!(refused(&g, action.clone(), now), "accepted");
+            g.journey.as_mut().unwrap().gear[0] += 1;
+            assert_eq!(refused(&g, action.clone(), now), "OVER_ENCUMBERED");
+            g.hero.hp = 0;
+            g.hero.recovery = 125;
+            assert_eq!(refused(&g, action, now), "IS_RECOVERING");
+        }
+    }
+
+    #[test]
     fn every_later_step_follows_from_its_own_deed() {
         let mut at = NOW;
         let mut g = act(&act(&pupil(Game::create(at, "Rowan_01").unwrap(), at), Action::Track, at), Action::Tutorial(6), at);
@@ -335,6 +361,12 @@ pub mod tests {
         assert_eq!(world::zone(&g), 0);
         claims(&g, at);
         // The deposit may have decayed on the way here, so the logs are supplied.
+        let mut ore = g.clone();
+        ore.field.stock[0] = 4;
+        let batch = act(&ore, Action::Craft(0, 2), at);
+        assert_eq!(step(&batch), Some(11));
+        let one = act(&ore, Action::Craft(0, 1), at);
+        assert_eq!(step(&act(&one, Action::Craft(0, 1), at)), Some(12));
         g.field.stock[1] = 6;
         for wanted in [11, 12] {
             g = until(g, &mut at, wanted, |_| Action::Craft(1, 1));

@@ -103,7 +103,7 @@ def frame(port, path, form=None, *, origin="same", media=FORM, extra="", abandon
 
 def receipt(response, rev, spent, remaining):
     page = ok(response)
-    check("receipt", f"Saved · Spent {spent} turns · {remaining:,} remaining" in page, True)
+    check("receipt", f"Saved · Spent {spent} turn{'s' if spent != 1 else ''} · {remaining:,} remaining" in page, True)
     check("revision", f"<span>Save {rev}</span>" in page, True)
 
 
@@ -238,7 +238,8 @@ def cooldown(port, seconds):
     page = ok(request(port, "/training"))
     check("training form", 'action="/play/train"' in page, seconds == 0)
     if seconds:
-        check("countdown", f"available in {seconds} seconds." in page, True)
+        unit = "second" if seconds == 1 else "seconds"
+        check("countdown", f"available in {seconds} {unit}." in page, True)
 
 
 def battle(page):

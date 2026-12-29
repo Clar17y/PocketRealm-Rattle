@@ -55,6 +55,35 @@ pub struct Change {
     pub game: Game,
 }
 
+/// Settle an interrupted decision. An older version may have begun it in a
+/// season without lending Champion time. All files already written must
+/// match the same one of the two results.
+pub fn recover<'a, T>(group: &Circle, members: &[Vec<u8>], before: impl Iterator<Item = (u32, &'a [u8])>,
+    settle: impl Fn(&Circle) -> Outcome<T>, changes: impl Fn(&T) -> &[Change]) -> Outcome<T> {
+    let current = settle(group);
+    let mut written = Vec::new();
+    let mut borrowed = false;
+    for (actor, bytes) in before {
+        let i = actor as usize - 1;
+        borrowed |= group.champions.get(i).is_some_and(|&until| until != 0);
+        let now = members[i].as_slice();
+        if now != bytes { written.push((actor, now)); }
+    }
+    let matches = |result: &T| written.iter().all(|&(actor, now)| {
+        changes(result).iter().any(|c| c.actor == actor && c.bytes == now)
+    });
+    // Before the first write the decision itself can still rule out this replay.
+    if current.as_ref().is_ok_and(matches) { return current; }
+    let refused = current.err().unwrap_or("SAVE_CONFLICT");
+    if group.season == 0 || !borrowed { return Err(refused); }
+    let mut old = group.clone();
+    old.champions.clear();
+    let result = settle(&old).map_err(|_| {
+        if written.is_empty() { refused } else { "SAVE_CONFLICT" }
+    })?;
+    if matches(&result) { Ok(result) } else { Err("SAVE_CONFLICT") }
+}
+
 /// Everything a decision does, before any of it is written.
 pub struct Settled {
     pub next: State,
@@ -122,8 +151,7 @@ pub fn settle(state: &State, group: &Circle, land: Option<World>, d: &Decision, 
         _ => None,
     };
     for (actor, bytes) in &d.before {
-        let mut g = Game::decode(bytes, d.at)?;
-        group.check_member(*actor, &g)?;
+        let mut g = group.participant(*actor, bytes, d.at)?;
         g.events.join(land, 0);
         if g.bosses.mark != state.members[*actor as usize - 1].mark { return Err(BAD_SAVE); }
         s.games.push((*actor, g));
@@ -344,22 +372,15 @@ impl Ledger {
     /// Check every character against the record, then finish what was
     /// interrupted. Each file must be exactly as before or after the decision.
     pub fn resume(&mut self, files: &mut Files, games: &[Game], decision: Option<Decision>) -> Outcome<Vec<Change>> {
-        let settled = match &decision {
-            Some(d) => Some(settle(&self.state, files.group, files.land, d, &files.guilds.present)?),
-            None => None,
-        };
         for (i, g) in games.iter().enumerate() {
             let actor = i as u32 + 1;
-            let read = decision.as_ref().and_then(|d| d.before.iter().find(|(id, _)| *id == actor));
-            let known = match read {
-                None => g.bosses.mark == self.state.members[i].mark,
-                Some((_, before)) => files.members[i] == *before || settled.as_ref().is_some_and(|s| {
-                    s.changes.iter().any(|c| c.actor == actor && c.bytes == files.members[i])
-                }),
-            };
-            if !known { return Err("SAVE_CONFLICT"); }
+            if decision.as_ref().is_some_and(|d| d.before.iter().any(|(id, _)| *id == actor)) { continue; }
+            if g.bosses.mark != self.state.members[i].mark { return Err("SAVE_CONFLICT"); }
         }
-        let Some(s) = settled else { return Ok(Vec::new()) };
+        let Some(d) = decision else { return Ok(Vec::new()) };
+        let before = d.before.iter().map(|(actor, bytes)| (*actor, bytes.as_slice()));
+        let s = recover(files.group, files.members, before,
+            |group| settle(&self.state, group, files.land, &d, &files.guilds.present), |s| &s.changes)?;
         let last = admitted(files.group, &s.next, None)?;
         self.finish(files, s, last)
     }
@@ -422,10 +443,14 @@ impl Ledger {
         let code = registration(f, actor, g, now)?;
         if (2..=4).contains(&code) { return Err(refusal(code)); }
         if round != f.round + 1 || row != f.place(actor).map_or(0, Place::form) { return Err("STALE_FORM"); }
-        let (d, s) = self.prepare(files, Command::Join(actor, auto), now)?;
+        let (d, mut s) = self.prepare(files, Command::Join(actor, auto), now)?;
         let notice = if row == 0 { format!("Signed up for round {} · Spent {} turns", round, boss_log::PLACE) }
             else { format!("Auto re-signup is {}", if auto { "on" } else { "off" }) };
-        let after = s.changes.first().map_or(g, |c| &c.game);
+        // A new sign-up has a fresh campaign with no boss offer. An edit already had none.
+        let after = match s.changes.first_mut() {
+            Some(c) => { c.game.raids.away = g.raids.away; &c.game }
+            None => g,
+        };
         let html = self.view(&s.next, files.group, actor, after, &format!("/bosses/{}", id), now, Some(&notice))?;
         Ok((html, self.commit(files, &d, s)?))
     }
@@ -797,6 +822,59 @@ pub mod tests {
                 assert_eq!(camp.store.read_character(&member_key(i as u32 + 1)).unwrap().as_ref(), Some(bytes));
             }
             camp.close();
+        }
+    }
+
+    #[test]
+    fn last_repair_rejects_two_valid_payments_from_different_rules() {
+        let (mut group, mut members, at) = hunters();
+        for bytes in &mut members[..2] { group.old_season(bytes, at); }
+        let payments = |rules: &Circle| -> Outcome<Vec<Change>> {
+            let mut changes = Vec::new();
+            for actor in [1, 2] {
+                let g = rules.participant(actor, &members[actor as usize - 1], at)?;
+                let (game, _) = g.change(g.version, Action::Boss(2, Effect::Join), at)?;
+                changes.push(Change { actor, bytes:game.encode(), game });
+            }
+            Ok(changes)
+        };
+        let old = payments(&group).unwrap();
+        group.champions = vec![at + MINUTE; 2];
+        let current = payments(&group).unwrap();
+        for i in 0..2 { assert!(old[i].bytes != current[i].bytes); }
+        for (first, second) in [(&old, &current), (&current, &old)] {
+            let mut disk = members.clone();
+            disk[0] = first[0].bytes.clone();
+            disk[1] = second[1].bytes.clone();
+            let before = [(1, members[0].as_slice()), (2, members[1].as_slice())];
+            assert!(matches!(recover(&group, &disk, before.into_iter(), payments, Vec::as_slice), Err("SAVE_CONFLICT")));
+        }
+    }
+
+    #[test]
+    fn review_old_season_boss_signup() {
+        let (mut group, mut members, at) = hunters();
+        group.old_season(&mut members[0], at);
+        let mut camp = Camp::new("season-boss", &group, &members);
+        let mut ledger = camp.start(at).unwrap();
+        ledger.run(&mut camp.files(), Job::Spawn(WOLF, 2, 1), at).unwrap();
+        let (d, old) = ledger.prepare(&mut camp.files(), Command::Join(1, false), at).unwrap();
+        group.champions = vec![at + MINUTE];
+        let current = settle(&ledger.state, &group, None, &d, &camp.guilds.present).unwrap();
+        assert!(old.changes[0].bytes != current.changes[0].bytes);
+        let pending = ledger.state.encode(&group, Some(&d));
+        camp.close();
+        // A stop before the payment or after a new payment uses the current rate.
+        for (written, expected) in [(&members[0], &current), (&current.changes[0].bytes, &current), (&old.changes[0].bytes, &old)] {
+            let mut now = members.clone();
+            now[0] = written.clone();
+            let mut stopped = Camp::new("season-payment", &group, &now);
+            publish(&mut stopped.files(), pending.clone()).unwrap();
+            let finished = stopped.start(at + 1).unwrap();
+            assert!(stopped.members[0] == expected.changes[0].bytes);
+            assert_eq!(stopped.kept(), Some(expected.next.encode(&group, None)));
+            stopped.check(&finished);
+            stopped.close();
         }
     }
 
@@ -1264,9 +1342,13 @@ pub mod tests {
         let mut ledger = camp.start(at).unwrap();
         ledger.run(&mut camp.files(), Job::Spawn(WOLF, 2, 7), at).unwrap();
         let send = |camp: &mut Camp, ledger: &mut Ledger, actor: u32, row: u32, auto: bool| {
-            let g = camp.game(actor, at);
+            let mut g = camp.game(actor, at);
+            g.raids.away = actor == 1;
+            g.raids.boss_signup = row == 0 && g.raids.away;
             let form = format!("player={}&rev=1&fight=1&row={}{}", NAMES[actor as usize - 1], row, if auto { "&auto=1" } else { "" });
             ledger.join(&mut camp.files(), actor, &g, &form, at).map(|(html, _)| {
+                assert_eq!(html.contains("You are on an expedition"), actor == 1);
+                assert!(!html.contains("You can still sign up for a world boss"));
                 html.split_once(r#"name="row" value=""#).unwrap().1.split('"').next().unwrap().parse::<u32>().unwrap()
             })
         };
@@ -1313,6 +1395,8 @@ pub mod tests {
         ledger.commit(&mut camp.files(), &d, s).unwrap();
         let (d, s) = ledger.prepare(&mut camp.files(), Command::Join(2, false), due).unwrap();
         ledger.commit(&mut camp.files(), &d, s).unwrap();
+        let left = 1_000_000_000 - camp.game(1, due).field.character_xp;
+        camp.play(1, Action::Host(crate::host_act::Deed::Experience(left)), due);
         ledger.state.fights[0].past[0].hp = 1;
         ledger.state.seed = 1846;
         let end = ledger.state.open().unwrap().deadline();
@@ -1323,6 +1407,11 @@ pub mod tests {
         assert!(prize.items.contains(&(33, 4)));
         interrupt("overflow", &ledger.state, &group, &camp.members, None, &d, &s);
         let winner = &s.changes.iter().find(|c| c.actor == 1).unwrap().game;
+        assert_eq!((winner.field.character_xp, winner.bosses.wins[0]), (1_000_000_000, 250_001));
+        assert!(prize.xp > 0);
+        let other = &s.changes.iter().find(|c| c.actor == 2).unwrap().game;
+        let second = s.next.fights[0].side(2).unwrap().spoils.as_ref().unwrap();
+        assert_eq!((other.bosses.wins[0], cargo::carried(other, boss_log::TROPHIES[0])), (1, second.trophies));
         assert_eq!(cargo::carried(winner, key), field::MAX_STOCK);
         let html = ledger.page(&group, 1, winner, "/bosses", end).unwrap();
         assert!(html.contains("Wolf Pelt × 2") && html.contains("Alpha Wolf Fang × "));

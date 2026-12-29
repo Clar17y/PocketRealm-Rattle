@@ -32,7 +32,7 @@ use worldevents::{Facts, NONE, World};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Pace {
     Live,
-    /// A season has ended. Nothing new appears, but a fight goes on.
+    /// A season has ended. Existing fights and recruitment deadlines continue.
     Quiet,
     /// Its first character has been merged.
     Still,
@@ -112,8 +112,21 @@ fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, mes
     page
 }
 
-fn denied(stream: &mut Client, why: &str) {
-    let _ = reply(stream, 403, HTML, account_page::door(Door::SignIn, why, true, "").as_bytes());
+// Member buttons submit a POST. Sign out is added afterwards and stays available.
+fn paused_page(html: &str) -> String {
+    let mut parts = html.split("<button");
+    let mut out = parts.next().unwrap_or("").to_string();
+    for part in parts {
+        out.push_str("<button");
+        let tag = part.split('>').next().unwrap_or("");
+        if !tag.split_whitespace().any(|word| word == "disabled") { out.push_str(" disabled"); }
+        out.push_str(part);
+    }
+    out
+}
+
+fn denied(stream: &mut Client, office: &host::Office, why: &str) {
+    let _ = reply(stream, 403, HTML, office.page(account_page::door(Door::SignIn, why, true, "")).as_bytes());
 }
 
 // A conflicting snapshot, an uncertain write or a failure without a page of its
@@ -235,7 +248,7 @@ impl Party {
             if self.bosses.state.revision != revision { self.rumour(); }
             self.refresh(&changes);
         }
-        while let Some(job) = self.raids.due(&self.guilds.present.hall, now, self.pace == Pace::Live) {
+        while let Some(job) = self.raids.due(&self.guilds.present.hall, now) {
             let (mut files, _, _, raids) = self.parts(store);
             let changes = raids.run(&mut files, job, now)?;
             self.refresh(&changes);
@@ -287,7 +300,11 @@ impl Party {
             let Some((g, bytes)) = casino_log::settled(&saved, now) else { continue };
             // Never publish a file that the next start would refuse.
             if state::Game::decode(&bytes, now).is_err() { continue; }
-            characters::published(store.commit_character(&member_key(slot as u32 + 1), Some(raw.as_slice()), &bytes))?;
+            let result = store.commit_character(&member_key(slot as u32 + 1), Some(raw.as_slice()), &bytes);
+            match characters::independent(result) {
+                Err("SAVE_UNCHANGED") => continue,
+                other => other?,
+            }
             self.admitted[slot] = bytes;
             self.update(slot, &g);
         }
@@ -351,6 +368,11 @@ impl Party {
         time: u64, crowd: &Crowd, hints: &mut u32) -> Outcome<String> {
         if fields.is_some() != path.starts_with("/play/mail-") { return Err("NOT_FOUND"); }
         let (mut g, raw) = self.character(save, actor, time)?;
+        // Mail checks its debit against the saved balance. If the payment job
+        // could not write a finished round, leave both changes for a retry.
+        if path == "/play/mail-send" && casino_log::settled(&g, time).is_some() {
+            return Err("SAVE_UNCHANGED");
+        }
         let before = g.version;
         let view = self.group.shown(&crowd.seats);
         if fields.is_some() && view.seat(actor).is_none() { guide_page::begin(&g, hints); }
@@ -416,6 +438,7 @@ impl Party {
         if self.admitted.get(actor as usize - 1) != Some(&raw) { return Err("SAVE_CONFLICT"); }
         self.mailbox.check_member(&self.group, actor, &g).map_err(|_| "CHARACTER_UNAVAILABLE")?;
         if self.calendar.land.is_some_and(|w| !worldevents::reached(&w, time)) { return Err("CLOCK_RANGE"); }
+        self.group.benefits(actor, &mut g)?;
         g.events.join(self.land(), self.bosses.zone());
         Ok((g, raw))
     }
@@ -454,21 +477,26 @@ impl Party {
     }
 
     /// The pages and actions of one character, after the jobs.
-    pub fn visit(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32) -> Outcome<String> {
+    pub fn visit(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32, paused: bool) -> Outcome<String> {
         let terms = |party: &Party| characters::terms(&party.guilds.tie(actor, time).boon,
             party.land(), party.standings[actor as usize - 1].zone);
         let fields = fields.map(|body| characters::checked(body, || terms(self))).transpose()?;
-        let html = self.visit_page(save, actor, path, fields.as_deref(), time, hints)?;
+        let html = self.visit_page(save, actor, path, fields.as_deref(), time, hints, paused)?;
         if !html.contains(r#"name="rev""#) { return Ok(html); }
         Ok(characters::scoped_with(html, None, Some(&terms(self)?)))
     }
 
-    fn visit_page(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32) -> Outcome<String> {
+    fn visit_page(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32, paused: bool) -> Outcome<String> {
         let key = member_key(actor);
         let slot = actor as usize - 1;
         let (mut g, raw) = self.character(save, actor, time)?;
         if fields.is_some() { guide_page::begin(&g, hints); }
         g.raids.away = self.raids.engaged(&self.guilds.present.hall, actor);
+        g.play_lock = if paused { Some("GAME_PAUSED") } else if self.pace != Pace::Live { Some("SEASON_ENDED") } else { None };
+        g.frozen = self.pace == Pace::Still;
+        g.stopped = paused || g.frozen;
+        g.raids.boss_signup = g.play_lock.is_none() && g.raids.away && g.version < u32::MAX && self.bosses.state.open()
+            .is_some_and(|f| f.waiting() && bosses::registration(f, actor, &g, time) == Ok(0));
         if path == "/events" {
             self.shared.intact(save, Shared::Events)?;
             self.shared.intact(save, Shared::Encounters)?;
@@ -530,6 +558,7 @@ impl Party {
                 self.refresh(&changes);
                 return Ok(html);
             }
+            let checkpoint = self.guilds.revision();
             let mut plan = self.plan(save, actor, &mut g, path, form, time)?;
             message = std::mem::take(&mut plan.message);
             let (feat, cue, target) = (plan.feat, plan.cue, plan.target.clone());
@@ -560,7 +589,8 @@ impl Party {
                     // needs the other afterwards.
                     self.casino.publish(save, &self.group, &mut self.shared, (actor, &raw), table.clone())?;
                 }
-                plan.keep(&mut g, save, Some((&key, &raw)))?
+                let independent = plan.opened.is_none() && checkpoint == self.guilds.revision();
+                plan.keep(&mut g, save, Some((&key, &raw)), independent)?
             };
             self.chat.credit(actor, feat);
             self.speak(actor, &g, &target, cue, time, html)
@@ -578,7 +608,7 @@ impl Party {
         // The link has already been scoped to the current character.
         let lair = event_page::lair(f.zone);
         if path == "/events" {
-            let card = boss_page::card(f, time)?;
+            let card = boss_page::card(f, &g, time)?;
             return Ok(response.replace(&format!(r#"/bosses">{lair}</a>"#), &format!(r#"/bosses/{}">{card}</a>"#, f.id)));
         }
         if f.place(actor).is_some() && crate::world::zone(&g) != f.zone {
@@ -601,10 +631,11 @@ impl Party {
         };
         let body = characters::submitted(Some(name), body)?;
         if path == guild_page::SEARCH { return Ok(characters::scoped(guild_page::search(&view, g, body)?, Some(name))); }
-        let order = guild_page::submitted(g, actor, path, body)?;
+        let order = guild_page::submitted(g, actor, path, body, time)?;
         if let Some(html) = order.confirmation { return Ok(characters::scoped(html, Some(name))); }
         let key = member_key(actor);
         if order.act.paid() {
+            let checkpoint = self.guilds.revision();
             let action = state::Action::Guild(order.act, order.item);
             let (next, receipt) = self.guilds.settled(save, &self.group, &mut self.shared, &self.admitted, time, |guilds| {
                 g.guild.tie = Some(Tie::new(actor, guilds.clone(), time));
@@ -614,7 +645,9 @@ impl Party {
             let view = guild_page::View { revision:self.guilds.revision(), ..view };
             let html = guild_page::render(&view, &next, order.page, Some(&guild_page::notice(&next, actor, &receipt)?))?;
             let html = characters::scoped(crate::honors::notify(g, &next, html), Some(name));
-            if !characters::commit(save, &key, Some(&raw), &bytes)? { return Err("SAVE_CONFLICT"); }
+            let result = save.commit_character(&key, Some(&raw), &bytes);
+            if checkpoint == self.guilds.revision() { characters::independent(result)?; }
+            else { characters::published(result)?; }
             let slot = actor as usize - 1;
             self.guilds.follow(actor, &next);
             self.admitted[slot] = bytes;
@@ -658,7 +691,7 @@ impl Realms {
         time: u64, now: u64) -> Outcome<()> {
         let answer = match form {
             Some(_) if door != Door::SignIn && self.office.paused() => {
-                Answer::Page(423, account_page::door(door, "The host has paused the game. Try again when it continues.", true, ""))
+                Answer::Page(423, account_page::door(door, "Try again when play resumes.", true, ""))
             }
             None => Answer::Page(200, account_page::door(door, "", false, "")),
             Some(body) => match self.desk.door(save, &self.home.group, &mut self.home.shared, door, body, now) {
@@ -667,12 +700,12 @@ impl Realms {
             },
         };
         let (actor, password) = match answer {
-            Answer::Page(status, html) => { let _ = reply(stream, status, HTML, html.as_bytes()); return Ok(()); }
+            Answer::Page(status, html) => { let _ = reply(stream, status, HTML, self.office.page(html).as_bytes()); return Ok(()); }
             Answer::Admit(actor, password) => (actor, password),
         };
         // Only somebody with the right password or invitation gets this far.
         if self.office.banned(actor) {
-            let _ = reply(stream, 403, HTML, account_page::door(door, BANNED, true, "").as_bytes());
+            let _ = reply(stream, 403, HTML, self.office.page(account_page::door(door, BANNED, true, "")).as_bytes());
             return Ok(());
         }
         // A campaign that does not open must not use up the invitation. What the
@@ -680,7 +713,7 @@ impl Realms {
         if let Err(code) = self.member(save, actor, "/", None, time, now, &mut 0) {
             if fatal(code) { return stop(stream, code); }
             let html = account_page::door(door, "This game could not be opened.", true, "");
-            let _ = reply(stream, 503, HTML, html.as_bytes());
+            let _ = reply(stream, 503, HTML, self.office.page(html).as_bytes());
             return Ok(());
         }
         let caller = match self.desk.enter(save, &self.home.group, &mut self.home.shared, actor, password.as_deref(), agent, now) {
@@ -699,7 +732,7 @@ impl Realms {
             Err(code) if fatal(code) => return stop(stream, code),
             Err(code) => (Server::status(code), account_page::door(Door::SignIn, "This page could not be found.", true, "")),
         };
-        let _ = reply(stream, status, HTML, html.as_bytes());
+        let _ = reply(stream, status, HTML, self.office.page(html).as_bytes());
         Ok(())
     }
 
@@ -730,7 +763,7 @@ impl Realms {
         }
         if !req.post {
             if let Some((status, html)) = crate::wiki_page::answer(&req.target, "/") {
-                let _ = reply(stream, status, crate::HTML, html.as_bytes());
+                let _ = reply(stream, status, crate::HTML, self.office.page(html).as_bytes());
                 return Ok(());
             }
         }
@@ -754,15 +787,15 @@ impl Realms {
             Ok(caller) => caller,
             Err("") if !req.post && req.target == home => return self.visitor(save, stream, None, time),
             Err("") if req.target.starts_with("/w/") && !req.target.starts_with(&home) => {
-                denied(stream, "The game has restarted. Sign in again.");
+                denied(stream, &self.office, "The game has restarted. Sign in again.");
                 return Ok(());
             }
             Err(crate::session::EXPIRED) => {
                 let html = account_page::door(Door::SignIn, crate::session::EXPIRED, true, "");
-                let _ = reply_party(stream, 403, html.as_bytes(), &self.desk.sessions.world, Some(""));
+                let _ = reply_party(stream, 403, self.office.page(html).as_bytes(), &self.desk.sessions.world, Some(""));
                 return Ok(());
             }
-            Err(why) => { denied(stream, if why.is_empty() { "Sign in to continue." } else { why }); return Ok(()); }
+            Err(why) => { denied(stream, &self.office, if why.is_empty() { "Sign in to continue." } else { why }); return Ok(()); }
         };
         let actor = caller.actor;
         let owner = self.name(actor)?.to_string();
@@ -776,22 +809,22 @@ impl Realms {
             return Ok(());
         }
         let Some(path) = path else {
-            denied(stream, if other { "You play another character now." } else { "That page belongs to another member." });
+            denied(stream, &self.office, if other { "You play another character now." } else { "That page belongs to another member." });
             return Ok(());
         };
         let fields = if req.post {
             let Ok(body) = self.desk.sessions.submitted(caller, &req.body) else {
-                denied(stream, "This form belongs to another session. Sign in again.");
+                denied(stream, &self.office, "This form belongs to another session. Sign in again.");
                 return Ok(());
             };
             if path == "/logout" {
                 if body.strip_prefix("player=") != Some(owner.as_str()) {
-                    denied(stream, "This form belongs to another member.");
+                    denied(stream, &self.office, "This form belongs to another member.");
                     return Ok(());
                 }
                 self.desk.sessions.logout(caller)?;
                 let html = account_page::door(Door::SignIn, "Signed out.", false, "");
-                let _ = reply_party(stream, 200, html.as_bytes(), &self.desk.sessions.world, Some(""));
+                let _ = reply_party(stream, 200, self.office.page(html).as_bytes(), &self.desk.sessions.world, Some(""));
                 return Ok(());
             }
             Some(body)
@@ -820,7 +853,7 @@ impl Realms {
                 Ok(None) => {
                     let name = self.home.group.name(actor)?;
                     let html = account_page::door(Door::SignIn, "Password updated. Please log in again.", false, name);
-                    let _ = reply_party(stream, 200, html.as_bytes(), &self.desk.sessions.world, Some(""));
+                    let _ = reply_party(stream, 200, self.office.page(html).as_bytes(), &self.desk.sessions.world, Some(""));
                     return Ok(());
                 }
                 Ok(Some((status, html))) => Ok((status, characters::scoped(html, Some(&owner)))),
@@ -843,9 +876,11 @@ impl Realms {
             }
         };
         let html = guide_page::refresh_from(path, html);
+        let html = if self.office.paused() { paused_page(&html) } else { html };
         let body = member_page(&html, &self.desk.sessions.world, &owner, self.desk.sessions.csrf(caller)?,
             self.home.mailbox.post.unread(actor), self.unread_chat(actor, time).iter().sum(), self.unseen(actor, time), self.alerts(actor),
             self.home.group.rows.iter().filter(|r| r.kind == friends::PENDING && r.to == actor).count(), self.fight(actor));
+        let body = self.office.page(body);
         let _ = if hints != req.hints && status == 200 { reply_hints(stream, body.as_bytes(), req.hints, hints) }
             else { reply_party(stream, status, body.as_bytes(), &self.desk.sessions.world, None) };
         if let Some(action) = figures::action(req.post, path).filter(|_| time >= self.home.group.created) {
@@ -870,7 +905,7 @@ impl Party {
 
     fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32) -> Outcome<String> {
         self.jobs(save, time)?;
-        self.visit(save, actor, path, fields, time, hints)
+        self.visit(save, actor, path, fields, time, hints, false)
     }
 }
 
@@ -940,6 +975,32 @@ mod tests {
         let mut reply = String::new();
         browser.read_to_string(&mut reply).unwrap();
         (result, reply)
+    }
+
+    #[test]
+    fn realm_offers_during_a_pause_keep_sign_out_available() {
+        let at = 1_700_000_000_000;
+        let dir = crate::shared_files::tests::folder("paused-pages");
+        let store = &Store::open_party(&dir).unwrap();
+        let mut p = Realms::new(store, &dir, &["Alder", "Briar"].map(String::from), at).unwrap();
+        let caller = p.desk.sessions.open(1, "Browser", 0).unwrap();
+        let cookie = format!("pr_session_{}={}", p.world(), p.desk.sessions.cookie(caller).unwrap());
+        let base = format!("/w/{}/c/Alder", p.world());
+        let notice = "The host has paused the game.";
+        for paused in [true, false] {
+            p.office.state.paused = paused.then_some(at);
+            for path in ["/login", "/host", "/wiki", "/rankings", &format!("{base}/"), &format!("{base}/reports")] {
+                let (ok, page) = request(&mut p, store, at, path, &cookie, None);
+                assert!(ok.is_ok());
+                assert_eq!(page.contains(notice), paused, "{path}");
+                if path.ends_with("/reports") {
+                    assert_eq!(page.contains("<button disabled class=\"primary\">Send the report"), paused);
+                    assert!(page.contains("<button>Sign out"));
+                }
+                if paused { assert!(page.find(notice).unwrap() < page.find("<header>").unwrap()); }
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1205,6 +1266,29 @@ mod tests {
         // A file that something else has replaced is not shown.
         assert_eq!(camp.store.commit_character(&member_key(2), Some(&r.home.admitted[1]), &members[1]), Ok(true));
         assert!(matches!(open(&mut r, 1, "/friends/2"), Err("SAVE_CONFLICT")));
+        camp.close();
+    }
+
+    #[test]
+    fn comfort_expedition_banners_only_offer_a_waiting_local_boss() {
+        let (camp, at) = expeditions::tests::departed("banner", |g, _| g.clone());
+        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        // Opening a party can spawn a boss. Control the encounter before each read.
+        p.bosses.state.fights.clear();
+        let hint = "You can still sign up for a world boss";
+        for path in ["/", "/arena", "/bosses", "/casino"] {
+            let html = p.visit(&camp.store, 3, path, None, at, &mut 0, false).unwrap();
+            assert_eq!(html.matches("You are on an expedition").count(), 1, "{path}");
+            assert!(!html.contains(hint));
+        }
+        let zone = world::zone(&camp.game(3, at));
+        p.bosses.state.begin(bossfight::ALPHA_WOLF, zone, 0, at);
+        assert!(p.visit(&camp.store, 3, "/", None, at, &mut 0, false).unwrap().contains(hint));
+        p.pace = Pace::Quiet;
+        assert!(!p.visit(&camp.store, 3, "/", None, at, &mut 0, false).unwrap().contains(hint));
+        p.pace = Pace::Live;
+        p.bosses.state.fights.last_mut().unwrap().zone = zone + 1;
+        assert!(!p.visit(&camp.store, 3, "/", None, at, &mut 0, false).unwrap().contains(hint));
         camp.close();
     }
 
@@ -1580,6 +1664,67 @@ mod casino_tests {
         assert!(f.play(1, "/play/quest-reroll", &quest, NOW + 62_000).is_err());
         f.play(1, "/play/quest-reroll", &quest, NOW + 80_000).unwrap();
         assert_eq!(f.game(1).casino.bets.len(), 3);
+    }
+
+    #[test]
+    fn temporary_member_failure_refuses_one_action_and_defers_one_payment() {
+        // Occupy every temporary name the next write can try.
+        let block = |f: &Folder| {
+            use std::os::unix::fs::OpenOptionsExt;
+            for n in 0..3072 {
+                let path = format!("{}/.realm.save.tmp.{}.{}", f.dir, std::process::id(), n);
+                fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).unwrap();
+            }
+        };
+        let unchanged = |f: &Folder, old: &[u8]| {
+            assert_eq!(f.party.home.admitted[0], old);
+            assert_eq!(f.store.read_character("P01").unwrap().unwrap(), old);
+        };
+        let mut f = Folder::new("temporary-action");
+        f.play(1, "/play/travel", "destination=1", NOW).unwrap();
+        let before = f.game(1).encode();
+        block(&f);
+        let path = "/play/gather";
+        let code = f.play(1, path, "node=0&turns=60", NOW).unwrap_err();
+        assert_eq!(code, "SAVE_UNCHANGED");
+        assert!(!fatal(code) && refusal_status(code, path) == 503 && crate::page::error(code, path).contains("Nothing was saved"));
+        unchanged(&f, &before);
+        assert!(!f.see(2, NOW).is_empty());
+        f.store.tidy();
+        f.restart(NOW);
+        unchanged(&f, &before);
+        f.play(1, path, "node=0&turns=60", NOW).unwrap();
+
+        let mut f = Folder::new("temporary-payment");
+        f.form(1, "/play/friend-send", 0, "target=2", NOW).unwrap();
+        f.form(2, "/play/friend-accept", 1, "target=1", NOW).unwrap();
+        for place in [37, 38, 0] { f.bet(1, place, NOW).unwrap(); }
+        let due = NOW + 62_000;
+        let before = f.game(1).encode();
+        let (winner, paid) = casino_log::settled(&f.game(1), due).unwrap();
+        assert!(winner.field.gold > f.game(1).field.gold);
+        let send = |f: &mut Folder| f.form(1, "/play/mail-send", 0, "to=2&subject=Hi&body=Hi", due);
+        block(&f);
+        f.party.jobs(&f.store, due).unwrap();
+        assert_eq!(send(&mut f).err(), Some("SAVE_UNCHANGED"));
+        let form = format!("player={}&rev=0&to=2&subject=Hi&body=Hi", NAMES[0]);
+        let draft = f.party.unsent(&f.store, 1, &form, "SAVE_UNCHANGED", due, due).unwrap();
+        assert!(draft.contains(">Hi</textarea>"));
+        assert_eq!(f.party.home.mailbox.post.unread(2), 0);
+        unchanged(&f, &before);
+        assert!(f.party.home.standings[0].chips.due(due));
+        f.store.tidy();
+        f.party.jobs(&f.store, due).unwrap();
+        unchanged(&f, &paid);
+        f.restart(due);
+        unchanged(&f, &paid);
+        send(&mut f).unwrap();
+        assert_eq!(f.game(1).field.gold, winner.field.gold - mail::PRICE);
+        assert_eq!(f.party.home.mailbox.post.unread(2), 1);
+        for error in ["failed to replace save file", "indeterminate commit: save file replaced but directory sync failed"] {
+            assert!(fatal(characters::independent(Err(error)).unwrap_err()));
+        }
+        assert!(fatal(characters::published(Err(localsave::TEMP_FAILED)).unwrap_err()));
     }
 
     #[test]

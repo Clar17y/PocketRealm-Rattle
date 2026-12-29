@@ -61,7 +61,7 @@ fn controls(out: &mut String, g: &Game, now: View) -> Outcome<()> {
     for (i, (_, label, _)) in OUTCOMES.iter().enumerate() { link(out, View { outcome:i, ..now }, i == now.outcome, label); }
     out.push_str(r#"</nav><nav aria-label="Order"><small>Order</small>"#);
     link(out, View { best:false, ..now }, !now.best, "Most Recent");
-    link(out, View { best:true, ..now }, now.best, "Most XP");
+    link(out, View { best:true, ..now }, now.best, "Most base XP");
     out.push_str(r#"</nav><nav aria-label="Source"><small>Source</small>"#);
     for (i, (_, label, _)) in SOURCES.iter().take(OFFERED).enumerate() { link(out, View { source:i, ..now }, i == now.source, label); }
     out.push_str("</nav></div>");
@@ -120,7 +120,7 @@ fn record(out: &mut String, f: &Fight, now: u64) -> Outcome<()> {
     let zone = zone_name(f.zone()?);
     let _ = write!(out, r#"<details class="fight"><summary><img loading="lazy" alt="" src="/{}.webp">
 <span><b>{}</b> · {}{}<small>{} · {}</small>
-<small>{} · {} round{} · {} XP</small></span></summary>
+<small>{} · {} round{} · {} base XP</small></span></summary>
 <p>{} · {} · {}</p>"#, icon, result(f), name, if kind.is_empty() { String::new() } else { format!(" · {}", kind) },
         zone, age(now, f.at), source(f), f.rounds, if f.rounds == 1 { "" } else { "s" }, amount(f.xp as u64),
         post_page::timestamp(f.at), zone, source(f));
@@ -128,7 +128,7 @@ fn record(out: &mut String, f: &Fight, now: u64) -> Outcome<()> {
         let family = roster::site(site).and_then(|s| roster::family(s.family)).ok_or("INVALID_STATE")?;
         let _ = write!(out, "<p>{} · Fought {}</p>", escape_html(family.name), if manual { "by hand" } else { "automatically" });
     }
-    if f.xp > 0 { let _ = write!(out, "<p>+{} XP</p>", amount(f.xp as u64)); }
+    if f.xp > 0 { let _ = write!(out, "<p>{} base XP</p>", amount(f.xp as u64)); }
     if f.lost > 0 { let _ = write!(out, "<p>Lost {} gold</p>", amount(f.lost as u64)); }
     if let (Foe::Room(_, _, rooms, _), false) = (f.foe, f.loot.is_empty()) { let _ = write!(out, "<h3>{} chest</h3>", page::grade(rooms)); }
     for &(key, n) in &f.loot {
@@ -242,7 +242,9 @@ mod tests {
         g.past.add(Fight { at:at - 60_000, source:past::ROOM, outcome:1, rounds:1, xp:1_234, lost:0, foe:Foe::Room(site.id, 3, 3, false),
             loot:vec![(1, 5), (crate::goods::piece(29, 2), 1), (past::RECIPE, 3)] });
         let html = show(&g, "/fights", at);
-        for text in ["1 round · 1,234 XP", "+1,234 XP", "<h3>Rare chest</h3>", "Fought automatically", "Lost 12 gold", "2w ago", "Copper Ore", "Encounter Room", "Zone Combat"] {
+        assert_eq!(html.matches("1,234 base XP").count(), 2);
+        assert!(!html.contains("+1,234 XP"));
+        for text in ["1 round · 1,234 base XP", "Most base XP", "<h3>Rare chest</h3>", "Fought automatically", "Lost 12 gold", "2w ago", "Copper Ore", "Encounter Room", "Zone Combat"] {
             assert!(html.contains(text), "{text}");
         }
     }

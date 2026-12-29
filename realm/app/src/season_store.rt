@@ -398,7 +398,7 @@ impl Book {
     }
 
     pub fn create(&mut self, name: &str, starts: u64, ends: u64, now: u64) -> Outcome<u32> {
-        if !fits(name, 1) || starts >= END || ends >= END { return Err("INVALID_SEASON"); }
+        if name.trim().is_empty() || !fits(name, 1) || starts >= END || ends >= END { return Err("INVALID_SEASON"); }
         if self.seasons.len() >= LIMIT { return Err("SEASON_LIMIT"); }
         self.seasons.push(Season::new(name, starts, ends, self.active.len(), now));
         Ok(self.seasons.len() as u32)
@@ -646,6 +646,15 @@ mod tests {
         b.prepare(1, MONDAY + 1).unwrap();
         b.activate(1, MONDAY + 2).unwrap();
         kept(&b, MONDAY + 2).unwrap()
+    }
+
+    #[test]
+    fn hosts_blank_new_names_only() {
+        let mut b = started();
+        b.seasons[0].name = "   ".to_string();
+        let mut b = kept(&b, MONDAY + 2).unwrap();
+        assert_eq!(b.create("   ", 10, 20, MONDAY + 3), Err("INVALID_SEASON"));
+        assert_eq!(b.create(" A ", 10, 20, MONDAY + 3), Ok(2));
     }
 
     #[test]

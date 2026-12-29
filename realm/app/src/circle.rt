@@ -51,6 +51,8 @@ pub struct Circle {
     touched: Vec<((u32, u32), u32)>,
     /// 0 for the permanent realm.
     pub season: u32,
+    /// Desk expiries by member, in memory only and empty at home.
+    pub champions: Vec<u64>,
     /// By member. Empty when every character is as the roster says. In a
     /// season, a member without a seat has no character.
     pub seats: Vec<Option<Seat>>,
@@ -79,6 +81,13 @@ pub fn distinct(actors: impl Iterator<Item = u32>, members: u32) -> bool {
 }
 
 impl Circle {
+    /// A shared file starts with its format mark and the group's identity.
+    pub fn header(&self, mark: &[u8; 4]) -> Vec<u8> {
+        let mut out = mark.to_vec();
+        self.write_identity(&mut out);
+        out
+    }
+
     /// The part of a shared file that names its group.
     pub fn write_identity(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.created.to_le_bytes());
@@ -102,7 +111,18 @@ impl Circle {
     #[cfg(test)]
     pub fn fixture(names: &[&str], revision: u32, rows: Vec<Edge>) -> Self {
         Self { members:names.iter().map(|s| s.to_string()).collect(), rows, revision, created:FIRST, updated:FIRST,
-            season:0, seats:Vec::new(), touched:Vec::new() }
+            season:0, seats:Vec::new(), touched:Vec::new(), champions:Vec::new() }
+    }
+
+    // A season from before its decisions lent Champion time. Turns stay below the cap, so both refill rates show.
+    #[cfg(test)]
+    pub fn old_season(&mut self, member: &mut Vec<u8>, at: u64) {
+        self.season = 1;
+        self.seats = self.members.iter().map(|name| Some(Seat { name:name.clone(), since:self.created })).collect();
+        let mut g = Game::decode(member, at).unwrap();
+        g.hero.turns = 10_000;
+        g.hero.turn_at = at - 1_000_000;
+        *member = g.encode();
     }
 
     // At most 2 directional blocks (30 bytes) or 1 accepted relationship
@@ -163,7 +183,7 @@ impl Circle {
         if !input.rest.is_empty() || !friends::valid(&rows, count as u32, revision, created, updated) {
             return Err(BAD_SAVE);
         }
-        Ok((Self { members, rows, revision, created, updated, season:0, seats:Vec::new(), touched:Vec::new() }, pending == 1))
+        Ok((Self { members, rows, revision, created, updated, season:0, seats:Vec::new(), touched:Vec::new(), champions:Vec::new() }, pending == 1))
     }
 
     pub fn open(store: &Store, path: &str, names: &[String], now: u64) -> Outcome<Self> {
@@ -188,7 +208,7 @@ impl Circle {
                 if !fs::read_dir(path).map_err(|_| "PRIVATE_DIRECTORY")?.all(|entry| entry.is_ok_and(unfinished)) {
                     return Err("DIRECTORY_NOT_EMPTY");
                 }
-                let group = Self { members:names.to_vec(), rows:Vec::new(), revision:0, created:now, updated:now, season, seats:Vec::new(), touched:Vec::new() };
+                let group = Self { members:names.to_vec(), rows:Vec::new(), revision:0, created:now, updated:now, season, seats:Vec::new(), touched:Vec::new(), champions:Vec::new() };
                 if !store.commit(None, &group.encode(true))? { return Err("SAVE_CONFLICT"); }
                 (group, true)
             }
@@ -266,6 +286,23 @@ impl Circle {
         Ok(())
     }
 
+    pub fn benefits(&self, actor: u32, game: &mut Game) -> Outcome<()> {
+        if self.season != 0 {
+            if game.hero.champion_until != 0 { return Err("SAVE_CONFLICT"); }
+            game.hero.champion_until = self.champions.get(actor as usize - 1).copied().unwrap_or(0);
+            game.borrowed_champion = true;
+        }
+        Ok(())
+    }
+
+    /// Replay shared actions with the same account benefits as a direct visit.
+    pub fn participant(&self, actor: u32, bytes: &[u8], at: u64) -> Outcome<Game> {
+        let mut game = Game::decode(bytes, at)?;
+        self.check_member(actor, &game)?;
+        self.benefits(actor, &mut game)?;
+        Ok(game)
+    }
+
     pub fn seat(&self, id: u32) -> Option<&Seat> {
         self.seats.get(id.checked_sub(1)? as usize)?.as_ref()
     }
@@ -336,6 +373,26 @@ mod tests {
     use super::*;
     use friends::{ACCEPT, BLOCK, DECLINE, REMOVE, SEND, UNBLOCK};
     use std::os::unix::fs::DirBuilderExt;
+
+    #[test]
+    fn comfort_shared_headers_keep_their_exact_bytes() {
+        let group = Circle::fixture(&["Ash", "Hazel"], 0, Vec::new());
+        let identity = b"\x00\xac\xcf\x6a\xdc\x00\x00\x00\x02\x03Ash\x05Hazel";
+        let guilds = guildhall::ledger::Stored::new(2, 1);
+        for (mark, bytes) in [
+            (b"PRB1", crate::boss_store::State::new(&group).encode(&group, None)),
+            (b"PRV1", crate::pvp_store::State::new(&group).encode(&group, None)),
+            (b"PRX1", crate::raid_store::State::new(&group).encode(&group, None)),
+            (b"PRG1", crate::guild_store::encode(&group, &guilds)),
+        ] {
+            let expected = [mark.as_slice(), identity.as_slice()].concat();
+            assert_eq!(group.header(mark), expected);
+            assert!(bytes.starts_with(&expected));
+        }
+        for mark in [b"PRB2", b"PRV2", b"PRX2"] {
+            assert_eq!(group.header(mark), [mark.as_slice(), identity.as_slice()].concat());
+        }
+    }
 
     #[test]
     fn only_a_change_between_its_two_players_makes_a_form_stale() {

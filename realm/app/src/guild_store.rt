@@ -14,8 +14,7 @@ fn longs(out: &mut Vec<u8>, list: &[u64]) {
 }
 
 pub fn encode(group: &Circle, s: &Stored) -> Vec<u8> {
-    let mut out = b"PRG1".to_vec();
-    group.write_identity(&mut out);
+    let mut out = group.header(b"PRG1");
     words(&mut out, &[s.place.revision, s.place.through]);
     words(&mut out, &s.marks);
     words(&mut out, &[s.hall.last, s.hall.seed]);
@@ -238,9 +237,9 @@ fn constructed(g: &Guild, players: u32, created: u64, now: u64) -> bool {
         && (turns == p.turns as u64 || (p.key == 1 && turns < p.turns as u64))
         && (0..7).all(|m| p.goods[m] <= guildworks::need(p.key, m as u32) && sum(&|s| s.goods[m]) == p.goods[m] as u64)
         && (p.turns < guildworks::effort(p.key) || (0..7).any(|m| p.goods[m] < guildworks::need(p.key, m as u32)))
-        && distinct(p.shares.iter().map(|s| s.player))
+        && crate::circle::distinct(p.shares.iter().map(|s| s.player), players)
         && p.shares.iter().all(|s| {
-            (1..=players).contains(&s.player) && s.turns <= 50_000 && s.goods.iter().all(|&n| n <= 200)
+            s.turns <= 50_000 && s.goods.iter().all(|&n| n <= 200)
                 && (s.turns != 0 || s.goods != [0; 7])
         })
 }

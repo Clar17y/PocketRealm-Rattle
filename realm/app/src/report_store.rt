@@ -203,6 +203,11 @@ impl Reports {
         Ok(())
     }
 
+    fn room_for(&self, reporter: u32) -> Outcome<()> {
+        let waiting = self.rows.iter().filter(|r| r.reporter == reporter && operations::listed(r.state)).count();
+        if waiting >= OPEN { Err("REPORT_LIMIT") } else { Ok(()) }
+    }
+
     /// Add a report and return its number. Sending the same form twice gives
     /// the same report, and then nothing changes.
     pub fn add(&mut self, report: Report, after: u32) -> Outcome<(u32, bool)> {
@@ -219,8 +224,7 @@ impl Reports {
             && r.texts[..NOTE] == report.texts[..NOTE] && (r.privacy, r.category, r.area) == (report.privacy, report.category, report.area)) {
             return Ok((prior.serial, false));
         }
-        let mine = || self.rows.iter().filter(|r| r.reporter == report.reporter);
-        if mine().filter(|r| operations::listed(r.state)).count() >= OPEN { return Err("REPORT_LIMIT"); }
+        self.room_for(report.reporter)?;
         self.written = self.written.checked_add(1).ok_or("REPORTS_FULL")?;
         let serial = self.written;
         let reference = crate::account_store::random()?;
@@ -232,9 +236,14 @@ impl Reports {
     /// Change one report. Returns its state before and after.
     pub fn change(&mut self, serial: u32, update: Update, now: u64) -> Outcome<(u32, u32)> {
         let links = update.duplicates;
-        let r = self.rows.iter_mut().find(|r| r.serial == serial).ok_or("NOT_FOUND")?;
+        let index = self.rows.iter().position(|r| r.serial == serial).ok_or("NOT_FOUND")?;
+        let r = &self.rows[index];
         if update.reference.is_some_and(|key| key != r.reference()) { return Err("STALE_FORM"); }
         let before = r.state;
+        if !operations::listed(before) && update.state.is_some_and(operations::listed) {
+            self.room_for(r.reporter)?;
+        }
+        let r = &mut self.rows[index];
         if let Some(state) = update.state {
             r.closed = operations::closing(r.state, state, r.closed, now);
             r.state = state;
@@ -325,6 +334,8 @@ pub fn written(form: &mut Form, reporter: u32, at: u64) -> Outcome<Report> {
         r.texts[i] = tidy(&decoded(form.value(field)?)?);
     }
     form.end()?;
+    if r.texts[DESCRIPTION].encode_utf16().count() < 10 { return Err("SHORT_DESCRIPTION"); }
+    if r.texts[TITLE].encode_utf16().count() < 5 { return Err("SHORT_SUMMARY"); }
     if r.privacy >= PRIVACY.len() as u32 || r.category >= operations::CATEGORIES || r.area >= operations::AREAS || !r.fits() { return Err("INVALID_FORM"); }
     Ok(r)
 }
@@ -417,6 +428,25 @@ pub mod tests {
         let mut input = Reader { rest:&out };
         let read = Reports::decode(&mut input, 3, AT, to, true)?;
         if input.rest.is_empty() { Ok(read) } else { Err("more") }
+    }
+
+    #[test]
+    fn players_information_prompt_is_personal() {
+        let mut all = Reports::default();
+        for (actor, state) in [(1, 0), (1, 3), (1, 7), (2, 1)] {
+            let mut r = report(actor, "A missing item", AT);
+            r.state = state;
+            all.rows.push(r);
+        }
+        let prompts = |reports: &Reports| crate::report_page::mine(reports, 1, AT, "")
+            .matches("The host needs more information. Write to the host or send another report.").count();
+        assert_eq!(prompts(&all), 0);
+        all.rows[0].state = 1;
+        all.rows[1].state = 1;
+        assert_eq!(prompts(&all), 1);
+        all.rows[0].state = 3;
+        all.rows[1].state = 7;
+        assert_eq!(prompts(&all), 0);
     }
 
     #[test]
@@ -551,13 +581,24 @@ pub mod tests {
     }
 
     #[test]
-    fn a_form_is_read_strictly_and_tidied() {
+    fn comfort_a_form_is_read_strictly_and_tidied() {
         let form = |text: &str| written(&mut Form::new(text), 1, AT);
         let good = "privacy=2&category=0&area=11&title=+Lost+my+sword+&description=First%0D%0Asecond%00+line&expected=&actual=&steps=&screen=%2Fhunt";
+        let description = |value: &str| form(&good.replace("First%0D%0Asecond%00+line", value));
+        assert_eq!(description("+123456789+"), Err("SHORT_DESCRIPTION"));
+        assert!(description("1234567890").is_ok());
+        let short = good.replace("+Lost+my+sword+", "Test+");
+        assert_eq!(form(&short), Err("SHORT_SUMMARY"));
+        assert_eq!(form(&short.replace("First%0D%0Asecond%00+line", "Short")), Err("SHORT_DESCRIPTION"));
+        assert!(form(&good.replace("+Lost+my+sword+", "Tests")).is_ok());
+        assert_eq!(crate::Server::status("SHORT_SUMMARY"), 400);
+        assert!(crate::page::error("SHORT_SUMMARY", "/play/report-send").contains("Summary needs at least 5 characters after trimming spaces."));
+        assert_eq!(crate::Server::status("SHORT_DESCRIPTION"), 400);
+        assert!(crate::page::error("SHORT_DESCRIPTION", "/play/report-send").contains("Description needs at least 10 characters."));
         let r = form(good).unwrap();
         assert_eq!((r.texts[TITLE].as_str(), r.texts[DESCRIPTION].as_str(), r.texts[5].as_str()), ("Lost my sword", "First\nsecond line", "/hunt"));
-        for (old, new) in [("privacy=2", "privacy=3"), ("category=0", "category=7"), ("area=11", "area=12"), ("title=+Lost+my+sword+", "title=Lost"),
-            ("First%0D%0Asecond%00+line", "+short+"), ("&screen=%2Fhunt", ""), ("&steps=", ""), ("%2Fhunt", &"a".repeat(81)), ("%2Fhunt", "x&note=1")] {
+        for (old, new) in [("privacy=2", "privacy=3"), ("category=0", "category=7"), ("area=11", "area=12"),
+            ("&screen=%2Fhunt", ""), ("&steps=", ""), ("%2Fhunt", &"a".repeat(81)), ("%2Fhunt", "x&note=1")] {
             assert_eq!(form(&good.replace(old, new)), Err("INVALID_FORM"), "{} {}", old, new);
         }
         let one = |text: &str| decided(&mut Form::new(text));
