@@ -221,7 +221,7 @@ def repairs():
 
 def check():
     def run(script, which, *cases):
-        if script in ("payments.py", "discord_links.py", "push.py"):
+        if script in ("payments.py", "discord_links.py", "push.py", "shared_world.py"):
             fresh_players()
         return subprocess.run([sys.executable, "-B", script, "./bin/faulty", *cases],
                               env=dict(os.environ, TRIAL_FAULT=which), text=True, capture_output=True, timeout=160)
