@@ -1,5 +1,6 @@
 """Offline launcher checks. No containers or game checkout needed."""
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
+import gzip
 from io import StringIO
 import json
 import unittest
@@ -32,7 +33,7 @@ class LaunchTests(unittest.TestCase):
               patch.object(lab, "container") as container,
               patch.object(lab.lab, "sandbox") as sandbox,
               patch.object(lab.lab, "copy_code"),
-              patch.object(lab, "install"),
+              patch.object(lab, "install") as install,
               patch.object(lab.subprocess, "run") as process,
               patch.object(lab, "_run") as read,
               redirect_stderr(StringIO())):
@@ -62,3 +63,19 @@ class LaunchTests(unittest.TestCase):
             self.assertEqual(status(1, "replay"), 1)
             read.side_effect = lab.CommandError("missing marker")
             self.assertEqual(status(1), 2)
+            if launcher is pair:
+                self.assertEqual(install.call_args.kwargs["recordings"], {})
+                self.check_native_pair(install, status)
+
+    def check_native_pair(self, install, status):
+        from online.server import bot_replay
+        suites = {"pair-trouble": [{"name": "retained card"}]}
+        with (patch.object(pair, "_run"), patch.object(bot_replay, "paired", return_value=suites),
+              redirect_stdout(StringIO()) as output):
+            self.assertEqual(status(0, "--bot", __file__, "replay", "pair-link"), 0)
+            self.assertEqual(install.call_args.kwargs["recordings"], {})
+            self.assertEqual(status(0, "--bot", __file__, "replay", "pair-trouble"), 0)
+            self.assertEqual(output.getvalue().strip(), "paired " + bot_replay.marker(suites))
+            files = install.call_args.kwargs["recordings"]
+            self.assertEqual(list(files), ["bot/pairs/recordings/pair-trouble.json.gz"])
+            self.assertEqual(json.loads(gzip.decompress(next(iter(files.values())))), suites["pair-trouble"])

@@ -12,6 +12,7 @@ from steps import ROOT
 BOT = ROOT / "online/bot"
 ARCHIVE = Path("recordings/malformed.json.gz")
 STATUS = Path("recordings/support-status.json.gz")
+TROUBLE = Path("pairs/recordings/pair-trouble.json.gz")
 
 
 def rows(path):
@@ -20,6 +21,39 @@ def rows(path):
 
 
 class NamedReplies(unittest.TestCase):
+    def test_lost_registration_keeps_both_cards_and_only_one_mapping(self):
+        original = rows(BOT / TROUBLE)
+        target = bot_replay.paired(BOT)["pair-trouble"]
+        self.assertEqual([i for i, (a, b) in enumerate(zip(original, target, strict=True), 1) if a != b], [9, 11, 12, 13])
+        for i in (8, 10):
+            self.assertEqual(target[i]["lanes"]["support"], original[i]["lanes"]["support"][:-1])
+            self.assertEqual(target[i]["rows"], original[i]["rows"])
+            self.assertEqual(target[i]["ids"], original[i]["ids"])
+        self.assertEqual(target[11]["lanes"]["support"], [original[10]["lanes"]["support"][0]] * 2)
+        self.assertEqual(target[11]["ids"], [])
+        self.assertEqual(target[11]["rows"], [])
+        self.assertIn("last 2 scanned messages", json.dumps(target[12]))
+        self.assertEqual(original, rows(BOT / TROUBLE))
+
+    def test_stale_recovery_changes_are_refused(self):
+        changes = json.loads(bot_replay.DIFFERENCES.read_text(encoding="utf8"))
+        contract = bot_replay.CONTRACT.read_text(encoding="utf8")
+        with self.assertRaises(ValueError):
+            bot_replay.check_paired(changes, contract.replace(bot_replay.TROUBLE["reference"], ""))
+        for key in ("steps", "reference", "before", "after"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bot_replay.check_paired([*changes[:-1], dict(changes[-1], **{key: "other"})], contract)
+        for change in (lambda data: data[8]["lanes"]["support"][-1].update(path="another card"),
+                       lambda data: data[10]["lanes"]["support"][2].update(drop="after"),
+                       lambda data: data[11]["lanes"]["support"].append(data[11]["lanes"]["support"][1]),
+                       lambda data: data[11]["rows"][1]["after"].update(status="closed"),
+                       lambda data: data[11]["rows"].append({}),
+                       lambda data: data[12].update(name="another step")):
+            stale = rows(BOT / TROUBLE)
+            change(stale)
+            with self.assertRaises(ValueError):
+                bot_replay.retained_cards(stale)
+
     def test_only_the_documented_replies_change(self):
         original = rows(BOT / ARCHIVE)
         with TemporaryDirectory() as folder:

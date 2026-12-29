@@ -112,18 +112,22 @@ For [malformed replies](../../realm/online/bot/CONTRACT.md#malformed-game-replie
 [named error messages](bot-differences.json) in place of unusable link codes or an unanswered request.
 In `support-status` step 7, repeating the current status keeps the public card intact.
 The game update, thread notice and private confirmation still have to match.
-The check applies just those edits to a temporary copy of the expected traffic and records its digest.
-All other actions, including the duel replies, must match. Both runs reject unexpected exceptions.
+In `pair-trouble` the bot keeps both cards after losing the replies to their registrations.
+Only the registration saved before the disconnect exists. Two further polls must leave the other
+card alone and the final inspection must see both. The check records the digests of the changed
+expectations. Each of two competing duel presses must match in order from callback to final reply.
+The presses can finish in either order. Both runs reject unexpected exceptions.
 
 The bot keeps claims in memory. A restart loses them, and the `redis-*` failure cases apply only to the original.
 In `fatal` a permanent refusal ends the native bot. The comparison stops at that recorded event even though
 the original continued polling. The gateway proofs cover selected reconnect decisions and retry bounds.
 Message order, timing and recovery depend on the runtime comparisons.
-The [29 deliberate runtime faults for the bot](../../realm/online/bot/trial/faults.json)
+The [deliberate runtime faults for the bot](../../realm/online/bot/trial/faults.json)
 run separately from the release check. The `faults` step checks the server faults.
 
 The build produced `discordbot` with @@DISCORDBOT@@ bytes and `botstandstill` with @@BOTSTANDSTILL@@ bytes.
 The bot met the expectations for @@BOT_STEPS@@ standalone steps, @@BOT_CALLS@@ pure calls and @@PAIR_STEPS@@ paired steps.
+The paired comparison used named changes in @@PAIR_NAMED@@ steps of `pair-trouble`.
 
 ### Trials and faults
 

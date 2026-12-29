@@ -767,6 +767,7 @@ class Records(unittest.TestCase):
         self.assertIn("106 recorded field refusals", report)
         self.assertIn("666 pure calls", report)
         self.assertIn("166 paired steps", report)
+        self.assertIn("named changes in 4 steps of `pair-trouble`", report)
         old = {k: v for k, v in entries.items() if k != "bot"}
         with self.assertRaisesRegex(ValueError, "incomplete release"):
             check.validate(old, self.base, "test")

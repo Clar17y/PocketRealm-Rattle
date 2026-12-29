@@ -8,6 +8,11 @@ import re
 from pathlib import Path
 import sys
 
+if __package__:
+    from . import bot_replay
+else:
+    import bot_replay
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 REALM = ROOT / "realm"
@@ -163,6 +168,14 @@ def bot_catalogue():
                 end, = [i for i, row in enumerate(rows) if row["name"] == "refused"]
                 rows = rows[:end + 1]
             result[name] = {"calls" if name.startswith("pure-") else "steps": len(rows)}
+            if name == "pair-trouble":
+                projected = bot_replay.paired(bot)[name]
+                changed = {str(i): row["name"] for i, (row, new) in enumerate(zip(rows, projected, strict=True), 1) if row != new}
+                if changed != bot_replay.TROUBLE["steps"]:
+                    raise ValueError("wrong paired bot changes")
+                result[name]["named"] = len(changed)
+    if "pair-trouble" not in result:
+        raise ValueError("missing paired ticket recovery suite")
     return result
 
 
