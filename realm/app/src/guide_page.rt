@@ -90,12 +90,22 @@ fn place(step: u32) -> Option<(&'static str, &'static str, &'static str, &'stati
     })
 }
 
+// Keep the original steps and destinations, with instructions for these pages.
+fn lesson(step: u32) -> Option<tutorial::Lesson> {
+    let mut text = tutorial::lesson(step)?;
+    if step == tutorial::EXPLORE {
+        text.banner = "Choose “Spend 100 turns exploring”.";
+        text.body = "You can choose the amount on later trips.";
+    }
+    Some(text)
+}
+
 /// Adds the banner and marks the next tab. A page that the party shares gives
 /// the `name` its links already lead to. It has no forms of the campaign, so
 /// its banner only links to the guide.
 pub fn frame(html: String, bar: Option<Bar>, path: &str, name: Option<&str>) -> String {
     let Some(b) = bar.filter(|_| !html.contains(BAR)) else { return html };
-    let Some(lesson) = tutorial::lesson(b.step) else { return html };
+    let Some(lesson) = lesson(b.step) else { return html };
     let next = place(b.step);
     let finish = b.ready && b.step == tutorial::DONE;
     let mut top = format!("{}<p>{}", BAR, escape_html(lesson.banner));
@@ -208,7 +218,7 @@ fn advice(g: &Game, v: &View, time: u64, step: u32) -> Outcome<String> {
 /// Earlier steps keep their own sections.
 pub fn section(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     let Some(step) = current(g).filter(|&s| s >= tutorial::EXPLORE) else { return Ok(()) };
-    let lesson = tutorial::lesson(step).ok_or("INVALID_STATE")?;
+    let lesson = lesson(step).ok_or("INVALID_STATE")?;
     let _ = write!(out, r#"<section class="panel guide"><small>First steps</small><h2>{}</h2><p>{}</p><p>{}</p>"#,
         escape_html(lesson.title), escape_html(lesson.body), advice(g, v, time, step)?);
     if step == tutorial::DONE && g.badges.is_none() { badge_page::start_form(out, g.version); }
@@ -453,7 +463,7 @@ mod tests {
             let page = shown(&g, "/rest", NOW);
             let (_, banner) = page.split_once(r#"class="guide-bar""#).unwrap();
             let (banner, _) = banner.split_once("</section>").unwrap();
-            assert!(banner.contains(&crate::page::escape_html(tutorial::lesson(step).unwrap().banner)), "{step}");
+            assert!(banner.contains(&crate::page::escape_html(super::lesson(step).unwrap().banner)), "{step}");
             assert!(banner.contains(&format!(r#"<a href="{}">"#, link)), "{step}");
             // Everything is prepared for steps 1 to 5. Later ones need a deed.
             let steps = if step < 6 { vec![step + 1, 14] } else if step < 12 { vec![14] } else { vec![] };
@@ -484,6 +494,10 @@ mod tests {
         assert!(shown(&old, "/explore", at).contains(r#"name="turns" min="100""#));
         near = act(&pupil(near, NOW), Action::Tutorial(6), NOW);
         assert!(bar(&near).is_some());
+        for path in ["/", "/explore"] {
+            let page = shown(&near, path, NOW);
+            assert!(page.contains("Choose “Spend 100 turns exploring”") && !page.contains("slider"));
+        }
         let page = shown(&near, "/explore", NOW);
         assert!(!page.contains("<select") && page.contains(r#"name="tier" value="1"><input type="hidden" name="turns" value="100"><button aria-label="Spend 100 turns exploring">"#));
     }
