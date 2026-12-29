@@ -251,8 +251,10 @@ pub fn submitted(g: &Game, actor: u32, path: &str, body: &str) -> Outcome<Order>
             // never moves it, even when it completes another contract.
             let draw = form.word("draw=").map_err(|_| "STALE_FORM")?;
             // An absent offer must still pass through the shop and role checks.
-            let same = hall.own(actor).filter(|g| g.id == guild && g.week == week && hall.seed == draw)
-                .and_then(|g| g.contracts.get(place as usize)).is_some_and(|c| c.offer == offer);
+            let same = hall.own(actor).filter(|g| g.id == guild && g.week == week)
+                .and_then(|g| g.contracts.get(place as usize)).is_some_and(|c| !c.done && c.offer == offer);
+            // Another guild or another position can also move the shared draw.
+            if same && hall.seed != draw { return Err("STALE_FORM"); }
             let contract = if same { place } else { u32::MAX };
             (Act::Reroll { contract }, "/guild/contracts")
         }
@@ -1226,6 +1228,41 @@ mod tests {
         camp.close();
     }
 
+    fn stale_draw(camp: &mut Camp, form: &str) {
+        let before = camp.members.clone();
+        let hall = camp.guilds.present.hall.clone();
+        assert_eq!(replace(camp, 1, form), Err("STALE_FORM"));
+        assert!(page::error("STALE_FORM", "/play/guild-reroll").contains("Open the page again"));
+        assert!(camp.members == before && camp.guilds.present.hall == hall);
+        let fresh = reroll_form(camp, 1, 0);
+        replace(camp, 1, &fresh).unwrap();
+        assert_eq!(crate::scrolls::balance(&camp.game(1)), 25);
+    }
+
+    #[test]
+    fn another_guild_draws() {
+        let mut camp = crate::guild::tests::officers("other-board", 11);
+        assert_eq!(camp.decide(3, Act::Leave), 0);
+        let act = Act::Found { name:"Red Oak".to_string(), tag:"RO".to_string(), text:String::new() };
+        camp.act(3, Action::Guild(act, 0)).unwrap();
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let saved = reroll_form(&camp, 1, 0);
+        assert_eq!(camp.decide(3, Act::Draw), 0);
+        stale_draw(&mut camp, &saved);
+        camp.close();
+    }
+
+    #[test]
+    fn another_contract_is_rerolled() {
+        let mut camp = crate::guild::tests::officers("other-contract", 11);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let saved = reroll_form(&camp, 1, 0);
+        let other = reroll_form(&camp, 2, 1);
+        replace(&mut camp, 2, &other).unwrap();
+        stale_draw(&mut camp, &saved);
+        camp.close();
+    }
+
     #[test]
     fn a_replacement_with_identical_terms_needs_a_fresh_confirmation() {
         let mut camp = crate::guild::tests::officers("same-offer", 1_523_143_807);
@@ -1245,7 +1282,7 @@ mod tests {
         camp.supply(|hall| hall.apply(2, at, &Act::Work(guildhall::Work { crafts:1, ..Default::default() })));
         camp.guilds = camp.reopen().unwrap();
         let before = camp.members.clone();
-        assert_eq!(replace(&mut camp, 1, &saved), Err("INVALID_CONTRACT"));
+        assert_eq!(replace(&mut camp, 1, &saved), Err("STALE_FORM"));
         assert_eq!(replace(&mut camp, 1, fresh.split("&draw=").next().unwrap()), Err("STALE_FORM"));
         assert!(camp.members == before);
         assert_eq!(camp.guilds.present.hall.guilds[0].contracts[2].count, 1);
