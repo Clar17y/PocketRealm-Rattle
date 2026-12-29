@@ -59,12 +59,12 @@ pub fn active(out: &mut String, marks: &Marks, past: bool) {
     }
 }
 
-/// A spending limit buys whole actions. The single price is not a batch rate.
+/// A turn investment buys whole actions. The single price is not a batch rate.
 pub fn gather_prices(out: &mut String, boon: &Boon) {
     if boon.tax == 0 {
         out.push_str("<p>Each action costs 30 turns unless a world event changes it.</p>");
     } else {
-        let _ = write!(out, "<p>Guild tax {}% · Without event changes, {} turns for one action or {} turns for 3. Tax is rounded up once on the combined cost.</p>",
+        let _ = write!(out, "<p>Guild tax {}% · Without event changes, {} turns for one action or {} turns for 3. Tax is rounded up once on the combined cost. Rounding can cost one turn more than you enter.</p>",
             boon.tax, boon.price(30), boon.price(90));
     }
 }
@@ -238,6 +238,30 @@ mod tests {
         let html = page(&g, NOW);
         assert!(html.contains("Active Boss Encounters") && html.contains("A world boss is in Deep Forest."));
         assert!(html.contains("Tip:") && !html.contains("No active world events"));
+    }
+
+    #[test]
+    fn comfort_gathering_warns_about_rounding_only_with_tax() {
+        let mut camp = crate::guild::tests::Camp::new("gather-rounding");
+        camp.guild(7);
+        let mut g = camp.game(2);
+        (g.field.zone, g.field.previous) = (1, 0);
+        g.field.nodes[1].remaining = 80;
+        g.events.world = Some(crate::event_log::tests::land(&[(1, 0), (50, 6)], 1, camp.now));
+        let read = |g: &Game, path: &str| crate::page::render(g, path, camp.now, None).unwrap();
+        let home = read(&g, "/");
+        assert!(home.contains(r#"<label>Turn investment<input type="number" name="turns" aria-label="Turn investment for Oak Log" min="59" max="95040" value="59""#));
+        let cost = field::gather_taxed(&g.field, camp.now, 1, 1800, false, false, 0,
+            around(&g).harvest(6), g.guild.boon().terms(), 0).unwrap();
+        assert_eq!((cost.actions, cost.spent), (31, 1801));
+        let warning = "Rounding can cost one turn more than you enter.";
+        for taxed in [true, false] {
+            if !taxed { g.guild.tie = None; }
+            for path in ["/", "/gathering"] {
+                assert_eq!(read(&g, path).contains(warning), taxed);
+            }
+        }
+        camp.close();
     }
 
     #[test]

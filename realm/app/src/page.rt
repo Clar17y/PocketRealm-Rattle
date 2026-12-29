@@ -464,7 +464,7 @@ fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity)
     event_page::active(out, &marks, false);
     paths(out, g, v, space.blocked != 0, false, time);
     let _ = write!(out, r#"<div class="panel ledger" id="gather"><small>Gathering · {} turns available · <a href="/gathering">All gathering places</a></small>
-<p>Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
+<p>Choose how many turns to invest. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
     event_page::gather_prices(out, &g.guild.boon());
     if zone == 1 {
         forest_spots(out, g, v, time, full, &marks)?;
@@ -553,7 +553,7 @@ fn gathering_spot(out: &mut String, g: &Game, v: &View, id: u32, r: roster::Reso
         let path = if r.zone == 1 { "/play/gather" } else { "/play/gather-world" };
         let _ = write!(out, r#"<form method="post" action="{}">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="node" value="{}">
-<label>Turn limit<input type="number" name="turns" aria-label="Turn limit for {}" min="{}" max="95040" value="{}" required></label>
+<label>Turn investment<input type="number" name="turns" aria-label="Turn investment for {}" min="{}" max="95040" value="{}" required></label>
 <button aria-label="Gather {}">Gather</button></form>"#, path, g.version, id, label, cost, cost, label);
     }
     out.push_str("</div>");
@@ -4103,7 +4103,7 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "PROGRESS_LIMIT" => "That action would exceed the progress limit for this save.",
         "INVALID_FORM" | "INVALID_TURNS" => "Check the values on the form and use whole numbers within the allowed range.",
         "INSUFFICIENT_TURNS" => "You need more turns for this action.",
-        "TAXED_OFFER" => "Not enough turns after guild tax. Raise the turn limit.",
+        "TAXED_OFFER" => "Not enough turns after guild tax. Increase your turn investment.",
         "MISSING_TARGET_CONTRACT" => "Choose a contract on your guild’s contracts page.",
         "FULLY_RESTED" | "RESOURCE_FULL" => "The selected resources are already full.",
         "REVISION_LIMIT" => SAVE_LIMIT,

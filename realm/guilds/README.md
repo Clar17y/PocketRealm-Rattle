@@ -10,7 +10,7 @@ Join the same private game in separate browser profiles and open **Guild** in th
 
 ## What your guild takes
 
-Your guild keeps a part of the turns you spend, 5% at first. Leaders and officers set it between 0 and 20%. When you explore, gather or rest, your turn limit stays the same and you get a little less for it. With 5% tax, 100 turns explore for 95. Travel, crafting and forging cost a little more instead, and the price on the page already includes the tax. Hunts, sites, repairs and recovery are free of it.
+Your guild keeps a part of the turns you spend, 5% at first. Leaders and officers set it between 0 and 20%. When you explore, gather or rest, you get a little less for the turns you offer. With 5% tax, 100 turns explore for 95. When you gather, rounding can cost one turn more than you enter. Travel, crafting and forging cost a little more instead, and the price on the page already includes the tax. Hunts, sites, repairs and recovery are free of it.
 
 The tax also keeps you active. **Only members who joined or paid tax into the treasury in the last 48 hours get any guild bonus.** If the tax is 0% or the treasury is full, nobody stays active, and all bonuses end after two days. The overview warns you when the treasury is full. You still pay the whole tax, but it is lost until there is room again. Officers and the leader can also see pending join requests on the overview.
 
