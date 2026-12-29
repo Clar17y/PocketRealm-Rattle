@@ -151,9 +151,10 @@ class Report(unittest.TestCase):
     def test_the_text_about_releases_is_current(self):
         # New records change the figures by themselves. These sentences need an editor.
         text = (HERE / "README.md").read_text(encoding="utf-8")
-        self.assertIn("The latest release of the local game brought eleven areas at once", text)
-        self.assertEqual(self.data["rows"][-1]["area"], "wiki", "the report describes an older release as the latest")
-        self.assertIn("Eight areas of the latest release have a report and no build record", (HERE / "METHODS.md").read_text(encoding="utf-8"))
+        self.assertIn("The last release of the local game that added areas brought eleven at once", text)
+        self.assertIn("| Measure | First release | Last release that added areas |", text)
+        self.assertEqual(self.data["rows"][-1]["area"], "wiki", "the report describes an older release as the last that added areas")
+        self.assertIn("Eight areas of the last release that added any have a report and no build record", (HERE / "METHODS.md").read_text(encoding="utf-8"))
         self.assertEqual(len(self.data["areas_without_record"]), 8)
         self.assertEqual(self.data["server_peak_last_release"], "standings", "the table names Rankings for the server's memory")
         self.assertEqual(self.data["check_longest_release"], "quests", "the text names Quests for the longest full check")
@@ -177,8 +178,8 @@ class Report(unittest.TestCase):
         self.assertNotIn("@@", text, "a result of the last run is missing")
         self.assertGreater(2 * self.data["server_rule_clauses"], self.data["game_clauses"],
                            "the text says that the server calls most rules of the local game")
-        self.assertIn("The server is slightly larger than the application of the local game", text)
-        self.assertTrue(1 < self.data["server_code_lines"] / self.data["app_code_lines"] < 1.1)
+        self.assertIn("The server is about as large as the application of the local game", text)
+        self.assertTrue(0.95 < self.data["server_code_lines"] / self.data["app_code_lines"] < 1.05)
         for size in ("half", "one", "whole"):
             self.assertGreater(self.data[f"people_server_{size}"], self.data[f"people_failed_{size}"],
                                "the text says that the Rattle server bore more people on every size of machine")

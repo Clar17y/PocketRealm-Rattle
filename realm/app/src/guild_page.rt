@@ -194,7 +194,7 @@ fn positive(form: &mut Form, key: &str) -> Outcome<u32> {
 }
 
 /// The act that a form asks for. The rules decide about it later.
-pub fn submitted(g: &Game, actor: u32, path: &str, body: &str) -> Outcome<Order> {
+pub fn submitted(g: &Game, actor: u32, path: &str, body: &str, now: u64) -> Outcome<Order> {
     let action = path.strip_prefix("/play/guild-").ok_or("NOT_FOUND")?;
     let edit = if matches!(action, "turns" | "materials") { body.strip_suffix("&edit=1") } else { None };
     let mut form = Form::new(edit.unwrap_or(body));
@@ -247,9 +247,14 @@ pub fn submitted(g: &Game, actor: u32, path: &str, body: &str) -> Outcome<Order>
             let place = form.word("contract=")?;
             let offer = guildworks::Offer { kind:form.word("kind=")?, target:form.word("target=")?,
                 xp:form.word("xp=")?, treasury:form.word("treasury=")?, renown:form.word("renown=")? };
+            // The draw cursor survives checkpoints and replay. Progress alone
+            // never moves it, even when it completes another contract.
+            let draw = form.word("draw=").map_err(|_| "STALE_FORM")?;
             // An absent offer must still pass through the shop and role checks.
             let same = hall.own(actor).filter(|g| g.id == guild && g.week == week)
-                .and_then(|g| g.contracts.get(place as usize)).is_some_and(|c| c.offer == offer);
+                .and_then(|g| g.contracts.get(place as usize)).is_some_and(|c| !c.done && c.offer == offer);
+            // Another guild or another position can also move the shared draw.
+            if same && hall.seed != draw { return Err("STALE_FORM"); }
             let contract = if same { place } else { u32::MAX };
             (Act::Reroll { contract }, "/guild/contracts")
         }
@@ -275,7 +280,8 @@ pub fn submitted(g: &Game, actor: u32, path: &str, body: &str) -> Outcome<Order>
     form.end()?;
     let confirmation = if edit.is_some() {
         if revision != g.version { return Err("STALE_FORM"); }
-        hall.own(actor).and_then(|guild| reduced_gift(g, guild, actor, &act, item))
+        let balance = if matches!(act, Act::Turns { .. }) { g.view(now)?.turns } else { 0 };
+        hall.own(actor).and_then(|guild| reduced_gift(g, guild, actor, &act, item, balance))
     } else { None };
     Ok(Order { revision, act, item, page, confirmation })
 }
@@ -295,7 +301,7 @@ pub fn notice(g: &Game, actor: u32, receipt: &Receipt) -> Outcome<String> {
     let paid = amount(*paid as u64);
     Ok(match act {
         Act::Found { .. } => format!("Guild created · Spent {} turns", paid),
-        Act::Turns { .. } => format!("Contributed {} turns", paid),
+        Act::Turns { .. } => format!("Contributed {} turn{}", paid, if paid == "1" { "" } else { "s" }),
         Act::Goods { material, .. } => format!("Contributed {} {}", paid, words::material(*material)),
         Act::Reroll { .. } => {
             let hall = &g.guild.tie.as_ref().ok_or("INVALID_STATE")?.present.hall;
@@ -413,12 +419,15 @@ fn material_limit(p: &guildhall::Project, mine: Option<&guildhall::Share>, m: u3
 
 // Only the editable page reduces gifts. Raw orders retain the service's refusals.
 // The confirmation goes through the same check in case another member gave more.
-fn reduced_gift(g: &Game, guild: &Guild, actor: u32, act: &Act, item: u32) -> Option<String> {
+fn reduced_gift(g: &Game, guild: &Guild, actor: u32, act: &Act, item: u32, balance: u64) -> Option<String> {
     let p = guild.project.as_ref()?;
     let mine = p.share(actor);
     let (action, asked, limit, label) = match *act {
         Act::Turns { project, amount } if p.key == project =>
-            ("turns", amount, turn_limit(p, mine.map_or(0, |s| s.turns)), "turns"),
+            {
+                let limit = turn_limit(p, mine.map_or(0, |s| s.turns));
+                ("turns", amount, limit, if limit == 1 { "turn" } else { "turns" })
+            }
         Act::Goods { project, amount, material } if p.key == project && material < 7 => {
             let stack = production::stack(g, item);
             let limit = material_limit(p, mine, material, stack.carried + stack.stored);
@@ -428,6 +437,12 @@ fn reduced_gift(g: &Game, guild: &Guild, actor: u32, act: &Act, item: u32) -> Op
     };
     if limit == 0 || asked <= limit { return None; }
     let mut out = page::start("Confirm contribution", "/guild");
+    if matches!(act, Act::Turns { .. }) && balance < limit as u64 {
+        let _ = write!(out, r#"<section class="panel content"><p role="status">You can contribute up to {} {}. You have {}.</p>
+<a href="/guild/projects">Back to Projects</a></section>"#, amount(limit as u64), label, amount(balance));
+        page::finish(&mut out);
+        return Some(out);
+    }
     let _ = write!(out, r#"<section class="panel content"><h1>{}</h1>
 <p role="status">You entered {}. You can contribute {} {}.</p>"#,
         escape_html(words::project(p.key)), amount(asked as u64), amount(limit as u64), escape_html(label));
@@ -506,7 +521,7 @@ impl Screen<'_> {
 <details><summary>How guilds work</summary>
 <p>Guilds are player-run groups. Join one to access shared upgrades, weekly contracts, and collaborative projects.</p>
 <p><b>Roles:</b> Leaders manage settings and promotions. Officers can accept join requests and kick members. Members contribute to projects and contracts.</p>
-<p><b>Tax:</b> A percentage of the turns you spend goes to the guild treasury, funding upgrades and projects.</p>
+<p><b>Tax:</b> Guild tax applies to exploration, gathering, crafting, gear upgrades and rerolls, salvage, travel and rest. Project gifts go straight to the project.</p>
 <p><b>Tip:</b> Check the Contracts tab for weekly bounties that reward the whole guild when completed.</p></details>"#);
         if self.level < 20 {
             let _ = write!(out, "<h2>Create Guild</h2><p>Requires level 20 (you are level {})</p>", self.level);
@@ -550,15 +565,16 @@ impl Screen<'_> {
         let _ = write!(out, r#"<div class="friend-row"><h3>[{}] {} <span>Level {}</span></h3><p>{}/{} members"#,
             escape_html(&g.tag), escape_html(&g.name), g.level, self.hall.members(g.id), guilds::room(g.level));
         if g.tax > 0 { let _ = write!(out, " · {}% tax", g.tax); }
-        if g.minimum > 0 { let _ = write!(out, " · Min Level {}", g.minimum); }
+        let minimum = g.minimum.max(10);
+        let _ = write!(out, " · Min Level {}", minimum);
         out.push_str("</p>");
         if !g.text.is_empty() { let _ = write!(out, "<p>{}</p>", escape_html(&g.text)); }
-        let old_enough = self.level >= if g.minimum == 0 { 10 } else { g.minimum };
+        let old_enough = self.level >= minimum;
         let asked = self.hall.requests.iter().any(|r| (r.guild, r.player, r.state) == (g.id, self.v.actor, PENDING));
+        if asked { out.push_str("<p>Request Sent</p>"); }
         match g.mode {
             OPEN if old_enough => gear_form(out, self.v.revision, "/play/guild-join", "guild", g.id, "Join"),
-            REQUEST if asked => out.push_str("<p>Request Sent</p>"),
-            REQUEST if old_enough => gear_form(out, self.v.revision, "/play/guild-request", "guild", g.id, "Request"),
+            REQUEST if old_enough && !asked => gear_form(out, self.v.revision, "/play/guild-request", "guild", g.id, "Request"),
             CLOSED => out.push_str("<p>Closed</p>"),
             _ => {}
         }
@@ -598,19 +614,36 @@ impl Screen<'_> {
         Ok(())
     }
 
+    fn active_members(&self, guild: u32) -> u32 {
+        self.hall.seats.iter().filter(|s| s.guild == guild && guildworks::active(s.active, self.v.now)).count() as u32
+    }
+
+    fn pending(&self, guild: u32) -> impl Iterator<Item = &guildhall::Request> {
+        self.hall.requests.iter().filter(move |r| r.guild == guild && r.state == PENDING)
+    }
+
     fn overview(&self, out: &mut String, own: &Guild) {
-        let seats = || self.hall.seats.iter().filter(|s| s.guild == own.id);
-        let active = seats().filter(|s| guildworks::active(s.active, self.v.now)).count();
+        let members = self.hall.members(own.id);
         out.push_str(r#"<section class="panel content"><dl class="guild-facts">"#);
         for (label, value) in [
             ("Level", own.level.to_string()),
-            ("Members", format!("{}/{}", seats().count(), guilds::room(own.level))),
+            ("Members", format!("{}/{}", members, guilds::room(own.level))),
             ("Treasury", format!("{}/{}", amount(own.treasury), amount(guildworks::vault(own.level)))),
             ("Tax Rate", format!("{}%", own.tax)),
-            ("Active Members", format!("{}/{}", active, seats().count())),
+            ("Active Members", format!("{}/{}", self.active_members(own.id), members)),
             ("Renown", amount(own.renown)),
         ] { let _ = write!(out, "<div><dt>{}</dt><dd>{}</dd></div>", label, value); }
         out.push_str("</dl>");
+        if own.treasury >= guildworks::vault(own.level) {
+            out.push_str("<p>The treasury is full. Any tax you pay is lost until the guild spends enough or raises its limit.</p>");
+        }
+        if self.seat.role >= OFFICER {
+            let count = self.pending(own.id).count();
+            if count > 0 {
+                let _ = write!(out, r#"<p><a href="/guild/settings">{} pending join request{}</a></p>"#,
+                    count, if count == 1 { "" } else { "s" });
+            }
+        }
         meter(out, "Guild XP", own.xp, guildworks::threshold(own.level.min(guildworks::TOP)) as u64);
         if !own.text.is_empty() { let _ = write!(out, "<p>{}</p>", escape_html(&own.text)); }
         if own.path != 0 { let _ = write!(out, "<p>Specialization · <b>{}</b></p>", words::path(own.path)); }
@@ -624,11 +657,12 @@ impl Screen<'_> {
         let leader = self.seat.role == LEADER;
         let rev = self.v.revision;
         out.push_str(r#"<section class="panel content"><h2>Members</h2>"#);
+        out.push_str("<p>Contributions show tax received by the treasury. Project gifts appear in Projects. Fixed costs round up and tax rounds down.</p>");
         for (player, s) in list {
             let name = self.name(player)?;
-            let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>{}{}</span></h3><p>Level {} · Contributed {} turns</p>"#,
+            let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>{}{}</span></h3><p>Level {} · Contributed {} turn{} in tax</p>"#,
                 name, role(s.role), if guildworks::active(s.active, self.v.now) { " · Active" } else { "" },
-                self.v.levels[player as usize - 1], amount(s.given));
+                self.v.levels[player as usize - 1], amount(s.given), if s.given == 1 { "" } else { "s" });
             if player != self.v.actor && self.seat.role != MEMBER && s.role != LEADER {
                 if leader && s.role == MEMBER { gear_form(out, rev, "/play/guild-promote", "target", player, "Promote"); }
                 if leader && s.role == OFFICER { gear_form(out, rev, "/play/guild-demote", "target", player, "Demote"); }
@@ -648,18 +682,23 @@ impl Screen<'_> {
     }
 
     fn upgrades(&self, out: &mut String, own: &Guild, staff: bool) {
+        let active = self.active_members(own.id);
+        let _ = write!(out, r#"<section class="panel content"><p>Each active member adds a tenth of the listed bonus, up to ten members. You get bonuses for 48 hours after joining or adding at least one turn of tax to the treasury.</p><p>Active members now: {}.</p></section>"#, active);
+        let scaled = |kind, tier| f64::from_bits(guildworks::bonus(guildworks::strength(kind, tier), active, 0, 0).to_bits()) * 100.0;
         for kind in 0..5u32 {
             let running = own.running(kind, self.v.now);
             let _ = write!(out, r#"<section class="panel content"><div class="row"><div><h2>{}</h2><p>{}</p></div>"#,
                 words::upgrade(kind), LABELS[kind as usize]);
             if running {
-                let _ = write!(out, "<strong>Active · {}</strong>", left(own.upgrades[kind as usize].1.saturating_sub(self.v.now)));
+                let (tier, end) = own.upgrades[kind as usize];
+                let _ = write!(out, "<strong>Active · {} · Now +{:.1}%</strong>", left(end.saturating_sub(self.v.now)), scaled(kind, tier));
             }
             out.push_str("</div>");
             for tier in TIERS {
                 let price = guildworks::price(kind, tier);
                 let _ = write!(out, r#"<div class="friend-row"><h3>Tier {} · +{}% <span>{}</span></h3><p>{} turns</p>"#,
                     tier, guildworks::strength(kind, tier), left(UPGRADE), amount(price as u64));
+                let _ = write!(out, "<p>With current members: +{:.1}%</p>", scaled(kind, tier));
                 let missing = if own.level < tier { Some(format!("Requires guild level {}", tier)) }
                     else if own.treasury < price as u64 { Some("Insufficient treasury".to_string()) }
                     else if running { Some("Already active".to_string()) } else { None };
@@ -687,6 +726,20 @@ impl Screen<'_> {
             return;
         }
         let ends = own.week + 604_800_000;
+        let used = self.g.purchases.week == own.week && crate::wares::counts(self.g, tokens::REROLL).0 > 0;
+        let mut cost = None;
+        if staff {
+            if self.g.play_lock.is_some() {
+                out.push_str("<p>Contract rerolls are closed.</p>");
+            } else if used {
+                out.push_str("<p>You’ve used your weekly reroll across all guilds. Next reroll Monday at 00:00 UTC.</p>");
+            } else if self.g.version < u32::MAX && own.contracts.iter().any(|c| !c.done) {
+                if let Some(p) = tokens::product(tokens::REROLL) {
+                    if crate::scrolls::balance(self.g) >= p.cost { cost = Some(p.cost); }
+                    else { let _ = write!(out, "<p>You need {} quest tokens to reroll a contract.</p>", p.cost); }
+                }
+            }
+        }
         // As in the original, by the words for state and kind.
         let mut list: Vec<(u32, &guildhall::Contract)> = (0..).zip(&own.contracts).collect();
         list.sort_by_key(|(_, c)| (c.done, words::contract_key(c.offer.kind)));
@@ -694,22 +747,22 @@ impl Screen<'_> {
             let o = &c.offer;
             let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>{}</span></h3>"#, words::contract(o.kind),
                 if c.done { "Complete".to_string() } else { left(ends.saturating_sub(self.v.now)) });
+            let _ = write!(out, "<p>{}</p>", contract_goal(o.kind));
             meter(out, "Progress", c.count as u64, o.target as u64);
             let _ = write!(out, "<p>+{} Guild XP · +{} Treasury · +{} Renown</p>", amount(o.xp as u64), amount(o.treasury as u64), o.renown);
-            if staff && !c.done && self.g.version < u32::MAX {
-                if let Some(p) = tokens::product(tokens::REROLL) {
-                    let _ = write!(out, r#"<details class="abandon"><summary aria-label="Reroll {}">Reroll</summary>
+            if let Some(price) = cost.filter(|_| !c.done) {
+                let _ = write!(out, r#"<details class="abandon"><summary aria-label="Reroll {}">Reroll</summary>
 <p>Replace this contract for {} of your quest tokens? Its progress is lost, and the new one brings no renown. You can do this once a week.</p>"#,
-                        words::contract(o.kind), p.cost);
-                    open(out, "reroll", self.g.version);
-                    out.push_str(&field("guild", own.id));
-                    out.push_str(&field("week", own.week));
-                    for (name, value) in [("contract", place), ("kind", o.kind), ("target", o.target),
-                                          ("xp", o.xp), ("treasury", o.treasury), ("renown", o.renown)] {
-                        out.push_str(&field(name, value));
-                    }
-                    out.push_str("<button>Reroll contract</button></form></details>");
+                    words::contract(o.kind), price);
+                open(out, "reroll", self.g.version);
+                out.push_str(&field("guild", own.id));
+                out.push_str(&field("week", own.week));
+                for (name, value) in [("contract", place), ("kind", o.kind), ("target", o.target),
+                                      ("xp", o.xp), ("treasury", o.treasury), ("renown", o.renown)] {
+                    out.push_str(&field(name, value));
                 }
+                out.push_str(&field("draw", self.hall.seed));
+                out.push_str("<button>Reroll contract</button></form></details>");
             }
             out.push_str("</div>");
         }
@@ -735,7 +788,9 @@ impl Screen<'_> {
                 perks(out, &|effect| guildworks::perk(key, effect));
                 if ready(key) {
                     if staff {
-                        confirm(out, "Start", "Start this project? A guild builds one project at a time and cannot stop it.",
+                        let mut question = String::from("Start this project? You cannot cancel it or start another until it is done. Each member can give up to 50,000 turns and 200 of each material category.");
+                        if key == 0 { question.push_str(" The ore alone takes at least 5 contributors."); }
+                        confirm(out, "Start", &question,
                             self.v.revision, "start", "project", key, "Start");
                     }
                 } else {
@@ -814,7 +869,7 @@ impl Screen<'_> {
         let open_kinds: Vec<u32> = (0..7).filter(|&m| p.goods[m as usize] < guildworks::need(p.key, m)).collect();
         if open_kinds.is_empty() { return; }
         out.push_str("<h3>Contribute Materials</h3>");
-        let mut found = false;
+        let (mut found, mut full) = (false, false);
         for i in 0..artisan::PARTS {
             let key = artisan::part_key(i);
             let Some(label) = artisan::part(key).map(|p| p.name) else { continue };
@@ -822,6 +877,8 @@ impl Screen<'_> {
             let s = production::stack(self.g, key);
             let owned = s.carried + s.stored;
             let limit = material_limit(p, mine, m, owned);
+            // The project still needs this kind, so only the member's own share is full.
+            full |= limit == 0 && owned != 0;
             if limit == 0 || self.g.version == u32::MAX { continue; }
             found = true;
             let choice = format!(r#"{}<p>{} ({}) — {} owned</p>"#, field("item", key), escape_html(label),
@@ -829,8 +886,11 @@ impl Screen<'_> {
             self.contribute(out, "materials", self.g.version, p.key, limit, &choice);
         }
         if !found {
-            out.push_str("<p>No matching materials in your inventory.</p>");
-            return;
+            if !full {
+                out.push_str("<p>No matching materials in your inventory.</p>");
+                return;
+            }
+            out.push_str("<p>You have nothing left to give here. One member can give 200 of each material.</p>");
         }
         for &m in &open_kinds {
             let _ = write!(out, "<p>You: {} / 200 {}</p>", mine.map_or(0, |s| s.goods[m as usize]), words::material(m));
@@ -848,8 +908,9 @@ impl Screen<'_> {
                 out.push_str("<p>Choose a specialization path for your guild. All active members receive passive bonuses.</p>");
             }
         } else {
-            let _ = write!(out, r#"<div class="row"><h3>{}</h3><strong>Tier {}</strong></div><p>{}</p><h4>Active Bonuses</h4>"#,
-                words::path(own.path), rung, purpose(own.path));
+            let _ = write!(out, r#"<div class="row"><h3>{}</h3><strong>Tier {}</strong></div><p>{}</p><h4>{}</h4>"#,
+                words::path(own.path), rung, purpose(own.path),
+                if guildworks::active(self.seat.active, self.v.now) { "Active Bonuses" } else { "Bonuses inactive. Add at least one turn of tax to the treasury to restore them for 48 hours." });
             perks(out, &|effect| guildworks::gift(own.path, rung.min(3), effect));
             if rung < 3 {
                 let gate = GATES[rung as usize];
@@ -872,7 +933,8 @@ impl Screen<'_> {
                 confirm(out, "Respec", &format!("Respec to {}? This costs {} treasury turns.", words::path(path), amount(guildworks::RESPEC as u64)),
                     self.v.revision, "respec", "path", path, "Respec");
             } else if leader && own.level >= GATES[0] {
-                confirm(out, "Select", &format!("Select {} specialization? This choice can be changed later via respec.", words::path(path)),
+                confirm(out, "Select", &format!("Select {} specialization? Changing it later costs {} treasury turns. Tax alone can fill the treasury that far from guild level 20.",
+                    words::path(path), amount(guildworks::RESPEC as u64)),
                     self.v.revision, "choose", "path", path, "Select");
             }
             out.push_str("</section>");
@@ -901,18 +963,17 @@ impl Screen<'_> {
 
     fn settings(&self, out: &mut String, own: &Guild) -> Outcome<()> {
         let rev = self.v.revision;
-        if own.mode == REQUEST {
+        let mut requests = self.pending(own.id).peekable();
+        if own.mode == REQUEST || requests.peek().is_some() {
             out.push_str(r#"<section class="panel content"><h2>Join Requests</h2>"#);
-            let mut any = false;
-            for r in self.hall.requests.iter().filter(|r| r.guild == own.id && r.state == PENDING) {
-                any = true;
+            if requests.peek().is_none() { out.push_str("<p>No pending join requests.</p>"); }
+            for r in requests {
                 let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>Level {}</span></h3>"#, self.name(r.player)?,
                     self.v.levels[r.player as usize - 1]);
                 gear_form(out, rev, "/play/guild-accept", "target", r.player, "Accept");
                 gear_form(out, rev, "/play/guild-reject", "target", r.player, "Reject");
                 out.push_str("</div>");
             }
-            if !any { out.push_str("<p>No pending join requests.</p>"); }
             out.push_str("</section>");
         }
         out.push_str(r#"<section class="panel content"><h2>Guild Settings</h2>"#);
@@ -933,6 +994,19 @@ impl Screen<'_> {
             out.push_str("</section>");
         }
         Ok(())
+    }
+}
+
+fn contract_goal(kind: u32) -> &'static str {
+    match kind {
+        0 => "Defeat monsters.",
+        1 => "Defeat monsters of any family.",
+        2 => "Each manual boss sign-up or press of “Save choice” counts, even without changes. Automatic sign-ups do not count.",
+        3 => "Craft items.",
+        4 => "Craft rare, epic or legendary items.",
+        5 => "Each gathering action counts once, regardless of yield.",
+        6 => "Only turns spent exploring after the board opens count. Tax is excluded.",
+        _ => "Win Arena fights as the defender.",
     }
 }
 
@@ -1047,11 +1121,22 @@ mod tests {
             let path = format!("/play/guild-{action}");
             let (_, body) = forms(&html, &[("amount", asked)]).into_iter().find(|(name, body)|
                 name == &path && (item == 0 || body.contains(&format!("&item={item}&")))).unwrap();
-            let preview = submitted(&g, 2, &path, &body).unwrap().confirmation.unwrap();
+            let preview = submitted(&g, 2, &path, &body, camp.now).unwrap().confirmation.unwrap();
             let (confirm, reduced) = forms(&preview, &[]).pop().unwrap();
             assert_eq!(confirm, path);
             assert!(reduced.contains(&format!("&amount={expected}&")));
-            assert!(submitted(&g, 2, &path, &reduced).unwrap().confirmation.is_none());
+            assert!(submitted(&g, 2, &path, &reduced, camp.now).unwrap().confirmation.is_none());
+        }
+        // Whoever gave the most reads that, not that the pack is empty.
+        for (given, full) in [(199, false), (200, true)] {
+            camp.supply(|h| {
+                let p = h.guilds[0].project.as_mut().unwrap();
+                for m in 0..7 { if guildworks::need(p.key, m) != 0 { p.goods[m as usize] = given; } }
+                p.shares[0].goods = p.goods;
+            });
+            let html = show(&camp, 2, "/guild/projects").unwrap();
+            assert_eq!(html.contains("You have nothing left to give here."), full);
+            assert!(html.contains(&format!("You: {} / 200 ore", given)) && !html.contains("No matching materials"));
         }
         camp.close();
     }
@@ -1076,8 +1161,8 @@ mod tests {
         assert_eq!(camp.decide(3, Act::Start { project:0 }), 0);
         assert_eq!(camp.decide(2, Act::Join { guild:2 }), 0);
         for (path, body) in gifts {
-            assert_eq!(submitted(&camp.game(2), 2, &path, &body).err(), Some("STALE_FORM"));
-            assert_eq!(submitted(&away, 2, &path, &body).err(), Some("NOT_IN_GUILD"));
+            assert_eq!(submitted(&camp.game(2), 2, &path, &body, camp.now).err(), Some("STALE_FORM"));
+            assert_eq!(submitted(&away, 2, &path, &body, camp.now).err(), Some("NOT_IN_GUILD"));
         }
         assert!(before == camp.members[1]);
         camp.close();
@@ -1091,7 +1176,7 @@ mod tests {
 
     fn replace(camp: &mut Camp, actor: u32, body: &str) -> Outcome<()> {
         let g = camp.game(actor);
-        let order = submitted(&g, actor, "/play/guild-reroll", body)?;
+        let order = submitted(&g, actor, "/play/guild-reroll", body, camp.now)?;
         assert_eq!(order.revision, g.version);
         camp.act(actor, Action::Guild(order.act, order.item)).map(|_| ())
     }
@@ -1121,6 +1206,22 @@ mod tests {
         camp.supply(|h| h.guilds[0].log.last_mut().unwrap().who = 0);
         camp.guilds = camp.reopen().unwrap();
         assert!(show(&camp, 3, "/guild/log").unwrap().contains(&format!("{text}</p>")));
+        camp.close();
+    }
+
+    #[test]
+    fn reroll_controls_follow_the_officers_own_week() {
+        let mut camp = crate::guild::tests::officers("weekly-controls", 11);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let form = reroll_form(&camp, 2, 0);
+        replace(&mut camp, 2, &form).unwrap();
+        let page = show(&camp, 2, "/guild/contracts").unwrap();
+        assert_eq!(page.matches("Next reroll Monday at 00:00 UTC").count(), 1);
+        assert!(!page.contains("/play/guild-reroll"));
+        assert!(show(&camp, 1, "/guild/contracts").unwrap().contains("/play/guild-reroll"));
+        camp.now = quests::week(camp.now) + 604_800_000;
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        assert!(show(&camp, 2, "/guild/contracts").unwrap().contains("/play/guild-reroll"));
         camp.close();
     }
 
@@ -1158,6 +1259,71 @@ mod tests {
         assert_eq!(replace(&mut camp, 1, &saved), Err("INVALID_CONTRACT"));
         assert_eq!(crate::scrolls::balance(&camp.game(1)), 45);
         assert!(camp.reopen().is_ok());
+        camp.close();
+    }
+
+    fn stale_draw(camp: &mut Camp, form: &str) {
+        let before = camp.members.clone();
+        let hall = camp.guilds.present.hall.clone();
+        assert_eq!(replace(camp, 1, form), Err("STALE_FORM"));
+        assert!(page::error("STALE_FORM", "/play/guild-reroll").contains("Open the page again"));
+        assert!(camp.members == before && camp.guilds.present.hall == hall);
+        let fresh = reroll_form(camp, 1, 0);
+        replace(camp, 1, &fresh).unwrap();
+        assert_eq!(crate::scrolls::balance(&camp.game(1)), 25);
+    }
+
+    #[test]
+    fn another_guild_draws() {
+        let mut camp = crate::guild::tests::officers("other-board", 11);
+        assert_eq!(camp.decide(3, Act::Leave), 0);
+        let act = Act::Found { name:"Red Oak".to_string(), tag:"RO".to_string(), text:String::new() };
+        camp.act(3, Action::Guild(act, 0)).unwrap();
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let saved = reroll_form(&camp, 1, 0);
+        assert_eq!(camp.decide(3, Act::Draw), 0);
+        stale_draw(&mut camp, &saved);
+        camp.close();
+    }
+
+    #[test]
+    fn another_contract_is_rerolled() {
+        let mut camp = crate::guild::tests::officers("other-contract", 11);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let saved = reroll_form(&camp, 1, 0);
+        let other = reroll_form(&camp, 2, 1);
+        replace(&mut camp, 2, &other).unwrap();
+        stale_draw(&mut camp, &saved);
+        camp.close();
+    }
+
+    #[test]
+    fn a_replacement_with_identical_terms_needs_a_fresh_confirmation() {
+        let mut camp = crate::guild::tests::officers("same-offer", 1_523_143_807);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let at = camp.now;
+        // Supply a board with one replacement already drawn.
+        camp.supply(|hall| hall.apply(1, at, &Act::Reroll { contract:2 }));
+        let saved = reroll_form(&camp, 1, 2);
+        let offer = camp.guilds.present.hall.guilds[0].contracts[2].offer;
+        for actor in [2, 3] {
+            let form = reroll_form(&camp, actor, 2);
+            replace(&mut camp, actor, &form).unwrap();
+        }
+        camp.guilds = camp.reopen().unwrap();
+        assert!(camp.guilds.present.hall.guilds[0].contracts[2].offer == offer);
+        let fresh = reroll_form(&camp, 1, 2);
+        camp.supply(|hall| hall.apply(2, at, &Act::Work(guildhall::Work { crafts:1, ..Default::default() })));
+        camp.guilds = camp.reopen().unwrap();
+        let before = camp.members.clone();
+        assert_eq!(replace(&mut camp, 1, &saved), Err("STALE_FORM"));
+        assert_eq!(replace(&mut camp, 1, fresh.split("&draw=").next().unwrap()), Err("STALE_FORM"));
+        assert!(camp.members == before);
+        assert_eq!(camp.guilds.present.hall.guilds[0].contracts[2].count, 1);
+        assert_eq!(crate::scrolls::balance(&camp.game(1)), 45);
+        replace(&mut camp, 1, &fresh).unwrap();
+        camp.guilds = camp.reopen().unwrap();
+        assert_eq!(crate::scrolls::balance(&camp.game(1)), 25);
         camp.close();
     }
 
@@ -1215,6 +1381,211 @@ mod tests {
     }
 
     #[test]
+    fn project_limits_are_visible_before_starting() {
+        let mut camp = Camp::new("project-limits");
+        camp.guild(5);
+        let page = show(&camp, 1, "/guild/projects").unwrap();
+        for title in ["Guild Forge", "War Room"] {
+            let card = page.split_once(title).unwrap().1.split_once("</details>").unwrap().0;
+            assert!(card.contains("cannot cancel") && card.contains("50,000 turns and 200 of each material category"));
+            assert_eq!(card.contains("at least 5 contributors"), title == "Guild Forge");
+        }
+        camp.close();
+    }
+
+    #[test]
+    fn comfort_tax_is_lost_at_and_above_the_limit() {
+        let mut camp = Camp::new("tax-limit");
+        camp.guild(5);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        camp.supply(|hall| {
+            let guild = &mut hall.guilds[0];
+            guild.finished = 1;
+            let first = &mut guild.contracts[0];
+            first.count = first.offer.target;
+            first.done = true;
+        });
+        let limit = guildworks::vault(camp.guilds.present.hall.guilds[0].level);
+        for value in [limit - 1, limit, limit + 1] {
+            camp.supply(|hall| hall.guilds[0].treasury = value);
+            assert_eq!(show(&camp, 2, "/guild").unwrap().contains("Any tax you pay is lost"), value >= limit);
+        }
+        camp.close();
+    }
+
+    #[test]
+    fn choosing_a_specialization_explains_the_cost_of_changing_it() {
+        let camp = crate::guild::tests::officers("respec-cost", 11);
+        let text = show(&camp, 1, "/guild/specialization").unwrap();
+        assert_eq!(text.matches("Changing it later costs 500,000 treasury turns").count(), 3);
+        assert!(text.contains("from guild level 20"));
+        assert!(guildworks::vault(19) < guildworks::RESPEC as u64);
+        assert_eq!(guildworks::vault(20), guildworks::RESPEC as u64);
+        camp.close();
+    }
+
+    #[test]
+    fn every_contract_explains_what_counts() {
+        let mut camp = crate::guild::tests::officers("goals", 11);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let page = show(&camp, 2, "/guild/contracts").unwrap();
+        assert!(page.contains("Only turns spent exploring after the board opens count. Tax is excluded."));
+        assert!(contract_goal(2).contains("Save choice") && contract_goal(2).contains("Automatic sign-ups do not count"));
+        assert!(contract_goal(5).contains("once, regardless of yield"));
+        for c in &camp.guilds.present.hall.guilds[0].contracts {
+            assert!(page.contains(contract_goal(c.offer.kind)));
+        }
+        assert!(contract_goal(7).contains("defender"));
+        camp.close();
+    }
+
+    #[test]
+    fn upgrades_show_the_active_share_and_the_current_tier() {
+        let mut camp = Camp::new("upgrade-share");
+        camp.guild(5);
+        camp.raise(0);
+        let page = show(&camp, 2, "/guild/upgrades").unwrap();
+        assert!(page.contains("48 hours after joining or adding at least one turn of tax"));
+        let members = show(&camp, 2, "/guild/members").unwrap();
+        assert!(members.contains("tax received by the treasury") && members.contains("Project gifts appear in Projects"));
+        assert!(members.contains("Contributed 0 turns in tax"));
+        assert!(page.contains("Active members now: 3") && page.contains("Now +4.5%"));
+        assert!(page.contains("With current members: +1.5%"));
+        camp.now += 3 * 86_400_000;
+        let later = show(&camp, 2, "/guild/upgrades").unwrap();
+        assert!(later.contains("With current members: +0.0%") && !later.contains("Now +"));
+        camp.close();
+    }
+
+    #[test]
+    fn players_join_level() {
+        let mut camp = Camp::new("levels");
+        camp.guild(0);
+        assert_eq!(camp.decide(3, Act::Leave), 0);
+        for (mode, action) in [(OPEN, "/play/guild-join"), (REQUEST, "/play/guild-request")] {
+            for (minimum, need) in [(1, 10u32), (15, 15)] {
+                camp.supply(|h| { h.guilds[0].mode = mode; h.guilds[0].minimum = minimum; });
+                let v = View { group:&camp.group, levels:&[20,20,9], actor:3, revision:camp.guilds.revision(), now:camp.now };
+                let mut g = camp.game(3);
+                for level in [need - 1, need] {
+                    g.field.character_xp = progression::threshold(level.min(100));
+                    let html = render(&v, &g, "/guild", None).unwrap();
+                    assert!(html.contains(&format!("Min Level {need}")));
+                    assert_eq!(html.contains(action), level == need);
+                }
+            }
+        }
+        camp.close();
+    }
+
+    #[test]
+    fn players_gift_cost() {
+        let mut camp = Camp::new("allowance");
+        camp.guild(0);
+        assert_eq!(camp.decide(1, Act::Start { project:0 }), 0);
+        camp.supply(|h| {
+            let p = h.guilds[0].project.as_mut().unwrap();
+            p.turns = 2800;
+            p.shares.push(guildhall::Share { player:2, turns:2800, goods:p.goods });
+        });
+        let mut g = camp.game(2);
+        let body = format!("rev={}&guild=1&project=0&amount=50001&edit=1", g.version);
+        for turns in [12, 47_200] {
+            g.hero.turns = turns;
+            g.hero.turn_at = camp.now;
+            let html = submitted(&g, 2, "/play/guild-turns", &body, camp.now).unwrap().confirmation.unwrap();
+            assert_eq!(html.contains("/play/guild-turns"), turns == 47_200);
+            if turns == 12 {
+                assert!(html.contains("You can contribute up to 47,200 turns. You have 12.") && html.contains("Back to Projects"));
+            } else { assert!(html.contains("Contribute 47,200 turns")); }
+        }
+        // The project itself can need less than the member may give.
+        camp.supply(|h| {
+            let p = h.guilds[0].project.as_mut().unwrap();
+            p.key = 1; // The War Room also takes turns from the treasury.
+            p.turns = guildworks::effort(p.key) - 1;
+        });
+        let mut g = camp.game(2);
+        g.hero.turns = 0;
+        g.hero.turn_at = camp.now;
+        let body = body.replace("project=0", "project=1");
+        let html = submitted(&g, 2, "/play/guild-turns", &body, camp.now).unwrap().confirmation.unwrap();
+        assert!(html.contains("You can contribute up to 1 turn. You have 0."));
+        camp.close();
+    }
+
+    #[test]
+    fn players_guild_activity() {
+        let mut camp = Camp::new("active-tax");
+        camp.guild(20);
+        camp.supply(|h| { h.guilds[0].level = 10; h.guilds[0].path = 1; });
+        let active = |c: &Camp, yes| {
+            let html = show(c, 2, "/guild/specialization").unwrap();
+            assert_eq!(html.contains("Active Bonuses"), yes);
+            assert_eq!(html.contains("Bonuses inactive. Add at least one turn of tax to the treasury to restore them for 48 hours."), !yes);
+        };
+        camp.now += 172_799_999;
+        active(&camp, true);
+        camp.now += 1;
+        active(&camp, false);
+        let at = camp.now;
+        for taxed in [4, 5] {
+            camp.supply(|h| h.apply(2, at, &Act::Work(guildhall::Work { taxed, ..guildhall::Work::default() })));
+            active(&camp, taxed == 5);
+        }
+        camp.close();
+    }
+
+    #[test]
+    fn players_guild_tax() {
+        let mut camp = Camp::new("tax-explanation");
+        assert!(show(&camp, 1, "/guild").unwrap().contains("Guild tax applies to exploration, gathering, crafting, gear upgrades and rerolls, salvage, travel and rest. Project gifts go straight to the project."));
+        camp.guild(20);
+        let bank = |c: &Camp| c.guilds.present.hall.guilds[0].treasury;
+        let before = bank(&camp);
+        camp.act(2, Action::Explore(300, 1)).unwrap();
+        assert_eq!(bank(&camp), before + 60);
+        camp.act(3, Action::Fight(0)).unwrap();
+        assert_eq!(camp.decide(1, Act::Start { project:0 }), 0);
+        camp.act(3, Action::Guild(Act::Turns { project:0, amount:1 }, 0)).unwrap();
+        assert_eq!(bank(&camp), before + 60);
+        camp.close();
+    }
+
+    #[test]
+    fn players_pending_requests_reach_the_people_who_can_answer() {
+        let mut camp = Camp::new("requests");
+        camp.guild(5);
+        let at = camp.now;
+        camp.supply(|hall| {
+            hall.apply(3, at, &Act::Leave);
+            hall.guilds[0].mode = REQUEST;
+        });
+        let pending = |c: &Camp, who| show(c, who, "/guild").unwrap().contains("1 pending join request");
+        assert!(!pending(&camp, 1));
+        assert_eq!(camp.decide(3, Act::Ask { guild:1 }), 0);
+        assert!(pending(&camp, 1) && !pending(&camp, 2));
+        assert_eq!(camp.decide(1, Act::Promote { player:2 }), 0);
+        for mode in [REQUEST, CLOSED, OPEN, REQUEST, CLOSED] {
+            camp.supply(|h| h.guilds[0].mode = mode);
+            let page = show(&camp, 3, "/guild").unwrap();
+            assert_eq!(page.matches("Request Sent").count(), 1);
+            assert_eq!(page.contains("<p>Closed</p>"), mode == CLOSED);
+            assert!(!page.contains("/play/guild-request"));
+            assert_eq!(page.contains("/play/guild-join"), mode == OPEN);
+            for actor in [1, 2] {
+                assert!(pending(&camp, actor));
+                let settings = show(&camp, actor, "/guild/settings").unwrap();
+                assert!(settings.contains("Join Requests") && settings.contains("/play/guild-accept") && settings.contains("/play/guild-reject"));
+            }
+        }
+        assert_eq!(camp.decide(2, Act::Answer { player:3, accept:false }), 0);
+        assert!(!pending(&camp, 1) && !pending(&camp, 2));
+        assert!(!show(&camp, 3, "/guild").unwrap().contains("Request Sent"));
+        camp.close();
+    }
+
+    #[test]
     fn a_character_without_a_guild_finds_one() {
         let mut camp = Camp::new("finder");
         let html = show(&camp, 1, "/guild").unwrap();
@@ -1227,7 +1598,7 @@ mod tests {
         let search = format!("player={}&query=&page=1", camp.group.name(1).unwrap());
         assert_eq!((sent.len(), sent[1].0.as_str(), &sent[1].1), (2, SEARCH, &search));
         let g = camp.game(1);
-        let order = submitted(&g, 1, &sent[0].0, &sent[0].1).unwrap();
+        let order = submitted(&g, 1, &sent[0].0, &sent[0].1, camp.now).unwrap();
         assert_eq!((order.revision, order.page), (g.version, "/guild"));
         let expected = Act::Found { name:"Dawn <b> Guard".to_string(), tag:"DW&".to_string(), text:"One two \"".to_string() };
         assert!(order.act == expected);
@@ -1294,7 +1665,7 @@ mod tests {
     fn the_raw_tag_must_have_two_units_before_capitals() {
         let camp = Camp::new("tag");
         let g = camp.game(1);
-        let create = |tag: &str| submitted(&g, 1, "/play/guild-create", &format!("rev=2&name=Dawn&tag={tag}&text="));
+        let create = |tag: &str| submitted(&g, 1, "/play/guild-create", &format!("rev=2&name=Dawn&tag={tag}&text="), camp.now);
         assert_eq!(create("%C3%9F").err(), Some("INVALID_TAG"));
         assert!(create("+%C3%9F").is_ok());
         camp.close();
@@ -1306,7 +1677,7 @@ mod tests {
         let g = camp.game(1);
         let long = "x".repeat(201);
         let create = |name: &str, tag: &str, text: &str|
-            submitted(&g, 1, "/play/guild-create", &format!("rev=2&name={name}&tag={tag}&text={text}")).err();
+            submitted(&g, 1, "/play/guild-create", &format!("rev=2&name={name}&tag={tag}&text={text}"), camp.now).err();
         for name in ["ab", "+a+", &long] {
             for tag in ["DW", "x", "+x", "xxxxx"] {
                 for text in ["", &long] { assert_eq!(create(name, tag, text), Some("INVALID_GUILD_NAME"), "{name} {tag}"); }
@@ -1331,7 +1702,7 @@ mod tests {
         for (item, reason) in [("2", "INVALID_MATERIAL"), ("4294967295", "NOT_FOUND")] {
             let (path, body) = forms(&page, &[("item", item), ("amount", "1")]).into_iter()
                 .find(|(path, _)| path == "/play/guild-materials").unwrap();
-            let result = submitted(&camp.game(2), 2, &path, &body)
+            let result = submitted(&camp.game(2), 2, &path, &body, camp.now)
                 .and_then(|order| camp.act(2, Action::Guild(order.act, order.item)));
             assert_eq!(result.err(), Some(reason));
         }
@@ -1344,7 +1715,7 @@ mod tests {
         camp.guild(5);
         let g = camp.game(1);
         let bad = |path: &str, body: &str, code: &str| {
-            assert!(matches!(submitted(&g, 1, path, body), Err(e) if e == code), "{} {}", path, body);
+            assert!(matches!(submitted(&g, 1, path, body, camp.now), Err(e) if e == code), "{} {}", path, body);
         };
         for body in ["", "guild=1", "rev=1", "rev=1&guild=", "rev=1&guild=1&more=1", "rev=01&guild=1", "rev=1&guild=-1", "guild=1&rev=1"] {
             bad("/play/guild-join", body, "INVALID_FORM");
@@ -1356,17 +1727,17 @@ mod tests {
             bad("/play/guild-turns", &format!("rev=1&guild=1&project=0&amount={}", amount), "INVALID_AMOUNT");
         }
         let settings = |mode: &str, tax: &str, minimum: &str, text: &str| format!("rev=1&guild=1&mode={}&tax={}&minimum={}&text={}", mode, tax, minimum, text);
-        assert!(submitted(&g, 1, "/play/guild-settings", &settings("2", "20", "100", "")).is_ok());
+        assert!(submitted(&g, 1, "/play/guild-settings", &settings("2", "20", "100", ""), camp.now).is_ok());
         bad("/play/guild-settings", &settings("3", "5", "0", ""), "INVALID_FORM");
         bad("/play/guild-settings", &settings("0", "5", "101", ""), "INVALID_FORM");
         bad("/play/guild-settings", &settings("0", "5", "0", &"x".repeat(201)), "INVALID_DESCRIPTION");
         bad("/play/guild-settings", &settings("0", "5", "0", "%zz"), "INVALID_FORM");
         bad("/play/guild-settings", &settings("0", "5", "0", "%ff"), "INVALID_FORM");
-        let clean = submitted(&g, 1, "/play/guild-settings", &settings("0", "5", "0", "+a%00b%0Ac%7F%EF%BB%BF")).unwrap();
+        let clean = submitted(&g, 1, "/play/guild-settings", &settings("0", "5", "0", "+a%00b%0Ac%7F%EF%BB%BF"), camp.now).unwrap();
         assert!(matches!(clean.act, Act::Settle { text, .. } if text == "ab c"));
         // Two units for one sign outside the basic plane, as in the original.
         let signs = "%F0%9F%90%BA";
-        assert!(submitted(&g, 1, "/play/guild-create", &format!("rev=1&name=Wolves&tag={}&text=", signs.repeat(2))).is_ok());
+        assert!(submitted(&g, 1, "/play/guild-create", &format!("rev=1&name=Wolves&tag={}&text=", signs.repeat(2)), camp.now).is_ok());
         bad("/play/guild-create", &format!("rev=1&name=Wolves&tag={}&text=", signs.repeat(3)), "INVALID_TAG");
         bad("/play/guild-create", &format!("rev=1&name={}&tag=AB&text=", "x".repeat(33)), "INVALID_GUILD_NAME");
         camp.close();
@@ -1415,7 +1786,7 @@ mod tests {
                     // Without its guild nobody can press the rest.
                     if ["/play/guild-disband", "/play/guild-create", SEARCH].contains(&action.as_str()) { continue; }
                     let g = camp.game(actor);
-                    let Ok(order) = submitted(&g, actor, action, body) else { panic!("{} {}", action, body) };
+                    let Ok(order) = submitted(&g, actor, action, body, camp.now) else { panic!("{} {}", action, body) };
                     let paid = order.act.paid();
                     assert_eq!(order.revision, if paid { g.version } else { camp.guilds.revision() });
                     let result = if paid {
@@ -1433,7 +1804,7 @@ mod tests {
                             // The result needs a page that this player may see.
                             show(&camp, actor, order.page).unwrap();
                         }
-                        Err(code) => assert_eq!((code, action.as_str()), ("INSUFFICIENT_TOKENS", "/play/guild-reroll")),
+                        Err(code) => panic!("{} refused with {}", action, code),
                     }
                 }
             }

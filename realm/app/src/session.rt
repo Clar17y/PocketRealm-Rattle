@@ -344,6 +344,11 @@ impl Sessions {
         self.members.iter().map(|m| m.sessions.iter().any(present)).collect()
     }
 
+    /// Chat counts signed-in members, including idle writers and only once per member.
+    pub fn signed_in(&self, now: u64) -> Vec<bool> {
+        self.members.iter().map(|m| m.sessions.iter().any(|s| accounts::active(s.issued, s.used, now))).collect()
+    }
+
     /// Latest use first, which is this browser.
     pub fn list(&self, actor: u32) -> Outcome<Vec<Row>> {
         Ok(self.member(actor)?.sessions.iter().rev()
@@ -583,6 +588,39 @@ mod tests {
             s.proved(1).unwrap();
             assert_eq!(s.locked(Some(1), place, 5), matches!(place, Place::Inside));
         }
+    }
+
+    #[test]
+    fn comfort_reset_reports_a_weak_password_before_an_expired_code() {
+        use crate::sign_in::{Answer, Desk};
+        use crate::account_page::Door;
+        let group = crate::circle::Circle::fixture(&["Alder", "Briar"], 0, Vec::new());
+        let camp = crate::bosses::tests::Camp::new("reset-reason", &group, &[]);
+        let mut shared = crate::shared_files::tests::seen(&camp.store);
+        let mut desk = Desk::open(&shared, &group).unwrap();
+        desk.sessions.members[0].recovery = Some(("example".to_string(), Ticket { unused:true, issued:0 }));
+        let mut ask = |at, password: &str, confirm: &str| {
+            let body = format!("name=Alder&code=example&password={password}&confirm={confirm}");
+            match desk.door(&camp.store, &group, &mut shared, Door::Reset, &body, at).unwrap() {
+                Answer::Page(status, html) => (status, html),
+                _ => panic!("expected a reset page"),
+            }
+        };
+        let good = "correct-horse";
+        for (at, password, confirm, reason) in [
+            (HOUR + 1, "PASSWORD123", "PASSWORD123", "too common"),
+            (HOUR + 1, good, good, "Invalid or expired recovery code"),
+            (HOUR + 1, good, "other", "Invalid or expired recovery code"),
+            (HOUR, "short", "short", "at least 10"),
+            (HOUR, good, "other", "Passwords do not match"),
+        ] {
+            let (status, html) = ask(at, password, confirm);
+            assert!(status == 400 && html.contains(reason));
+        }
+        assert!(desk.sessions.recoverable(Some(1), "example", HOUR));
+        assert_eq!(desk.sessions.redeem(1, "example", HOUR), Ok(true));
+        assert_eq!(desk.sessions.redeem(1, "example", HOUR), Ok(false));
+        camp.close();
     }
 
     #[test]

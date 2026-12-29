@@ -86,6 +86,8 @@ impl Bout {
 #[derive(Clone)]
 pub struct Game {
     legacy: bool,
+    // Seasonal play borrows the desk expiry for the kernels, never for storage.
+    pub borrowed_champion: bool,
     pub field: field::Field,
     pub shop: Option<workshop::Shop>,
     pub production: crate::production::Ledger,
@@ -114,6 +116,11 @@ pub struct Game {
     pub guild: crate::guild_log::Log,
     pub pvp: crate::pvp_log::Log,
     pub raids: crate::raid_log::Log,
+    /// Current party restrictions for rendering only. Never saved.
+    pub play_lock: Option<&'static str>,
+    pub stopped: bool,
+    /// The merge of this season has begun. Only another run of the merge moves this character on, also after a pause.
+    pub frozen: bool,
     pub events: crate::event_log::Diary,
     pub trades: crate::trades::Ledger,
     pub casino: crate::casino_log::Log,
@@ -182,7 +189,7 @@ impl Game {
             stats:attributes::starter(),
             last:None,
             field:field::new_field(now),
-            legacy:false,
+            legacy:false, borrowed_champion:false,
             shop:None,
             production:crate::production::Ledger::empty(),
             hunt:None,
@@ -210,6 +217,7 @@ impl Game {
             guild:crate::guild_log::Log::new(),
             pvp:crate::pvp_log::Log::new(),
             raids:crate::raid_log::Log::new(),
+            play_lock:None, stopped:false, frozen:false,
             trades:crate::trades::Ledger::new(),
             events:crate::event_log::Diary::new(),
             casino:crate::casino_log::Log::new(),
@@ -332,7 +340,7 @@ impl Game {
         self.bag.encode(text);
         let _ = write!(text, "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
             prefix,
-            self.version, p.turns, p.carry, p.turn_at, p.champion_until, p.hp, p.hp_at,
+            self.version, p.turns, p.carry, p.turn_at, if self.borrowed_champion { 0 } else { p.champion_until }, p.hp, p.hp_at,
             p.stamina, p.stamina_at, p.mana, p.mana_at, p.recovery, b.at, b.mob,
             b.odd, b.even, b.seed);
         if !self.legacy {
@@ -776,6 +784,7 @@ impl Game {
         let production = production.unwrap_or_else(crate::production::Ledger::empty);
         let recorded = wares.is_some();
         let mut game = Game {
+            borrowed_champion:false,
             production,
             patrol,
             forge,
@@ -791,6 +800,7 @@ impl Game {
             guild,
             pvp,
             raids,
+            play_lock:None, stopped:false, frozen:false,
             events,
             trades,
             casino,
@@ -1080,6 +1090,7 @@ impl Game {
         if site_fight::refuses(&next, &action, time) { return Err("ENCOUNTER_SITE_LOCKED"); }
         let custom = site_fight::custom(&next);
         match &action {
+            Action::Explore(..) | Action::Scout(..) if recovering => return Err("IS_RECOVERING"),
             Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) =>
                 cargo::admit(&next, time, 0, false)?,
             Action::Gather(node, _) if world::zone(&next) < 2 => {
@@ -1316,12 +1327,17 @@ impl Game {
             }
             Action::Rest(kind, turns) => {
                 // Recovery is not taxed.
-                let tax = if kind == 3 { 0 } else { next.guild.tax() };
+                let recovery = kind == camp::ACT_RECOVER;
+                let tax = if recovery { 0 } else { next.guild.tax() };
                 let result = camp::act_taxed(&next.hero, time, kind, turns, tax)?;
                 next.hero = result.player;
-                if kind != 3 { crate::guild_log::spent(&mut next, result.spent); }
-                let healed = (kind == camp::ACT_REST).then(|| next.hero.hp.saturating_sub(current.hp));
-                return Ok((next, Receipt::Rest(result.spent, healed)));
+                if !recovery { crate::guild_log::spent(&mut next, result.spent); }
+                let gains = (!recovery).then(|| [
+                    next.hero.hp.saturating_sub(current.hp),
+                    next.hero.stamina.saturating_sub(current.stamina),
+                    next.hero.mana.saturating_sub(current.mana),
+                ]);
+                return Ok((next, Receipt::Rest(result.spent, gains)));
             }
             Action::Train(mob, odd, even) => {
                 if next.field.zone != 0 { return Err("NOT_IN_TOWN"); }
@@ -1554,7 +1570,7 @@ pub enum Receipt {
     Explored,
     Encounter,
     LootSale(u32, u32, u32),
-    Rest(u32, Option<u32>),
+    Rest(u32, Option<[u32; 3]>),
     Training,
     Travel(u32),
     Gather(u32, field::Change),

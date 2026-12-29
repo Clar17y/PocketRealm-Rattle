@@ -39,8 +39,23 @@ There are features in **all 27 areas** of the [original screen switch](https://g
 | `templates` | Save, edit, switch and preview conditional actions, and see how long a rotation lasts. Use the active template on hunts, exploration, travel, site rooms and in the Arena. | [Template editor](rotations/results/REPORT.md) · [Ambush behavior](ambushes/results/REPORT.md) |
 | `talentTree` | Buy from 68 talents across four trees and reset the allocation for 50,000 turns. | [Talents](talents/results/REPORT.md) |
 | `settings` | Sign in to a private game with a name and password, end other sessions, recover access through the host and choose when the game asks for confirmation. The page also controls dialogue, descriptions and the seven kinds of private notices. | [Accounts and settings](accounts/results/REPORT.md) |
-| `training` | Fight any creature you have beaten, in every variant you have met, with your own equipment, talents and template and without costs. Or practise with a borrowed fighter against three enemies. | [Known creatures](rematches/results/REPORT.md) · [Practice](results/REPORT.md) |
+| `training` | Fight a creature you’ve beaten in a hunt or ambush, in every variant you have met, with your own equipment, talents and template and without costs. Or practise with a borrowed fighter against three enemies. | [Known creatures](rematches/results/REPORT.md) · [Practice](results/REPORT.md) |
 | `admin` | Run a local group from the host's desk: help a member, start or end events, call a boss, answer reports, pause the game, ban a member and read the figures. Plan, start and end seasons from the command line while the game is stopped. | [Host desk](operations/results/REPORT.md) · [Seasons](seasons/results/REPORT.md) |
+
+## Played by automated players
+
+A test only checks what its author thought of. So AI agents also played private copies of the local game, like people at a browser. They read the pages as text, followed links and pressed buttons, and wrote down everything that was wrong or unclear.
+
+| Round | Players | Commands | What they did |
+|---|---:|---:|---|
+| 1 | 9 | 7,550 | Played alone, in groups and as hosts, and used 26 of the 27 areas |
+| 2 | 6 | 6,338 | Played 35 games. One of them updated 14 older games in the middle of fights, sign-ups and bets, seven of them after a forced stop |
+| 3 | 2 | 3,295 | Hosted eight groups through seasons, from the plan to crowns, prizes and the merge |
+| 4 | 2 | 2,281 | Began as a newcomer, alone and in a party of three, and led six groups through seven seasons with an update in the middle |
+
+In these 19,464 commands nobody saw a crash, and nothing was lost or paid twice. Most of their remarks were about pages that left them guessing. The pages answer these questions now. The players' logs are not published, and gifts from the host shortened many games. So this says little about the pace of ordinary play.
+
+A script then signed in through the forms and opened 1,200 pages of 14 of these games in a real browser, each at the width of a desktop (1,280 points) and of a telephone (360 points). Nothing hangs over the edge, and every link, button and field can be brought to the screen and pressed.
 
 ## What is still missing on these screens
 
@@ -50,6 +65,8 @@ There are features in **all 27 areas** of the [original screen switch](https://g
 
 ## Work beyond the screen list
 
-The game currently listens on loopback and holds a lock on a private save directory. A private group has one permanent character per invited account and a separate character in each season they join. The host controls enrollment. Keep it local. The online version needs public identity and account recovery, shared gameplay, atomic changes across players, real-time chat and notifications, background jobs, recovery after interruptions and operating tools. The [application map](../appmap/README.md#real-time-worker-and-job-boundaries) also tracks external services and pages outside the game switch.
+The local game listens on loopback and holds a lock on a private save directory. A private group has one permanent character per invited account and a separate character in each season they join. The host controls enrollment. Keep it local.
 
-The [engine studies](../migration/README.md) test individual rules. The [application inventory](../appmap/appmap.json) counts original registrations. Neither number tracks how many complete player journeys work in Rattle. A local group on one computer does not establish that the online game will work with many connected players. For each release, the linked reports distinguish the properties covered by formal proofs from those checked by playing, comparing recorded inputs and restarting the server.
+For online play, the [online server](../online/server/REPORT.md) takes the place of the original's backend. It keeps accounts, characters and the shared world in the original's PostgreSQL tables and serves the original website. The [application map](../appmap/README.md#real-time-worker-and-job-boundaries) also tracks external services and pages outside the game switch.
+
+The [engine studies](../migration/README.md) test individual rules. The [application inventory](../appmap/appmap.json) counts original registrations. Neither number tracks how many complete player journeys work in Rattle. The local game shows nothing about many connected players. The online server has [measurements](../online/reference/measurements/README.md) of its own. For each release, the linked reports distinguish the properties covered by formal proofs from those checked by playing, comparing recorded inputs and restarting the server.

@@ -85,7 +85,7 @@ pub fn all(group: &Circle, fights: &[Fight], runs: &[Run], arena: &Arena, desk: 
         }
         if told(RECRUITING) && run.invited & (1u64 << (actor - 1)) != 0 {
             all.push(Notice { shared:false, at:run.start, title:"Expedition Launched!",
-                text:format!("A Tier {tier} guild expedition is recruiting — sign up now!"), link:"/expeditions" });
+                text:format!("Recruitment opened for a Tier {tier} guild expedition."), link:"/expeditions" });
         }
     }
     for &(at, serial, to) in desk.seats[actor as usize - 1].changes.iter().rev() {
@@ -94,9 +94,39 @@ pub fn all(group: &Circle, fights: &[Fight], runs: &[Run], arena: &Arena, desk: 
     if let Some((at, cap)) = full(hero, now).filter(|_| told(TURNS_FULL)) {
         all.push(Notice { shared:false, at, title:"Turns capped", text:format!("Your turns are full ({0}/{0})! Regen is going to waste - time for an adventure.", amount(cap)), link:"/" });
     }
+    newest(all)
+}
+
+fn newest(mut all: Vec<Notice>) -> Vec<Notice> {
     all.sort_by_key(|n| Reverse(n.at));
     all.truncate(NOTICES);
     all
+}
+
+/// Season results belong to the member across character switches.
+pub fn seasons(mut all: Vec<Notice>, book: &crate::season_store::Book, actor: u32, playing: &str, home: &str) -> Vec<Notice> {
+    // all() already kept the newest notices. On a tie its entries come first.
+    let before = all.len();
+    let cutoff = all.get(NOTICES - 1).map_or(0, |n| n.at);
+    for s in book.seasons.iter().rev().filter(|s| s.ended > cutoff) {
+        let mut text = format!("{} is over. You now play {}.", s.name, playing);
+        if s.seat(actor).is_some() {
+            let mut pays = false;
+            for d in s.gifts(actor).into_iter().filter_map(badges::definition) {
+                let _ = write!(text, " You won {}.", d.title);
+                pays |= d.points != 0 || d.turns != 0 || d.item != 0;
+            }
+            // The season book does not know what the player has claimed since.
+            if pays { let _ = write!(text, " {} can claim the rewards once, under Achievements.", home); }
+            // Merging moves crowns into the permanent totals and clears this tally.
+            let crowns: u64 = s.tally.groups(actor).iter().map(|&n| n as u64).sum();
+            if crowns > 0 {
+                let _ = write!(text, " You earned {} weekly crown{}.", crowns, if crowns == 1 { "" } else { "s" });
+            }
+        }
+        all.push(Notice { shared:true, at:s.ended, title:"Season ended", text:page::escape_html(&text), link:"/seasons" });
+    }
+    if all.len() == before { all } else { newest(all) }
 }
 
 impl Notice {
@@ -232,7 +262,7 @@ mod tests {
 
     // Hazel and Briar were on the first expedition, Rowan and Cedar are on the second.
     #[test]
-    fn a_guild_hears_of_a_launch_and_its_fighters_of_the_end() {
+    fn players_a_guild_hears_of_a_launch_and_its_fighters_of_the_end() {
         let (group, mut s) = crate::expeditions::tests::sample("notices");
         let (first, second) = (s.runs[0].start, s.runs[1].start);
         let end = first + 5;
@@ -244,7 +274,12 @@ mod tests {
         hero.turns = 0;
         let texts = |runs: &[Run], wanted, actor| all(&group, &[], runs, &arena, &desk, &hero, wanted, actor, NOW)
             .into_iter().map(|n| (n.at, n.title, n.text)).collect::<Vec<_>>();
-        let call = |at| (at, "Expedition Launched!", "A Tier 1 guild expedition is recruiting — sign up now!".to_string());
+        let call = |at| (at, "Expedition Launched!", "Recruitment opened for a Tier 1 guild expedition.".to_string());
+        let mut recruiting = s.runs[0].clone();
+        recruiting.step.status = raids::RECRUITING;
+        recruiting.ended = 0;
+        recruiting.tries.clear();
+        assert_eq!(texts(&[recruiting], [true; 7], 1), [call(first)]);
         // The first one was called back.
         assert_eq!(texts(&s.runs, [true; 7], 1), [call(second), call(first)]);
         s.runs[0].step.status = raids::COMPLETED;
@@ -254,6 +289,10 @@ mod tests {
         assert_eq!(texts(&s.runs, [true; 7], 3), [call(second)]);
         assert_eq!(texts(&s.runs, [true, true, true, true, true, false, true], 2), [won.clone()]);
         assert_eq!(texts(&s.runs, [true, true, true, true, true, true, false], 2), [call(second), call(first)]);
+        (s.runs[0].step.status, s.runs[0].step.wipes) = (raids::FAILED, 3);
+        let failed = texts(&s.runs, [true; 7], 2);
+        assert!(failed.contains(&call(first)) && failed.iter().any(|n| n.1 == "Expedition Failed"));
+        (s.runs[0].step.status, s.runs[0].step.wipes) = (raids::COMPLETED, 0);
         // An older record does not know who was there at the launch.
         for r in &mut s.runs { r.invited = 0; }
         assert_eq!(texts(&s.runs, [true; 7], 1), [won]);

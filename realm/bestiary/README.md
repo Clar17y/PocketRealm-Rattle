@@ -2,7 +2,7 @@
 
 [Hunt](../wilds/README.md) · [World bosses](../encounters/README.md) · [Trade with Vex](../vex/README.md) · [Achievements](../badges/README.md) · [Rules](CONTRACT.md) · [Evidence](results/REPORT.md)
 
-Open **Hunt → Bestiary** to see all 107 creatures of the nine wild zones. Each creature you have beaten shows its picture, its name and the number of victories. Select it to open its page.
+Open **Hunt → Bestiary** to see all 107 creatures of the nine wild zones. The Monsters tab counts wins in hunts and ambushes. Site fights do not count. Each creature with a recorded win shows its picture, its name and the number of victories. Select it to open its page.
 
 Every other creature shows **???**, or **Locked** with the name of its tier. The tiers of a zone open when you have explored 25, 50 and 75 percent of it. They are called Outskirts, Interior, Depths and Apex.
 

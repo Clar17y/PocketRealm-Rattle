@@ -52,8 +52,8 @@ fn contacts<'a>(group: &'a Circle, actor: u32, online: &[bool]) -> Outcome<Vec<C
 
 fn confirm_block(out: &mut String, rev: u32, player: u32, name: &str) {
     let _ = write!(out, r#"<details class="abandon"><summary aria-label="Block {}">Block</summary>
-<p>Block {}? This ends any friendship or request and prevents new requests in either direction.
-Unblocking won’t restore the friendship.</p>"#, escape_html(name), escape_html(name));
+<p>Block {}? This ends any friendship or request. Neither of you can send requests or new letters to the other. Old letters stay.
+You disappear from each other’s personal party rankings. You can still see each other in chat, the Arena and public rankings. Unblocking won’t restore the friendship.</p>"#, escape_html(name), escape_html(name));
     gear_form(out, rev, "/play/friend-block", "target", player, "Confirm block");
     out.push_str("</details>");
 }
@@ -301,6 +301,12 @@ mod tests {
         assert!(!sender.contains("friend-accept"));
         assert!(receiver.contains("Incoming request") && offers(&receiver, "decline", 10, 10, "Decline"));
         assert!(offers(&receiver, "accept", 10, 10, "Accept"));
+        let check_block = |page: &str| {
+            let warning = page.split_once("Confirm block").unwrap().0;
+            assert!(warning.contains("requests or new letters") && warning.contains("Old letters stay"));
+            assert!(warning.contains("personal party rankings") && warning.contains("chat, the Arena and public rankings"));
+        };
+        check_block(&receiver);
         for html in [&sender, &receiver] {
             assert!(!html.contains("friend-send") && !html.contains("friend-remove"));
             assert!(!html.contains("Offline") && !html.contains("Online"));
@@ -312,6 +318,7 @@ mod tests {
             let html = view(&group, 1, Some(2));
             assert!(!html.contains(&format!(r#"name="rev" value="{}""#, rev - 1)));
             if rev == 11 {
+                check_block(&html);
                 assert!(html.contains("Already friends") && offers(&html, "remove", 11, 10, "Confirm removal"));
             } else if rev == 12 {
                 assert!(offers(&html, "send", 12, 2, "Send request"));

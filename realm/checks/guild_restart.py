@@ -150,8 +150,8 @@ def root(records):
         yield save
 
 
-def contents(save):
-    return {path.name: info[2] for path, info in party.saves(save).items()}
+def contents(save, *, polling=False):
+    return {path.name: info[2] for path, info in party.saves(save, polling=polling).items()}
 
 
 @contextmanager
@@ -197,6 +197,14 @@ def fields(client, view, action, /, **chosen):
 
 def offered(client, view, action):
     return any(path == client.base+"/play/guild-"+action for path, _ in view.forms)
+
+
+def used_reroll(client, form):
+    """No new offer, even if the previous request is resubmitted at the new revision."""
+    board = look(client, "/guild/contracts")
+    require(not offered(client, board, "reroll") and board.html.count("Next reroll Monday at 00:00 UTC") == 1,
+            "one weekly reroll per officer")
+    return [(key, client.rev if key == "rev" else value) for key, value in form]
 
 
 def submit(client, action, form, notice):
@@ -590,7 +598,7 @@ def replacements(app):
                     fresh = fields(a, look(a, "/guild/contracts"), "reroll", contract=2)
                     require(dict(saved)["kind"] == dict(fresh)["kind"] == "2", "same kind again")
                     deny(a, "reroll", saved, 400, "INVALID_CONTRACT")
-                used = fields(c, look(c, "/guild/contracts"), "reroll", contract=2)
+                used = used_reroll(c, [("csrf", c.csrf), ("player", C), *fresh[2:]])
                 press(a, "/guild/members", "transfer", "Leadership transferred to Briar", target=2)
                 press(b, "/guild/members", "kick", "Alder was kicked", target=1)
                 press(b, "/guild/members", "kick", "Cedar was kicked", target=3)
@@ -640,12 +648,15 @@ def rerolls(app):
                 form = fields(a, before, "reroll", contract=0)
                 with guard(save):
                     require(not offered(b, look(b, "/guild/contracts"), "reroll"), "for officers")
-                    deny(b, "reroll", [("csrf", b.csrf), ("player", B), ("rev", 2), *form[3:]], 400, "INSUFFICIENT_TOKENS")
+                    empty = [("csrf", b.csrf), ("player", B), ("rev", b.rev), *form[3:]]
+                    deny(b, "reroll", empty, 400, "INSUFFICIENT_TOKENS")
                     for field in ("guild", "week", "kind", "target", "xp", "treasury", "renown"):
                         other = [(k, int(v)+1 if k == field else v) for k, v in form]
                         deny(a, "reroll", other, 400, "INVALID_CONTRACT")
                 press(a, "/guild/members", "promote", "Briar promoted to officer", target=2)
-                empty = fields(b, look(b, "/guild/contracts"), "reroll", contract=0)
+                short = look(b, "/guild/contracts")
+                require(not offered(b, short, "reroll") and short.html.count("20 quest tokens") == 1,
+                        "an officer without tokens sees the price once")
                 press(a, "/guild/members", "kick", "Briar was kicked", target=2)
                 with guard(save):
                     after_leaving(b, "reroll", empty, 400, "INSUFFICIENT_TOKENS")
@@ -656,7 +667,7 @@ def rerolls(app):
                         and after.html.count("+0 Renown") == 1, "one other contract")
                 require(look(b, "/guild/contracts").html.count("+0 Renown") == 1, "the same for everybody")
                 with guard(save):
-                    rest = fields(a, look(a, "/guild/contracts"), "reroll", contract=0)
+                    rest = used_reroll(a, form)
                     deny(a, "reroll", rest, 400, "WEEKLY_LIMIT_REACHED")
                     require("Quest tokens · 25" in a.request("/quest-shop")[2].decode(), "tokens left")
                 last = a.rev
@@ -685,7 +696,7 @@ def edges(app):
             for _ in range(2):
                 with writes(save, BRIAR):
                     require(play(b, "gather", node=0, turns=60) == 34, "the whole tax")
-                require(facts(a)["treasury"] == 215_000 and "Contributed 1 turns" in look(a, "/guild/members").html, "one turn fits")
+                require(facts(a)["treasury"] == 215_000 and "Contributed 1 turn in tax" in look(a, "/guild/members").html, "one turn fits")
             with writes(save, CEDAR):
                 require(play(c, "fight", mob=1) == 50, "a fight without tax")
             require(look(a, "/guild/contracts").html.count("<span>Complete</span>") == 1, "a contract by one victory")
@@ -927,7 +938,7 @@ def full_campaign(app):
                 if ordinary:
                     require(play(b, "gather", node=0, turns=60) == 34, "one taxed action")
                 else:
-                    press(b, "/guild/projects", "turns", "Contributed 1 turns", amount=1)
+                    press(b, "/guild/projects", "turns", "Contributed 1 turn", amount=1)
                 after = party.snapshot(save)
                 changed = {p.name for p in after if before.get(p) != after.get(p)}
                 require(changed in ({BRIAR}, {BRIAR, HALL}), "written files")
@@ -963,7 +974,7 @@ def races(app):
                     if lost:
                         a.request("/play/guild-promote", up, abandon=True)
                         deadline = monotonic()+5
-                        while decode_hall(contents(save)[HALL])["revision"] == 1:
+                        while decode_hall(contents(save, polling=True)[HALL])["revision"] == 1:
                             require(monotonic() < deadline, "lost reply")
                             sleep(.01)
                     else:

@@ -123,6 +123,11 @@ fn event(out: &mut String, e: &Event, s: &Step, name: &str, skill: &str, caps: [
         e.hp[0], caps[0], name, e.hp[1], caps[1], f64::from_bits(e.stamina), f64::from_bits(e.mana));
 }
 
+pub fn round_events(battle: &Battle, number: usize) -> impl Iterator<Item = &Event> {
+    let start = battle.events.partition_point(|e| (e.round as usize) < number);
+    battle.events[start..].iter().take_while(move |e| e.round as usize == number)
+}
+
 pub fn hunt_round(out: &mut String, index: usize, battle: &Battle, name: &str, weapon_skill: &str) {
     let number = index + 1;
     let row = &battle.fight.log[index];
@@ -138,8 +143,7 @@ pub fn hunt_round(out: &mut String, index: usize, battle: &Battle, name: &str, w
     let skill = match choice.map(|a| a.scaling) {
         Some("melee") => "Melee", Some("ranged") => "Ranged", Some("magic") => "Magic", _ => weapon_skill,
     };
-    let start = battle.events.partition_point(|e| (e.round as usize) < number);
-    for e in battle.events[start..].iter().take_while(|e| e.round as usize == number) {
+    for e in round_events(battle, number) {
         event(out, e, step, name, skill, [battle.hp_cap, battle.enemy_cap]);
     }
     if !step.executed {

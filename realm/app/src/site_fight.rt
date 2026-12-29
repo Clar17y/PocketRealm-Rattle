@@ -360,6 +360,30 @@ mod tests {
     }
 
     #[test]
+    fn comfort_room_log_counts_uses_even_if_the_bag_changes() {
+        let potion = direct::potion_key(0);
+        let mut g = edge(5);
+        g.hero.hp = 20;
+        g.hero.hp_at = NOW;
+        cargo::credit(&mut g, potion, 1).unwrap();
+        let drink = rotations::Slot { condition:1, threshold:90, then:6, ..plain(1) };
+        let g = act(&g, Action::Template(Edit::New("Drink".to_string(), drink)), NOW);
+        let g = act(&g, Action::SiteStart(true, 3), NOW);
+        let started = act(&g, Action::SiteRound(0), NOW);
+        let page = render(&started, "/site-fight", NOW, None).unwrap();
+        assert!(page.contains("Used in combat 1 ×"));
+        for carried in [true, false] {
+            let g = if carried { started.clone() } else { act(&started, Action::Use(2), NOW) };
+            let (before, done, at) = finish(g, NOW);
+            assert_eq!(cargo::carried(&before, potion), carried as u32);
+            assert_eq!(cargo::carried(&done, potion), 0);
+            let log = render(&Game::decode(&done.encode(), at).unwrap(), "/room-log", at, None).unwrap();
+            assert!(log.contains("Potions used in combat") && log.contains("only matching doses still in your bag"));
+            assert_eq!(log.matches("Used in combat 1 ×").count(), 1);
+        }
+    }
+
+    #[test]
     fn missing_turns_end_a_fight_without_a_trace() {
         let (potion, mut drunk) = (direct::potion_key(0), 0);
         let drink = rotations::Slot { condition:1, threshold:90, then:6, ..plain(1) };
@@ -377,9 +401,9 @@ mod tests {
             assert_eq!(status(&g, true, 3), Some(sitegate::fresh()));
             // The bag still holds what the fight drank.
             let page = render(&g, "/room-log", at, None).unwrap();
-            assert!(page.contains("Out of turns") && !page.contains("Potions consumed"));
+            assert!(page.contains("Out of turns") && !page.contains("Potions used in combat"));
             if last(&g).room.fight().unwrap().consumed[0] != 0 {
-                assert!(page.contains("Simulated") && !page.contains("Consumed 1 ×"));
+                assert!(page.contains("Simulated (no item deducted)") && !page.contains("Used in combat"));
             }
             assert_eq!(cargo::carried(&g, potion), 2);
             drunk += last(&g).room.fight().unwrap().consumed[0];
@@ -429,7 +453,7 @@ mod tests {
         let g = act(&g, Action::SiteStart(false, id), boundary - 1);
         let g = Game::decode(&g.encode(), boundary).unwrap();
         let page = render(&g, "/site-fight", boundary, None).unwrap();
-        assert!(page.contains("This fight keeps its own health, stamina and mana.") && page.contains("This room costs 50 turns"));
+        assert!(page.contains("This fight keeps its own health, stamina and mana.") && page.contains("This fight still costs 50 turns if enemies leave. Only enemies still at the site count for rewards."));
         assert!(page.contains(&format!("Auto-fight room 2 · {} turns", second * 50)));
         let offer = |room, count| crate::api::form("/play/world-room",
             &format!("rev={}&site={id}&room={room}&count={count}", g.version)).unwrap().1;
@@ -462,11 +486,55 @@ mod tests {
     }
 
     #[test]
+    fn rooms_entry_cost_survives_decay_on_the_site_card() {
+        let (g, at, ids) = camped();
+        let (id, first) = g.world.as_ref().unwrap().sites.iter().rev()
+            .filter(|s| ids.contains(&s.id)).map(|s| (s.id, s.slots.iter().filter(|e| e.room == 1).count()))
+            .find(|&(_, count)| count >= 2).unwrap();
+        let start = at + (first as u64 - 2) * 14_400_000;
+        let g = act(&g, Action::SiteStart(false, id), start);
+        let g = act(&g, Action::SiteRound(0), start);
+        let page = render(&g, "/sites", start + 14_400_000, None).unwrap();
+        let card = page.split_once(&format!(r#"id="site-{}""#, id)).unwrap().1.split_once("</article>").unwrap().0;
+        assert!(card.contains("2 enemies at entry · 100 turns") && card.contains("Site now"));
+        assert!(!card.contains("50 turns"));
+    }
+
+    #[test]
+    fn rooms_explain_the_second_payment_only_for_a_replaced_potion() {
+        for replace in [false, true] {
+            let mut g = edge(5);
+            g.hero.hp = 20;
+            g.hero.hp_at = NOW;
+            let slot = if replace { rotations::Slot { condition:1, threshold:90, then:6, ..plain(1) } } else { plain(2) };
+            let g = act(&g, Action::Template(Edit::New("Attack".to_string(), slot)), NOW);
+            let g = act(&g, Action::SiteStart(true, 3), NOW);
+            let g = act(&g, Action::SiteRound(0), NOW);
+            let page = render(&g, if current(&g, NOW).is_some() { "/site-fight" } else { "/room-log" }, NOW, None).unwrap();
+            assert!(page.contains("before end-of-round costs") && page.contains("after costs and regeneration"));
+            assert_eq!(page.contains("regain resources twice"), replace);
+        }
+    }
+
+    #[test]
+    fn players_manual_cost_after_decay() {
+        let g = act(&edge(5), Action::SiteStart(true, 3), NOW);
+        let g = act(&g, Action::SiteRound(0), NOW);
+        let at = NOW + 14_400_000;
+        let g = Game::decode(&g.encode(), at).unwrap();
+        let html = render(&g, "/site-fight", at, None).unwrap();
+        assert!(html.contains("This fight still costs 50 turns if enemies leave. Only enemies still at the site count for rewards.") && html.contains("Next round"));
+        let (before, done, end) = finish(g, at);
+        assert_eq!(before.view(end).unwrap().turns - done.view(end).unwrap().turns, 50);
+        assert_eq!((last(&done).end.fresh, last(&done).end.paid), (0, [0; 3]));
+    }
+
+    #[test]
     fn rooms_empty_card_keeps_the_manual_fight() {
         let g = act(&edge(5), Action::SiteStart(true, 3), NOW);
         let at = NOW + 14_400_000;
         let text = render(&Game::decode(&g.encode(), at).unwrap(), "/sites", at, None).unwrap();
-        assert!(!text.contains("Room 0 of") && text.contains("Manual fight in progress"));
+        assert!(!text.contains("Room 0 of") && text.contains("Fight in progress · 1 enemy at entry · 50 turns"));
     }
 
     #[test]
@@ -505,6 +573,17 @@ mod tests {
         heavy.journey.as_mut().unwrap().gear[0] = 25;
         assert_eq!(heavy.change(heavy.version, Action::Room(3), NOW).err(), Some("OVER_ENCUMBERED"));
         assert_eq!(heavy.change(heavy.version, Action::Room(999999), NOW).err(), Some("NOT_FOUND"));
+    }
+
+    #[test]
+    fn site_lock_precedes_recovery_and_overload() {
+        let mut g = act(&edge(5), Action::SiteStart(true, 3), NOW);
+        g.hero.hp = 0;
+        g.hero.recovery = 125;
+        g.journey.as_mut().unwrap().gear[0] += 40;
+        for action in [Action::Explore(100, 1), Action::Scout(100, 1, 0)] {
+            assert_eq!(g.change(g.version, action, NOW).err(), Some("ENCOUNTER_SITE_LOCKED"));
+        }
     }
 
     #[test]

@@ -189,7 +189,7 @@ In [another measurement](../online/reference/measurements/README.md#how-much-wor
 | [Libraries](../online/base/REPORT.md) for it, most of them released before | 3,907<!--=online_code_lines-->, with 902<!--=online_spec_lines--> of rules and 1,749<!--=online_proof_lines--> of proofs |
 | Taken over from others: the database client with its encryption | 32,101<!--=foreign_lines--> |
 
-The server is slightly larger than the application of the local game with its 40,350<!--=app_code_lines--> lines, although it has no pages.
+The server is about as large as the application of the local game with its 41,116<!--=app_code_lines--> lines, although it has no pages.
 
 **Time.** The first commit in [the server's folder](https://github.com/Clar17y/PocketRealm-Rattle/commits/main/realm/online) is from `2026-12-26 16:36` UTC, the last one before its first release from `2026-12-28 12:36`. That is elapsed time with several automated workers side by side. The recordings of the original and most libraries existed before. Nobody measured the effort.
 

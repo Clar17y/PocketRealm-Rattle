@@ -7,6 +7,7 @@ Open **Chat** in the member bar of a private game. World reaches the whole group
 - The newest message comes first. The page shows up to 50 messages. Times are UTC.
 - A message can have up to 200 UTF-16 units. Some emoji use two. Allow just over two seconds between messages in World and just over one second elsewhere. Moving to another zone does not reset the wait.
 - A number beside Chat counts new messages. Reading a channel clears its count. The World count leaves out the separate Activity list.
+- The numbers in parentheses count signed-in members. World counts each member once, even with several tabs open. The zone counts only those in your zone and realm.
 - World and Casino continue when you change between your permanent character and a season. Each realm has its own zones and guilds. Leaving a guild closes its channel to you. Disbanding it clears its history.
 
 The game announces bosses, events and weekly crowns. Watch the zone for discoveries, fine crafts and achievements. In World, look below the messages for recent boss victories.

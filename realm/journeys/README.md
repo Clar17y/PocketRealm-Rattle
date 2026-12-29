@@ -16,7 +16,7 @@ The last effective focus is selected again in its zone. **Rare Find** is the cha
 
 **Sites** starts in your current zone, with the most living creatures first. Choose all zones, a family or **Most recent**. A distant site tells you where to travel. Read the room details before fighting. Opponents can leave while you are away.
 
-Open **All gathering places** from the gathering section or use **Gathering** in the menu. Choose a skill and all zones to see what remains elsewhere. Back in the right zone, enter a turn limit and choose **Estimate**. The preview rounds down each action separately. You can bring back more than it predicts. A warning tells you when the place is expected to run out.
+Open **All gathering places** from the gathering section or use **Gathering** in the menu. Choose a skill and all zones to see what remains elsewhere. Back in the right zone, enter how many turns to invest and choose **Estimate**. With guild tax, rounding can cost one turn more than you enter. The preview rounds down each action separately. You can bring back more than it predicts. A warning tells you when the place is expected to run out.
 
 At **Rest**, select all resources, stamina or mana and choose **Estimate**. A combined rest charges for the pool needing the most turns. With full health you can still restore the other two.
 

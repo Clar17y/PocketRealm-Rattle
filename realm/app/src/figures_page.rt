@@ -86,7 +86,7 @@ pub fn times(v: &View, path: &str, rows: &[Row]) -> Outcome<String> {
         let top = line(&mut lines, points.iter().map(|p| p.0), "var(--accent)", 3, true);
         let _ = write!(out, r#"<figure class="times"><svg viewBox="0 0 640 180" role="img" aria-label="{} over time, {}">{}</svg>
 <figcaption>{} of {}. Highest point: {} ms. The thin line is the members online, at most {}.</figcaption></figure>"#, label, what, lines, label, what, hundredths(top), most);
-        out.push_str(r#"<div class="scroll"><table><thead><tr><th scope="col">Group</th><th scope="col">Requests</th><th scope="col">P50</th><th scope="col">P95</th><th scope="col">P99</th><th scope="col">Average</th><th scope="col">Errors</th></tr></thead><tbody>"#);
+        out.push_str(r#"<div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Group</th><th scope="col">Requests</th><th scope="col">P50</th><th scope="col">P95</th><th scope="col">P99</th><th scope="col">Average</th><th scope="col">Errors</th></tr></thead><tbody>"#);
         for r in figures::summary(&rows) {
             let _ = write!(out, r#"<tr><th scope="row">{}</th><td>{}</td><td>{} ms</td><td>{} ms</td><td>{} ms</td><td>{} ms</td><td>{}%</td></tr>"#, ACTIONS[r.action as usize],
                 amount(r.count()), amount(r.share(50)), amount(r.share(95)), amount(r.share(99)), hundredths(r.mean()), hundredths(r.errors()));
@@ -124,7 +124,7 @@ fn full(size: usize, limit: usize) -> String {
 /// cannot be read. `files` has the name, the size and the limit of each file.
 pub fn members(v: &View, games: &[(Option<Game>, usize)], files: &[(&str, usize, usize)]) -> Outcome<String> {
     let mut out = v.open("Figures", "");
-    out.push_str(r#"<h2>Members</h2><div class="scroll"><table><thead><tr><th scope="col">Name</th><th scope="col">Level</th><th scope="col">Turns</th><th scope="col">Turns spent</th><th scope="col">Fights won</th><th scope="col">Gathered</th><th scope="col">Crafted</th><th scope="col">Defeats</th><th scope="col">Zone</th><th scope="col">Guide</th><th scope="col">Save (bytes)</th></tr></thead><tbody>"#);
+    out.push_str(r#"<h2>Members</h2><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Name</th><th scope="col">Level</th><th scope="col">Turns</th><th scope="col">Turns spent</th><th scope="col">Fights won</th><th scope="col">Gathered</th><th scope="col">Crafted</th><th scope="col">Defeats</th><th scope="col">Zone</th><th scope="col">Guide</th><th scope="col">Save (bytes)</th></tr></thead><tbody>"#);
     for (name, (g, size)) in v.group.members.iter().zip(games) {
         let _ = write!(out, r#"<tr><th scope="row"><a href="/host/member/{}">{}</a></th>"#, name, name);
         if let Some(g) = g {
@@ -148,14 +148,14 @@ pub fn members(v: &View, games: &[(Option<Game>, usize)], files: &[(&str, usize,
 
     let known: Vec<&Game> = games.iter().filter_map(|(g, _)| g.as_ref()).collect();
     if !known.is_empty() {
-        out.push_str(r#"<h2>Skills</h2><div class="scroll"><table><thead><tr><th scope="col">Skill</th><th scope="col">Average</th><th scope="col">Median</th><th scope="col">P90</th><th scope="col">Lv 5+</th><th scope="col">Lv 10+</th><th scope="col">Lv 15+</th><th scope="col">Lv 20+</th><th scope="col">Lv 30+</th></tr></thead><tbody>"#);
+        out.push_str(r#"<h2>Skills</h2><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Skill</th><th scope="col">Average</th><th scope="col">Median</th><th scope="col">P90</th><th scope="col">Lv 5+</th><th scope="col">Lv 10+</th><th scope="col">Lv 15+</th><th scope="col">Lv 20+</th><th scope="col">Lv 30+</th></tr></thead><tbody>"#);
         skill(&mut out, "Character", known.iter().map(|g| field::level(g.field.character_xp)).collect());
         let levels: Vec<_> = known.iter().map(|g| study::levels(g)).collect();
         for (i, name) in study::NAMES.into_iter().enumerate() { skill(&mut out, name, levels.iter().map(|all| all[i]).collect()); }
         out.push_str("</tbody></table></div><p>Lv 5+ says how many members have reached level 5.</p>");
     }
 
-    out.push_str(r#"<h2>Files of the group</h2><div class="scroll"><table><thead><tr><th scope="col">File</th><th scope="col">Bytes</th></tr></thead><tbody>"#);
+    out.push_str(r#"<h2>Files of the group</h2><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">File</th><th scope="col">Bytes</th></tr></thead><tbody>"#);
     for (name, size, limit) in files { let _ = write!(out, r#"<tr><th scope="row">{}</th><td>{}</td></tr>"#, name, full(*size, *limit)); }
     out.push_str("</tbody></table></div></section>");
     page::finish(&mut out);

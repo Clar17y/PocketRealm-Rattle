@@ -21,7 +21,7 @@ Open **Inventory → Storage** to see your backpack, stash and any waiting rewar
 
 If several groups wait, **Claim everything that fits** takes them in one step, oldest first. A group that doesn't fit whole stays in the list, so nothing is discarded.
 
-A log can show an item that was rolled but never entered your inventory. Check Storage before leaving. You can claim a reward in the forest. You can also drink a stored health potion or equip a stored item by opening [Equipment](../kit/README.md). Removing an item equipped from stash leaves it there. To sell it, withdraw it in town.
+A log can show an item that was rolled but never entered your inventory. Claim pending loot before walking away. Walking discards it. A Hearthstone or Teleport Scroll keeps it until expiry. You can claim a reward in the forest. You can also drink a stored health potion or equip a stored item by opening [Equipment](../kit/README.md). Removing an item equipped from stash leaves it there. To sell it, withdraw it in town.
 
 ## Limits
 

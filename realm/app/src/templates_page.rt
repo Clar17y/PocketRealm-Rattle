@@ -184,7 +184,8 @@ fn cost(out: &mut String, g: &Game, v: &View, time: u64, slots: &[Slot]) -> Outc
         mana += a.mana.max(c);
     }
     let rounds = slots.len() as f64;
-    let _ = write!(out, r#"<div class="rotation-cost"><h3>Cost of one pass · {} step{}</h3>"#, slots.len(), if slots.len() == 1 { "" } else { "s" });
+    let _ = write!(out, r#"<div class="rotation-cost"><h3>Estimated cost per pass · {} step{}</h3>
+<p>Based on listed costs for one fight, including locked actions. You may need to Defend sooner.</p>"#, slots.len(), if slots.len() == 1 { "" } else { "s" });
     for (name, cost, pool, regained) in [("Stamina", stamina, v.stamina, camp::stamina_info(&g.hero, time)?.combat),
                                          ("Mana", mana, v.mana, camp::mana_info(&g.hero, time)?.combat)] {
         let regained = f64::from_bits(regained.to_bits()) * rounds;
@@ -192,7 +193,7 @@ fn cost(out: &mut String, g: &Game, v: &View, time: u64, slots: &[Slot]) -> Outc
         if cost as f64 > regained {
             let passes = (pool as f64 / (cost as f64 - regained)).ceil() as u64;
             let _ = write!(out, r#" · <b class="rotation-alert">Runs out after about {} pass{}</b>"#, amount(passes), if passes == 1 { "" } else { "es" });
-        } else if cost != 0 { out.push_str(" · <b>Sustainable</b>"); }
+        } else if cost != 0 { out.push_str(" · <b>Recovery covers the average cost</b>"); }
         out.push_str("</p>");
     }
     out.push_str("</div>");
@@ -215,7 +216,7 @@ pub fn ambush_plan(out: &mut String, g: &Game) {
         let _ = write!(out, r#"<p>Active template · <a href="/templates/{}">{}</a><br>Each ambush starts at step one. HP, stamina, mana and the potions you pack carry over between fights. Victories can earn XP for multiple skills."#,
             item.id, escape_html(&item.name));
         if item.slots.iter().any(|s| locked(g, s)) {
-            out.push_str(r#"<br><b class="rotation-alert">Locked actions use Defend.</b> <a href="/talents">Relearn talents</a>"#);
+            out.push_str(r#"<br><b class="rotation-alert">Locked actions use Defend in ambushes.</b> <a href="/talents">Relearn talents</a>"#);
         }
         out.push_str("</p>");
     } else {
@@ -402,13 +403,13 @@ fn selected(out: &mut String, g: &Game, v: &View, time: u64, item: &Template, mo
     let locks = Locks::inspect(g, &item.slots);
     if locks != Locks::None {
         out.push_str(r#"<div class="panel"><b class="rotation-alert">Locked actions</b>
-<p>Every step must be unlocked to save a rotation edit. <a href="/talents">Relearn talents</a>"#);
+<p>Locked actions use Defend in hunts, ambushes, training and the Arena. They still work in site rooms, boss fights and expeditions. Every step must be unlocked to save a rotation edit. <a href="/talents">Relearn talents</a>"#);
         if editable {
             if let Locks::One(i) = locks {
                 let _ = write!(out, r#", <a href="/templates/{}/{}">edit step {}</a>"#, item.id, i, i+1);
             }
+            let _ = write!(out, r#" or <a href="/templates/{}/set">replace all steps</a>"#, item.id);
         }
-        if editable { let _ = write!(out, r#" or <a href="/templates/{}/set">replace all steps</a>"#, item.id); }
         out.push_str(".</p></div>");
     }
     let mut tools = None;
@@ -685,13 +686,15 @@ mod tests {
         assert_eq!(costs(&g, &[]), "");
         // Light Attack costs 10 stamina, Heavy Attack 35 and Ward 30 mana.
         let one = costs(&g, &[(0, COUNT)]);
-        assert!(one.contains("<h3>Cost of one pass · 1 step</h3>"));
-        assert!(one.contains("<p>Stamina · Costs up to 10, 10.2 comes back · <b>Sustainable</b></p>"));
+        assert!(one.contains("<h3>Estimated cost per pass · 1 step</h3>"));
+        assert!(one.contains("<p>Stamina · Costs up to 10, 10.2 comes back · <b>Recovery covers the average cost</b></p>"));
         assert!(one.contains("<p>Mana · Costs up to 0, 5.15 comes back</p>"));
         // 100 stamina lack 14.6 for each pass, 50 mana lack 19.7.
         let two = costs(&g, &[(0, 2), (5, COUNT)]);
         assert!(two.contains(r#"Costs up to 35, 20.4 comes back · <b class="rotation-alert">Runs out after about 7 passes</b>"#));
         assert!(two.contains(r#"Costs up to 30, 10.3 comes back · <b class="rotation-alert">Runs out after about 3 passes</b>"#));
+        let locked = costs(&g, &[(34, COUNT), (0, COUNT)]);
+        assert!(locked.contains("Estimated cost per pass · 2 steps") && locked.contains("Mana · Costs up to 15"));
         g.hero.stamina = 1;
         assert!(costs(&g, &[(2, COUNT)]).contains(r#"Runs out after about 1 pass</b>"#));
     }
@@ -712,6 +715,7 @@ mod tests {
         apply(&mut g, Edit::Add(1, slot));
         g.talents = talents::reset(&g.talents, talents::RESET_COST).unwrap();
         let after = page(&g, "/templates/1");
+        assert!(after.contains("including locked actions") && after.contains("Locked actions use Defend in hunts, ambushes, training and the Arena. They still work in site rooms, boss fights and expeditions."));
         assert!(after.contains("Talent locked for Power Strike") && after.contains("Defend · Free</strong>"));
         assert!(after.contains(r#"href="/templates/1/set""#));
         assert!(!after.contains("template-add") && !after.contains("template-remove"));

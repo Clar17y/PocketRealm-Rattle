@@ -113,17 +113,21 @@ pub fn grants(
     Ok((paid, total, character))
 }
 
+pub fn combat_skill<'a>(h: &'a mut hunt::Hunt, practice: &'a mut Option<Practice>, skill: u32) -> Outcome<&'a mut field::Skill> {
+    match skill {
+        0 => Ok(&mut h.melee),
+        1 => Ok(&mut practice.as_mut().ok_or("INVALID_STATE")?.ranged),
+        2 => Ok(&mut practice.as_mut().ok_or("INVALID_STATE")?.magic),
+        _ => Err("INVALID_STATE"),
+    }
+}
+
 pub fn award(
     zone: &mut field::Field, h: &mut hunt::Hunt, practice: &mut Option<Practice>,
     now: u64, xp: u32, skill: u32, boon: &Boon,
 ) -> Outcome<(u32,u32)> {
     if xp > 1_000_000_000 { return Err("PROGRESS_LIMIT"); }
-    let record = match skill {
-        0 => &mut h.melee,
-        1 => &mut practice.as_mut().ok_or("INVALID_STATE")?.ranged,
-        2 => &mut practice.as_mut().ok_or("INVALID_STATE")?.magic,
-        _ => return Err("INVALID_STATE"),
-    };
+    let record = combat_skill(h, practice, skill)?;
     let (next, updated, amount, character) = field::award_with(*zone, now, *record, field::level(record.xp), 0, xp,
         boon.value(crate::guild_log::XP))?;
     *zone = next;

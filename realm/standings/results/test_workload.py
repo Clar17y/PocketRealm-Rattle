@@ -170,7 +170,7 @@ class Offline(Entrance):
               patch.object(Path, "chmod", lambda p, mode: require(mode == 0o600, "private file")),
               patch.object(Path, "read_text", return_value=peak),
               patch.object(Path, "write_bytes", lambda p, b: self.write(p, b)),
-              patch.object(party, "snapshot", lambda save: dict(self.files)),
+              patch.object(party, "snapshot", lambda save, *, polling=False: dict(self.files)),
               patch.object(party, "process", self.process), patch.object(party, "line", next),
               patch.object(party, "frame", self.frame), patch.object(bench, "perf_counter_ns", lambda: self.clock)):
             group = run_group("game", "assets", number, *self.plan)

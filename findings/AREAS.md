@@ -109,7 +109,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/rotations` | 24 | 22 | 332 | 39 | 1 | 217 |
 | `realm/salvage` | 69 | 36 | 413 | 178 | 53 | 227 |
 | `realm/salvage/text` | 0 | 0 | 88 | 0 | 0 | 49 |
-| `realm/save` | 0 | 0 | 707 | 0 | 0 | 654 |
+| `realm/save` | 0 | 0 | 710 | 0 | 0 | 654 |
 | `realm/seasons` | 52 | 25 | 441 | 107 | 1 | 156 |
 | `realm/shares` | 12 | 5 | 84 | 14 | 1 | 67 |
 | `realm/shop` | 25 | 24 | 339 | 30 | 13 | 194 |
@@ -138,7 +138,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/app` | 0 | 0 | 40,350 | 0 | 12 | 26,500 |
+| `realm/app` | 0 | 0 | 41,116 | 0 | 12 | 28,852 |
 
 ## Libraries of the online server under `realm/`, not used by the local game
 

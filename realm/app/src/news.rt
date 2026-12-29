@@ -16,7 +16,7 @@ const NEWS: [(&str, &str, &str, &str); 22] = [
     ("f8bc3efd", "2026-12-26", "Guilds", "Join a guild or found one at level 20. Share upgrades, finish contracts and fund projects."),
     ("7ce2132e", "2026-12-26", "Your first steps", "The guide leads a new character from the first weapon to the first craft. You can skip it at any time. Every feature explains itself once, the menu shows how many rewards wait for you, and the Skills page shows how fast each skill learns."),
     ("e9741388", "2026-12-26", "Site rooms your way", "Your combat template now also works in the rooms of a site. You can fight a room by hand instead, choose a target before each round and take a break in the middle."),
-    ("e9741388", "2026-12-26", "The Arena", "From level 10 on you can challenge other members of your private group in a town, or spar with a friend. Every fight keeps its replay."),
+    ("e9741388", "2026-12-26", "The Arena", "From level 10 on you can challenge other members of your private group in a town, or spar with a friend. Very old replays, including spars, can disappear when Arena history fills up."),
     ("382414c2", "2026-12-25", "World events", "For a few hours an event changes enemies, encounters or gathering, in one zone or everywhere. Events also come while the game is closed. Look at World Events before you spend turns."),
     ("382414c2", "2026-12-25", "Vex trades boss trophies", "Bring Vex the trophies of world bosses. He has two shields, stones for boss gear and a temper that makes equipment last longer."),
     ("382414c2", "2026-12-25", "The casino", "Trade turns for gold in a town and bet on the roulette wheel. The first bet starts a round, and the wheel stops after 60 seconds."),
@@ -59,6 +59,14 @@ pub fn render(out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::{confirm, unseen, MARK, NEWS};
+
+    #[test]
+    fn comfort_arena_news_explains_the_replay_limit() {
+        let mut page = String::new();
+        super::render(&mut page);
+        assert!(page.contains("Very old replays, including spars, can disappear when Arena history fills up."));
+        assert!(!page.contains("Every fight keeps its replay"));
+    }
 
     #[test]
     fn native_revisions_are_dated_and_newest_first() {

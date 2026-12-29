@@ -555,7 +555,7 @@ def test_character_partial_write(binary: str) -> None:
             assert p.send("OPEN") == "OK"
             assert p.send("COMMIT_CHARACTER Ada NONE HEX:01") == "TRUE"
             for name, expected in (("Bob", "NONE"), ("Ada", "HEX:01")):
-                assert_err(p.send(f"COMMIT_CHARACTER {name} {expected} FILL:8:ab"), d, "failed to write")
+                assert_err(p.send(f"COMMIT_CHARACTER {name} {expected} FILL:8:ab"), d, "failed to prepare temporary save file")
                 assert os.listdir(d) == ["character-Ada.save"]
                 assert p.send("READ_CHARACTER Bob") == "NONE"
                 assert parse_some(p.send("READ_CHARACTER Ada")) == b"\x01"

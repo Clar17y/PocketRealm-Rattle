@@ -100,7 +100,7 @@ def solo(app, digest):
             with preserved(save):
                 rows = Page(ok(request(port, "/inventory"))).named["sale-0"]
                 require([c["name"] for c in rows[:2]] == ["rev", "terms"] and {HEALTH, GEAR} <= {int(c["value"]) for c in rows[2:]}, "sale selection")
-            require("Sold 2 items" in ok(request(port, "/play/sell-batch", sale)), "whole stack and one piece")
+            require("Stacks and pieces sold · 2 · +" in ok(request(port, "/play/sell-batch", sale)), "whole stack and one piece")
             reject(port, save, "/play/sell-batch", sale, 409, "STALE_FORM")
             head(save, 2, 4)
             stacks = goods(split(save.read_bytes())["PR9"])

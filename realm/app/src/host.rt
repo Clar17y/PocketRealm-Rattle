@@ -73,6 +73,16 @@ impl Office {
 
     pub fn paused(&self) -> bool { self.state.paused.is_some() }
 
+    /// Apply only to HTML, after the action so that Continue removes it at once.
+    pub fn page(&self, mut html: String) -> String {
+        if self.paused() {
+            if let Some(at) = html.find("<body>") {
+                html.insert_str(at + "<body>".len(), r#"<div class="wrap notice" role="status">The host has paused the game. You can still read pages.</div>"#);
+            }
+        }
+        html
+    }
+
     pub fn banned(&self, actor: u32) -> bool {
         self.state.seats.get(actor as usize - 1).is_some_and(|seat| seat.banned.is_some())
     }
@@ -302,7 +312,7 @@ fn listed(code: &str) -> &'static str {
     match code {
         "NOT_FOUND" => "There is no report with this id.",
         "STALE_FORM" => "Its reference does not belong to this report. Export the reports again.",
-        "REPORTS_FULL" => host_page::why(code),
+        "REPORT_LIMIT" | "REPORTS_FULL" => host_page::why(code),
         _ => "One of its values is outside its limits.",
     }
 }
@@ -332,7 +342,7 @@ fn deed(action: &str, form: &mut Form) -> Outcome<Deed> {
         "tokens" => Deed::Tokens(form.word("amount=")?),
         "zones" => Deed::Zones,
         "teleport" => Deed::Teleport(form.word("zone=")?),
-        "undo" => Deed::Undo(form.word("entry=")? as u64),
+        "undo" => Deed::Undo(crate::state::number(form.value("entry=")?).ok_or("INVALID_FORM")?),
         "ban" => Deed::Ban,
         "unban" => Deed::Unban,
         "pause" => Deed::Pause,
@@ -350,7 +360,7 @@ fn deed(action: &str, form: &mut Form) -> Outcome<Deed> {
 impl Realms {
     fn view(&self, time: u64, now: u64) -> Outcome<View<'_>> {
         Ok(View {
-            group:&self.home.group, state:&self.office.state, players:&self.home.standings, online:self.desk.sessions.online(now),
+            group:&self.home.group, seasons:&self.seasons.book, state:&self.office.state, players:&self.home.standings, online:self.desk.sessions.online(now),
             csrf:self.desk.sessions.host_token()?, now:time, land:self.home.calendar.land, boss:self.home.bosses.state.open(), copy:self.copies.last.as_ref(),
         })
     }
@@ -361,8 +371,11 @@ impl Realms {
 
     // A character that the clock has not reached yet can still be banned.
     fn about(&self, actor: u32, search: Option<(&str, &str)>, notice: &str, time: u64, now: u64) -> Outcome<String> {
-        let g = Game::decode(&self.home.admitted[actor as usize - 1], time).ok();
-        host_page::member(&self.view(time, now)?, actor, g.as_ref(), search, notice)
+        let bytes = &self.home.admitted[actor as usize - 1];
+        let g = Game::decode(bytes, time).ok();
+        let last = self.office.state.last.as_ref().filter(|(_, d)| d.entry.target == actor);
+        let unchanged = last.is_some_and(|(_, d)| self.office.replay(&self.home.group, d, bytes).is_ok_and(|made| made.bytes == *bytes));
+        host_page::member(&self.view(time, now)?, actor, g.as_ref(), unchanged, search, notice)
     }
 
     fn export(&self, path: &str) -> Outcome<(String, bool)> {
@@ -430,7 +443,7 @@ impl Realms {
         }
     }
 
-    fn decide(&mut self, save: &Store, path: &str, form: &mut Form, time: u64, now: u64) -> Outcome<String> {
+    pub(crate) fn decide(&mut self, save: &Store, path: &str, form: &mut Form, time: u64, now: u64) -> Outcome<String> {
         let action = path.strip_prefix("/do/").ok_or("NOT_FOUND")?;
         let deed = deed(action, form)?;
         if let Deed::End(template, zone, target) = deed {
@@ -465,6 +478,7 @@ impl Realms {
             let old = &mut self.home.standings[target as usize - 1];
             self.home.chat.moved(target, old, &summary);
             *old = summary;
+            self.refresh_champion(target);
         } else {
             self.office.rule(&mut files, entry)?;
             if deed == Deed::Ban { self.desk.sessions.banned(target)?; }
@@ -498,7 +512,7 @@ impl Realms {
                 }
                 (403, "That code is not valid.")
             } else { (200, "") };
-            let _ = reply(stream, status, HTML, host_page::door(message).as_bytes());
+            let _ = reply(stream, status, HTML, self.office.page(host_page::door(message)).as_bytes());
             return Ok(());
         }
         let body = if req.post { sessions.host_submitted(&req.body) } else { Some("") };
@@ -536,6 +550,7 @@ impl Realms {
             Err(code) if party::fatal(code) => return party::stop(stream, code),
             Err(code) => (Server::status(code), host_page::error(code)),
         };
+        let html = if media == HTML { self.office.page(html) } else { html };
         let _ = if truncated { localhttp::reply_truncated(stream, media, html.as_bytes()) }
             else { reply(stream, status, media, html.as_bytes()) };
         Ok(())
@@ -916,7 +931,7 @@ mod tests {
         assert_eq!(moved(&mut p, &camp, "Aspen", at), [None; 2]);
         post(&mut p, &camp, "teleport", "zone=0&player=Aspen&reason=", at).unwrap();
         for name in ["Cedar", "Rowan"] { assert_eq!(moved(&mut p, &camp, name, at), [Some("EXPEDITION_LOCKED"); 2], "{}", name); }
-        assert!(host_page::error("EXPEDITION_LOCKED").contains("This character is on an expedition. Wait until it has ended."));
+        assert!(host_page::error("EXPEDITION_LOCKED").contains("Wait until all of this character’s expedition attempts end."));
         camp.close();
 
         let (group, members, at) = hunters();
@@ -1000,6 +1015,83 @@ mod tests {
     }
 
     #[test]
+    fn visitors_the_desk_distinguishes_play_from_gifts() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("desk-realms", &group, &members);
+        let mut p = opened(&camp, at);
+        assert!(p.look(&camp.store, "/member/Hazel", at, 0).unwrap().contains("Playing now: Hazel in Preseason"));
+        let book = &mut p.seasons.book;
+        book.create("Winter", at, at + 86_400_000, at).unwrap();
+        book.prepare(1, at).unwrap();
+        book.activate(1, at).unwrap();
+        book.join(1, "Moss", at).unwrap();
+        let page = p.look(&camp.store, "/member/Hazel", at, 0).unwrap();
+        assert!(page.contains("Champion time belongs to the player."));
+        assert!(page.contains("Playing now: Moss in Winter") && page.contains("first character, Hazel in Preseason"));
+        let desk = p.look(&camp.store, "", at, 0).unwrap();
+        assert_eq!(desk.matches(r#"class="scroll" tabindex="0"><table>"#).count(), desk.matches("<table>").count());
+        assert!(desk.contains("Running season: Winter") && desk.contains("casino payment schedule apply to Preseason"));
+        camp.close();
+    }
+
+    #[test]
+    fn undo_reads_the_full_log_number() {
+        assert!(matches!(deed("undo", &mut Form::new("entry=4294967296")), Ok(Deed::Undo(4_294_967_296))));
+        assert!(deed("undo", &mut Form::new("entry=18446744073709551616")).is_err());
+    }
+
+    #[test]
+    fn desk_undo_tracks_the_latest_grant_and_subsequent_play() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("desk-undo", &group, &members);
+        let mut p = opened(&camp, at);
+        post(&mut p, &camp, "turns", "amount=1000000&player=Briar&reason=", at).unwrap();
+        let undo = "/host/do/undo";
+        let page = post(&mut p, &camp, "item", "item=19&rarity=1&quantity=1&player=Hazel&reason=", at).unwrap();
+        assert!(page.contains(undo) && page.contains("adds zero turns"));
+        let g = Game::decode(&p.home.admitted[0], at).unwrap();
+        let mut last = g.clone();
+        last.version = u32::MAX;
+        let full = host_page::member(&p.view(at, 0).unwrap(), 1, Some(&last), true, None, "").unwrap();
+        assert!(!full.contains(undo) && full.contains(host_page::why("REVISION_LIMIT")));
+        let form = format!("player=Hazel&rev={}&item={}", g.version, crate::gear::list(&g).iter().find(|item| item.kind == 1 && item.rarity == 1 && !item.worn).unwrap().id);
+        p.member(&camp.store, 1, "/play/equip", Some(&form), at, 0, &mut 0).unwrap();
+        let page = p.look(&camp.store, "/member/Hazel", at, 0).unwrap();
+        assert!(!page.contains(undo) && page.contains(host_page::why("PLAYED_SINCE")));
+        assert!(post(&mut p, &camp, "experience", "amount=5&player=Hazel&reason=", at).unwrap().contains(undo));
+        let page = post(&mut p, &camp, "turns", "amount=5&player=Briar&reason=", at).unwrap();
+        assert!(page.contains(undo) && p.office.state.last.as_ref().unwrap().1.entry.effect == 0);
+        assert!(!p.look(&camp.store, "/member/Hazel", at, 0).unwrap().contains(undo));
+        camp.close();
+    }
+
+    #[test]
+    fn players_champion_deadline() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("deadline", &group, &members);
+        let mut p = opened(&camp, at);
+        post(&mut p, &camp, "champion", "days=1&player=Briar&reason=", at).unwrap();
+        let g = Game::decode(&p.home.admitted[1], at).unwrap();
+        let end = g.hero.champion_until;
+        let due = format!("Champion until {}", crate::post_page::timestamp(end));
+        for now in [end - 9_000, end] {
+            for (path, due) in [("", due.clone()), ("/member/Briar", due.replace("Champion", "Champion time:"))] {
+                let desk = p.look(&camp.store, path, now, 0).unwrap();
+                assert_eq!(desk.contains(&due), now < end);
+                if now == end { assert!(desk.contains("Ended ")); }
+            }
+            let home = crate::page::render(&g, "/", now, None).unwrap();
+            if now < end {
+                assert!(home.contains(&format!("{}. Your limit then returns to 64,800 turns.", due)));
+                assert!(home.contains("Turns · Champion") && home.contains("/ 95,040"));
+            } else {
+                assert!(home.contains("Turns · Free") && home.contains("/ 64,800") && !home.contains("Champion until"));
+            }
+        }
+        camp.close();
+    }
+
+    #[test]
     fn every_form_of_the_desk_does_what_it_says() {
         let (group, members, at) = hunters();
         let camp = Camp::new("forms", &group, &members);
@@ -1070,6 +1162,90 @@ mod tests {
         for html in [post(&mut p, &camp, "item", &body, at).unwrap(), p.look(&camp.store, "/log", at, 0).unwrap()] {
             assert!(html.contains("1 × Epic Death Knight&#39;s Ring given") && !html.contains("&amp;#39;"), "{}", html);
         }
+        camp.close();
+    }
+
+    #[test]
+    fn comfort_event_wait_tracks_slots_and_the_first_check_after_thirty_minutes() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("event-wait", &group, &members);
+        let p = opened(&camp, at);
+        let mut view = p.view(at, 0).unwrap();
+        let mut land = crate::event_log::tests::land(&[(0, 0)], 2, at);
+        land.events[0].start = at;
+        for minutes in [0, 30, 31] {
+            view.now = at + minutes * 60_000;
+            land.checked = view.now;
+            view.land = Some(land);
+            let text = host_page::events(&view, "0").unwrap();
+            if minutes == 31 {
+                assert!(!text.contains("No event can start"));
+                for (code, resource) in [(640005, "Copper Ore"), (640006, "Oak Log"), (640007, "Forest Sage")] {
+                    assert!(text.contains(&format!(r#"value="{}">Harvest Moon · {} · +35% Yield"#, code, resource)));
+                }
+            }
+            else {
+                assert!(text.contains("too recently") && text.contains(&format!("in {} minute", 31 - minutes)));
+            }
+        }
+        view.land = Some(crate::event_log::tests::land(&[(15, 0)], 2, view.now));
+        let text = host_page::events(&view, "0").unwrap();
+        assert!(text.contains("no free event slot") && text.contains("in 180 minutes"));
+        camp.close();
+    }
+
+    #[test]
+    fn no_land_can_take_a_boss() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("boss-nowhere", &group, &members);
+        let p = opened(&camp, at);
+        let mut view = p.view(at, 0).unwrap();
+        view.boss = None;
+        let mut land = crate::event_log::tests::land(&[(6, 0), (6, 0), (6, 0)], 2, at);
+        land.events[1].zone = 4;
+        land.events[2].zone = 6;
+        view.land = Some(land);
+        let desk = host_page::overview(&view, &[], "");
+        assert!(!desk.contains("Call a boss") && !desk.contains("/host/do/boss"));
+        assert!(desk.contains("No land can take a boss now."));
+        camp.close();
+    }
+
+    #[test]
+    fn boss_choices_follow_the_active_events() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("boss-choices", &group, &members);
+        let p = opened(&camp, at);
+        let mut view = p.view(at, 0).unwrap();
+        view.boss = None;
+        view.land = Some(crate::event_log::tests::land(&[(6, 0)], 2, at));
+        let zone = r#"<option value="2">"#;
+        assert!(!host_page::overview(&view, &[], "").contains(zone));
+        view.now += 5 * 3_600_000;
+        assert!(host_page::overview(&view, &[], "").contains(zone));
+        camp.close();
+    }
+
+    #[test]
+    fn paused_events_stay_visible_until_the_game_continues() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("paused-events", &group, &members);
+        let mut p = opened(&camp, at);
+        let at = at + 300_000;
+        p.jobs(&camp.store, at).unwrap();
+        assert!(p.look(&camp.store, "", at, 0).unwrap().contains("Host grants and report decisions still work"));
+        post(&mut p, &camp, "event", "event=60100&reason=", at).unwrap();
+        post(&mut p, &camp, "pause", "reason=", at).unwrap();
+        let later = at + 21_600_000;
+        let desk = p.look(&camp.store, "", later, 0).unwrap();
+        assert!(desk.contains("Frenzy") && desk.contains("Expired · clears when play resumes"));
+        assert!(!desk.contains("/host/events/") && !desk.contains("/host/do/end"));
+        let start = p.look(&camp.store, "/events/1", later, 0).unwrap();
+        assert!(start.contains("Resume play to start") && !start.contains("/host/do/event"));
+        let page = p.member(&camp.store, 1, "/events", None, later, 0, &mut 0).unwrap();
+        assert!(page.contains("Frenzy") && page.contains("Expired"));
+        post(&mut p, &camp, "continue", "reason=", later).unwrap();
+        assert!(!p.home.calendar.land.unwrap().events.iter().any(|e| e.template == 6 && e.start == at));
         camp.close();
     }
 
@@ -1187,6 +1363,40 @@ mod tests {
     fn encoded(text: &str) -> String { text.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{:02X}", b) }).collect() }
 
     #[test]
+    fn reopening_reports_respects_the_limit_in_both_forms() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("reopen-limit", &group, &members);
+        let mut p = opened(&camp, at);
+        let send = |p: &mut Realms, actor, i| {
+            let report = report_store::tests::report(actor, &format!("Missing item {}", i), at);
+            let after = p.office.state.reports.written;
+            p.office.hear(&mut p.home.parts(&camp.store).0, report, after).unwrap();
+        };
+        let change = |p: &mut Realms, id, state| {
+            let body = format!("report={}&state={}&note=&duplicates=&flags=", id, state);
+            p.triage(&camp.store, true, &mut Form::new(&body), at, 0)
+        };
+        send(&mut p, 1, 1);
+        change(&mut p, 1, 7).unwrap();
+        for id in 2..=21 { send(&mut p, 1, id); }
+        send(&mut p, 2, 22);
+        change(&mut p, 22, 7).unwrap();
+        let before = p.office.state.clone();
+        assert_eq!(change(&mut p, 1, 1).err(), Some("REPORT_LIMIT"));
+        let line = |id| format!(r#"{{"id":"SUP-{}","reference":"{}","status":"needs_info"}}"#,
+            id, before.reports.find(id).unwrap().reference());
+        let body = format!("list={}", encoded(&[line(2), line(1)].join("\n")));
+        let (status, html) = p.triage(&camp.store, false, &mut Form::new(&body), at, 0).unwrap();
+        assert!(status == 400 && html.contains("Decision 2: This member has at least 20 reports waiting"));
+        assert!(p.office.state == before);
+        let mut p = opened(&camp, at);
+        assert!(p.office.state == before);
+        for (id, state) in [(2, 1), (22, 1), (2, 7), (1, 1)] { change(&mut p, id, state).unwrap(); }
+        assert_eq!(opened(&camp, at).office.state.reports.find(1).unwrap().state, 1);
+        camp.close();
+    }
+
+    #[test]
     fn reports_reach_the_host_and_nobody_else() {
         let (group, members, at) = hunters();
         let camp = Camp::new("reports", &group, &members);
@@ -1201,7 +1411,8 @@ mod tests {
             assert!(html.contains("Report SUP-00000001 is with your host now.") && html.contains("Lost sword"));
         }
         assert_eq!((p.office.state.reports.written, p.office.state.written), (1, 0));
-        for wrong in ["Bad", "Another+one&player=Hazel"] { assert_eq!(send(&mut p, 2, wrong).err(), Some("INVALID_FORM")); }
+        assert_eq!(send(&mut p, 2, "Test+").err(), Some("SHORT_SUMMARY"));
+        assert_eq!(send(&mut p, 2, "Another+one&player=Hazel").err(), Some("INVALID_FORM"));
         assert!(send(&mut p, 1, "No+boss").is_ok());
         let other = p.member(&camp.store, 1, "/reports", None, at, 0, &mut 0).unwrap();
         assert!(other.contains("SUP-00000002") && !other.contains("SUP-00000001") && !other.contains("Lost sword"));

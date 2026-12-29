@@ -32,6 +32,14 @@ fn told(text: &str, m: Mark) -> String { escape_html(&plain(text, m)) }
 /// Its title for a place that escapes it.
 pub fn named(m: Mark) -> String { plain(worldevents::text(m.0).0, m) }
 
+/// The desk lists choices without their descriptions.
+pub fn choice(m: Mark) -> String {
+    let (title, description) = worldevents::text(m.0);
+    if description.contains("{target}") && !title.contains("{target}") {
+        format!("{} · {}", title, plain("{target}", m))
+    } else { plain(title, m) }
+}
+
 fn title(m: Mark) -> String { told(worldevents::text(m.0).0, m) }
 
 pub fn share(template: u32) -> String {
@@ -59,12 +67,12 @@ pub fn active(out: &mut String, marks: &Marks, past: bool) {
     }
 }
 
-/// A spending limit buys whole actions. The single price is not a batch rate.
+/// A turn investment buys whole actions. The single price is not a batch rate.
 pub fn gather_prices(out: &mut String, boon: &Boon) {
     if boon.tax == 0 {
         out.push_str("<p>Each action costs 30 turns unless a world event changes it.</p>");
     } else {
-        let _ = write!(out, "<p>Guild tax {}% · Without event changes, {} turns for one action or {} turns for 3. Tax is rounded up once on the combined cost.</p>",
+        let _ = write!(out, "<p>Guild tax {}% · Without event changes, {} turns for one action or {} turns for 3. The total cost rounds up once per batch. The guild’s share rounds down. Rounding can cost one turn more than you enter.</p>",
             boon.tax, boon.price(30), boon.price(90));
     }
 }
@@ -121,7 +129,8 @@ pub fn boss(out: &mut String, g: &Game) {
 
 fn card(out: &mut String, e: &Event, now: u64) {
     let m = (e.template, e.target);
-    let time = remaining(worldevents::left(*e, now));
+    let left = worldevents::left(*e, now);
+    let time = if left == 0 { "Expired · clears at the next event check".to_string() } else { remaining(left) };
     let place = if e.zone == 0 { String::new() } else { format!("<p>{}</p>", atlas::name(e.zone)) };
     let _ = write!(out, r#"<article class="panel"><div class="row"><h3>{}</h3><small>{}{}</small></div>{}<p>{}</p>
 <div class="row"><b>{} {}</b><span>{}</span></div></article>"#, title(m), if e.zone == 0 { "Global · " } else { "" },
@@ -131,12 +140,14 @@ fn card(out: &mut String, e: &Event, now: u64) {
 
 pub fn render(out: &mut String, g: &Game, now: u64) {
     out.push_str(r#"<section class="quests"><div class="panel profile"><h1>World Events</h1>
-<p>World events are timed occurrences that modify zones with buffs and debuffs. Events can boost drop rates, increase mob spawns, or change resource yields.</p>
+<p>World events are timed occurrences that modify zones with buffs and debuffs. Events can change gathering yields and turn costs. Drop rate events do not change your loot.</p>
 <p><b>Global events</b> affect all zones. <b>Zone events</b> only affect specific areas. Check the event badges on encounter sites and gathering nodes to see active modifiers.</p>"#);
-    if g.events.shared() {
+    if let Some(code) = g.play_lock {
+        let _ = write!(out, "<p>{}</p>", crate::page::reason(code, "/events"));
+    } else if g.events.shared() {
         out.push_str("<p><b>Tip:</b> Boss encounters spawn during certain events. Rally other players to take them down for unique loot.</p>");
     }
-    if g.events.world.is_none() {
+    if g.play_lock.is_none() && g.events.world.is_none() {
         if g.origin.is_none() {
             out.push_str(r#"<p>Only a named character can live in a land with events. <a href="/characters">Choose a character</a>.</p>"#);
         } else if g.events.shared() {
@@ -153,7 +164,7 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
     let Some(w) = &g.events.world else { out.push_str("</section>"); return };
     let here = world::zone(g);
     let all = || w.events.iter().rev().filter(|e| e.zone != NONE.zone);
-    if g.events.boss() == 0 && all().next().is_none() {
+    if g.play_lock.is_none() && g.events.boss() == 0 && all().next().is_none() {
         out.push_str(r#"<p class="panel">No active world events right now. Explore to discover them!</p>"#);
     }
     let group = |zone: u32| if zone == 0 { 0 } else if zone == here { 1 } else { 2 };
@@ -205,12 +216,29 @@ mod tests {
         member.events.join(None, 0);
         let html = page(&member, NOW);
         assert!(html.contains("Your party's land is still quiet.") && !html.contains("<form"));
+        for code in ["SEASON_ENDED", "GAME_PAUSED"] {
+            let mut locked = member.clone();
+            locked.play_lock = Some(code);
+            assert!(!page(&locked, NOW).contains("five minutes"));
+            locked.events.join(Some(World { checked:NOW, seed:1, events:[NONE; 4] }), 0);
+            let html = page(&locked, NOW);
+            assert!(!html.contains("Explore to discover") && html.contains(crate::page::reason(code, "/events")));
+        }
         member.events.join(None, 2);
         let early = page(&member, NOW);
         assert_eq!(early.matches("Active Boss Encounters").count(), 1);
         assert!(early.contains("Deep Forest") && early.contains(">Refresh</a>"));
         let html = page(&land(&[]), NOW);
         assert!(html.contains("No active world events right now. Explore to discover them!") && !html.contains("<form"));
+    }
+
+    #[test]
+    fn players_drop_rates() {
+        let active = page(&land(&[(3, 1, 0, NOW)]), NOW);
+        assert!(active.contains("Picked Clean") && active.contains("-25%"));
+        for html in [active, page(&land(&[]), NOW)] {
+            assert!(html.contains("Events can change gathering yields and turn costs. Drop rate events do not change your loot.") && !html.contains("boost drop rates"));
+        }
     }
 
     #[test]
@@ -238,6 +266,30 @@ mod tests {
         let html = page(&g, NOW);
         assert!(html.contains("Active Boss Encounters") && html.contains("A world boss is in Deep Forest."));
         assert!(html.contains("Tip:") && !html.contains("No active world events"));
+    }
+
+    #[test]
+    fn comfort_gathering_warns_about_rounding_only_with_tax() {
+        let mut camp = crate::guild::tests::Camp::new("gather-rounding");
+        camp.guild(7);
+        let mut g = camp.game(2);
+        (g.field.zone, g.field.previous) = (1, 0);
+        g.field.nodes[1].remaining = 80;
+        g.events.world = Some(crate::event_log::tests::land(&[(1, 0), (50, 6)], 1, camp.now));
+        let read = |g: &Game, path: &str| crate::page::render(g, path, camp.now, None).unwrap();
+        let home = read(&g, "/");
+        assert!(home.contains(r#"<label>Turn investment<input type="number" name="turns" aria-label="Turn investment for Oak Log" min="59" max="95040" value="59""#));
+        let cost = field::gather_taxed(&g.field, camp.now, 1, 1800, false, false, 0,
+            around(&g).harvest(6), g.guild.boon().terms(), 0).unwrap();
+        assert_eq!((cost.actions, cost.spent), (31, 1801));
+        let warning = "Rounding can cost one turn more than you enter.";
+        for taxed in [true, false] {
+            if !taxed { g.guild.tie = None; }
+            for path in ["/", "/gathering"] {
+                assert_eq!(read(&g, path).contains(warning), taxed);
+            }
+        }
+        camp.close();
     }
 
     #[test]

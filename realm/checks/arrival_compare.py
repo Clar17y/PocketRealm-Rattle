@@ -240,7 +240,7 @@ def snapshot(send, o, s, view):
     stats = o["equipment"]["stats"]
     check("unarmed accuracy", f'Accuracy <b>{stats["accuracy"] + s["stats"]["strength"]}</b>' in character, True)
     check("gear health", f'HP bonus <b>+{stats["health"]}</b>' in character, True)
-    rows = re.findall(r"<h2>(\w+) · Level (\d+)</h2>\s*<p>(\d+) XP · (\d+) skill point", page("/skills"))
+    rows = re.findall(r"<h2>(\w+) · Level (\d+)</h2>\s*<p>(\d+) XP · (\d+) talent points? earned", page("/skills"))
     check("skill ledger", sorted(rows), sorted(
         (r["name"].title(), str(r["level"]), str(s["skills"][0]["xp"] if r["name"] == "mining" else r["xp"]), "0")
         for r in o["skills"]))

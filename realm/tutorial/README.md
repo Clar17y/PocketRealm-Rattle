@@ -4,7 +4,7 @@
 
 A new character starts with a guide. It names one thing to do, marks the menu entry that leads there and moves on when you have done it. It takes you once around the game: arm yourself, explore, fight, gather, travel, craft.
 
-Follow it on **Location**. Every other page shows one line with the current step and **Skip**.
+Follow it on **Location**. Once you finish a step, choose **Continue** if offered. Shared pages link back to the guide.
 
 | Step | Do this | It counts when |
 | --- | --- | --- |
@@ -13,8 +13,8 @@ Follow it on **Location**. Every other page shows one line with the current step
 | Equip | Put that weapon on | You choose **Continue** |
 | Talent | Learn a talent. One is enough | You choose **Continue** |
 | Template | Save a combat template | You choose **Continue** |
-| Attributes | Spend all five points | You choose **Continue** |
-| Explore | Spend exactly 100 turns | The journey ends, even if you lose |
+| Attributes | Spend your remaining points on **Character** | You choose **Continue** |
+| Explore | Offer 100 turns | The journey ends, even if you lose |
 | Combat | Clear every room of one site | The last enemy falls |
 | Gather | Work any deposit | You did it |
 | Travel | Go to a town | Your journey ends in a town |
@@ -22,11 +22,11 @@ Follow it on **Location**. Every other page shows one line with the current step
 | Craft | Craft anything again | It is made |
 | Done | Choose **Finish guide** | At once |
 
-Gather four Oak Logs at Forest Edge. They make two Oak Planks in Millbrook, and that covers both crafting steps.
+Gather four Oak Logs or four Copper Ore at Forest Edge. In Millbrook, make one Oak Plank or Copper Ingot. Make another in a separate order. One batch counts only once.
 
 ## Your first exploration
 
-It costs 100 turns, whatever an old page asks for. Halfway you always meet one Field Mouse and nothing else: no site, deposit or hidden cache. Beat it and you keep its loot and experience. If you flee or fall, 50 turns come back and the guide still goes on.
+Choose **Spend 100 turns exploring**. You can choose the amount on later trips. At turn 50 you face one enemy. At Forest Edge it is a Field Mouse. In a zone without Field Mice it is the first creature on that zone’s list. You find no site, deposit or hidden cache. Beat it and you keep its loot and experience. If you flee or fall, 50 turns come back and the guide still goes on.
 
 Every later exploration is an ordinary one with its own luck.
 
@@ -54,12 +54,12 @@ A character from an earlier version keeps its place in the guide. If it has alre
 
 After the guide, some pages explain themselves the first time you open them, such as the Forge, the stash, talents, templates, sites, quests and the casino. Choose **Got it** to put an explanation away. Your browser remembers that for all characters of every PocketRealm game at this address. Another browser shows them again.
 
-Two of them depend on what happens. **Loot Overflow** stands in Storage while loot waits for your choice. **XP Rate** names the skill that earns less because you trained it a lot in the last twelve hours.
+Two of them depend on what happens. **Loot Overflow** stands in Storage while loot waits for your choice. **XP Rate** names the skill with the lowest rate. Each skill’s XP rate can fall to zero and resets to 100% at the end of its 12-hour period.
 
 ## Numbers to plan with
 
 - **Skills** shows your total level, the experience still missing for the next level of each skill and its XP rate.
-- **A combat template** shows what one pass through its steps costs and how much stamina and mana come back meanwhile. If it costs more, you see after how many passes you run out. The preview uses the saved steps.
+- **A combat template** estimates the cost of one pass in one fight. It uses the listed costs of all saved steps, including locked actions. Locked actions use Defend in hunts, ambushes, training and the Arena. They still work in site rooms, boss fights and expeditions. You may run out of stamina or mana sooner than the estimate suggests.
 - **Achievements** and **Quest board** show in brackets how many rewards wait for you.
 - **What's New** on Location lists what changed. The newest entry appears once.
 
