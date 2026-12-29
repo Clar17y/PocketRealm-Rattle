@@ -576,8 +576,8 @@ class Records(unittest.TestCase):
                 record.proof(events, root, 75, False)
 
     def test_rules_require_distinct_complete_comparisons(self):
-        summary = dict(different=0, routes=246, generated=5, rules=7, compared=6, requests=16,
-                       needsState=2, unreadable=1, codes={"FORBIDDEN": 6})
+        summary = dict(different=0, routes=246, generated=5, rules=7, compared=6, requests=19,
+                       needsState=5, deferred=4, unreadable=1, codes={"FORBIDDEN": 6})
         lines = ["10 native comparisons passed", "2 letters equal to emailService.ts"]
         rules = record.rule_records()
         rows = list(rules.values())
@@ -585,8 +585,10 @@ class Records(unittest.TestCase):
         def run(results, **changes):
             return record.comparison("\n".join([json.dumps(dict(summary, **changes)), *lines, *map(json.dumps, results)]))
 
+        self.assertEqual(run(rows)["deferred"], 4)
+        self.assertEqual(run(rows, deferred=0)["deferred"], 0)
         self.assertEqual(run(rows)["friends"], rules["friends"]["rows"])
-        for changes in (dict(requests=15), dict(rules=5), dict(codes={"FORBIDDEN": 5}), dict(different=1)):
+        for changes in (dict(deferred=6), dict(deferred=-1), dict(requests=15), dict(rules=5), dict(codes={"FORBIDDEN": 5}), dict(different=1)):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "comparison"):
                 run(rows, **changes)
         for other in (dict(rows[0], compared=False), dict(rows[0], output_sha256="0"*64), rows[1]):
@@ -778,8 +780,8 @@ class Records(unittest.TestCase):
                      seconds=5400, earlier_results=False)
         fake = {"sources": self.base["client"], "prove": proof,
                 "trials": record.trial_results(trial_log()),
-                "compare": dict(api=3, generated=6, live=5, letters=4, routes=self.base["routes"], state=2, unreadable=1,
-                                routed=sum(s["requests"] for s in self.base["suites"].values()) - 6,
+                "compare": dict(api=3, generated=6, live=5, letters=4, routes=self.base["routes"], state=5, deferred=4, unreadable=1,
+                                routed=sum(s["requests"] for s in self.base["suites"].values()) - 9,
                                 **{name: row["rows"] for name, row in record.rule_records().items()}),
                 "replay": replay, "bot": steps.bot_catalogue(), "faults": self.base["plan"]}
         entries = {k: record.seal(dict(input="test", log="0"*64, result=v), runs=1, failed=[]) for k, v in fake.items()}
@@ -886,6 +888,11 @@ class Records(unittest.TestCase):
             check.check_report(report.replace("22 requests", "23 requests"), self.base, entries)
         with self.assertRaisesRegex(ValueError, "stale"):
             check.validate(entries, self.base, "other")
+        for change in (dict(deferred=3), dict(state=2, routed=fake["compare"]["routed"] + 3)):
+            with patch.dict(fake["compare"], change), self.assertRaisesRegex(ValueError, "incomplete comparison"):
+                seal("compare")
+                check.validate(entries, self.base, "test")
+        seal("compare")
         fake["compare"]["api"] += 1
         with self.assertRaisesRegex(ValueError, "altered compare"):
             check.validate(entries, self.base, "test")

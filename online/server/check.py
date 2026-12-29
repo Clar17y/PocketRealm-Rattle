@@ -38,8 +38,10 @@ def validate(records, base, current):
         require(records[name]["image"] == records["trials"]["image"], f"{name} ran with another PostgreSQL image than trials")
     compared = data["compare"]
     outcomes = ("api", "routed", "state", "unreadable")
-    require(set(compared) == {*outcomes, "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
+    require(set(compared) == {*outcomes, "deferred", "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
             and sum(compared[k] for k in outcomes) == sum(row["requests"] for row in base["suites"].values())
+            and compared["deferred"] == sum(row.get("deferred", 0) for row in base["suites"].values())
+            and compared["deferred"] <= compared["state"]
             and compared["routes"] == base["routes"] and all(type(n) is int and n > 0 for n in compared.values()),
             "incomplete comparison")
     require(all(compared[name] == result["rows"] for name, result in record.rule_records().items()),
@@ -247,7 +249,7 @@ def render(base, records):
                       PORTIONS=len(trial["merge"]), PROBES=sum(s["probes"] for s in trial["storm"]),
                       READS=trial["load"][0]["requests"], LIMITED=trial["load"][0]["statuses"].get("429", 0),
                       WRITES=trial["load"][1]["requests"], WRITE_P95=trial["load"][1]["p95"])
-        for key in ("api", "generated", "routed", "state", "unreadable", "live", "letters", "mail", "pvp", "friends"):
+        for key in ("api", "generated", "routed", "state", "deferred", "unreadable", "live", "letters", "mail", "pvp", "friends"):
             values[key.upper()] = data["compare"][key]
     else:
         values["STATUS"] = "Draft. The release check has not run. Results below come from the earlier runs that the text names."

@@ -109,13 +109,14 @@ def rule_records():
 def comparison(text):
     api, *rules = [named.decode(line) for line in text.splitlines() if line.startswith("{")]
     expected_rules = rule_records()
-    if (api["different"] != 0 or api["compared"] != sum(api["codes"].values())
+    if (type(api.get("deferred")) is not int or not 0 <= api["deferred"] <= api["needsState"]
+            or api["different"] != 0 or api["compared"] != sum(api["codes"].values())
             or api["requests"] != api["compared"] + api["rules"] + api["needsState"] + api["unreadable"]
             or any(r["compared"] is not True for r in rules)
             or encode(rules) != encode(list(expected_rules.values()))):
         raise ValueError("comparison did not match")
     return {"api": api["compared"], "routes": api["routes"], "generated": api["generated"],
-            "routed": api["rules"], "state": api["needsState"], "unreadable": api["unreadable"],
+            "routed": api["rules"], "state": api["needsState"], "deferred": api["deferred"], "unreadable": api["unreadable"],
             "live": int(one(r"^(\d+) native comparisons passed$", text)),
             "letters": int(one(r"^(\d+) letters equal to emailService.ts$", text)),
             **{name: result["rows"] for name, result in zip(expected_rules, rules)}}
