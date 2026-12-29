@@ -18,8 +18,10 @@ pub fn identify_delay(remaining: u32, reset: u64, elapsed: u64) -> u64
     if remaining == 0 && reset > gap { reset } else { gap }
 }
 
+pub fn stable(held: u64) -> bool { held >= 30 }
+
 pub fn reconnect_delay(previous: u64, held: u64) -> u64 {
-    if held >= 30 { 1 } else { backoff(previous) }
+    if stable(held) { 1 } else { backoff(previous) }
 }
 
 #[total]
