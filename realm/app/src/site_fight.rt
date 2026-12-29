@@ -486,11 +486,42 @@ mod tests {
     }
 
     #[test]
+    fn rooms_entry_cost_survives_decay_on_the_site_card() {
+        let (g, at, ids) = camped();
+        let (id, first) = g.world.as_ref().unwrap().sites.iter().rev()
+            .filter(|s| ids.contains(&s.id)).map(|s| (s.id, s.slots.iter().filter(|e| e.room == 1).count()))
+            .find(|&(_, count)| count >= 2).unwrap();
+        let start = at + (first as u64 - 2) * 14_400_000;
+        let g = act(&g, Action::SiteStart(false, id), start);
+        let g = act(&g, Action::SiteRound(0), start);
+        let page = render(&g, "/sites", start + 14_400_000, None).unwrap();
+        let card = page.split_once(&format!(r#"id="site-{}""#, id)).unwrap().1.split_once("</article>").unwrap().0;
+        assert!(card.contains("2 enemies at entry · 100 turns") && card.contains("Site now"));
+        assert!(!card.contains("50 turns"));
+    }
+
+    #[test]
+    fn rooms_explain_the_second_payment_only_for_a_replaced_potion() {
+        for replace in [false, true] {
+            let mut g = edge(5);
+            g.hero.hp = 20;
+            g.hero.hp_at = NOW;
+            let slot = if replace { rotations::Slot { condition:1, threshold:90, then:6, ..plain(1) } } else { plain(2) };
+            let g = act(&g, Action::Template(Edit::New("Attack".to_string(), slot)), NOW);
+            let g = act(&g, Action::SiteStart(true, 3), NOW);
+            let g = act(&g, Action::SiteRound(0), NOW);
+            let page = render(&g, if current(&g, NOW).is_some() { "/site-fight" } else { "/room-log" }, NOW, None).unwrap();
+            assert!(page.contains("before end-of-round costs") && page.contains("after costs and regeneration"));
+            assert_eq!(page.contains("regain resources twice"), replace);
+        }
+    }
+
+    #[test]
     fn rooms_empty_card_keeps_the_manual_fight() {
         let g = act(&edge(5), Action::SiteStart(true, 3), NOW);
         let at = NOW + 14_400_000;
         let text = render(&Game::decode(&g.encode(), at).unwrap(), "/sites", at, None).unwrap();
-        assert!(!text.contains("Room 0 of") && text.contains("Manual fight in progress"));
+        assert!(!text.contains("Room 0 of") && text.contains("Fight in progress · 1 enemy at entry · 50 turns"));
     }
 
     #[test]

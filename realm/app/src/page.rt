@@ -2485,12 +2485,12 @@ fn by_hand(g: &Game, forest: bool, id: u32) -> u32 {
     g.sites.as_ref().map_or(0, |s| s.by_hand(forest, id))
 }
 
-fn site_actions(out: &mut String, g: &Game, v: &View, id: u32, plan: &sitegate::Plan, ready: bool, time: u64) {
+fn site_actions(out: &mut String, g: &Game, v: &View, id: u32, plan: &sitegate::Plan, ready: bool, time: u64, ongoing: bool) {
     let forest = world::current(g, 1);
     if plan.count == 0 {
         // Nothing but the fight in progress still keeps this site.
         out.push_str("<p>All other opponents have left.</p>");
-    } else {
+    } else if !ongoing {
         let _ = write!(out, "<p>Room {} · {} opponent{} · {} turns</p>",
             plan.room, plan.count, if plan.count == 1 { "" } else { "s" }, plan.price);
     }
@@ -2575,9 +2575,18 @@ pub fn site_card(out: &mut String, g: &Game, v: &View, l: &Lair, time: u64, mark
 <div class="drop"><img alt="" src="/{}.webp"><h3>{} · {}{}</h3></div>"#,
             l.id, l.id, l.slots.len(), f.icon, escape_html(f.name), escape_html(kind), badges);
     }
-    let _ = write!(out, "<p>{}</p>", finds_page::facts(l, time));
+    let ongoing = site_fight::current(g, time).filter(|o| (o.room.forest(), o.room.id) == (l.forest, l.id));
+    if let Some(o) = ongoing {
+        let count = o.room.foes.len();
+        let _ = write!(out, "<p>Fight in progress · {} {} at entry · {} turns. Decay outside this fight does not change its cost.</p>",
+            count, if count == 1 { "enemy" } else { "enemies" }, o.room.price()?);
+        let _ = write!(out, "<p>Site now · {} of {} creatures alive · {} decayed</p>",
+            l.plan.live.count_ones(), l.slots.len(), l.plan.decayed.count_ones());
+    } else {
+        let _ = write!(out, "<p>{}</p>", finds_page::facts(l, time));
+    }
     site_rooms(out, l.slots, l.status, &l.plan, marks, by_hand(g, l.forest, l.id))?;
-    site_actions(out, g, v, l.id, &l.plan, ready, time);
+    site_actions(out, g, v, l.id, &l.plan, ready, time, ongoing.is_some());
     Ok(())
 }
 

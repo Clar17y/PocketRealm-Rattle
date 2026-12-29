@@ -178,7 +178,8 @@ fn rooms_root_is_not_a_pin() {
 fn reason(code: u32) -> &'static str {
     match code {
         siteplay::ROOTED => "Rooted",
-        siteplay::REPLACED => "Potion replaced by the other step", siteplay::REFUSED => "Potion unavailable",
+        siteplay::REPLACED => "Potion unavailable. You pay the replacement cost and regain resources twice, now and at round end.",
+        siteplay::REFUSED => "Potion unavailable",
         _ => templates_page::reason(code),
     }
 }
@@ -221,7 +222,7 @@ fn round(out: &mut String, names: &[String], foes: &[Foe], number: usize, row: &
         odds(out, s.aim);
         let _ = write!(out, " · {} HP</p>", s.after);
     }
-    let _ = write!(out, "<p>After your action · {} HP · {:.2} stamina · {:.2} mana</p>",
+    let _ = write!(out, "<p>After your action · before end-of-round costs · {} HP · {:.2} stamina · {:.2} mana</p>",
         row.action_hp, f64::from_bits(row.action_stamina.to_bits()), f64::from_bits(row.action_mana.to_bits()));
     for r in &row.replies {
         let foe = &foes[r.foe as usize - 1];
@@ -241,7 +242,7 @@ fn round(out: &mut String, names: &[String], foes: &[Foe], number: usize, row: &
     for t in &row.ticks {
         let _ = write!(out, "<p>{} · {} damage from {} · {} HP</p>", names[t.foe as usize], t.damage, escape_html(t.name), t.after);
     }
-    let _ = write!(out, "<p>End of round · {} HP · {} stamina · {} mana", row.hp, whole(row.stamina), whole(row.mana));
+    let _ = write!(out, "<p>End of round · after costs and regeneration · {} HP · {} stamina · {} mana", row.hp, whole(row.stamina), whole(row.mana));
     pills(out, Some(row), 0);
     for (i, hp) in row.foes.iter().enumerate() {
         let _ = write!(out, "<br>{} · ", names[i + 1]);
@@ -310,11 +311,40 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
         potion_list(out, &f.consumed);
     }
     onward(out, g, room.zone, room.id, r#"<a href="/templates">Templates</a>"#);
-    let _ = write!(out, "<h2>Combat summary</h2><p>Hits dealt {} · Hits taken {}<br>Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p>",
-        f.player_hits, f.mob_hits, room.hero.hp, f.hp, room.hero.stamina, whole(f.stamina), room.hero.mana, whole(f.mana));
+    summary(out, room, &f);
     history(out, &names(room), &f, false, end.short);
     out.push_str(r#"<a href="/sites">‹ Back to sites</a></section>"#);
     Ok(())
+}
+
+fn summary(out: &mut String, room: &Entry, f: &Fight) {
+    // A splash wears the weapon twice but lands just one hit.
+    let hits = f.log.iter().flat_map(|row| &row.strikes).filter(|s| s.landed).count();
+    let _ = write!(out, "<h2>Combat summary</h2><p>Hits dealt {} · Hits taken {}<br>Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p>",
+        hits, f.mob_hits, room.hero.hp, f.hp, room.hero.stamina, whole(f.stamina), room.hero.mana, whole(f.mana));
+}
+
+#[test]
+fn rooms_count_landed_strikes_instead_of_weapon_wear() {
+    let now = 1_700_000_000_000;
+    let mut g = Game::create(now, "Hazel").unwrap();
+    site_fight::start(&mut g, true, 3, now).unwrap();
+    let mut room = site_fight::current(&g, now).unwrap().room.clone();
+    room.slots.push(rotations::plain(0));
+    room.rounds.push((0, 0));
+    let mut f = room.fight().unwrap();
+    let strike = f.log[0].strikes[0];
+    f.player_hits = 2;
+    for by_hand in [false, true] {
+        room.by_hand = by_hand;
+        for splash in [true, false] {
+            f.log[0].strikes = vec![siteplay::Strike { landed:!splash, ..strike },
+                siteplay::Strike { foe:2, landed:true, jumped:splash, ..strike }];
+            let mut text = String::new();
+            summary(&mut text, &room, &f);
+            assert!(text.contains(if splash { "Hits dealt 1 ·" } else { "Hits dealt 2 ·" }));
+        }
+    }
 }
 
 /// Shown on every page while the fight keeps the player from other actions.
