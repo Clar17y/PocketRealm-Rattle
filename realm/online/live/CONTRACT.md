@@ -82,7 +82,8 @@ An answer over 1 MiB ends the connection that listens, so the same count waits f
 
 Limits: 256 messages in one room, for 30 seconds while the database gives no answer. After a failure 250 ms until the next try.
 64 other servers, 1,000 zones and a million people in the numbers of one server. One answer of ours names 1,500 people at most,
-because a longer one could end the connection of the server that asked.
+because a longer one could end the connection of the server that asked. The caller keeps 8 MiB of what others have said,
+and takes 256 messages of it before it looks at its own people again.
 
 Resource limits beyond the original are explicit. The caller bounds sessions.
 At most 256 sessions can be without a player. One that was refused three times belongs to them until its last

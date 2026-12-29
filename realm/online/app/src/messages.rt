@@ -18,6 +18,8 @@ use std::thread;
 /// What other servers have said may wait here, in bytes. Each message counts at least as `LEAST`.
 const MOST: usize = 8 << 20;
 const LEAST: usize = 1 << 10;
+/// So many of them have their turn before the door is looked at again.
+const ROUND: usize = 256;
 
 pub(crate) type Publish = mpsc::Sender<Vec<Live>>;
 
@@ -162,7 +164,7 @@ fn ask(store: &dyn Store, question: Question) -> Answer {
 }
 
 /// The other servers of the world.
-struct Shared { store: &'static dyn Store, questions: mpsc::Sender<Question>, held: Arc<AtomicUsize> }
+struct Shared { store: &'static dyn Store, questions: mpsc::Sender<Question> }
 
 pub struct Messages {
     events: mpsc::Receiver<Vec<Live>>,
@@ -172,6 +174,8 @@ pub struct Messages {
     ready: mpsc::Receiver<Answer>,
     rates: chat::Rates,
     shared: Option<Shared>,
+    /// How much of what others have said waits in `ready`.
+    held: Arc<AtomicUsize>,
 }
 
 // Nobody is an administrator as long as the database doesn't say so.
@@ -188,7 +192,10 @@ fn pin(board: &Board, bell: Bell, publish: Publish, socket: String, actor: Claim
 impl Messages {
     pub fn new(events: mpsc::Receiver<Vec<Live>>) -> Self {
         let (answers, ready) = mpsc::channel();
-        Self { events, others: Others::new(None), start: Instant::now(), answers, ready, rates: Default::default(), shared: None }
+        Self {
+            events, others: Others::new(None), start: Instant::now(), answers, ready, rates: Default::default(), shared: None,
+            held: Arc::default(),
+        }
     }
 
     fn now(&self) -> u64 { u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX) }
@@ -231,12 +238,23 @@ impl Messages {
         });
         let (pattern, channels) = onlinelive::channels(&name);
         let channels: Vec<&str> = channels.iter().map(String::as_str).collect();
-        let (bell, held) = (door.bell(), Arc::new(AtomicUsize::new(0)));
-        let ear = Ear { name: name.clone(), answers: self.answers.clone(), held: held.clone(), lost: false, ring: move || bell.ring() };
+        let bell = door.bell();
+        let ear = Ear { name: name.clone(), answers: self.answers.clone(), held: self.held.clone(), lost: false, ring: move || bell.ring() };
         if let Err(message) = onlinelink::listen(&[pattern.as_str()], &channels, ear) { crate::log::say(message); }
         live.share();
         self.others = Others::new(Some(name));
-        self.shared = Some(Shared { store, questions, held });
+        self.shared = Some(Shared { store, questions });
+    }
+
+    /// None if there is no answer, or if the others have had their turn. `heard` counts what they said in this round.
+    fn next(&self, heard: &mut usize) -> Option<Answer> {
+        if *heard >= ROUND { return None; }
+        let answer = self.ready.try_recv().ok()?;
+        if let Answer::Heard(size, _) = &answer {
+            *heard += 1;
+            self.held.fetch_sub(*size, Ordering::Relaxed);
+        }
+        Some(answer)
     }
 
     fn publish(&self, channel: String, body: Vec<u8>) {
@@ -248,6 +266,7 @@ impl Messages {
     pub fn drain(&mut self, live: &mut Bridge, door: &mut Door, requests: &mut VecDeque<(Ticket, onlinedoor::Request)>,
                  board: &Arc<Board>, publish: &Publish, clock: &Arc<Clock>) {
         self.join(live, door);
+        let mut heard_now = 0;
         loop {
             for job in std::mem::take(&mut live.jobs) {
                 match job {
@@ -268,17 +287,14 @@ impl Messages {
                 }
             }
             let now = self.now();
-            while let Ok(answer) = self.ready.try_recv() {
+            while let Some(answer) = self.next(&mut heard_now) {
                 match answer {
                     Answer::Give(input) => self.others.own(now, input),
                     Answer::Members(room, members) => { self.others.members(now, &room, members); }
                     Answer::Counted(id, count) => self.others.counted(&id, count),
                     Answer::Listening(channels) => self.others.listening(now, channels),
                     Answer::Joined => self.others.joined(now),
-                    Answer::Heard(size, heard) => {
-                        if let Some(shared) = &self.shared { shared.held.fetch_sub(size, Ordering::Relaxed); }
-                        self.others.heard(now, heard);
-                    }
+                    Answer::Heard(_, heard) => self.others.heard(now, heard),
                 }
             }
             while let Ok(batch) = self.events.try_recv() {
@@ -313,6 +329,8 @@ impl Messages {
                 }
             }
         }
+        // The rest comes right after the next look at the door.
+        if heard_now >= ROUND { door.bell().ring(); }
         if let Some((sessions, players)) = live.take_online() {
             crate::schedule::presence(sessions, players.len());
             onlinepeople::set_online_players(&players);
@@ -359,32 +377,54 @@ mod tests {
         assert!(matches!(ask(&Fixed(Err(onlinelink::Away), Mutex::default()), Question::Look(String::new())), Answer::Listening(None)));
     }
 
+    const CHAT: &str = "pocketrealm:realtime:chat-message";
+
+    fn chat(size: usize) -> Vec<u8> { format!(r#"{{"channelId":"world","message":"{}"}}"#, "x".repeat(size)).into_bytes() }
+
+    /// The ear of a server with the name `one`, and where its words go.
+    fn ear() -> (Ear<impl Fn() + Send>, Messages) {
+        let messages = Messages::new(mpsc::channel().1);
+        let (answers, held) = (messages.answers.clone(), messages.held.clone());
+        (Ear { name: "one".to_string(), answers, held, lost: false, ring: || {} }, messages)
+    }
+
+    /// Takes everything out, and says how much each round has found.
+    fn rounds(messages: &Messages) -> Vec<usize> {
+        let round = || {
+            let mut heard = 0;
+            std::iter::from_fn(|| messages.next(&mut heard)).count()
+        };
+        std::iter::repeat_with(round).take_while(|count| *count > 0).collect()
+    }
+
     #[test]
     fn the_ear_never_waits_and_holds_only_so_much() {
-        let (answers, ready) = mpsc::channel();
-        let held = Arc::new(AtomicUsize::new(0));
-        let mut ear = Ear { name: "one".to_string(), answers, held: held.clone(), lost: false, ring: || {} };
+        let (mut ear, messages) = ear();
         ear.joined();
-        assert!(matches!(ready.try_recv(), Ok(Answer::Joined)));
-        let chat = |text: &str| format!(r#"{{"channelId":"world","message":"{text}"}}"#).into_bytes();
+        assert!(matches!(messages.next(&mut 0), Some(Answer::Joined)));
         // Its own question comes back too. Everything else that it says itself is dropped before it waits, and so is nonsense.
         let own = |id: &str| format!(r#"{{"uid":"one",{id}"type":5,"opts":{{"rooms":["r"]}}}}"#).into_bytes();
         ear.heard("socket.io-request#/#", own(""));
         ear.heard("socket.io-request#/#", own(r#""requestId":"one-1","#));
-        ear.heard("pocketrealm:realtime:chat-message", b"nonsense".to_vec());
-        assert!(matches!(ready.try_recv(), Ok(Answer::Heard(LEAST, Heard::Echo(id))) if id == "one-1"));
-        assert!(ready.try_recv().is_err());
+        ear.heard(CHAT, b"nonsense".to_vec());
+        assert!(matches!(messages.next(&mut 0), Some(Answer::Heard(LEAST, Heard::Echo(id))) if id == "one-1"));
+        assert!(messages.next(&mut 0).is_none());
         let mut fill = |count: usize, size: usize| {
-            for _ in 0..count { ear.heard("pocketrealm:realtime:chat-message", chat(&"x".repeat(size))); }
-            let mut sum = 0;
-            let mut found = 0;
-            while let Ok(Answer::Heard(size, _)) = ready.try_recv() { (sum, found) = (sum + size, found + 1); }
-            held.fetch_sub(sum, Ordering::Relaxed);
-            found
+            for _ in 0..count { ear.heard(CHAT, chat(size)); }
+            rounds(&messages).iter().sum::<usize>()
         };
-        // One place is taken by the question that nobody has given back.
-        assert_eq!((fill(10_000, 1), fill(20, 1_000_000)), (MOST / LEAST - 1, 8));
-        assert_eq!(fill(1, 1), 1);
+        // Whatever is taken out makes room again.
+        assert_eq!((fill(10_000, 1), fill(20, 1_000_000), fill(10_000, 1)), (MOST / LEAST, 8, MOST / LEAST));
+    }
+
+    #[test]
+    fn others_never_keep_the_thread_for_themselves() {
+        let (mut ear, messages) = ear();
+        for _ in 0..ROUND + 10 { ear.heard(CHAT, chat(1)); }
+        assert_eq!(rounds(&messages), [ROUND, 10]);
+        // What this server itself has asked for doesn't count.
+        for _ in 0..ROUND + 10 { messages.answers.send(Answer::Joined).unwrap(); }
+        assert_eq!(rounds(&messages), [ROUND + 10]);
     }
 
     #[test]
