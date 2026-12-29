@@ -189,7 +189,7 @@ class Late(patrol.Campaign):
 
 @dataclass
 class Text:
-    """What the original says at one step."""
+    """One lesson, with local wording where the controls differ."""
     banner: str
     title: str
     body: str
@@ -258,7 +258,8 @@ def guided(who, texts, step, ready):
     for path in ("/", "/character", "/explore", "/map", "/skills"):
         page = who.look(path)
         shown = bars(page)
-        check("banner", text.banner in shown, True)
+        banner = "Step complete." if 1 <= step <= 5 and ready else text.banner
+        check("banner", banner in shown, True)
         check("marked menu entry", marked(page), [tab] if tab else [])
         check("link to the next page", f'href="{who.path(to)}"' in shown, bool(to) and to != path
               and not (step == DONE and ready))
@@ -266,7 +267,10 @@ def guided(who, texts, step, ready):
         waits = step == DONE and not ready and path != "/"
         check("choices", page.values(who.path(GUIDE), "step"), [] if waits else list(map(str, choices)))
     home = unescape(who.look().html)
-    if step >= EXPLORING or step == 5:
+    if step == 5:
+        expected = "Attribute points spent" if ready else 'Spend your remaining attribute points on <a href="' + who.path("/character") + '">Character</a>.'
+        check("attribute lesson", expected in home, True)
+    if step >= EXPLORING:
         check("text on Location", (text.title in home, text.body in home), (True, True))
     who.counts["guided pages"] += 5
 
@@ -1097,13 +1101,15 @@ def passes(binary, assets, start, rows, counts):
                     if label is not None:
                         check("pool", label.split(":")[0], pool)
                         label = label.split(": ")[1]
+                        if label == "Sustainable":
+                            label = "Recovery covers the average cost"
                         rounds = re.fullmatch(r"~([\d,]+) rounds? before exhaustion", label)
                         # The original counts passes and calls them rounds.
                         label = f"Runs out after about {rounds[1]} pass{'' if rounds[1] == '1' else 'es'}" if rounds else label
                     expected.append((pool, cost, regained, label or ""))
                 check(f"pass {i}", line.findall(html), expected)
                 size = len(row["slots"])
-                check("steps", f"Cost of one pass · {size} step{'s'*(size > 1)}</h3>" in html, True)
+                check("steps", f"Estimated cost per pass · {size} step{'s'*(size > 1)}</h3>" in html, True)
                 counts["passes"] += 1
 
 
@@ -1133,6 +1139,18 @@ def app(binary, assets, start, counts):
 def run(binary, assets):
     plans, pages = reference("tutorial-plans"), reference("guide-pages")
     texts = [Text(*row) for row in pages["lessons"]]
+    # Keep the original checks for unchanged copy and every menu destination.
+    texts[0].banner = "Welcome! Let’s learn the basics."
+    texts[3].banner = "Learn a talent. Spend talent points in Talents and attribute points on Character."
+    texts[5].banner = "Spend your remaining attribute points on Character."
+    texts[6].banner = "Choose “Spend 100 turns exploring”."
+    texts[6].body = "You can choose the amount on later trips."
+    texts[7].banner = "Clear an encounter site."
+    texts[8].banner = "Gather materials for two crafting orders."
+    texts[10].banner = "Make one Oak Plank or Copper Ingot."
+    texts[10].body = "Make another in a separate order for the next step."
+    texts[11].banner = "Make one more crafting order."
+    texts[11].body = "Any recipe counts."
     ordinary = patrol.reference(ROOT / "game")
     sword = ordinary["sword"]
     games = {g["name"]: g for g in plans["games"]}

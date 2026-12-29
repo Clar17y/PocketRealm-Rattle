@@ -480,6 +480,8 @@ def bans(app):
                 expect(host.request("/do/ban", dict(again, csrf=host.csrf)), 409)
             host.decide(address(A), "unban", "No longer banned")
             a, b = live.login(A, 100), live.login(B, 100)
+            event = next(iter(host.page("/events/1").options["event"].values()))
+            start = host.fields("/events/1", "event", event=event)
             pause = host.fields("", "pause")
             host.decide("", "pause", "Game paused")
             with guard(save):
@@ -494,7 +496,13 @@ def bans(app):
             # The host works on, only the world waits.
             host.decide(address(B), "turns", "5 turns given", amount=5)
             with guard(save):
-                host.refuse("/events/1", "event", 423, "Continue it first", event=next(iter(host.page("/events/1").options["event"].values())))
+                paused = host.page("/events/1")
+                require("Resume play to start an event." in paused.html and "event" not in paused.options, "start hidden")
+                # Check the pause itself as well as refusal of an out-of-date form.
+                expect(host.request("/do/event", start), 409)
+                start["rev"] = host.fields("", "continue")["rev"]
+                page = host.page(reply=host.request("/do/event", start), status=423)
+                require("Nothing has changed" in page.html and "Continue it first" in unescape(page.html), "still paused")
         with party.server(app, save, RESUME) as live:
             host, a = Host(live), live.login(A, 100)
             with guard(save):

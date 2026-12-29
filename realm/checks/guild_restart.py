@@ -199,6 +199,14 @@ def offered(client, view, action):
     return any(path == client.base+"/play/guild-"+action for path, _ in view.forms)
 
 
+def used_reroll(client, form):
+    """No new offer, even if the previous request is resubmitted at the new revision."""
+    board = look(client, "/guild/contracts")
+    require(not offered(client, board, "reroll") and board.html.count("Next reroll Monday at 00:00 UTC") == 1,
+            "one weekly reroll per officer")
+    return [(key, client.rev if key == "rev" else value) for key, value in form]
+
+
 def submit(client, action, form, notice):
     reply = client.request("/play/guild-"+action, form)
     if action in ("create", "turns", "materials", "reroll"):
@@ -590,7 +598,7 @@ def replacements(app):
                     fresh = fields(a, look(a, "/guild/contracts"), "reroll", contract=2)
                     require(dict(saved)["kind"] == dict(fresh)["kind"] == "2", "same kind again")
                     deny(a, "reroll", saved, 400, "INVALID_CONTRACT")
-                used = fields(c, look(c, "/guild/contracts"), "reroll", contract=2)
+                used = used_reroll(c, [("csrf", c.csrf), ("player", C), *fresh[2:]])
                 press(a, "/guild/members", "transfer", "Leadership transferred to Briar", target=2)
                 press(b, "/guild/members", "kick", "Alder was kicked", target=1)
                 press(b, "/guild/members", "kick", "Cedar was kicked", target=3)
@@ -656,7 +664,7 @@ def rerolls(app):
                         and after.html.count("+0 Renown") == 1, "one other contract")
                 require(look(b, "/guild/contracts").html.count("+0 Renown") == 1, "the same for everybody")
                 with guard(save):
-                    rest = fields(a, look(a, "/guild/contracts"), "reroll", contract=0)
+                    rest = used_reroll(a, form)
                     deny(a, "reroll", rest, 400, "WEEKLY_LIMIT_REACHED")
                     require("Quest tokens · 25" in a.request("/quest-shop")[2].decode(), "tokens left")
                 last = a.rev

@@ -41,7 +41,7 @@ class Chat(unittest.TestCase):
                                            "pages": 30, "rows": 169}),
             ("worldevents", "event_restart", {"kills": 1}),
             ("vex", "vex_restart", {"saves_sha256": None}),
-            # The gathering instructions changed on the first character's home page.
+            # The first home page has new guide and gathering instructions.
             ("wiki", "arrival_compare", {"replay_sha256": None}),
         ):
             with self.subTest(campaign=name):

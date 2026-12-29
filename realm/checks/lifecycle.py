@@ -103,7 +103,7 @@ def frame(port, path, form=None, *, origin="same", media=FORM, extra="", abandon
 
 def receipt(response, rev, spent, remaining):
     page = ok(response)
-    check("receipt", f"Saved · Spent {spent} turns · {remaining:,} remaining" in page, True)
+    check("receipt", f"Saved · Spent {spent} turn{'s' if spent != 1 else ''} · {remaining:,} remaining" in page, True)
     check("revision", f"<span>Save {rev}</span>" in page, True)
 
 
