@@ -2934,7 +2934,11 @@ fn trip_log(out: &mut String, g: &Game, visible: &Game, trip: &world::Trip, lane
     event_page::active(out, &trip.marks, true);
     wares::shown(out, g, if travel { profile::TRAVEL } else { profile::WORLD_JOURNEY });
     let scenes = journey_rewards(out, g, lane, a.skill, trip.skill_xp, trip.character_xp)?;
-    rolled_drops(out, g, trip.at, &trip.drops);
+    // A pending session at the same time can belong to an earlier journey.
+    if !trip.drops.is_empty() {
+        out.push_str("<h3>Loot rolled</h3>");
+        rolled_items(out, &trip.drops);
+    }
     out.push_str(r#"</div><div class="continue">"#);
     if g.hero.recovery > 0 {
         out.push_str(r#"<a class="primary" href="/rest">Recover at camp</a>"#);
@@ -3049,7 +3053,6 @@ fn journey(out: &mut String, g: &Game, visible: &Game) -> Outcome<()> {
         out.push_str("<h3>Ambush loot rolled</h3>");
         drops(out, &r.drops);
     }
-    overflow_hint(out, g, r.at);
     out.push_str(r#"</div><div class="continue">"#);
     if g.hero.recovery > 0 {
         out.push_str(r#"<a class="primary" href="/rest">Recover at camp</a><a href="/map">World map</a>"#);
@@ -5600,8 +5603,9 @@ mod tests {
     }
 
     #[test]
-    fn access_travel_and_journey_history_survive_changes_of_location() {
+    fn access_travel_and_journey_history_survive_changes_of_location_and_simultaneous_loot() {
         let mut g = mapped(7, 6, 7);
+        g.bag.pending.push(cargo::Session { id:1, at:NOW, items:vec![cargo::Drop { code:1, quantity:1 }] });
         let w = g.world.as_mut().unwrap();
         let mut trip = world::Trip {
             form:styles::PLAIN, boon:crate::guild_log::Boon::NONE,
@@ -5623,9 +5627,13 @@ mod tests {
         assert!(travel.contains("120 turns refunded") && travel.contains("2 × Tin Ore"));
         let journey = render(&g, "/journey", NOW, None).unwrap();
         assert!(journey.contains("Bountiful Harvest") && journey.contains("Visit Thornwall"));
+        assert!(journey.contains("2 × Tin Ore") && journey.contains("Pending loot (1)"));
+        assert!(!journey.contains("Rolled items that") && !travel.contains("Rolled items that"));
         assert!(!journey.contains("/#gather"));
         g.world.as_mut().unwrap().recent = 0;
-        assert!(render(&g, "/journey", NOW, None).unwrap().contains("Forest Edge · Last journey"));
+        let quiet = render(&g, "/journey", NOW, None).unwrap();
+        assert!(quiet.contains("Forest Edge · Last journey") && quiet.contains("The forest was quiet"));
+        assert!(quiet.contains("Pending loot (1)") && !quiet.contains("Rolled items that"));
         assert_eq!(render(&g, "/travel-log", NOW, None).unwrap(), travel);
         let trip = g.world.as_mut().unwrap().trip.as_mut().unwrap();
         trip.form.ranged = 8;
