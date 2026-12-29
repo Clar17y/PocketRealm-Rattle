@@ -64,7 +64,8 @@ fn restore(v: &Json) -> Work<Vec<Active>> {
 // Only an older world has potions of the kinds 15 and 16. Without them a room is saved as it was before they were known,
 // so that the version before this one can continue it.
 pub(super) fn potions(all: &[u32; 17]) -> Vec<u32> {
-    all.iter().take(if all[15] == 0 && all[16] == 0 { 14 } else { 17 }).copied().collect()
+    let older = all.iter().skip(14).any(|&n| n > 0);
+    all.iter().take(if older { 17 } else { 14 }).copied().collect()
 }
 
 pub(super) struct Room {
