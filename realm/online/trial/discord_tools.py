@@ -116,14 +116,11 @@ def setup():
     assert all(method != 'POST' for method, _, _ in box.received)
     assert 'Starter messages: 0 posted, 14 existing.' in out and 'AutoMod rules: 0 created, 4 updated.' in out
     assert settings.read_text() == saved
-    state[rules][-1]['trigger_type'] = 4
-    box.received.clear()
-    invoke('setup', error='stale')
-    assert not any(method == 'PATCH' and path.startswith(rules) for method, path, _ in box.received)
-    state[rules][-1].update(name='other', trigger_type=3)
-    box.received.clear()
-    invoke('setup', error='conflicting')
-    assert not any(method == 'PATCH' and path.startswith(rules) for method, path, _ in box.received)
+    for row, error in [(dict(trigger_type=4), 'stale'), (dict(name='other', trigger_type=3), 'conflicting')]:
+        state[rules][-1].update(row)
+        box.received.clear()
+        invoke('setup', error=error)
+        assert not any(method == 'PATCH' and path.startswith(rules) for method, path, _ in box.received)
     for status, error in [(401, 'DISCORD_BOT_TOKEN'), (403, 'permissions'), (404, 'IDs'), (429, 'Wait'), (500, 'connection')]:
         box.received.clear()
         box.reply = lambda method, path, body: (status, dict(message=TOKEN, retry_after=0.1)) if path == roles else reply(method, path, body)

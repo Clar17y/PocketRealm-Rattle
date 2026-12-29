@@ -10,6 +10,7 @@ pub fn finish(output: ResultOf<String>) -> ExitCode {
         Ok(_) => "Cannot write to stdout.",
         Err(reason) => reason,
     };
+    // A bad setting comes back as its name. Every other error is a sentence.
     if error.contains('_') && !error.contains(' ') {
         let _ = writeln!(io::stderr(), "Check {error}.");
     } else {

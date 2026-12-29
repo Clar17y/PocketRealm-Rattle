@@ -74,7 +74,7 @@ export function handle(lab, db, r, command, step) {
   }
   if (command==='emojis') {
     if (route==='GET '+app) return {body:{items:db.items}}
-    if (route==='POST '+app) return create(db.items,'emoji',{name:body.name})
+    if (route==='POST '+app) return create(db.items,'emoji')
     throw Error('Unexpected emoji route')
   }
   if (route==='GET users/@me') return {body:{id:id(1)}}
@@ -156,7 +156,7 @@ export function host(command, cases) {
   return Object.assign(cases,{async play(lab) {
     const setup = command==='setup'
     lab.setupFetch = setup && !native
-    if (setup && !native) await compileSetup()
+    if (lab.setupFetch) await compileSetup()
     if (!setup) {
       mkdirSync(assets+'/icons',{recursive:true})
       for (const [name,data] of [['hp_full.png',[0,255]],['bar_empty.png',[1]],['icons/ko.PNG',[2,3,4]],

@@ -39,6 +39,7 @@ try {
     if (database && (result.stdout.includes(database) || (native && result.stderr.includes(database))))
       throw Error('Database URL disclosed')
     const actual = {code:result.status, stdout:result.stdout, diagnostic:!!result.stderr}
+    let output = actual
     if (!native) {
       // The pinned CLI loops over a non-iterable page. Keep its real exit as well as
       // the bytes from the original service for the same successful query.
@@ -46,11 +47,10 @@ try {
       if (filters) {
         assert(result.stderr.includes('tickets is not iterable'), name)
         const page = await service.listSupportTicketsForExport(filters)
-        steps.push({name, args, script:actual, output:{
-          code:0, stdout:page.tickets.map(service.supportTicketToJsonl).join(''), diagnostic:false,
-        }})
-      } else steps.push({name, args, script:actual, output:actual})
-    } else steps.push({name, args, output:actual})
+        output = {code:0, stdout:page.tickets.map(service.supportTicketToJsonl).join(''), diagnostic:false}
+      }
+    }
+    steps.push(native ? {name, args, output} : {name, args, script:actual, output})
     const wanted = expected[steps.length - 1]
     if (native && wanted) delete wanted.script
     if (!record && !isDeepStrictEqual(wanted, steps.at(-1))) {

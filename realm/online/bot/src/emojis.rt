@@ -9,9 +9,7 @@ type Map = BTreeMap<String, String>;
 
 fn entry(row: &Json) -> ResultOf<(String, String)> {
     let name = text(row, "name");
-    if !(2..=32).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        return Err(INVALID);
-    }
+    if !botrules::emoji_name(name) { return Err(INVALID); }
     Ok((name.to_string(), id(row)?.to_string()))
 }
 

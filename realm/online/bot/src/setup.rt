@@ -179,10 +179,11 @@ impl Api<'_> {
         let moderation = automod::apply(self, lookup(&channels, "mod-log")?, extra)?;
         let line = local::save(&url)?;
         let mut out = "Discord server setup complete.\n".to_string();
+        let updated = rooms.existing;
         for (name, count) in [("Roles", roles), ("Categories", groups), ("Channels", rooms)] {
             out.push_str(&format!("{name}: {} created, {} existing.\n", count.created, count.existing));
-            if name == "Channels" { out.push_str(&format!("Channel placement/permissions updated: {}.\n", count.existing)); }
         }
+        out.push_str(&format!("Channel placement/permissions updated: {updated}.\n"));
         out.push_str(&format!("Starter messages: {} posted, {} existing.\n", messages.created, messages.existing));
         out.push_str(&format!("AutoMod rules: {} created, {} updated.\n\n", moderation.created, moderation.existing));
         out.push_str(&format!("Set this on the API service if webhook mirroring is enabled:\n{line}\n\n"));
