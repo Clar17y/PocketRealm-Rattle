@@ -12,7 +12,7 @@ import battle
 import rows
 import world
 from check import Proxy, eventually, held, put, run_tests, server, soon, sql, standstill, turns, waits, warm_visit
-from link import Redis
+from link import Redis, shared
 from rounds import before_step, expedition_fixture, login, signup_path
 
 CACHES = "equipment:stats", "guild:member", "guild:modifiers", "player:zone"
@@ -31,7 +31,7 @@ def beside(program, *url, keys=(), **settings):
     box = Shared()
     box.keys.update(dict.fromkeys(keys, "another server"))
     try:
-        with server(program, *url, SHARED_WORLD=1, REDIS_URL=box.url, ALLOW_INSECURE_REDIS=1, **settings) as s:
+        with server(program, *url, **shared(box), **settings) as s:
             yield s, box
     finally:
         box.close()
