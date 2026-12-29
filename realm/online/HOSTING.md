@@ -523,7 +523,9 @@ bazel build //realm/online/bot:discordbot &&
    [gateway intents](https://discord.com/developers/docs/events/gateway#gateway-intents).
    Install in your guild with `bot` and `applications.commands`.
 2. Run [`./discordbot setup`](bot/README.md#set-up-a-discord-server) in a private folder to create the roles and channels.
-   It prints the settings for the bot except the IDs of the staff roles. To do this by hand, create a health channel, announcement channel, duel channel,
+   It prints the IDs of the support category, of five channels and of the player, verified and level roles. Copy the
+   IDs of the staff roles from Discord. The other settings are in the table below.
+   To do this by hand, create a health channel, announcement channel, duel channel,
    private staff triage channel and support category.
    Create player and verified roles. Give the bot permission to view the channels, read history, send messages,
    embed links, create and manage private threads, send in threads and manage roles.

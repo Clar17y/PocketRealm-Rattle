@@ -62,11 +62,11 @@ Wall time is fixed. The original loads `time.mjs` to divide its three job interv
 
 Both labs check the bot token on Discord REST requests except interaction callbacks and webhooks. Discord bodies must contain JSON with media type `application/json`. The gateway requires `v=10` and `encoding=json` and checks the token on identify and resume. REST requests need a `User-Agent` of the form `DiscordBot (address, version)`. After sign-in a heartbeat must carry the number of an event, from the last acknowledged one to the latest one sent, or `null` while none is acknowledged. These checks happen before comparison. The gateway supports small masked client frames and JSON dispatch.
 
-The stand-ins cover the requests exercised by the bot. The standalone lab uses hand-written game answers, including incomplete and malformed replies. It tests client behavior against those answers. It does not check live authentication, Discord permissions or rendering, game persistence or the operator scripts for previews and emojis.
+The stand-ins cover the requests exercised by the bot. The standalone lab uses hand-written game answers, including incomplete and malformed replies. It tests client behavior against those answers. It does not check live authentication, Discord permissions or rendering, game persistence or the original's preview scripts for developers.
 
 ## Bot and game together
 
-The paired lab uses the same Discord stand-in. A local HTTPS relay forwards the bot's game requests to the running server with a repeatable request ID. It sends the original response bytes back to the bot and decodes a copy for comparison. The server has its own database and cache. The bot uses a separate in-memory cache. It talks to the server through the game API and inherits the lab's server settings. Outside services stay inside the lab.
+The paired lab uses the same Discord stand-in. A local HTTPS relay forwards the bot's game requests to the running server with a repeatable request ID and, as a proxy would, with an address. Each suite has its own, because a replacement server keeps running and counts the requests of each address. The relay sends the original response bytes back to the bot and decodes a copy for comparison. The server has its own database and cache. The bot uses a separate in-memory cache. It talks to the server through the game API and inherits the lab's server settings. Outside services stay inside the lab.
 
 Run from the root with the same game checkout and prepared images.
 
