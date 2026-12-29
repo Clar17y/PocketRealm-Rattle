@@ -145,12 +145,14 @@ function exits(cwd) {
   check(2,'replay','pure-diff','pure-missing')
   const file = join(cwd,'pure')
   const good = readFileSync(file)
+  env.BOT_PURE_TIMEOUT_MS = "500"
   for (const reply of ['', 'process.stdout.write("{")', 'console.log(\'{"value":1}\')']) {
     writeFileSync(file,"setInterval(()=>{},1000); process.stdin.on('data',()=>{"+reply+"})")
     assert.match(check(2,'replay','pure-match').stderr,/Timed out/)
   }
   writeFileSync(file,"process.stdin.on('data',()=>console.log('{\"value\":1}\\n{\"value\":1}'))")
   assert.match(check(2,'replay','pure-match').stderr,/Extra answer/)
+  delete env.BOT_PURE_TIMEOUT_MS
   writeFileSync(file,good)
   const result = check(1,'replay','pure-diff','pure-match')
   assert.match(result.stdout,/pure-match 1 calls 0 different/)

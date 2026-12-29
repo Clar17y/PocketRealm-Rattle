@@ -41,11 +41,12 @@ async function answers(name,steps) {
   const ended = once(child,'exit')
   const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]()
   let wrong = 0
+  const timeout = Number(process.env.BOT_PURE_TIMEOUT_MS ?? 10000)
   async function bounded(promise) {
     let timer
     try {
       return await Promise.race([promise,new Promise((_,reject)=>{
-        timer = setTimeout(()=>reject(Error(name+': Timed out waiting for pure bot')),3000)
+        timer = setTimeout(()=>reject(Error(name+': Timed out waiting for pure bot')),timeout)
       })])
     } finally { clearTimeout(timer) }
   }
