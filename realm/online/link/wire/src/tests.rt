@@ -105,7 +105,8 @@ fn answers_tell_who_is_there_and_no_secret()
     let recorded = recorded();
     let (_, _, body) = recorded.iter().find(|it| it.1 == ANSWERS).unwrap();
     let (id, there) = read_people(body).unwrap();
-    let anna = Person { id: "SOCKET-ID-OF-SOMEBODY".to_string(), player: "P".to_string(), rooms: list(&["SOCKET-ID-OF-SOMEBODY", "chat:zone:Z"]) };
+    let rooms = list(&["SOCKET-ID-OF-SOMEBODY", "chat:zone:Z"]);
+    let anna = Person { id: "SOCKET-ID-OF-SOMEBODY".to_string(), player: "P".to_string(), rooms };
     assert!(id == "g3Xy_J" && there == vec![anna.clone()]);
     let own = people("g3Xy_J", vec![anna]);
     assert_eq!(String::from_utf8(own.clone()).unwrap(), concat!(
@@ -196,7 +197,10 @@ fn no_byte_does_harm()
         }
     }
     // Bytes, dates, the short float and a mark without a meaning, each complete.
-    for hex in ["c1", "c400", "c50000", "c600000000", "c70000", "c8000000", "c90000000000", "ca00000000", "d40000", "d6ff00000000", "d7ff0000000000000000"] {
+    for hex in [
+        "c1", "c400", "c50000", "c600000000", "c70000", "c8000000", "c90000000000", "ca00000000", "d40000", "d6ff00000000",
+        "d7ff0000000000000000",
+    ] {
         assert!(pack::read(&bytes_of(hex)).is_none(), "{hex}");
     }
     // Text that is none, and a name that is no text.
@@ -255,7 +259,8 @@ fn forms_that_almost_fit_are_refused()
     // Another kind of packet, another place for it, nothing at all.
     for packet in [
         object! { "type": 5u32, "data": vec!["e"], "nsp": "/" }, object! { "type": 2u32, "data": vec!["e"], "nsp": "/admin" },
-        object! { "data": vec!["e"] }, object! { "type": 2u32, "data": Vec::<String>::new() }, object! { "type": 2u32, "data": "e" }, Json::Null,
+        object! { "data": vec!["e"] }, object! { "type": 2u32, "data": Vec::<String>::new() }, object! { "type": 2u32, "data": "e" },
+        Json::Null,
     ] {
         assert!(whole("a".into(), packet, place()).is_none());
     }
@@ -263,7 +268,8 @@ fn forms_that_almost_fit_are_refused()
     assert!(whole("a".into(), object! { "type": 2u32, "data": vec!["e"] }, place()).is_some());
     for request in [
         r#"{}"#, r#"[]"#, r#"{"uid":"a","type":4}"#, r#"{"uid":"a","type":4,"opts":{}}"#, r#"{"uid":"a","type":3,"opts":{"rooms":["r"]}}"#,
-        r#"{"uid":"a","type":"4","opts":{"rooms":["r"]}}"#, r#"{"type":4,"opts":{"rooms":["r"]}}"#, r#"{"uid":"a#b","type":4,"opts":{"rooms":["r"]}}"#,
+        r#"{"uid":"a","type":"4","opts":{"rooms":["r"]}}"#, r#"{"type":4,"opts":{"rooms":["r"]}}"#,
+        r#"{"uid":"a#b","type":4,"opts":{"rooms":["r"]}}"#,
         r#"{"uid":"a","type":5,"opts":{"rooms":["r"]}}"#, r#"{"uid":"a","requestId":"","type":5,"opts":{"rooms":["r"]}}"#,
         r#"{"uid":"a","requestId":"q","type":6,"opts":{"rooms":["r"]}}"#, r#"{"uid":"a","requestId":"q","type":4.5,"opts":{"rooms":["r"]}}"#,
         r#"{"uid":"a","type":-1,"opts":{"rooms":["r"]}}"#,

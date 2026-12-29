@@ -20,8 +20,9 @@ const WAIT: u64 = 800;
 const LOOK: u64 = 30_000;
 /// An original with very many people gives an answer that ends the connection. Then the same question waits so long.
 const REST: u64 = 300_000;
-/// Connections that one message names. `linkwire` reads four times as many.
+/// Connections that one message names, and people in one answer. Then both stay far below the longest body that is read.
 const NAMED: usize = 5_000;
+const TOLD: usize = 1_500;
 /// More servers, zones or people than this are a mistake.
 const SERVERS: usize = 64;
 const ZONES: usize = 1_000;
@@ -39,7 +40,15 @@ pub enum Heard {
     People(String, Vec<Person>),
 }
 
-/// None if this server said it itself, and for everything that `linkwire` refuses.
+/// What a server with this name listens to: a pattern, and whole names. Nothing fits two of them.
+pub fn channels(name: &str) -> (String, Vec<String>) {
+    let whole = vec![
+        linkwire::REQUESTS.to_string(), linkwire::ANSWERS.to_string(), linkwire::answers(name), linkwire::CHAT.to_string(),
+    ];
+    (format!("{}*", linkwire::MESSAGES), whole)
+}
+
+/// None if this server said it itself, if it is the answer for another one, and for everything that `linkwire` refuses.
 pub fn heard(name: &str, channel: &str, body: &[u8]) -> Option<Heard> {
     if channel == linkwire::REQUESTS {
         let request = linkwire::read_request(body)?;
@@ -54,7 +63,7 @@ pub fn heard(name: &str, channel: &str, body: &[u8]) -> Option<Heard> {
     }
     if channel.starts_with(linkwire::ANSWERS) {
         let (id, people) = linkwire::read_people(body)?;
-        return Some(Heard::People(id, people));
+        return if id.starts_with(name) { Some(Heard::People(id, people)) } else { None };
     }
     if !channel.starts_with(linkwire::MESSAGES) { return None; }
     let message = linkwire::read_message(body)?;
@@ -66,14 +75,14 @@ pub enum Work {
     Give(Input),
     /// A body for a channel. Nobody waits until it has left.
     Say(String, Vec<u8>),
-    /// The same for a question with this name. `counted` gets the number of listeners, by this time at the latest.
-    Ask(String, Vec<u8>, u64),
+    /// The same for the question with this name. `counted` gets the number of listeners, by this time at the latest.
+    Ask { id: String, channel: String, body: Vec<u8>, until: u64 },
     /// Another server's question, for `answer`.
     Answer(Request),
     /// Who of these players still belongs to this zone or guild? The answer goes to `members`.
     Read(String, Vec<String>),
-    /// Which servers are there? The answer goes to `listening`.
-    Look,
+    /// Which channels like this have a listener? The answer goes to `listening`.
+    Look(String),
     /// For the log: a room was full, or its messages have waited too long.
     Full,
     Late,
@@ -86,7 +95,11 @@ pub fn answer(hub: &Hub, request: Request) -> Option<(String, Vec<u8>)> {
     let body = match wish {
         Wish::Connections => linkwire::connections(&id, hub.people(&to).into_iter().map(|person| person.id.clone()).collect()),
         Wish::Rooms => linkwire::all_rooms(&id, hub.rooms()),
-        Wish::People => linkwire::people(&id, hub.people(&to)),
+        Wish::People => {
+            let mut people = hub.people(&to);
+            people.truncate(TOLD);
+            linkwire::people(&id, people)
+        }
         _ => return None,
     };
     Some((linkwire::answers(&from), body))
@@ -270,7 +283,7 @@ impl Others {
     pub fn own(&mut self, now: u64, input: Input) {
         match input {
             Input::Publish { to, name, values, members } => {
-                if checked(&to).is_none() { self.say(to.rooms.iter().cloned().collect(), &name, &values); }
+                if self.name.is_some() && checked(&to).is_none() { self.say(to.rooms.iter().cloned().collect(), &name, &values); }
                 self.place(now, true, Input::Publish { to, name, values, members });
             }
             Input::Revoke(room, reason) => {
@@ -344,7 +357,7 @@ impl Others {
         });
         let question = Question { room: room.to_string(), since: now, listeners: None, echo: false, answers: Vec::new() };
         self.questions.insert(id.clone(), question);
-        self.work.push(Work::Ask(id, body, now.saturating_add(WAIT)));
+        self.work.push(Work::Ask { id, channel: linkwire::REQUESTS.to_string(), body, until: now.saturating_add(WAIT) });
     }
 
     /// How many have heard this question. None if Redis has no answer, and then nobody is waited for.
@@ -471,7 +484,7 @@ impl Others {
         let nobody = self.parts.iter().all(|part| part.numbers.world == 0) && hub.numbers().world == 0;
         if nobody && !self.servers.is_empty() { return; }
         self.look = Some(now.saturating_add(LOOK));
-        self.work.push(Work::Look);
+        self.work.push(Work::Look(format!("{}?*", linkwire::ANSWERS)));
     }
 
     /// The channels for answers to a single server. Everybody who is there has one. None if Redis has no answer.
@@ -509,14 +522,18 @@ impl Others {
         self.seen.clear();
         self.changed = false;
         if !everybody && sum.distance(&self.told) == 0 { return; }
-        let ((world, zones), (own_world, own_zones)) = (sum.json(), own.json());
-        let value = object! {
-            "worldOnline": world, "zoneOnline": zones, "ownWorldOnline": own_world, "ownZoneOnline": own_zones,
-        };
+        let (world, zones) = sum.json();
         self.told = sum;
-        if everybody { self.say(vec![WORLD.to_string()], PRESENCE, &[value.clone()]); }
+        if everybody {
+            let (own_world, own_zones) = own.json();
+            self.say(vec![WORLD.to_string()], PRESENCE, &[object! {
+                "worldOnline": world.clone(), "zoneOnline": zones.clone(), "ownWorldOnline": own_world, "ownZoneOnline": own_zones,
+            }]);
+        }
+        // The own people need only the sum, in the words of the original.
         self.work.push(Work::Give(Input::Publish {
-            to: To::room(WORLD), name: PRESENCE.to_string(), values: vec![value], members: Members::new(),
+            to: To::room(WORLD), name: PRESENCE.to_string(), values: vec![object! { "worldOnline": world, "zoneOnline": zones }],
+            members: Members::new(),
         }));
     }
 

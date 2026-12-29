@@ -69,7 +69,7 @@ With a name it follows [SHARED.md](../SHARED.md):
 | Zone or guild, from an original | The own people are checked here again, because the original doesn't check anybody before messages of the system |
 | A new password | `session:revoked` to the room, then number 4 for the same room |
 | Pins | A pin where nobody is on other websites goes to the room `CHANNEL` without `chat:`. No socket is in it, so only servers that keep pins notice it |
-| Online numbers | The own part and the parts of all others. After an original has told only its own part, everybody gets the sum. What a server like this one tells is never answered |
+| Online numbers | The own part and the parts of all others. After an original has told only its own part, everybody gets the sum. What a server like this one tells is never answered. The own people get the sum without the extra fields |
 
 An empty list of rooms means everybody. Whatever comes to one here is not sent at all.
 
@@ -81,7 +81,8 @@ numbers, they replace the nearest part without a name. With several quiet origin
 An answer over 1 MiB ends the connection that listens, so the same count waits for five minutes after the last one.
 
 Limits: 256 messages in one room, for 30 seconds while the database gives no answer. After a failure 250 ms until the next try.
-64 other servers, 1,000 zones and a million people in the numbers of one server.
+64 other servers, 1,000 zones and a million people in the numbers of one server. One answer of ours names 1,500 people at most,
+because a longer one could end the connection of the server that asked.
 
 Resource limits beyond the original are explicit. The caller bounds sessions.
 At most 256 sessions can be without a player. One that was refused three times belongs to them until its last
