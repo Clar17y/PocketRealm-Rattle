@@ -3,7 +3,10 @@
 The process serves one configured guild. Registration replaces the guild commands and exits.
 Only Discord sees its bot identity and interaction tokens. Only the configured game origin
 receives the game key. HTTPS uses TLS 1.3 and checks the host. Redirects are refusals.
-Diagnostics contain fixed descriptions. The game response code, message and body are for handlers.
+Diagnostics use fixed descriptions, counts and validated IDs. Remote bodies stay in the handlers.
+Startup and registration read the process environment only. Export settings before launch.
+A local .env file is ignored. With NODE_ENV=test a normal launch exits before discovery.
+Registration and local comparison calls still run.
 
 ## Connections
 
@@ -44,8 +47,9 @@ or one second without a usable delay. If the delay will not fit, the route stays
 A global limit pauses every request using the bot identity, including retries. Interaction
 callbacks and token webhooks still use their own route limits. A later limit can extend
 the pause. Requests already sent can still complete.
-The bot treats this as a temporary limit, including during private channel setup. It releases
-the notice claim without reporting a failed attempt. An incomplete response ends the call.
+This includes rate limits during private channel setup. An incomplete response ends the call.
+The game proxy must return uncompressed bodies. The client does not decode gzip.
+Nesting beyond 32 arrays or objects turns the whole response into text and can hide an error code.
 Game requests have no automatic retry. A transport failure has no Discord status or code
 and game status zero.
 
@@ -56,14 +60,18 @@ A full queue drops and counts new work. No cache lock is held during an outside 
 The first answer reserves the interaction before sending. A definite rejection of a stale
 duel update can release the reservation. An ambiguous outcome keeps it.
 
-After the first guild snapshot, send the health card once. Start linked roles every minute,
+After the first configured guild snapshot, date the health card after fetching the channel
+and send it once. Start linked roles every minute,
 and ticket and notice work every 30 seconds. Run all three immediately and skip ticks while
 the same job waits or runs. Manual and scheduled role sync share one
 reservation. Repeated link IDs count once per batch. Confirm a link only after every
 required grant succeeds. A later poll can repeat an idempotent role grant after partial
 success or loss of the receipt.
+The bot evaluates chat in arrival order per guild and author until it checks the cooldown.
 Only a successful XP award holds the 90 second cooldown. Release on refusal with the original
 expiry as a receipt. Sync the highest matching role only on a level increase.
+Missing or null results and any eligibility value except JSON true release the claim.
+Role sync requires unsigned integer levels before and after the award.
 Welcome members on entry or when screening changes from pending to approved.
 Cache active threads from THREAD_LIST_SYNC in the configured guild for message XP.
 Staff actions use the configured staff role IDs. Duel buttons check the target user
@@ -71,6 +79,17 @@ for acceptance and decline.
 
 SIGTERM and SIGINT stop the process immediately. A request already sent may still take
 effect. Pending work is lost. A receipt can be lost after its remote effect.
+
+An interaction ID stays reserved for 15 minutes even if Discord refuses the first callback.
+After a successful report, XP adjustment or confirmed cleanup, a refused final edit allows one
+plain confirmation. A lost edit reply does not. Neither repeats the action. Check before retrying.
+A report receipt needs a nonempty ID and status. An incomplete receipt can show Report failed
+even if the ticket was saved. A missing XP total or level suppresses role work and the balance.
+
+A failed test DM, including a terminal rate limit, prompts one attempt to turn the preference off.
+Scheduled delivery releases a rate-limited event without counting it as failed.
+Each poll skips null tickets and events and those without nonempty string IDs. It tries each ID
+once per batch, even if an earlier attempt released its claim. Other entries can still proceed.
 
 ## Replay limits
 
@@ -113,6 +132,34 @@ leaves the card and buttons intact. The original can replace the whole card with
 update in both cases. In `support-status` step 7 this bot omits the redundant message edit.
 The game update, thread notice and private confirmation still run.
 
+Only posts by the READY user qualify for cleanup. Without that identity cleanup stops.
+A filter made blank only by stripping U+FEFF matches nothing. Leading custom emoji may
+precede punctuation, but reversing them can hide the ID. A following underscore can prevent
+a match even after a hyphen. For ties within a millisecond, cleanup keeps the numerically
+largest snowflake even where text order differs.
+
+Each ticket ID occupies one literal URL segment, including any percent escapes.
+Only string thread and reporter IDs count, even on a conflict read. Numeric IDs can lead to
+an extra creation attempt or a missing invitation. A missing follow-up title leaves a blank line.
+Status edits expect LF lines and update only the first matching display. CRLF can cause a short
+replacement without buttons. The thread notice waits for the edit and can miss a closing thread.
+
+## Game data visible in Discord
+
+- Future regeneration times give zero elapsed time. A pre-1970 regeneration time fails the bank read,
+  and a pre-1970 ticket in the selected batch fails the unposted list.
+- Link code redraws share one 15-minute expiry. A role receipt counts the committed update even
+  if the link disappears before a second read could see it.
+- Duel creation and acceptance use the action start time. Reads consume part of the two minutes,
+  and an acceptance begun just before expiry can finish later. If both players fail validation,
+  the challenger error takes priority.
+- The XP date and ten-minute duplicate cutoff use the worker attempt time. A wait across midnight
+  or the cutoff can change eligibility. Concurrent messages cannot both earn the last daily point.
+- Ranks use integer XP before display rounding, so two large scores can look equal at different ranks.
+  Casino totals use 64 bits and can rank players past the original signed 32-bit limit.
+- Lookups share a catalogue snapshot per request, so a newly removed drop may still appear.
+  Invalid recipes can show Unknown material or a null quantity.
+
 ## Malformed game replies
 
 Handlers check the data needed to build a card. A malformed challenge response fails
@@ -129,6 +176,23 @@ has a different number or none, this bot refuses the action. The original uses t
 
 For player commands a successful response without the requested object or list leaves
 the deferred reply showing "thinking", as in the original (`malformed` steps 28 to 30).
+A scalar in place of an object or list can also leave the reply open. A bodyless link success
+shows Link failed. A skills object shows no skills. Missing labels can show blank names.
+Profile titles and realms require strings, and only numeric rank totals appear beside positions.
+Custom skill names use native word separators and uppercase the first Unicode scalar.
+Waits use unsigned 64-bit minutes.
+
+Missing command options act like empty strings. Rank warns, lookups miss and wiki searches
+for empty text. Even a match requires a list of nonempty suggestions. Missing drop or zone
+lists can look empty. Wiki requires titles and URLs even after five results or for off-site rows.
+Link destinations use native trimming and one escape pass, which can drop trailing Unicode
+space or leave a query apostrophe literal.
+
+Preferences require known types and boolean flags. Invalid rows fail the initial menu or
+give a saved-state follow-up on refresh. Missing or non-string notice names can be delivered
+and acknowledged as blank. Turn notices need both counts. Grouping assumes unsigned integers
+and can misplace commas on signed or fractional input.
+
 The following replies deliberately differ. Step numbers include the initial ready step.
 
 | Suite | Steps | Original | This bot |
@@ -140,3 +204,18 @@ The following replies deliberately differ. Step numbers include the initial read
 | malformed | 35, 36, 37 | Thinking | Lookup unavailable for item |
 | malformed | 39, 40, 41 | Thinking | Lookup unavailable for mob |
 | malformed | 43, 44, 45 | Thinking | Lookup unavailable for resource |
+
+## Local comparison calls
+
+Optional non-string settings, including null, count as absent. Web addresses do not undergo
+full international domain validation. A label starting with a combining mark can reach a link.
+Null maps, lists and member inputs may select defaults in message, preference and welcome helpers.
+The triage builder renders missing IDs and non-string titles, statuses, privacy, category and area as blank text.
+The timestamp parser rejects hour 24 and compact offsets but accepts offset seconds.
+Null and hour-24 triage dates show <t:NaN:f>. Non-string expiries use fallback text
+and non-string player dates are omitted.
+
+Truncation expects nonnegative limits. With everyone enabled even the supplied icon has
+mass mentions neutralized. Duel bars default to ten cells on null, truncate positive
+fractional widths and reject widths above 4,000 after conversion. Action and emoji
+tables use explicit keys only, so inherited JavaScript names take the ordinary fallback.

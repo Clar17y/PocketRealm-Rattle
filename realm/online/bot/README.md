@@ -23,7 +23,7 @@ Keep credentials out of command lines and logs.
 | DISCORD_LEVEL_ROLE_MAP | Optional comma-separated pairs of level and role ID, e.g. `2:123456789012345678` |
 | DISCORD_EMOJI_MAP | Optional comma-separated emoji overrides, e.g. `welcome=<:wave:123456789012345678>` |
 | SSL_CERT_FILE | Optional path to trusted roots in PEM format. Defaults to `/etc/ssl/certs/ca-certificates.crt`. |
-| LOG_LEVEL | Set `silent` to suppress startup and fatal diagnostics. Other values keep them enabled. |
+| LOG_LEVEL | Use debug, info, warn, error, fatal or silent. The default is info in production and debug elsewhere. |
 
 Enable the server members and message content intents. Grant access to the configured channels,
 message history and private threads. Put the bot role above the roles it assigns and allow it
