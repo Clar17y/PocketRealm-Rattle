@@ -271,7 +271,7 @@ pub fn start(tx: &mut Tx<'_>, e: &Run, party: &[Member], forced: bool) -> Work<(
 }
 
 fn abandon(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<Done> {
-    crate::raid_stats::clear(tx, &e.id)?;
+    crate::raid_stats::clear(tx, e)?;
     let mut logs = array(e.expedition_attempt_logs.as_deref());
     let participants = party.iter().map(|m| object! {
         "playerId": m.player_id.as_str(), "totalDamage": m.total_damage as f64, "totalHealing": m.total_healing as f64

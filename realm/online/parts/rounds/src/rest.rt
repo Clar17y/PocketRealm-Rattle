@@ -21,8 +21,8 @@ const OPEN: &str = "UPDATE guild_expeditions SET round_number=0 WHERE id=$1::tex
 
 struct Room { run: String, round: i32, number: i32, deadline: i64 }
 
-/// The round number that keeps others out after a room that fell in the round after `last`.
-fn unseen(last: i32) -> i32 { if last == 1 { 2 } else { 1 } }
+/// The round number that keeps others out after a room that fell in the round after `last`. Nobody ever saved it for that room.
+fn unseen(last: i32) -> i32 { last.saturating_add(1) }
 
 #[derive(Default)]
 pub struct Rest { source: Cell<Option<Source>>, fallen: Cell<Option<(String, i32)>>, next: Cell<Option<Room>> }
@@ -72,6 +72,6 @@ fn the_next_room_keeps_to_the_rule_for_rounds() {
         assert!(known.contains("status='in_progress'") && rules.iter().all(|rule| known.contains(rule)), "{statement}");
     }
     assert!(OPEN.contains("current_room=$3::integer"));
-    // Neither the old room nor a fresh one was ever seen with this number.
-    assert!((0..50).all(|last| ![0, last].contains(&unseen(last))));
+    // The old room was seen with all numbers up to the last one, and a fresh one with 0.
+    for last in 0..50 { assert!((0..=last).all(|seen| seen != unseen(last)), "{last}"); }
 }
