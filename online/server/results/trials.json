@@ -1,0 +1,767 @@
+{
+  "checksum": "ce3b70859afd9f014a6a00e2f50b1b5abdfe781257e4422403a976df5536f3bc",
+  "failed": [],
+  "image": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
+  "input": "f039c2b2fe13c32c2d3835275f3750ec471092a917fa71f70c4b016db213ebea",
+  "log": "43c4f87509e45e0dee34e8a5c1f7cfe651a4ec9d31d260b0a16248d667e95abd",
+  "programs": {
+    "botstandstill": "a781df8fb0be64171f7c87ab729c8b451e10dcf85957c44951f322d012989ad9",
+    "discordbot": "d93361cb1017c4f238e2af067e1baf9ca1f34d42d5caaca497cf1b37fe598d32",
+    "online": "d506a6af0acc1a65f0e212a114d8370f970d7c0bd293e4c7c52058ed288917c2",
+    "standstill": "063a9bc5653915150886212997bd045e542d763f0f408e4f7f90068525181e53"
+  },
+  "result": {
+    "backlog": {
+      "blocked": 3000,
+      "blocked_statements": 14,
+      "expeditions": 6500,
+      "free": 50,
+      "logs": 5000,
+      "portions": [
+        {
+          "left": 0,
+          "merged": 50,
+          "seconds": 0.5836727910209447
+        }
+      ],
+      "sites": 10000
+    },
+    "bootstrap": {
+      "projections": {
+        "game-bootstrap": 15,
+        "premium-status-after": 1,
+        "premium-status-before": 1
+      },
+      "tables": 87,
+      "visible": 200,
+      "zones": 9
+    },
+    "cases": {
+      "beside.py": [
+        "boss",
+        "unanswered",
+        "expiry",
+        "clock",
+        "lost",
+        "next_room",
+        "resting",
+        "attempts",
+        "events",
+        "discovery",
+        "rooms",
+        "displaced",
+        "stray_site",
+        "long_fight",
+        "old_room",
+        "replacement",
+        "unknown",
+        "caches",
+        "membership",
+        "level"
+      ],
+      "check.py": [
+        "health",
+        "rules",
+        "strangers",
+        "alone",
+        "lost",
+        "killed",
+        "gone",
+        "outage",
+        "limits",
+        "circle",
+        "mixed",
+        "farewell",
+        "crash",
+        "order",
+        "names",
+        "rounds",
+        "empty",
+        "view",
+        "cleanup",
+        "release",
+        "abandoned",
+        "disband_log",
+        "traces",
+        "unique",
+        "refusal",
+        "shared",
+        "roster",
+        "repeat",
+        "timer",
+        "grant",
+        "visit_order",
+        "admission",
+        "private",
+        "private_keys",
+        "startup",
+        "probes",
+        "input_edges",
+        "polling_cache",
+        "session",
+        "presence",
+        "departed",
+        "crowd",
+        "hashes",
+        "forgotten",
+        "runs",
+        "rooms",
+        "rotation",
+        "stale_password",
+        "lockout",
+        "lifetimes",
+        "periodic",
+        "latency"
+      ],
+      "discord_desk.py": [
+        "messages",
+        "adjustments",
+        "race",
+        "tickets",
+        "webhook",
+        "delivery",
+        "notices",
+        "concurrent_receipts",
+        "clocks",
+        "overlapping_scans",
+        "episodes",
+        "scout",
+        "launch",
+        "finish",
+        "appearance",
+        "kill",
+        "wipe"
+      ],
+      "discord_links.py": [
+        "links",
+        "code_lifetime",
+        "conflicts",
+        "duels",
+        "final_read",
+        "failures",
+        "ranking",
+        "catalogue",
+        "ingredients"
+      ],
+      "hall.py": [
+        "test_tax_service",
+        "test_one_player_simultaneous",
+        "test_many_players_simultaneous",
+        "test_competing_acceptances",
+        "test_lost_commit_expensive",
+        "test_last_place",
+        "test_member_races",
+        "test_last_materials",
+        "test_disband_races"
+      ],
+      "hosted.py": [
+        "settings",
+        "outside_settings",
+        "stripe_settings",
+        "unreachable",
+        "log_levels",
+        "origins",
+        "letters",
+        "health",
+        "tls",
+        "memory",
+        "outage",
+        "batches",
+        "prebuilt",
+        "unbuilt",
+        "beside",
+        "lifecycle",
+        "preflight",
+        "notice_backlog",
+        "triage_queue"
+      ],
+      "jobs.py": [
+        "retention"
+      ],
+      "link.py": [
+        "settings",
+        "alone",
+        "starting",
+        "secure",
+        "playing",
+        "answers",
+        "locks",
+        "notices",
+        "late",
+        "halves",
+        "surplus",
+        "refused",
+        "unsaved",
+        "restart",
+        "patience",
+        "greeting",
+        "changed",
+        "outage",
+        "farewell",
+        "rejoining",
+        "joining",
+        "last_chat",
+        "logout",
+        "stalled_logout",
+        "hearing",
+        "stubborn",
+        "alive",
+        "idle",
+        "checked"
+      ],
+      "outside.py": [
+        "scheduled"
+      ],
+      "payments.py": [
+        "guards",
+        "ownership",
+        "recovery",
+        "concurrent",
+        "causes",
+        "transport",
+        "farewell"
+      ],
+      "people.py": [
+        "mutual_requests",
+        "mail_vs_block",
+        "double_unfriend",
+        "double_mail_delete",
+        "mail_limits",
+        "last_postage",
+        "lost_commit",
+        "friendly_duels",
+        "chat_history_and_npc_reactions",
+        "arena",
+        "ladder",
+        "live_actions",
+        "guild_credit",
+        "unarmed"
+      ],
+      "push.py": [
+        "settings",
+        "local",
+        "legacy_tls",
+        "outcomes",
+        "commits",
+        "limits",
+        "bound",
+        "services",
+        "rest",
+        "page_retry",
+        "wins",
+        "pages",
+        "broadcast",
+        "periodic",
+        "disabled",
+        "refresh",
+        "explore"
+      ],
+      "rounds.py": [
+        "solo_round",
+        "standalone",
+        "aside",
+        "refused_fall",
+        "refused_event",
+        "refused_renewal",
+        "boss_columns",
+        "boss_carry",
+        "excess_wipes",
+        "broken_run",
+        "expedition_status",
+        "roster",
+        "takeover",
+        "reset_locks",
+        "twice",
+        "behind_clock",
+        "behind_page",
+        "during",
+        "beside",
+        "signup_twice",
+        "signup_undone",
+        "signup_lost",
+        "undone_auto",
+        "undone_force",
+        "waiting_auto",
+        "waiting_force",
+        "starting_auto",
+        "starting_force",
+        "missing_auto",
+        "active_order",
+        "event_failure",
+        "champion",
+        "bad_run",
+        "bad_boss",
+        "busy_run",
+        "busy_boss",
+        "kept",
+        "many_runs",
+        "many_bosses",
+        "history",
+        "timers",
+        "events",
+        "shop",
+        "expedition",
+        "admin",
+        "round",
+        "recover",
+        "boss",
+        "fall",
+        "raid",
+        "final",
+        "snapshot",
+        "clocks",
+        "periodic"
+      ],
+      "shared_world.py": [
+        "openers",
+        "draw",
+        "lost",
+        "stranger",
+        "ahead",
+        "overtaken",
+        "late",
+        "stuck",
+        "unheard",
+        "forgotten",
+        "absent",
+        "away",
+        "signing",
+        "endless",
+        "chatting",
+        "practice",
+        "rewind",
+        "credit",
+        "fast_clock",
+        "daily",
+        "contract",
+        "activation",
+        "crowns",
+        "mondays",
+        "seasonal",
+        "interrupted_week"
+      ],
+      "statements.py": [
+        "bootstrap",
+        "explore",
+        "won fight",
+        "lost fight",
+        "room",
+        "clear site",
+        "gather",
+        "craft",
+        "repair",
+        "equip",
+        "buy",
+        "quest board",
+        "travel",
+        "guild",
+        "contribute",
+        "boss signup",
+        "boss 5",
+        "boss 40",
+        "expedition 5",
+        "chat",
+        "leaderboard",
+        "bet"
+      ]
+    },
+    "core": {
+      "asked": 1237,
+      "cut_ms": {
+        "after": 14,
+        "before": 37,
+        "late": 1510
+      },
+      "deadlock_ms": 1031,
+      "ended": 22,
+      "killed_ms": 1563,
+      "other_actions": 50,
+      "read_ms": 1,
+      "ready_ms": 62,
+      "receipt_ms": 2284,
+      "saved": 1237,
+      "slowest_ms": 9,
+      "unknown_seconds": 15
+    },
+    "delayed_merge": {
+      "errors": [
+        "1 characters remaining"
+      ],
+      "merged": 0,
+      "seconds": 7.028537837904878
+    },
+    "discord_refusals": 106,
+    "load": [
+      {
+        "clients": 10,
+        "kind": "read",
+        "load": 0.31591796875,
+        "max": 4.63,
+        "p50": 0.48,
+        "p95": 0.72,
+        "p99": 0.8,
+        "perSecond": 19649,
+        "requests": 39300,
+        "seconds": 2.0,
+        "statuses": {
+          "429": 39300
+        },
+        "workers": 8
+      },
+      {
+        "clients": 10,
+        "kind": "write",
+        "load": 1.091796875,
+        "max": 9.09,
+        "p50": 2.21,
+        "p95": 2.6,
+        "p99": 2.97,
+        "perSecond": 4470,
+        "requests": 8941,
+        "seconds": 2.0,
+        "statuses": {
+          "200": 8941
+        },
+        "workers": 8
+      }
+    ],
+    "merge": [
+      {
+        "left": 283,
+        "merged": 717,
+        "seconds": 6.01
+      },
+      {
+        "left": 0,
+        "merged": 283,
+        "seconds": 2.3
+      }
+    ],
+    "recovery": {
+      "battle.py routes": [
+        "before COMMIT, one receipt, 250 turns spent, 20 XP granted",
+        "after COMMIT, one receipt, 250 turns spent, 20 XP granted",
+        "late COMMIT, one receipt, 250 turns spent, 20 XP granted"
+      ],
+      "entry.py ./online": [
+        "ok registration with connection lost before COMMIT, verification refused=False",
+        "ok registration with connection lost after COMMIT, verification refused=False",
+        "ok registration with connection lost after COMMIT, verification refused=True"
+      ],
+      "mail.py ./online": [
+        "lost COMMIT, recovered receipt, deferred refusal, concurrent resend and replacement"
+      ],
+      "office.py ./online repairs": [
+        "first pair released while last waits, failed pair rolled back, one error, retry behind new character",
+        "lost character and final audit COMMIT replies, no double credit or audit"
+      ],
+      "settle.py": [
+        "ok lost COMMIT (before): one settlement, one receipt, one message",
+        "ok lost COMMIT (after): one settlement, one receipt, one message",
+        "ok lost COMMIT (late): one settlement, one receipt, one message"
+      ],
+      "world.py lost": [
+        "2500 turns, disconnect before COMMIT, one debit, log and receipt",
+        "2500 turns, disconnect after COMMIT, one debit, log and receipt"
+      ]
+    },
+    "roulette": {
+      "seconds": 0.3821073119761422,
+      "statements": 26,
+      "winners": 3000
+    },
+    "runs": [
+      "awards.py ./online",
+      "awards_flood.py ./online",
+      "awards_kept.py ./online",
+      "awards_review.py ./online",
+      "awards_scale.py ./online 1000 pages",
+      "awards_scale.py ./online 5000 pages",
+      "awards_scale.py ./online 20000 pages",
+      "awards_scale.py ./online 20000 weekly",
+      "awards_scale.py ./online 20000 end",
+      "battle.py read",
+      "battle.py settle",
+      "battle.py routes",
+      "beside.py ./online",
+      "bootstrap.py",
+      "check.py ./online",
+      "crowd.py ./online",
+      "discord_desk.py ./online",
+      "discord_links.py ./online",
+      "discord_tools.py ./botstandstill",
+      "door.py ./online",
+      "entry.py ./online",
+      "faults.py check",
+      "gear.py",
+      "goods.py ./online",
+      "hall.py ./online",
+      "hero.py ./online",
+      "hosted.py ./online",
+      "jobs.py ./online",
+      "link.py ./online",
+      "mail.py ./online",
+      "measure.py ./online ./load 10 8 read 2 1",
+      "measure.py ./online ./load 10 8 write 2 1",
+      "office.py ./online",
+      "office.py ./online repairs",
+      "office.py ./online winners",
+      "office.py ./online integration",
+      "order.py ./online",
+      "outside.py ./online",
+      "outside_fields.py ./online",
+      "payments.py ./online",
+      "people.py ./online",
+      "push.py ./online",
+      "rounds.py ./online",
+      "rows.py",
+      "settle.py",
+      "shared_world.py ./online",
+      "statements.py",
+      "storm.py ./online players=40 seconds=2 seed=51",
+      "storm.py ./online players=200 seconds=2 seed=202",
+      "tickets.py ./online",
+      "world.py ground",
+      "world.py nodes",
+      "world.py mining",
+      "world.py lost",
+      "world.py locked",
+      "world.py beaten",
+      "world.py found",
+      "world.py chosen",
+      "world.py laden",
+      "world.py guarded",
+      "world.py negative_xp",
+      "world.py journey",
+      "world.py tax",
+      "world.py crowd",
+      "world.py parallel",
+      "world.py page",
+      "world.py luck",
+      "world.py order",
+      "near.py"
+    ],
+    "scale": [
+      {
+        "alone_ms": 2.294606063514948,
+        "busy_ms": 2.456438960507512,
+        "characters": 1000,
+        "mode": "pages",
+        "summary_ms": [
+          18.5,
+          19.3
+        ],
+        "weekly_seconds": []
+      },
+      {
+        "characters": 5000,
+        "mode": "pages",
+        "summary_ms": [
+          65.1
+        ],
+        "weekly_seconds": []
+      },
+      {
+        "characters": 20000,
+        "mode": "pages",
+        "summary_ms": [
+          264.4
+        ],
+        "weekly_seconds": []
+      },
+      {
+        "characters": 20000,
+        "mode": "weekly",
+        "summary_ms": [
+          269.3
+        ],
+        "weekly_seconds": [
+          3.14,
+          4.808
+        ]
+      },
+      {
+        "characters": 20000,
+        "mode": "end",
+        "remaining": [
+          10,
+          0
+        ],
+        "seconds": [
+          6.453468093997799,
+          1.723573355935514
+        ]
+      }
+    ],
+    "statements": {
+      "bet": [
+        15,
+        13,
+        10
+      ],
+      "bootstrap": [
+        32,
+        0,
+        619
+      ],
+      "boss 40": [
+        302,
+        296,
+        475
+      ],
+      "boss 40 renewed": [
+        424,
+        418,
+        595
+      ],
+      "boss 5": [
+        57,
+        51,
+        52
+      ],
+      "boss 64": [
+        470,
+        464,
+        907
+      ],
+      "boss 64 renewed": [
+        664,
+        658,
+        1099
+      ],
+      "boss signup": [
+        20,
+        18,
+        12
+      ],
+      "buy": [
+        11,
+        9,
+        9
+      ],
+      "chat": [
+        7,
+        4,
+        4
+      ],
+      "clear site": [
+        63,
+        61,
+        71
+      ],
+      "contribute": [
+        14,
+        12,
+        23
+      ],
+      "craft": [
+        60,
+        58,
+        58
+      ],
+      "equip": [
+        15,
+        13,
+        31
+      ],
+      "expedition 5": [
+        95,
+        92,
+        133
+      ],
+      "expedition 64": [
+        1428,
+        1425,
+        1932
+      ],
+      "explore": [
+        89,
+        87,
+        202
+      ],
+      "gather": [
+        58,
+        56,
+        176
+      ],
+      "guild": [
+        5,
+        0,
+        3
+      ],
+      "leaderboard": [
+        6,
+        0,
+        5
+      ],
+      "lost fight": [
+        63,
+        61,
+        67
+      ],
+      "merge 1": [
+        43,
+        36,
+        11
+      ],
+      "merge 2": [
+        64,
+        55,
+        15
+      ],
+      "merge 3": [
+        85,
+        74,
+        19
+      ],
+      "quest board": [
+        4,
+        0,
+        5
+      ],
+      "repair": [
+        12,
+        10,
+        6
+      ],
+      "room": [
+        47,
+        45,
+        53
+      ],
+      "travel": [
+        75,
+        73,
+        164
+      ],
+      "won fight": [
+        60,
+        58,
+        66
+      ]
+    },
+    "storm": [
+      {
+        "abandoned": 20,
+        "audits": 5,
+        "kills": 2,
+        "maximum": 1.485,
+        "players": 40,
+        "probes": 2,
+        "requests": 3100,
+        "seed": 51
+      },
+      {
+        "abandoned": 100,
+        "audits": 5,
+        "kills": 2,
+        "maximum": 1.997,
+        "players": 200,
+        "probes": 2,
+        "requests": 9848,
+        "seed": 202
+      }
+    ]
+  },
+  "runs": 1
+}
