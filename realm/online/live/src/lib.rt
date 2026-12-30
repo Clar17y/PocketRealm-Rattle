@@ -303,7 +303,7 @@ impl Hub {
     pub fn numbers(&self) -> Numbers {
         let mut numbers = Numbers::default();
         for session in &self.sessions {
-            if session.rooms.actor.is_some() { numbers.count(session.rooms.zone()); }
+            if session.rooms.actor.is_some() { numbers.count(session.rooms.zone(), self.ctx.shared); }
         }
         numbers
     }
