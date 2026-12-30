@@ -286,8 +286,10 @@ def settings(program):
     for allowed in (None, "0"):
         rejected(program, "REDIS_URL requires TLS", **shared(plain, ALLOW_INSECURE_REDIS=allowed))
     rejected(program, "ALLOW_INSECURE_REDIS needs 0 or 1.", **shared(plain, ALLOW_INSECURE_REDIS=PASSWORD))
-    for name in ("SHARED_WORL", "SHARED_WORLDS", "SHAREDWORLD", "REDIS_UR", "REDIS_URI", "ERDIS_URL", "ALLOW_INSECURE_REDI", "redis_url"):
+    for name in ("SHARED_WORL", "SHARED_WORLDS", "SHAREDWORLD", "ALLOW_INSECURE_REDI"):
         rejected(program, "Unknown server setting.", **{name: PASSWORD})
+    for name in ("REDIS_UR", "REDIS_URI", "ERDIS_URL", "redis_url"):
+        rejected(program, "Unknown server setting.", SHARED_WORLD="1", **{name: PASSWORD})
     rejected(program, "No certificate can be for its host.", **shared("rediss://cache.1"))
     rejected(program, "Cannot read the trusted authorities", **shared("rediss://localhost", SSL_CERT_FILE="/nonexistent"))
 
@@ -301,6 +303,7 @@ def alone(program):
     counts = []
     with redis() as box:
         for more in ({}, {"SHARED_WORLD": "0"}, {"REDIS_URL": box.url}, shared(box, SHARED_WORLD="0"),
+                     {"REDIS_URI": box.url}, dict(SHARED_WORLD="0", REDIS_UR=box.url, redis_url=box.url),
                      dict(SHARED_WORLD="0", REDIS_URL="nonsense", ALLOW_INSECURE_REDIS="nonsense"), shared(box)):
             with server(program, log=subprocess.DEVNULL, **more) as app:
                 put(player(1), 100)
@@ -507,6 +510,20 @@ def halves(_):
         assert link("ask 2000 GET a") == "'" + box.keys["a"] + "'"
 
 
+def greeting(program):
+    """An extra OK at sign-in cannot grant a lock."""
+    with redis(password=PASSWORD) as box, linked(box.url) as link:
+        box.close()
+        box.open()
+        box.plan("AUTH", b"+OK\r\n+OK\r\n")
+        assert link("lock boss_resolve:1 30") == "away", "a surplus OK granted a lock"
+        assert not box.heard("SET")
+    with redis() as box:
+        box.plan("PING", b"+PONG\r\n" + bulk(INFO.format(box.version)))
+        rejected(program, "The connection broke", **shared(box))
+        assert not box.heard("INFO")
+
+
 def surplus(_):
     """Redis says something more. The next command gets a new connection and not this answer."""
     for more in ([bulk("A") + bulk("X")], [bulk("A"), .05, bulk("X")], [bulk("A") + b"$1"]):
@@ -670,6 +687,29 @@ def farewell(_):
         assert taken < 600 and box.heard("DEL") == [["DEL", "k"]] * 2, ("no try after the stop", taken, box.heard())
 
 
+def rejoining(_):
+    """Nobody may begin to listen while the server stops."""
+    with redis() as box, linked(box.url) as link:
+        box.plan("PSUBSCRIBE", "close")
+        link("listen room#* chat")
+        eventually(lambda: link.notes)
+        link("stop")
+        time.sleep(.4)
+        assert len(box.heard("PSUBSCRIBE")) == 1, "subscribed after stop"
+
+
+def joining(_):
+    """A listener already counts while the last confirmation is missing."""
+    with redis() as box, linked(box.url) as link:
+        box.plan("SUBSCRIBE", b"")
+        link("listen room#* chat")
+        eventually(lambda: box.heard("SUBSCRIBE"))
+        assert box.ears and not link.heard
+        link("stop")
+        time.sleep(.2)
+        assert not box.ears, "still listening during stop"
+
+
 def hearing(_):
     """The listening thread hands on what others say, and comes back after every break."""
     with redis() as box, linked(box.url) as link:
@@ -797,7 +837,7 @@ def stubborn(_):
 
 # The check command needs other rows than the trials before it.
 TESTS = (settings, alone, starting, secure, playing, answers, locks, notices, late, halves, surplus, refused, unsaved, restart, patience,
-         changed, outage, farewell, hearing, stubborn, alive, idle, checked)
+         greeting, changed, outage, farewell, rejoining, joining, hearing, stubborn, alive, idle, checked)
 
 
 if __name__ == "__main__":

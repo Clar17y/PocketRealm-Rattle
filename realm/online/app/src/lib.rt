@@ -174,6 +174,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let mut live = livebridge::Bridge::new(limits.streams(), secret.as_bytes().to_vec());
     let (publish, events) = mpsc::channel::<Vec<onlineworks::Live>>();
     let mut messages = messages::Messages::new(events);
+    if let Err(message) = messages.join(&mut live, &door) { return complain(message); }
     if log::enabled(log::INFO) {
         if let Some(address) = door.address() { println!("Listening on {address}."); }
     }

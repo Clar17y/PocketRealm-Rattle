@@ -280,7 +280,7 @@ impl Source {
         let password = self.address.password.as_bytes();
         if password.is_empty() { return Ok(socket); }
         match socket.ask(&[b"AUTH", password], end) {
-            Ok(Answer::Text(word)) if word == b"OK" => Ok(socket),
+            Ok(Answer::Text(word)) if word == b"OK" && socket.quiet() => Ok(socket),
             Ok(_) => Err(Trouble::Broken),
             Err(Trouble::Refused(code)) => Err(Trouble::Password(code)),
             Err(trouble) => Err(trouble),

@@ -167,7 +167,11 @@ The probes trial also disconnects a running server and checks that it recovers.
 
 Hosted startup requires `NODE_ENV=production`, a list of origins and a signing key.
 Set `TRUST_PROXY` to the number of trusted proxies, from 1 to 8.
-The database requires TLS unless `ALLOW_INSECURE_DATABASE=1`. A [shared world](../SHARED.md) needs a `REDIS_URL` that answers before the first change of the database, and TLS unless `ALLOW_INSECURE_REDIS=1`. With a mail or Stripe API key, hosted startup also requires a valid `APP_URL`.
+The database requires TLS unless `ALLOW_INSECURE_DATABASE=1`. A [shared world](../SHARED.md) needs a `REDIS_URL` that answers
+before the first change of the database, and TLS unless `ALLOW_INSECURE_REDIS=1`. Only a shared server checks for near
+spellings of `REDIS_URL`. Failure to start the Redis sender, question thread or listener exits with code 2 before
+serving requests. The listener subscribes in the background and retries if Redis refuses it.
+With a mail or Stripe API key, hosted startup also requires a valid `APP_URL`.
 `EMAIL_FROM` defaults to `noreply@pocketrealm.gg`. Hosted servers with mail enabled reject
 a blank value. The door compares origins literally.
 Use lowercase and omit default ports. The signing key `JWT_SECRET` needs at least 32 characters without the spaces
@@ -220,12 +224,12 @@ Both check APP_URL first and change nothing without a valid one.
 
 Only the live executable accepts commands. The health command connects to the configured
 listener and checks the HTTP status of GET /health/live. The check command needs the database
-settings alone. It checks the original columns, keys and enums first. One read-only snapshot at `REPEATABLE READ`
+settings and, in a shared world, checks Redis too. It checks the original columns, keys and enums first. One read-only snapshot at `REPEATABLE READ`
 covers all checks. SQL checks the [numeric and structural bounds](src/sql/check.sql) and equipment bonuses.
 The check reports negative recipe and journey prices as `crafting_recipes.turn_cost` and `zones.travel_cost`.
 Zero is a valid price.
 The command checks content against the rule catalogues and combat slots with `onlinefighters`.
 It reports every failing key it finds without dumping row contents. A schema mismatch stops
 the row checks. It rolls back, never creates private tables, and never starts game jobs.
-Exit codes are 0 for clean, 1 for incompatible data or schema, 2 for incomplete inspection.
+Exit codes are 0 for clean, 1 for incompatible data or schema even if Redis also failed, 2 for incomplete inspection or Redis failure alone.
 This checks stored inputs. It cannot predict every combination of future actions or draws.
