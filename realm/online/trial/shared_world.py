@@ -10,7 +10,7 @@ from contextlib import ExitStack, closing, contextmanager
 import json
 import time
 
-from check import DATABASE, Proxy, Session, eventually, ids, listen, player, polling, run_tests, said, server, signed_in, sql, token, waits
+from check import DATABASE, Proxy, Session, eventually, ids, listen, player, polling, run_tests, said, server, signed_in, sql, started, token, waits
 from link import Redis, bulk
 from outside import certified
 
@@ -675,26 +675,48 @@ def crowns(program):
         eventually(lambda: not box.keys)
 
 
-def seasonal(program):
-    """An original crowned the permanent realm but had no mark for the season."""
+def mixed_week(program, interrupt):
     with world(program, range(1, 6)) as (box, start):
-        sql(f"""INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('winter','Winter','active',now(),now()+interval '1 day');
+        sql(f"""INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('winter','Winter','active',now(),now()+interval '1 day')
+                ON CONFLICT (id) DO UPDATE SET status='active';
                 UPDATE players SET season_id='winter' WHERE id='{player(5)}'""")
         first_scores(box, start)
         week_later(box)
         their_crown()
         box.put(RAN, "1", 600)
         box.put(MARK, "new permanent scores", 600)
+        if interrupt:
+            # Hold the seasonal winner while the first server saves the plan and starts paying.
+            with closing(Session()) as peer:
+                peer.ask(f"BEGIN; SELECT id FROM players WHERE id='{player(5)}' FOR UPDATE;")
+                with started(program, SHARED_WORLD=1, REDIS_URL=box.url, ALLOW_INSECURE_REDIS=1, **CLOCK):
+                    waits()
+                    assert sql("SELECT 1 FROM rattle.week_jobs WHERE realm='winter' AND category='character_xp' AND earned IS NULL") == [["1"]]
+                    assert LOCK not in box.keys
+                # Leaving started kills that server before the winner is released.
+            box.drop(RAN)
         work(start)
         got = sql(f"""SELECT realm_id,category,player_id FROM player_crowns WHERE week_start={LAST_WEEK}
                       AND category IN ('character_level','character_xp') ORDER BY 1,2""")
         assert got == [["permanent", "character_level", player(1)], ["winter", "character_level", player(5)],
                        ["winter", "character_xp", player(5)]], ("crowns by realm", got)
         assert MARK in box.keys and LOCK not in box.keys
+        sql(f"""UPDATE players SET season_id=NULL WHERE id='{player(5)}';
+                UPDATE seasons SET status='ended' WHERE id='winter'""")
+
+
+def seasonal(program):
+    """An original crowned the permanent realm but had no mark for the season."""
+    mixed_week(program, False)
+
+
+def interrupted_week(program):
+    """The realm decision must survive both the deciding server and the Redis completion flag."""
+    mixed_week(program, True)
 
 
 TESTS = (openers, draw, lost, stranger, ahead, overtaken, late, stuck, unheard, forgotten, absent, away, signing, endless, chatting,
-         practice, rewind, credit, daily, contract, activation, crowns, mondays, seasonal)
+         practice, rewind, credit, daily, contract, activation, crowns, mondays, seasonal, interrupted_week)
 
 
 if __name__ == "__main__":

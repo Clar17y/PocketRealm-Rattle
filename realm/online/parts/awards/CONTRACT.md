@@ -186,6 +186,8 @@ the minimum and maximum rewards generated at each level bracket.
   another server gets no more. `mondays` plays three Mondays: this server alone, the original first without marks, and the
   original with its new marks.
 - `seasonal` recovers both seasonal XP categories while leaving a crowned permanent realm alone.
+  `interrupted_week` stops the server between admission and payment, removes the original's completion
+  flag and checks the same outcome after a restart.
   `daily` and `contract` replace the target during a reroll and check the refusal, rollback and next successful purchase.
 - `trial/awards_flood.py` runs the weekly job and ends a season while one address requests the summary
   and category boards.
