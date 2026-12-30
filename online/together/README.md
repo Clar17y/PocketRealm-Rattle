@@ -30,13 +30,13 @@ The clock is the real one, because the casino, boss rounds and sessions of both 
 | [wheel](scenarios/wheel.mjs) | Six players bet in three rounds at the casino, while both sites are asked again and again. They listen for bets, results and phases. With two Rattle servers only the phase `result` may come twice. Then all of them open a round in the same moment |
 | [boss](scenarios/boss.mjs) | Six fighters sign up at both sites for eight rounds. Both sites are asked at the moment when each round is due |
 | [raid](scenarios/raid.mjs) | Five members of a guild go through the start and six rounds of a raid in the same way. Then both sites get the order to play a whole room at once. After a wipe a member comes back in other clothes, once in each direction |
-| [words](scenarios/words.mjs) | Chat of the world, a place and a guild, people who leave, notices, a new password, a sign-out, pinned notes and online numbers |
-| [caches](scenarios/caches.mjs) | New clothes, a new guild and a journey on one site, read on the other |
+| [words](scenarios/words.mjs) | World and place chat, notices, a new password, API logout, pinned notes and online numbers. A guild member on each site must hear both posts once in order on the guild channel. A member who leaves hears only the first |
+| [caches](scenarios/caches.mjs) | New clothes, a new guild and a journey on one site, read on the other. With Redis responding, the old guild and place keys must be present before the change and gone immediately afterwards, before reading history |
 | [crowd](scenarios/crowd.mjs) | Ten players sell each of 40 items on both sites at once and change turns into gold at both |
 | [week](scenarios/week.mjs) | Weekly crowns on five Mondays in a row: the original first, the Rattle server first, the Rattle server alone, the original without its marks, and with new ones. In between somebody else holds the lock. With two originals, two jobs in the same moment |
 | [events](scenarios/events.mjs) | Both sites begin world events in the same moment, 25 times for each of three limits |
 | [rooms](scenarios/rooms.mjs) | A room fight by hand that begins on one site and goes on at the other, and a round that is sent to the wrong site |
-| [faults](scenarios/faults.mjs) | Redis stands still for 15 seconds, Redis loses everything, a server dies while bets are open, a lock is left behind, a count of sign-ins has no end. Before each of the first three faults both sites accept bets |
+| [faults](scenarios/faults.mjs) | Redis stands still for 15 seconds, Redis loses everything, a server dies while bets are open, a lock is left behind, a count of sign-ins has no end. Before each of the first three faults both sites accept bets. After each, match all accepted bets to their rows and check payouts and gold since the start for each player separately |
 
 [formats.json](formats.json) holds what two originals say to each other through Redis, byte for byte. [formats.mjs](formats.mjs) recorded it with the original's own libraries.
 
@@ -50,6 +50,9 @@ Some checks depend on the pair, so the numbers of checks can differ.
 
 [`plays.json`](results/plays.json) names every check, the commit of the Rattle server and the SHA-256 of its program.
 In a pair the first server is site `a`, the second is site `b`.
+The table counts the checks recorded at that commit. A server can exit after the last check.
+Before publishing, verify the pair and every requested scene in each run, check the laboratory's exit status
+and make sure both servers survived. A list of successful checks alone cannot establish that.
 
 <!-- plays -->
 | Scenario | Original, then Rattle server | Rattle server, then original | Two Rattle servers |

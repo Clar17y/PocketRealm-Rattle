@@ -278,7 +278,8 @@ the program unprivileged from `realm/online/hosting`.
 
 1. Run `./online check` with the database settings. It reads one snapshot without installing anything.
    Exit 0 means the stored checks passed, 1 means incompatible rows or schema, 2 means incomplete.
-   In a shared world the first line says whether Redis answers. If it does not, the exit is 2 even if the rows are fine.
+   In a shared world the first line says whether Redis answers. If Redis fails and the database passes, the exit is 2.
+   Incompatible rows or schema take precedence and give exit 1 even when Redis also fails.
    Fix reported rows on a copy first. The check covers stored limits and catalogues.
    The check counts all worn items. Broken items add no duel or health bonuses, but a broken main-hand weapon
    can still select the attack skill. For `player_equipment.attack` a duel returns 500 if the bonus from working gear
@@ -622,6 +623,17 @@ of them follow, and says what stays on one website.
    At the start a server waits up to 10 seconds for Redis. Then it stops with exit 2 and the reason.
 4. Keep the clocks of all servers within a second of each other.
 
+Use a writable Redis with `maxmemory-policy noeviction` and spare memory. It must allow Lua scripts, pattern
+subscriptions and commands on several keys together, including `MGET` on `roulette:current_round`,
+`roulette:resolved_round` and `roulette:last_phase`, and `DEL` across players. A service that confines each
+command to one hash slot cannot do this. A successful `PING` alone tells you none of this.
+
+Allow Redis connections for every process, including any overlap during an update. An original needs its main
+connection, the chat bridge and two for the Socket.IO adapter. For each Rattle server allow for workers asking
+at once, the sender, the thread that polls other servers and a separate listener. Leave room for reconnects and
+administration. With players on both websites send a guild message each way and check that both hear it.
+The database can be ready even when the listener has no slot.
+
 A server **without** `SHARED_WORLD=1` ignores `REDIS_URL` and knows nothing of the others. Never run one beside them.
 Give a test copy of the world an empty Redis of its own, or `SHARED_WORLD=0`. Otherwise it speaks to the players of the real one.
 
@@ -652,6 +664,53 @@ This server comes back by itself, however long Redis was away. The original does
 
 This comes from its source and from how its client for Redis is documented. No test waits for it.
 
+Supervise originals even when Redis is healthy. If a server disappears while answering a question about a guild
+or place, the original waiting for it can lose the live post. If the adapter rejects the unanswered question,
+the original's handler leaves the error uncaught and its Sentry handler can end the process.
+Keep a Rattle server running to scan for due rounds. An original already running may have no timer for a boss
+or raid started elsewhere. Without a visit it can wait indefinitely. Restart the original to reload the deadlines.
+
+### After a stop or a restore
+
+Let rounds and rewards finish before a planned stop. After an interruption pause play and check where work stopped
+before repeating an order. [Concurrent requests on the original](SHARED.md#when-two-requests-meet) can also
+spend or pay twice on a single website.
+
+- **Redis lost keys.** Suspend original draws and boss rounds through any restart. A round ID left without its lock
+  lets an original draw again and pay twice. Check stored results, bets and credits, wait for old wheel keys to
+  expire and check active bosses' health before resuming. An original can overwrite damage after losing a lock.
+  Exclude restored `expedition:RUN:room:ROOM:player:PLAYER:combat` keys before play or an original can fight
+  with equipment from an earlier attempt for up to two hours.
+- **Wheel.** Check for unpaid bets even on a paid round. If the current key expires during a draw, an original
+  can take new stakes on the old result during its five seconds on display. A win can also be paid just before
+  the original stops, without recording the player's peak gold or awarding Jackpot.
+- **Boss.** If an active boss event has no encounter, confirm the spawn has stopped and have an administrator
+  cancel the event. If the boss is waiting with a paid seat for the next round, have that player sign up again.
+  This activates the boss without a second charge. After a wipe an original can leave a boss `in_progress`
+  with no `next_round_at`. Neither clock can play it and new seats can still cost 200 turns each.
+  Stop signups, check the charges and have an administrator end the event once the resolver has stopped.
+  A saved defeat can lack damage credit, experience and some or all loot. Have an administrator end any event
+  still active and check each fighter's grants before making up any shortfall. Replaying the kill can pay twice.
+- **Raids and rooms.** Avoid forcing a round while an original is saving it. Check the party's health, potions
+  and room against the last round. Check tier waits after victories and final wipes. Check bonus tokens and guild
+  experience after victories. A room fight in the activity log can still be missing its experience or loot.
+- **Quest board.** Check the latest daily and weekly resets. An original can record the date and expire the
+  old quests before creating their replacements. Both servers then skip that reset.
+
+### Mondays and the end of a season
+
+If an original stops partway through awarding crowns, keep it stopped until after 00:02 UTC on Monday.
+Restarting it in the first two minutes can give another player first place too. Keep a shared Rattle server
+with the previous scores running through the 15-minute wait and all the jobs that follow it. After the original's
+job check the date of `leaderboard:weekly_snapshot:REALM` for the permanent world and each active season.
+One missing mark can cost that realm its crowns. If Rattle took over and removed the marks, expect them back
+after the original's next job. Check the [two sets of scores](SHARED.md#the-week) before changing servers.
+
+Pause seasonal play before closing a season. After Rattle ends it, restart every original and check the season
+there before reopening play. Its old list can still allow trading. Evaluate rewards and retry only on the
+server type that closed the season, one request at a time. The two rankings can give different players first
+prize and overlapping evaluations on the original can give the same exclusive item twice.
+
 ## Update, move or return
 
 `online` drains for up to 20 seconds after SIGTERM. Exit 0 means the main database pool finished. Exit 1 means
@@ -675,6 +734,14 @@ drain the old process before routing traffic to the new one. Two processes can a
 order and spend turns in two rooms. Presence, live messages and address limits also split between processes.
 Never overlap two bots. Stop the bot first and restart it only after the updated API is ready.
 
+**Changing between a shared world and a single Rattle server.** Stop new bets and visits to the wheel on every
+website. Keep the old clock running until the last round with bets is paid. When leaving a shared world, keep
+Rattle in shared mode for this, including recovery of forgotten rounds. Wait at least 70 seconds after the last
+round opened and check that neither `roulette:current_round` nor `roulette:resolved_round` remains in Redis.
+A server alone can pay without clearing those keys and an original can draw again on return.
+On Monday keep sharing until this week's jobs exist in `rattle.week_jobs` and all have an `earned` value.
+A server alone skips the shared check for crowns already given. Drain and stop the old servers before switching.
+
 When you change between this server and the original, **never** let the two overlap unless both
 [share the world](#several-servers-for-one-world). Finish fights and collect pending loot first. Redis sessions and
 private tables do not transfer between implementations.
@@ -695,9 +762,9 @@ starting the other. Check saved state before retrying a lost reply.
 
 Other records exist only in the original's Redis, and this server starts without them:
 
-- **The scores at the start of the week.** This server saves the scores of its first minutes instead. The crowns of
-  that week count only what players gain after the switch. Nothing is lost on a Monday, soon after the original
-  has paid the crowns of the week before. It begins to pay them at 00:00 UTC.
+- **The scores at the start of the week.** Without earlier scores this server saves those of its first minutes.
+  Only gains after that count towards the next crowns. For a Monday handover pause play from the original's
+  job at 00:00 UTC until both sets of start scores are saved. Gains in between can miss both weeks.
 - **The standings of an ended season** whose rewards are not evaluated yet or that is not merged yet. This server
   ranks its characters again.
 - Sign-in lockouts and the short waits for training, chat and mail.
@@ -792,6 +859,7 @@ traffic, verify readiness, login and chat.
 
 ### Return to the original
 
+Follow the [change of servers](#update-move-or-return) above, including the wait for the wheel and the Monday jobs.
 Drain again and restart the original API with its own settings, Redis and the current game tables.
 Use Prisma's TLS options above, `realm_game` for the running API and `realm_owner` for migrations. Set
 `RESEND_API_KEY` before starting. Leave `rattle` alone. Restoring an older backup loses later writes.

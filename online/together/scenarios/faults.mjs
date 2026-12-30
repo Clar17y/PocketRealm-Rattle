@@ -6,8 +6,9 @@ const said = (me, site) => heard(me, site, 'chat:message').map(m => m.message)
 
 export default async function () {
   const anna = await player('a', { name: 'Anna' }), bert = await player('b', { name: 'Bert' })
-  const gamblers = []
-  for (let i = 0; i < 4; i++) gamblers.push(await player(i % 2 ? 'b' : 'a', { name: 'Gambler' }))
+  // Each player risks 200. Red and black balance across the table, but every draw must move every wallet.
+  const red = [80, 90, 110, 120], gamblers = []
+  for (let i = 0; i < red.length; i++) gamblers.push(await player(i % 2 ? 'b' : 'a', { name: 'Gambler' }))
   const say = (me, site, message) => me.socket[site]?.emit('chat:send', { channelType: 'world', channelId: 'world', message })
   const meet = async what => {
     // A message from each site must arrive on the other one. Nobody waits longer than 30 seconds for that.
@@ -34,32 +35,39 @@ export default async function () {
       seen[0] === 423 && seen[2] === 401 && [seen[1], seen[3]].every(ttl => ttl > 890 && ttl <= 900), seen)
   }
 
-  const atFirst = await gold(gamblers)
+  const wallets = () => Promise.all(gamblers.map(me => gold([me])))
+  const atFirst = await wallets()
   // The accepted bets of a stage. Every site that is alive must have at least one, or the stage shows nothing about it.
-  let accepted = 0, stage = {}
+  const accepted = []
+  let stage = {}
   const bets = async () => {
     stage = { a: 0, b: 0 }
     await until(async () => (await gamblers[0].ask('a', 'GET', '/casino/roulette/round')).json?.phase === 'betting', 30)
-    for (const me of gamblers) for (const color of ['red', 'black']) {
-      const { status } = await me.ask(me.home, 'POST', '/casino/roulette/bet', { betType: color, betValue: color, amount: 100 })
+    for (const [i, me] of gamblers.entries()) for (const color of ['red', 'black']) {
+      const amount = color === 'red' ? red[i] : 200 - red[i]
+      const { status, json } = await me.ask(me.home, 'POST', '/casino/roulette/bet', { betType: color, betValue: color, amount })
       if (status !== 200) continue
-      accepted++
+      accepted.push({ player: me.id, round: json.roundId, kind: color, value: color, amount })
       stage[me.home]++
     }
   }
   // The gold decides. A second draw would write over the payouts of the first one, but its gold would come on top.
   // Each check counts all bets since the beginning, so it also sees a round before that somebody has paid again.
   const paid = async (what, seconds) => {
-    const all = () => sql(`SELECT b.bet_type kind, b.bet_value value, b.amount, b.payout, r.result FROM roulette_bets b JOIN roulette_rounds r ON r.id=b.round_id
-      WHERE b.player_id = ANY($1)`, gamblers.map(me => me.id))
+    const all = () => sql(`SELECT b.player_id player, b.round_id round, b.bet_type kind, b.bet_value value, b.amount, b.payout, r.result
+      FROM roulette_bets b JOIN roulette_rounds r ON r.id=b.round_id WHERE b.player_id = ANY($1)`, gamblers.map(me => me.id))
     await until(async () => {
       await gamblers[0].ask('a', 'GET', '/casino/roulette/round').catch(() => {})
       return (await all()).every(bet => bet.payout !== null)
     }, seconds)
     const rows = await all(), owed = bet => bet.amount * pays([bet.kind, bet.value], bet.result)
-    const due = rows.reduce((sum, bet) => sum + owed(bet) - bet.amount, 0), gained = await gold(gamblers) - atFirst
-    check(what, Object.values(stage).every(bets => bets > 0) && rows.length === accepted
-      && rows.every(bet => bet.result !== null && bet.payout === owed(bet)) && gained === due, { stage, bets: rows.length, results: [...new Set(rows.map(bet => bet.result))], due, gained })
+    const tickets = bets => bets.map(b => [b.player, b.round, b.kind, b.value, b.amount].join(':')).sort().join()
+    const matched = tickets(rows) === tickets(accepted)
+    const due = gamblers.map(me => rows.filter(b => b.player === me.id).reduce((sum, bet) => sum + owed(bet) - bet.amount, 0))
+    const gained = (await wallets()).map((balance, i) => balance - atFirst[i])
+    check(what, Object.values(stage).every(bets => bets > 0) && matched
+      && rows.every(bet => bet.result !== null && bet.payout === owed(bet)) && gained.every((amount, i) => amount === due[i]),
+      { stage, bets: rows.length, matched, results: [...new Set(rows.map(bet => bet.result))], due, gained })
   }
   await meet('both sites hear each other before the faults')
 
