@@ -18,7 +18,8 @@ export default async function () {
   const { n } = await one('SELECT count(*)::int n FROM guild_expedition_members WHERE expedition_id=$1', id)
   check('members of both sites sign up', n === 5, n)
 
-  const state = () => one(`SELECT status, current_room room, round_number round, wipe_count wipes, next_round_at IS NOT NULL waits,
+  const state = () => one(`SELECT status, current_room room, round_number round, wipe_count wipes, next_round_at>now() waits,
+    round_summaries->-1->'round' last_round, round_summaries->-1->'roomIndex' last_room,
     jsonb_array_length(coalesce(round_summaries, '[]'::jsonb)) told FROM guild_expeditions WHERE id=$1`, id)
   // Some wounds never end by themselves and add up, so they go too. Otherwise the whole party can fall in one round.
   const heal = () => sql(`UPDATE guild_expedition_members SET current_hp=max_hp, current_stamina=max_stamina, current_mana=max_mana,
@@ -36,18 +37,38 @@ export default async function () {
     seen.push([before, await state()])
   }
   const [start, ...rounds] = seen
-  check('the raid starts once', start?.[0].status === 'recruiting' && start[1].status === 'in_progress' && start[1].round === 0, start)
-  check('each due round is played once and told once', rounds.length > 0 && rounds.every(([before, after]) => after.round === before.round + 1 && after.told === before.told + 1), rounds)
+  check('the raid starts once', start?.[0].status === 'recruiting' && start[1].status === 'in_progress' &&
+    start[1].round === 0 && start[1].told === 0 && start[1].waits, start)
+  check('six due rounds each leave one log and another deadline', rounds.length === STEPS - 1 && rounds.every(([before, after], i) =>
+    before.round === i && before.told === i && after.round === i + 1 && after.told === i + 1 && after.last_round === i + 1 &&
+    after.last_room === 0 && after.room === 0 && after.wipes === 0 && after.status === 'in_progress' && after.waits), rounds)
 
   // Auto-Resolve on both sites in the same moment. Whoever is paid for a room has also fought in it.
+  const balances = () => sql(`SELECT p.id, p.expedition_tokens tokens, m.tokens_earned earned FROM guild_expedition_members m
+    JOIN players p ON p.id=m.player_id WHERE m.expedition_id=$1 ORDER BY p.id`, id)
+  const { rooms } = await one('SELECT room_definitions rooms FROM guild_expeditions WHERE id=$1', id)
+  // Tier one pays each member the room award plus a quarter rounded down. Only the base is in the member log.
+  const awards = rooms.map(room => ({ trash: 5, elite: 8, mini_boss: 12, event: 8, final_boss: 20 })[room.roomType])
+  const bonus = n => n + Math.floor(n / 4)
   for (let i = 0; i < 6; i++) {
+    // A second order can legitimately reach room one. Restore both rooms for the next race.
+    const fresh = rooms.map((room, index) => index > 1 ? room : { ...room, mobs: room.mobs.map(mob => ({ ...mob, hp: 1 })) })
     await sql(`UPDATE guild_expeditions SET current_room=0, round_number=0, next_round_at=now()+interval '5 minutes',
-      room_definitions=jsonb_set(room_definitions, '{0,mobs}', (SELECT jsonb_agg(mob||'{"hp":1}') FROM jsonb_array_elements(room_definitions->0->'mobs') mob)) WHERE id=$1`, id)
+      room_definitions=$2::jsonb WHERE id=$1`, id, JSON.stringify(fresh))
     await heal()
+    const before = await balances()
     const replies = await both(async site => { if (site === 'b') await wait(i * 15); return leader.ask(site, 'POST', `/expedition/${id}/auto-resolve`, {}) })
-    const won = replies.filter(reply => reply.status === 200), fought = new Set(won.map(reply => reply.json.roundLogs[0]?.roomIndex)), now = await state()
-    check('each room is fought before it is paid', won.length > 0 && fought.size === won.length && now.room === won.length,
+    const won = replies.filter(reply => reply.status === 200).map(reply => reply.json), now = await state()
+    const cleared = awards.slice(0, now.room)
+    check('each advanced room has its own fight and clear', now.room > 0 && now.room === won.length &&
+      cleared.every((award, room) => won.some(win => win.outcome === 'cleared' && win.tokensAwarded === bonus(award) &&
+        win.roundLogs?.at(-1)?.phases?.outcome?.roomCleared === true && win.roundLogs.every(log => log.roomIndex === room))),
       [replies.map(reply => [reply.status, reply.json?.error?.code, reply.json?.roundLogs?.[0]?.roomIndex]), now])
+    const after = await balances()
+    const earned = cleared.reduce((sum, n) => sum + n, 0), paid = cleared.reduce((sum, n) => sum + bonus(n), 0)
+    check('each member gets exactly the room tokens and automatic bonus', paid > 0 && before.length === people.length &&
+      after.length === people.length && after.every((row, j) => row.id === before[j].id && people.some(me => me.id === row.id) &&
+        row.tokens - before[j].tokens === paid && row.earned - before[j].earned === earned), { earned, paid, before, after })
   }
 
   // A room locks the clothes of its fighters, and each site remembers them in its own way. A wipe ends that on both.
