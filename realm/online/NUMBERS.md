@@ -20,8 +20,13 @@ CREATE TABLE game_numbers (
 );
 ```
 
-A migration of the original creates it and fills in the original's numbers. A server only reads it.
-The check refuses a mistyped number while somebody is still looking at it.
+A migration of the original creates it and fills in the original's numbers. The check refuses a mistyped number while
+somebody is still looking at it. For a database that no later original migrates, [numbers.sql](numbers.sql) makes the same table.
+Never use that file where the migration still has to run.
+
+A server only reads the table. Its role needs `SELECT` on it, or roads and sign-ups fail. Whoever changes the
+[rows that servers keep](#rows-that-servers-keep) also needs `UPDATE` for the triggers. That is a person with SQL,
+but also a server when an administrator creates a season.
 
 | Key | Original | Lowest | Highest | Whole | What it does |
 | --- | ---: | ---: | ---: | --- | --- |
@@ -29,9 +34,12 @@ The check refuses a mistyped number while somebody is still looking at it.
 | `EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1` | 10 | 1 | 95 | yes | Level for signing up to a raid of tier 1 |
 | `EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.2` | 16 | 1 | 95 | yes | The same for tier 2 |
 | `EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.3` | 23 | 1 | 95 | yes | The same for tier 3 |
+| `EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL` | 0 | 0 | 1 | no | Points that armour asks for, see [Gear that asks for an attribute](#gear-that-asks-for-an-attribute) |
+| `EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL` | 0 | 0 | 1 | no | The same for weapons |
 | `STATIC_DATA_REVISION` | 0 | 0 | 9007199254740991 | yes | Not a number of the game, see [Rows that servers keep](#rows-that-servers-keep) |
 
-A key is the place of the number in the original's `gameConstants.ts`. Here the last part of a level is the tier, counted from 1.
+A key is the place of the number in the original's `gameConstants.ts`. The last part of a raid's level is the tier, counted from 1.
+The pinned original has no `EQUIPMENT_CONSTANTS`. It asks for no attribute, and that is what 0 means.
 Bots for testing a raid are five levels above the required level, and nobody is above level 100. So the level ends at 95.
 
 ## Reading
@@ -39,7 +47,7 @@ Bots for testing a raid are five levels above the required level, and nobody is 
 1. Read all rows in one statement. Ignore keys that you do not know.
 2. A value counts if it is within the limits **on this page**, the limits themselves included, and whole where the page says so. The limits in a row only help the person who edits it. A program keeps its own, because its rules are proved or tested for them and for no other values.
 3. In place of a value that does not count, use the original's number. Do the same if the row or the whole table is missing. What a server plays with then depends on the table alone, and not on what it read earlier.
-4. Read before the first action. After that no action may begin with a reading that is older than ten seconds. If a reading fails, keep the last one and try again within ten seconds.
+4. Read before the first action. After that no action may begin with a reading that is older than ten seconds. If a reading fails, keep the last one and try again within ten seconds. A server with several threads or processes may do this in each of them. Its [answer for the website](#the-answer-for-the-website) can then show a new number up to ten seconds before all its actions use it.
 5. An action uses one reading from its beginning to its end.
 
 With the numbers of the original in the table the game is exactly the original's.
@@ -48,7 +56,24 @@ With the numbers of the original in the table the game is exactly the original's
 
 - A journey is one action. All its turns have the same chance.
 - The level counts when a player signs up. Whoever is on the list stays there.
+- An attribute counts when a player puts a piece on. What somebody wears stays on.
 - The rooms of a raid are made when it is launched, and again after a lost attempt. The monsters in them keep their health and strength until then. A monster that is called during a fight has the strength of that moment.
+
+## Gear that asks for an attribute
+
+In the original everybody can wear every armour of their level. A mage can put all points into intelligence and still
+wear plate. With the two numbers of `EQUIPMENT_CONSTANTS` gear can ask for points, so that choice has a price.
+
+| Piece | Asks for | Points |
+| --- | --- | --- |
+| Head, chest, gloves, belt, legs or boots of `weight_class` `heavy`, `medium` or `light` | strength, dexterity or intelligence | `required_level` × `ARMOR_ATTRIBUTE_PER_LEVEL` |
+| Weapon with the `required_skill` `melee`, `ranged` or `magic` | strength, dexterity or intelligence | `required_level` × `WEAPON_ATTRIBUTE_PER_LEVEL` |
+
+1. The product of the two doubles is rounded down. With 0.75 a piece of level 30 asks for 22 points. With 0 it asks for none.
+2. Nothing else asks for points: no shield, no jewellery, no bag, no armour without one of these weights.
+3. The points are the ones in `players.attributes`. Bonuses from gear are something else, and points that a player has not spent do not count.
+4. A server checks this when a player puts a piece on, after every check of the original. With too few points it answers 400 with the code `INSUFFICIENT_ATTRIBUTE` and the text `Insufficient strength to equip item (requires 22)`, and changes nothing.
+5. The website shows what a piece asks for only if that is more than 0.
 
 ## Rows that servers keep
 
@@ -58,6 +83,19 @@ so a changed row used to need patience or a restart.
 `STATIC_DATA_REVISION` grows by at least one with every transaction that changes `zones`, `zone_connections`, `mob_templates`,
 `item_templates`, `drop_tables`, `chest_drop_tables`, `crafting_recipes`, `resource_nodes`, `mob_families`,
 `mob_family_members` or `zone_mob_families`. Triggers do this inside the same transaction, whoever makes the change.
+The new number is at least the time in milliseconds, so it was never used before.
+
+Somebody who restores the database to an older state gets the old revision back too. Redis can still hold rows under it
+that were read later. So raise the revision once in the restored database, after all its migrations. The first statement
+changes no row, and the second must show the current time in milliseconds:
+
+```sql
+UPDATE zones SET name = name WHERE false;
+SELECT value FROM game_numbers WHERE key = 'STATIC_DATA_REVISION';
+```
+
+All transactions that change such rows wait for each other at the revision. PostgreSQL can abort one of two that run at
+the same moment. Nothing is lost then, and the aborted one can be repeated.
 
 1. A server that keeps copies of such rows for more than ten seconds forgets them when the revision differs from the one it had.
 2. A copy that several servers use, for example in Redis, has the revision in its key. Otherwise a server that has not noticed the change could put an old copy back.
@@ -80,13 +118,24 @@ damage and the kind of damage come from `mob_templates`.
 | `damageMin`, `damageMax`, `damageType` | `damage_min`, `damage_max`, `damage_type` |
 
 The right row has `is_expedition_mob`, the name of the monster and the `season_id` of the guild. If the season of the guild has no such row,
-take the one without a season.
+take the one without a season. The original's starting data has one for each of the 32 monsters, and it has to stay: without it the Rattle server cannot make the rooms.
+It also refuses a fight against a monster with more than a million health.
+
+Before this page every server had these numbers built in, and the rows had no effect on a raid. The migration and
+[numbers.sql](numbers.sql) write the built-in numbers into the rows once, those of the seasons included. So raids stay as they are,
+also in a database whose rows were different. This raises the revision, so older copies no longer count.
 
 ## The answer for the website
 
 `GET /api/v1/game-numbers` needs no sign-in and answers `{"numbers":{KEY:VALUE}}` with every number of the table above except the
 revision. These are the numbers that this server uses right now. A website shows them in place of the ones it was built with.
 If the server has no such answer, the website shows its own.
+
+## How it is checked
+
+- The scene [`numbers`](../../online/together/scenarios/numbers.mjs) changes the table and the rows while two servers play, for every pair of the Rattle server and a later original. The [laboratory](../../online/together/README.md) has the results.
+- [shared_numbers.py](trial/shared_numbers.py) plays roads, sign-ups and raids on the Rattle server alone: without the table, with each limit, with forbidden and missing values, and with other rows in the middle of a raid.
+- The rules for chances, levels, roads and points are [proved](shared/numbers/CONTRACT.md) for every value on this page.
 
 ## What this does not do
 
@@ -95,5 +144,5 @@ If the server has no such answer, the website shows its own.
 - A new kind of number needs a new version of every server. After that its value can change freely.
 - The rules stay in the programs, only their numbers move.
 - `seasons.constant_overrides` is something else. Administrators can fill it when they create a season, but no rule of the original reads it.
-- `npm run db:seed` writes all monsters, items and loot anew with the original's values. It does not touch this table.
+- `npm run db:seed` is for a new world only, because it deletes everything that players own. It writes all monsters, items and loot with the original's values and does not touch this table.
 - The raid tab of the bestiary keeps the numbers of the program. Nobody can see them, because it [counts no victory](../../findings/ORIGINAL.md).
