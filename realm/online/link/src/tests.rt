@@ -1,0 +1,47 @@
+use super::*;
+use std::sync::Mutex;
+
+/// One key is enough here.
+struct One(Mutex<Option<Vec<u8>>>);
+
+impl Store for One {
+    fn ask(&self, words: &[&[u8]], _: Duration) -> Result<Answer, Away> {
+        let mut value = self.0.lock().map_err(|_| Away)?;
+        match words {
+            [b"SET", b"number", ..] => Ok(Answer::Number(1)),
+            [b"SET", b"text", ..] => Ok(Answer::Text(b"QUEUED".to_vec())),
+            [b"SET", _, token, b"EX", b"30", b"NX"] if value.is_none() => {
+                *value = Some(token.to_vec());
+                Ok(Answer::Text(b"OK".to_vec()))
+            }
+            [b"SET", ..] => Ok(Answer::Nothing),
+            [b"EVAL", _, b"1", _, token] if value.as_deref() == Some(*token) => {
+                *value = None;
+                Ok(Answer::Number(1))
+            }
+            [b"EVAL", ..] => Ok(Answer::Number(0)),
+            _ => Err(Away),
+        }
+    }
+    fn send(&self, _: Vec<Vec<u8>>) {}
+    fn token(&self) -> String { "mine".into() }
+}
+
+#[test]
+fn only_the_owner_removes_a_lock() {
+    let store = One(Mutex::new(None));
+    let held = lock(&store, "boss_resolve:1".into(), 30).unwrap().unwrap();
+    assert_eq!(lock(&store, "boss_resolve:1".into(), 30), Ok(None));
+    unlock(&store, Lock { key: "boss_resolve:1".into(), token: "other".into() });
+    assert_eq!(lock(&store, "boss_resolve:1".into(), 30), Ok(None));
+    unlock(&store, held);
+    assert!(lock(&store, "boss_resolve:1".into(), 30).unwrap().is_some());
+}
+
+#[test]
+fn only_ok_is_a_lock() {
+    for key in ["number", "text"] { assert_eq!(lock(&One(Mutex::new(None)), key.into(), 30), Err(Away)); }
+}
+
+#[test]
+fn a_server_alone_has_no_store() { assert!(shared().is_none()); }

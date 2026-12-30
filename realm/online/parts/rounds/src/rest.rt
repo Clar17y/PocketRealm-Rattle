@@ -1,0 +1,99 @@
+//! The rest between two rooms of a raid, if several servers share one world.
+//!
+//! Every room begins at round 0. An original reads the run without a lock, and claims the room or ends its round later.
+//! If this server clears the room in between, the original takes the next one for it, and the guild is paid for a room that
+//! nobody has fought. So the next room is saved with a round number that nobody has seen in the old one, and goes back to
+//! round 0 a moment later.
+use onlinebase::Source;
+use onlineworks::{Fault, Tx, Work};
+use std::cell::Cell;
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// An original needs less between its look at a room and its own update.
+const MOMENT: Duration = Duration::from_millis(500);
+
+// An original claims an automatic fight by round number and a forced one by number AND deadline.
+// Keep the deadline in the new snapshot so another worker can finish opening this very room.
+const SHUT: &str = "UPDATE guild_expeditions SET round_number=$2::integer,next_round_at=NULL,
+    room_start_snapshot=room_start_snapshot || jsonb_build_object('rattleDeadline',(extract(epoch FROM next_round_at)*1000)::bigint)
+    WHERE id=$1::text AND status='in_progress' AND round_number=0 AND next_round_at IS NOT NULL
+    RETURNING current_room,(room_start_snapshot->>'rattleDeadline')::bigint";
+const OPEN: &str = "UPDATE guild_expeditions SET round_number=0,room_start_snapshot=room_start_snapshot-'rattleDeadline',
+    next_round_at=TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms'
+    WHERE id=$1::text AND status='in_progress' AND round_number=$2::integer AND current_room=$3::integer
+    AND next_round_at IS NULL AND (room_start_snapshot->>'rattleDeadline')::bigint=$4::bigint";
+
+/// Only our marker can reopen a room. An original also removes deadlines while paying a room.
+pub fn resume(tx: &mut Tx<'_>, e: &mut rows::guild_expeditions::GuildExpedition) -> Work<()> {
+    if !tx.shared() || e.status != "in_progress" || e.next_round_at.is_some() { return Ok(()); }
+    // A page that timed out shows the saved snapshot without writing.
+    if !tx.roots.contains(&onlineworks::Root::Run(e.id.clone())) { return Ok(()); }
+    let Some(snapshot) = e.room_start_snapshot.as_ref().and_then(|s| json::read(s.as_bytes())) else { return Ok(()) };
+    let Some(json::Json::Number(at)) = snapshot.get("rattleDeadline") else { return Ok(()) };
+    let deadline = *at as i64;
+    // A concurrent page can see the commit even before its owner starts waiting.
+    thread::sleep(MOMENT);
+    let opened = tx.ask(OPEN, &[&e.id, &e.round_number, &e.current_room, &deadline])?;
+    if opened.rows_affected() != Some(1) { return Err(Fault::Replan); }
+    e.round_number = 0;
+    e.next_round_at = Some(deadline);
+    Ok(())
+}
+
+struct Room { run: String, round: i32, number: i32, deadline: i64 }
+
+/// The round number that keeps others out after a room that fell in the round after `last`. Nobody ever saved it for that room.
+fn unseen(last: i32) -> i32 { last.saturating_add(1) }
+
+#[derive(Default)]
+pub struct Rest { source: Cell<Option<Source>>, fallen: Cell<Option<(String, i32)>>, next: Cell<Option<Room>> }
+
+impl Rest {
+    /// Only in a shared world. `open` needs a connection of its own.
+    pub fn enter(&self, source: &Source) { self.source.set(Some(source.clone())); }
+
+    /// Every try begins anew.
+    pub fn reset(&self) {
+        self.fallen.set(None);
+        self.next.set(None);
+    }
+
+    /// A room of this run fell. Others may have seen it at the round number `last`.
+    pub fn begin(&self, run: &str, last: i32) { self.fallen.set(Some((run.to_string(), last))); }
+
+    /// Comes last in the transaction, because the answer shows the next room as it will be.
+    pub fn shut(&self, tx: &mut Tx<'_>) -> Work<()> {
+        let Some((run, last)) = self.fallen.take() else { return Ok(()) };
+        let round = unseen(last);
+        let rows = tx.ask(SHUT, &[&run, &round])?;
+        // A room that nobody can begin needs no rest.
+        let Some(row) = rows.get(0) else { return Ok(()) };
+        let number = rowbase::int(row, 0)?.ok_or(Fault::BadRow)?;
+        let deadline = rowbase::big(row, 1)?.ok_or(Fault::BadRow)?;
+        self.next.set(Some(Room { run, round, number, deadline }));
+        Ok(())
+    }
+
+    /// Try before the answer. If no connection is free, the next reader can do it on its own connection.
+    pub fn open(&self) {
+        let (Some(room), Some(source)) = (self.next.take(), self.source.take()) else { return };
+        thread::sleep(MOMENT);
+        let Some(end) = Instant::now().checked_add(MOMENT) else { return };
+        if let Ok(mut base) = source.before(end) {
+            let _ = base.ask(OPEN, &[&room.run, &room.round, &room.number, &room.deadline]);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_next_room_keeps_to_the_rule_for_rounds() {
+    for (statement, rules) in [(SHUT, ["round_number=0", "next_round_at IS NOT NULL"]), (OPEN, ["round_number=$2", "next_round_at IS NULL"])] {
+        let known = statement.split_once("WHERE").unwrap().1;
+        assert!(known.contains("status='in_progress'") && rules.iter().all(|rule| known.contains(rule)), "{statement}");
+    }
+    assert!(OPEN.contains("current_room=$3::integer"));
+    // The old room was seen with all numbers up to the last one, and a fresh one with 0.
+    for last in 0..50 { assert!((0..=last).all(|seen| seen != unseen(last)), "{last}"); }
+}

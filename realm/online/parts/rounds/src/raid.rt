@@ -14,8 +14,18 @@ enum Seen {
     Running { wipes: i32, room: i32, round: i32 },
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Play { Due, Force, Auto }
+
+// The rule of realm/online/SHARED.md. Automatic play may find no deadline, because an original that begins the same
+// room takes the deadline away first. It gives up when it finds that this one was faster.
+const PLAYED: &str = "UPDATE guild_expeditions SET room_definitions=$2::jsonb,round_number=$3::integer,round_summaries=$4::jsonb,
+    next_round_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms'
+    WHERE id=$1::text AND status='in_progress' AND round_number=$6::integer AND ($7::boolean OR next_round_at IS NOT NULL)";
+
+/// An original ends a room in several steps. It takes the deadline away, then it pays, then it opens the next room.
+/// A forced round in between would pay for the same room again.
+fn ending(play: Play, deadline: Option<i64>, shared: bool) -> bool { shared && play == Play::Force && deadline.is_none() }
 
 // Retain the observation through transaction retries so a retry cannot claim the next room.
 // The order knows what happened before the observation, while it waited on the board.
@@ -33,8 +43,12 @@ impl Attempt {
 
     pub fn observe(&self, db: &mut Base) -> Work<()> {
         if self.observed.get().is_some() { return Ok(()); }
-        let rows = db.ask("SELECT status,wipe_count,current_room,round_number FROM guild_expeditions
-            WHERE id=$1::text", &[&self.id])?;
+        let query = if onlinelink::shared().is_some() {
+            "SELECT status,wipe_count,current_room,CASE WHEN next_round_at IS NULL AND room_start_snapshot ? 'rattleDeadline'
+                THEN 0 ELSE round_number END FROM guild_expeditions WHERE id=$1::text"
+        } else { "SELECT status,wipe_count,current_room,round_number FROM guild_expeditions
+            WHERE id=$1::text" };
+        let rows = db.ask(query, &[&self.id])?;
         let seen = match rows.get(0) {
             None => Seen::Missing,
             Some(row) if rowbase::text(row, 0)?.as_deref() != Some("in_progress") => Seen::Inactive,
@@ -55,8 +69,14 @@ fn progress(e: &Run) -> Done {
     })
 }
 
-pub const DUE: &str = "SELECT id FROM guild_expeditions WHERE status IN ('recruiting','in_progress')
-    AND next_round_at<=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'";
+pub fn due(shared: bool) -> &'static str {
+    if shared {
+        "SELECT id FROM guild_expeditions WHERE status IN ('recruiting','in_progress')
+            AND (next_round_at<=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'
+                OR (status='in_progress' AND next_round_at IS NULL AND room_start_snapshot ? 'rattleDeadline'))"
+    } else { "SELECT id FROM guild_expeditions WHERE status IN ('recruiting','in_progress')
+    AND next_round_at<=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'" }
+}
 
 // The active page and the lock plan must choose the same guild and expedition.
 const PAGE: &str = "SELECT e.id FROM guild_expeditions e JOIN guild_members m ON m.guild_id=e.guild_id
@@ -108,7 +128,7 @@ impl Rounds {
         };
         let mut played = false;
         if let Some(key) = target {
-            let query = DUE.to_string() + " AND id=$2::text";
+            let query = due(tx.shared()).to_string() + " AND id=$2::text";
             if !tx.ask(&query, &[&now, &key])?.is_empty() {
                 if !tx.roots.contains(&Root::Run(key.clone())) {
                     if tx.roots.is_empty() {
@@ -121,9 +141,9 @@ impl Rounds {
                 if e.status == "recruiting" {
                     let party = expedition::members(tx, &key)?;
                     raid_finish::window(tx, &e, &party)?;
-                } else {
+                } else if !tx.shared() || e.next_round_at.is_some_and(|at| at.max(0) as u64 <= now) {
                     let result = self.advance(tx, &mut e, Play::Due, &mut credits)?;
-                    if result.status >= 400 { return credits.settle(tx, result); }
+                    if result.status >= 400 { return self.settle(tx, credits, result); }
                 }
             }
         }
@@ -131,7 +151,13 @@ impl Rounds {
             else if let Some(key) = id { self.raid_detail(tx, key, guild.as_deref())? }
             else { json(200, &object! { "expedition": active(tx, guild.as_deref().ok_or(Fault::BadRow)?)? }) };
         done.save_refusal |= done.status >= 400 && played;
-        credits.settle(tx, done)
+        self.settle(tx, credits, done)
+    }
+
+    fn settle(&self, tx: &mut Tx<'_>, credits: Credits, done: Done) -> Work<Done> {
+        let done = credits.settle(tx, done)?;
+        self.rest.shut(tx)?;
+        Ok(done)
     }
 
     pub fn forced(&self, tx: &mut Tx<'_>, attempt: &Attempt) -> Work<Done> {
@@ -161,18 +187,20 @@ impl Rounds {
             let latest = expedition::find(tx, id)?.ok_or(Fault::BadRow)?;
             done = progress(&latest);
         }
-        credits.settle(tx, done)
+        self.settle(tx, credits, done)
     }
 
     fn advance(&self, tx: &mut Tx<'_>, e: &mut Run, play: Play, credits: &mut Credits) -> Work<Done> {
         let auto = play == Play::Auto;
+        let (here, last) = (e.current_room, e.round_number);
+        if ending(play, e.next_round_at, tx.shared()) { return Ok(crate::empty()); }
         let mut party = expedition::members(tx, &e.id)?;
         if party.iter().any(|m| !tx.players.contains(&m.player_id)) { return Err(Fault::Replan); }
         let mut rooms = expedition::array(Some(&e.room_definitions));
         let room = rooms.get_mut(e.current_room as usize).filter(|r| matches!(r.get("mobs"), Some(Json::List(_))));
         let theme = layout::theme(e.theme_id.as_deref());
         if play == Play::Due && (room.is_none() || theme.is_none()) {
-            crate::raid_stats::clear(tx, &e.id)?;
+            crate::raid_stats::clear(tx, e)?;
             raid_finish::failed(tx, e, &party, "Expedition failed because its room or theme is missing")?;
             return Ok(crate::empty());
         }
@@ -190,7 +218,7 @@ impl Rounds {
         if !wiped && !cleared {
             if !auto && e.next_round_at.is_none() { return Ok(crate::empty()); }
             let first = u32::try_from(e.round_number).map_err(|_| Fault::BadRow)?.saturating_add(1);
-            let mut load = raid_party::load(tx, &party, &foes, e.current_room as u32, first == 1)?;
+            let mut load = raid_party::load(tx, e, &party, &foes, first == 1)?;
             let area = raidfight::Room { theme, hazard: matches!(room.get("environmentalDotPercent"), Some(Json::Number(n)) if *n > 0.0) };
             let report = if auto {
                 raidfight::sweep(&area, &mut foes, &mut load.fighters, tx.rng.x)
@@ -210,16 +238,24 @@ impl Rounds {
             let next = if cleared || wiped { None } else { Some(tx.now.saturating_add(expedition::interval(e)) as i64) };
             e.room_definitions = encode(&Json::List(rooms));
             let summaries = encode(&Json::List(all));
-            e.round_number = e.round_number.checked_add(report.rounds as i32).ok_or(Fault::BadRow)?;
-            tx.ask("UPDATE guild_expeditions SET room_definitions=$2::jsonb,round_number=$3::integer,round_summaries=$4::jsonb,
+            let before = e.round_number;
+            e.round_number = before.checked_add(report.rounds as i32).ok_or(Fault::BadRow)?;
+            if tx.shared() {
+                let played = tx.ask(PLAYED, &[&e.id,&e.room_definitions,&e.round_number,&summaries,&next,&before,&auto])?;
+                if played.rows_affected() != Some(1) { return Err(Fault::Replan); }
+            } else {
+                tx.ask("UPDATE guild_expeditions SET room_definitions=$2::jsonb,round_number=$3::integer,round_summaries=$4::jsonb,
                 next_round_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms' WHERE id=$1::text",
-                &[&e.id,&e.room_definitions,&e.round_number,&summaries,&next])?;
+                    &[&e.id,&e.room_definitions,&e.round_number,&summaries,&next])?;
+            }
             e.round_summaries = Some(summaries);
             load.save(tx, &e.id, e.theme_id.as_deref().ok_or(Fault::BadRow)?, &killed, auto)?;
         }
-        if cleared || wiped { crate::raid_stats::clear(tx, &e.id)?; }
+        if cleared || wiped { crate::raid_stats::clear(tx, e)?; }
         let mut team = expedition::members(tx, &e.id)?;
         let tokens = if cleared { raid_finish::clear(tx, e, &mut team, auto, credits)? } else { 0 };
+        // Nobody may take the next room for this one.
+        if cleared && e.current_room != here && tx.shared() { self.rest.begin(&e.id, last); }
         if wiped { raid_finish::wipe(tx, e, &team)?; }
         orders::step(tx, orders::run(&e.id), e.round_number)?;
         if !auto { return Ok(crate::empty()); }
@@ -228,4 +264,15 @@ impl Rounds {
             "roundsResolved": logs.len() as u32, "tokensAwarded": tokens, "roundLogs": Json::List(logs)
         }))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_round_counts_once_in_the_whole_world() {
+    for rule in ["status='in_progress'", "round_number=$6::integer", "($7::boolean OR next_round_at IS NOT NULL)"] {
+        assert!(PLAYED.split_once("WHERE").is_some_and(|(_, rules)| rules.contains(rule)), "{rule}");
+    }
+    assert!(ending(Play::Force, None, true));
+    // Alone, a forced round still ends a room that was left without a deadline.
+    assert!(!ending(Play::Force, None, false) && !ending(Play::Force, Some(1), true) && !ending(Play::Auto, None, true));
 }

@@ -68,6 +68,11 @@ lower it too if one address may not take them all. See the door and the live par
 connections and events.
 
 Before releasing board keys, a committed action normally queues its reply and live messages.
+In a shared world, after deleting a refresh token for logout or changing a password, the worker
+queues the local revocation and tries each Redis publication in order for up to half a second before replying.
+If the link cannot start a write, the sending thread gets the notice for up to five seconds.
+It never repeats a possible write. A Redis failure does not undo the change.
+A crash after commit can still prevent notification.
 Payment confirmation queues a status read after the grant and replies later. The bridge
 handles upgrades, heartbeats and session revocation. Membership reads and chat commands run on
 the board. A message for the room of a zone or a guild waits for a read of the players who listen
@@ -129,7 +134,9 @@ Logs can include a client request ID. They omit bodies and bound values. A full 
 
 SIGTERM and SIGINT close the listener and end all live sessions at once, a waiting poll with its last
 packet. The board closes once no HTTP request is pending and the main thread has collected and
-handled every payment pool reply, including those for disconnected buyers. The loop exits when board workers,
+handled every payment pool reply, including those for disconnected buyers. In a shared world it also waits
+for accepted chat and pin jobs, their questions to other websites and their membership reads. Traffic
+from other websites alone does not hold the board open. The loop exits when board workers,
 push and the [mail sender](../mail/CONTRACT.md) finish and all clients disconnect, or after 20 seconds.
 Timeouts and shutdown can cut replies short. The sender drops queued letters and shares the deadline for its delivery.
 
@@ -167,7 +174,11 @@ The probes trial also disconnects a running server and checks that it recovers.
 
 Hosted startup requires `NODE_ENV=production`, a list of origins and a signing key.
 Set `TRUST_PROXY` to the number of trusted proxies, from 1 to 8.
-The database requires TLS unless `ALLOW_INSECURE_DATABASE=1`. With a mail or Stripe API key, hosted startup also requires a valid `APP_URL`.
+The database requires TLS unless `ALLOW_INSECURE_DATABASE=1`. A [shared world](../SHARED.md) needs a `REDIS_URL` that answers
+before the first change of the database, and TLS unless `ALLOW_INSECURE_REDIS=1`. Only a shared server checks for near
+spellings of `REDIS_URL`. Failure to start the Redis sender, question thread or listener exits with code 2 before
+serving requests. The listener subscribes in the background and retries if Redis refuses it.
+With a mail or Stripe API key, hosted startup also requires a valid `APP_URL`.
 `EMAIL_FROM` defaults to `noreply@pocketrealm.gg`. Hosted servers with mail enabled reject
 a blank value. The door compares origins literally.
 Use lowercase and omit default ports. The signing key `JWT_SECRET` needs at least 32 characters without the spaces
@@ -220,12 +231,12 @@ Both check APP_URL first and change nothing without a valid one.
 
 Only the live executable accepts commands. The health command connects to the configured
 listener and checks the HTTP status of GET /health/live. The check command needs the database
-settings alone. It checks the original columns, keys and enums first. One read-only snapshot at `REPEATABLE READ`
+settings and, in a shared world, checks Redis too. It checks the original columns, keys and enums first. One read-only snapshot at `REPEATABLE READ`
 covers all checks. SQL checks the [numeric and structural bounds](src/sql/check.sql) and equipment bonuses.
 The check reports negative recipe and journey prices as `crafting_recipes.turn_cost` and `zones.travel_cost`.
 Zero is a valid price.
 The command checks content against the rule catalogues and combat slots with `onlinefighters`.
 It reports every failing key it finds without dumping row contents. A schema mismatch stops
 the row checks. It rolls back, never creates private tables, and never starts game jobs.
-Exit codes are 0 for clean, 1 for incompatible data or schema, 2 for incomplete inspection.
+Exit codes are 0 for clean, 1 for incompatible data or schema even if Redis also failed, 2 for incomplete inspection or Redis failure alone.
 This checks stored inputs. It cannot predict every combination of future actions or draws.

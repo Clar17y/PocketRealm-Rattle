@@ -10,6 +10,8 @@ milliseconds from the end time. At or after `expires_at`, mark active events and
 `waiting` or `in_progress` boss encounters as `expired`. Try to announce expiry worldwide.
 After a local SQL refusal, keep the event change and try the other lines. Timeouts and
 conflicts affect the whole attempt.
+On a standalone server this includes keeping expiry when a chat insert returns 25001.
+The announcement finishes the `optional_step` savepoint opened by `Tx::aside` in that case.
 Send zone messages only for zoned events. Save messages in `chat_messages` before adding them to `Done.live`.
 Cancelling an event expires it at `tx.now` and cancels any active boss encounter.
 
@@ -31,6 +33,10 @@ can free a place for the next scheduler pass. The original can use it in the sam
 With push enabled, a scheduled boss adds one browser announcement to the committed batch.
 Scheduled world and zone events use chat only.
 Player discovery uses a separate path and never adds one.
+
+In a shared world `spawn` and `create_boss_encounter` ask for a strict transaction (`Tx::strict`), as the original does for its
+events. So its limits and the new event of another server cannot both slip through. Whoever comes second starts again and
+finds the place taken. The original looks for an active boss outside its transaction, so two bosses can still appear at once.
 
 Check activity under the player lock. Clear a site reference only when the referenced site is absent,
 belongs to someone else or is in another zone. A valid site takes precedence over an expedition in progress.

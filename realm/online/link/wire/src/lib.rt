@@ -1,0 +1,238 @@
+#![never_panics]
+
+//! What the servers of one world say to each other through Redis, in the forms of `@socket.io/redis-adapter` 8.3.0.
+//! Every connection is a room of its own. A body that does not have such a form is refused as a whole.
+
+mod pack;
+#[cfg(test)]
+mod tests;
+
+use json::{Json, object, push_value};
+
+/// Messages for everybody and for several rooms. Behind it stands the name of a single room, and a `#`.
+pub const MESSAGES: &str = "socket.io#/#";
+/// Questions and orders to all other servers.
+pub const REQUESTS: &str = "socket.io-request#/#";
+/// Answers for everybody. Behind it stands the name of a single server, and a `#`.
+pub const ANSWERS: &str = "socket.io-response#/#";
+/// Chat messages from programs without connections. Every server hands them to its own room only.
+pub const CHAT: &str = "pocketrealm:realtime:chat-message";
+
+/// The longest body that is read, and that anybody should send.
+pub const LONGEST: usize = 1 << 20;
+/// Only for who is there: an original tells over 1 KiB about each connection.
+pub const LONGEST_ANSWER: usize = 8 << 20;
+/// The most connections in one answer.
+pub const CROWD: usize = 10_000;
+/// Our own answers end here, safely below the longest one. `CROWD` connections with names of the usual length fit.
+const FULL: usize = 7 << 20;
+/// The names of servers, questions, connections and players are much shorter.
+const NAME: usize = 64;
+
+/// An event for the connections in these rooms, or for all without a room, but for nobody in the rooms of `except`.
+#[derive(Clone, Drop, PartialEq)]
+pub struct Message {
+    /// The server that sent it.
+    pub from: String,
+    pub rooms: Vec<String>,
+    pub except: Vec<String>,
+    pub event: String,
+    pub values: Vec<Json>,
+}
+
+#[derive(Clone, Drop, PartialEq)]
+pub enum Wish {
+    /// Which connections are there?
+    Connections,
+    /// Which rooms exist?
+    Rooms,
+    Join(Vec<String>),
+    Leave(Vec<String>),
+    End,
+    /// Who is there, and in which rooms?
+    People,
+}
+
+/// A question or an order about the connections in these rooms, as in a message.
+#[derive(Clone, Drop, PartialEq)]
+pub struct Request {
+    pub from: String,
+    /// The name of a question. An order has none.
+    pub id: String,
+    pub rooms: Vec<String>,
+    pub except: Vec<String>,
+    pub wish: Wish,
+}
+
+/// One connection. Its own name is the first of its rooms.
+#[derive(Clone, Drop, PartialEq)]
+pub struct Person {
+    pub id: String,
+    /// Empty if the other server doesn't know.
+    pub player: String,
+    pub rooms: Vec<String>,
+}
+
+/// A text that can stand in the name of a channel and in a question to the database.
+pub fn is_name(text: &str) -> bool {
+    !text.is_empty() && text.len() <= NAME && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn name(value: Option<&Json>) -> Option<String> {
+    match value? {
+        Json::Text(text) if is_name(text) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+fn texts(value: &Json) -> Option<Vec<String>> {
+    let Json::List(items) = value else { return None };
+    items.iter().map(|item| if let Json::Text(text) = item { Some(text.clone()) } else { None }).collect()
+}
+
+/// Without `rooms` a message or an order would be for everybody, so they have to be there.
+fn rooms(place: &Json) -> Option<(Vec<String>, Vec<String>)> {
+    let except = match place.get("except") {
+        None => Vec::new(),
+        Some(value) => texts(value)?,
+    };
+    Some((texts(place.get("rooms")?)?, except))
+}
+
+/// Socket.IO keeps these names for itself. A client that gets an event with one of them ends its connection.
+fn is_event(name: &str) -> bool {
+    !matches!(name, "connect" | "connect_error" | "disconnect" | "disconnecting" | "newListener" | "removeListener")
+}
+
+pub fn read_message(body: &[u8]) -> Option<Message> {
+    if body.len() > LONGEST { return None; }
+    let Json::List(parts) = pack::read(body)? else { return None };
+    let [from, packet, place] = parts.as_slice() else { return None };
+    let is_here = match packet.get("nsp") {
+        None => true,
+        Some(space) => *space == Json::from("/"),
+    };
+    if !is_here || packet.get("type")? != &Json::from(2u32) { return None; }
+    let Json::List(data) = packet.get("data")? else { return None };
+    let [Json::Text(event), values @ ..] = data.as_slice() else { return None };
+    if !is_event(event) { return None; }
+    let (rooms, except) = rooms(place)?;
+    Some(Message { from: name(Some(from))?, rooms, except, event: event.clone(), values: values.to_vec() })
+}
+
+fn bytes(value: &Json) -> Vec<u8> {
+    let mut out = Vec::new();
+    push_value(&mut out, value);
+    out
+}
+
+/// The channel and the body.
+pub fn message(it: Message) -> (String, Vec<u8>) {
+    let channel = if let [room] = it.rooms.as_slice() { format!("{MESSAGES}{room}#") } else { MESSAGES.to_string() };
+    let mut data = vec![Json::Text(it.event)];
+    data.extend(it.values);
+    let whole = Json::List(vec![
+        Json::Text(it.from),
+        object! { "type": 2u32, "data": data, "nsp": "/" },
+        object! { "rooms": it.rooms, "except": it.except, "flags": object! {} },
+    ]);
+    let mut body = Vec::new();
+    pack::push(&mut body, &whole);
+    (channel, body)
+}
+
+fn read_json(body: &[u8], longest: usize) -> Option<Json> {
+    if body.len() > longest { None } else { json::read(body) }
+}
+
+/// Other numbers belong to things that no server of the game does.
+pub fn read_request(body: &[u8]) -> Option<Request> {
+    let value = read_json(body, LONGEST)?;
+    let Json::Number(number) = value.get("type")? else { return None };
+    let question = |wish| Some((name(value.get("requestId"))?, wish));
+    let (id, wish) = match *number {
+        0.0 => question(Wish::Connections)?,
+        1.0 => question(Wish::Rooms)?,
+        2.0 => (String::new(), Wish::Join(texts(value.get("rooms")?)?)),
+        3.0 => (String::new(), Wish::Leave(texts(value.get("rooms")?)?)),
+        4.0 => (String::new(), Wish::End),
+        5.0 => question(Wish::People)?,
+        _ => return None,
+    };
+    // The first two are older and have no place of their own.
+    let (rooms, except) = match wish {
+        Wish::Rooms => (Vec::new(), Vec::new()),
+        Wish::Connections => rooms(&value)?,
+        _ => rooms(value.get("opts")?)?,
+    };
+    Some(Request { from: name(value.get("uid"))?, id, rooms, except, wish })
+}
+
+/// The body for the channel of the requests.
+pub fn request(it: Request) -> Vec<u8> {
+    let Request { from, id, rooms, except, wish } = it;
+    let place = object! { "rooms": rooms.clone(), "except": except };
+    bytes(&match wish {
+        Wish::Connections => object! { "uid": from, "requestId": id, "type": 0u32, "rooms": rooms },
+        Wish::Rooms => object! { "uid": from, "requestId": id, "type": 1u32 },
+        Wish::Join(others) => object! { "uid": from, "type": 2u32, "opts": place, "rooms": others },
+        Wish::Leave(others) => object! { "uid": from, "type": 3u32, "opts": place, "rooms": others },
+        Wish::End => object! { "uid": from, "type": 4u32, "opts": place, "close": true },
+        Wish::People => object! { "uid": from, "requestId": id, "type": 5u32, "opts": place },
+    })
+}
+
+/// The channel on which the server that asked listens alone.
+pub fn answers(from: &str) -> String { format!("{ANSWERS}{from}#") }
+
+pub fn connections(id: &str, ids: Vec<String>) -> Vec<u8> { bytes(&object! { "requestId": id, "sockets": ids }) }
+
+pub fn all_rooms(id: &str, rooms: Vec<String>) -> Vec<u8> { bytes(&object! { "requestId": id, "rooms": rooms }) }
+
+/// The handshake of the original holds the headers and the token of the player. Ours has only its shape.
+/// False if there are more people than a server reads. Then the last ones are missing.
+pub fn people(id: &str, mut people: Vec<Person>) -> (Vec<u8>, bool) {
+    let mut whole = people.len() <= CROWD;
+    people.truncate(CROWD);
+    let mut out = br#"{"requestId":"#.to_vec();
+    push_value(&mut out, &Json::from(id));
+    out.extend_from_slice(br#","sockets":["#);
+    let mut first = true;
+    for person in people {
+        let before = out.len();
+        if !first { out.push(b','); }
+        first = false;
+        push_value(&mut out, &object! {
+            "id": person.id, "handshake": object! { "headers": object! {}, "auth": object! {} }, "rooms": person.rooms,
+            "data": object! { "playerId": person.player },
+        });
+        if out.len().saturating_add(2) > FULL {
+            out.truncate(before);
+            whole = false;
+            break;
+        }
+    }
+    out.extend_from_slice(b"]}");
+    (out, whole)
+}
+
+fn read_person(value: &Json) -> Option<Person> {
+    let player = value.get("data").and_then(|data| name(data.get("playerId"))).unwrap_or_default();
+    Some(Person { id: name(value.get("id"))?, player, rooms: texts(value.get("rooms")?)? })
+}
+
+/// The name of the question and who is there.
+pub fn read_people(body: &[u8]) -> Option<(String, Vec<Person>)> {
+    let value = read_json(body, LONGEST_ANSWER)?;
+    let Json::List(sockets) = value.get("sockets")? else { return None };
+    if sockets.len() > CROWD { return None; }
+    let people = sockets.iter().map(read_person).collect::<Option<Vec<Person>>>()?;
+    Some((name(value.get("requestId"))?, people))
+}
+
+/// The room and the message from a program without connections.
+pub fn read_chat(body: &[u8]) -> Option<(String, Json)> {
+    let value = read_json(body, LONGEST)?;
+    let Json::Text(channel) = value.get("channelId")? else { return None };
+    Some((format!("chat:{channel}"), value))
+}

@@ -65,10 +65,37 @@ In `recovery`, `resolve-twice`, the original returns 500 for the first order and
 Here an automatic order waits behind a pending automatic order or manual round for the same player and site.
 It then costs nothing and returns 404 if the site is gone or 409 if it remains.
 The overlap check cannot prevent a second charge after a lost response.
-A round without a manual session clears the lockout and returns 400. A terminal refusal can end the session at no cost.
-If a login outlives its player, fresh entry returns 404. A manual start can still resume a saved fight.
+A round without a manual session on any website returns 400. Alone it clears the lockout.
+A terminal refusal can end the session at no cost.
+If a login outlives its player, fresh entry returns 404. Alone, a manual start can still resume a saved fight.
 Abandoning that site deletes the fight and reports zero sites. The original returns 500 on entry and abandonment
 because it cannot update the missing player.
+
+In a shared world any Rattle server can finish a fight by hand saved in PostgreSQL.
+A round without a fight and a single abandonment clear only the lock of the named site.
+A live fight of ours in the current room and zone blocks manual and automatic starts at another site with 409.
+A fight that an original holds at another site does not.
+Under the player lock, before a start can set the site again or a round can use the saved pools,
+we check that the player is still locked into that site. If the lock has gone or changed, we forget
+the displaced fight and return 400 `NO_COMBAT_SESSION` without changing pools, turns or the new lock.
+If the room alone has changed, `start-room` can begin the next one.
+
+An original keeps a separate fight in Redis under `encounter-combat:PLAYER:SITE`. Before a manual start or
+round we ask for that key. With no fight of our own in that room a live key gives 409 `COMBAT_SESSION_ELSEWHERE`.
+Automatic play checks under the player lock (up to 500 ms), refuses a live key with 409 and an unanswered
+check with 503 `COMBAT_SESSION_UNAVAILABLE`. After a successful terminal round or single-site abandonment
+we ask Redis once to delete the fight, only after confirmed commit. Redis compares the byte length
+and the first and last 2,000 bytes with those read before the transaction. A change confined to the
+middle that preserves the length can go unnoticed.
+An unknown commit or a missed deletion can leave the fight there until expiry. We never queue a blind deletion.
+An original cannot see our fights. A site that has gone
+while the player is still locked into it ends the fight only in its last round, as in the original (recording `rooms`, `gone-round-1`).
+If two fights in one room end one after the other, the second one finds the room gone or its enemies dead, and nobody pays for it
+again. Only if both end in the same moment can an original pay twice, because it changes the site without a condition.
+Two of its own requests can do that too. If Redis is away, no other fight is seen.
+Then `start-room` can begin a second fight. A round without a fight here gets 503 `COMBAT_SESSION_UNAVAILABLE`, as in the original.
+Nothing is saved, and the player stays locked into the site. A fight that began here goes on.
+`trial/beside.py` tries this with a small Redis.
 
 The original gives up with 409 `TURN_STATE_CHANGED` when somebody else changes the turn bank at each of its
 attempts to settle the last round. Here the bank is held, so the other one waits and the room is settled
@@ -90,6 +117,8 @@ If a seen prefix is unknown, practice and initial room snapshots use the base cr
 Site labels can still show the stored prefix.
 With positive HP training plays the current plan without carried potions or guild
 bonuses. The 60 second cooldown starts after the fight, so time spent preparing it does not shorten the wait.
+In a shared world it also counts in Redis under `training:cooldown:PLAYER`, as in the original. The longer of the two waits
+counts, and without Redis only our own. `trial/shared_world.py practice` checks it.
 Training never pays turns, grants XP or persists wounds.
 
 ## Integration and limits

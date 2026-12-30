@@ -77,3 +77,48 @@ fn defence_scroll_applies_after_guild_rounding() {
     assert_eq!(load::defence(9.0, 0.1, &buffs).unwrap(), 11.0 / 9.0 - 1.0);
     assert_eq!(load::defence(8.0, 0.1, &buffs).unwrap(), 0.1);
 }
+
+#[test]
+fn a_fight_by_hand_looks_at_other_websites() {
+    use onlinelink::{Answer, Away, Store};
+    use std::sync::Mutex;
+    struct Redis { said: Result<Answer, Away>, asked: Mutex<Vec<Vec<u8>>> }
+    impl Store for Redis {
+        fn ask(&self, words: &[&[u8]], within: std::time::Duration) -> Result<Answer, Away> {
+            assert!(within <= onlinelink::PATIENCE);
+            self.asked.lock().unwrap().push(words.join(&b' '));
+            self.said.clone()
+        }
+        fn send(&self, _: Vec<Vec<u8>>) {}
+        fn token(&self) -> String { String::new() }
+    }
+    let look = |action, said| {
+        let redis = Redis { said, asked: Mutex::default() };
+        let act = Battle { player: "p".into(), username: "Trial".into(), request: String::new(), seed: 0, action, order: None,
+            elsewhere: Cell::new(Ok(false)), observed: Default::default(), wait: Cell::new(0) };
+        act.look(&redis);
+        (act.elsewhere.get(), act.wait.get(), String::from_utf8(redis.asked.into_inner().unwrap().join(&b',')).unwrap())
+    };
+    let start = Action::Enter("nest".into(), true);
+    assert_eq!(look(start, Ok(Answer::Number(1))), (Ok(true), 0, "EXISTS encounter-combat:p:nest".into()));
+    for round in [false, true] {
+        let act = || if round { Action::Round("nest".into(), None) } else { Action::Abandon(None, Some("nest".into())) };
+        for (said, elsewhere) in [(Ok(Answer::Text(vec![1])), Ok(true)), (Ok(Answer::Nothing), Ok(false)),
+                                  (Ok(Answer::Number(1)), Err(Away)), (Err(Away), Err(Away))] {
+            let (seen, wait, command) = look(act(), said);
+            assert_eq!((seen, wait), (elsewhere, 0));
+            assert!(command.starts_with("EVAL ") && command.ends_with(" 1 encounter-combat:p:nest"));
+            assert!(command.contains("STRLEN") && command.contains("GETRANGE',k,0,1999") && command.contains("GETRANGE',k,-2000,-1"));
+        }
+    }
+    for fight in [false, true] {
+        let practice = || if fight { Action::Train("mouse".into(), None) } else { Action::Cooldown };
+        let question = "TTL training:cooldown:p".to_string();
+        assert_eq!(look(practice(), Ok(Answer::Number(42))), (Ok(false), 42, question.clone()));
+        // Without a wait Redis says -2.
+        for said in [Ok(Answer::Number(-2)), Err(Away)] { assert_eq!(look(practice(), said), (Ok(false), 0, question.clone())); }
+    }
+    for other in [Action::Enter("nest".into(), false), Action::Abandon(None, None)] {
+        assert_eq!(look(other, Ok(Answer::Number(1))), (Ok(false), 0, String::new()));
+    }
+}

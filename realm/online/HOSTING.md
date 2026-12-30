@@ -2,6 +2,7 @@
 
 Use **one API process per world**. It runs timers, queues, limits, presence and Socket.IO locally. A second
 one may only overlap for the seconds of [an update](#update-move-or-return). No Redis is needed.
+Only servers that [share the world through Redis](#several-servers-for-one-world) may run side by side.
 Start with the game alone. Add [payments](#payments), [browser push](#browser-push), the
 [Discord interface](#discord-interface) and the [Discord bot](#discord-bot) separately.
 Verification and password resets need a mail service or a private handoff.
@@ -51,6 +52,7 @@ Use PostgreSQL 16 with PL/pgSQL, TLS 1.3 and SCRAM-SHA-256 password login. Choos
 without `-pooler` for long-lived sessions. The server keeps one connection per worker and one for its health check.
 Each password thread opens one more while it reads. That is up to 11 with the defaults.
 Allow four more for checkout and eight for push, up to **23 per process** or 46 during an overlapping update.
+Each server of a shared world needs its own.
 Reserve separate capacity for backups and administration. Timers query even an idle world.
 Transaction pooling is unsupported, even with `KEPT_STATEMENTS=0`.
 That setting disables statement caching. Each connection sets timeouts and the UTC time zone once per session.
@@ -214,7 +216,7 @@ Include a boss announcement with many subscribed players. Use `docker stats real
 | `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain |
 | `APP_URL` | required for mail, hosted Stripe checkout and `./online link` | `https://play.example.org`, the website's origin without a slash at the end |
 | `RESEND_URL` | `https://api.resend.com/emails` | Keep this endpoint. It receives the key |
-| `SSL_CERT_FILE` | `/etc/ssl/certs/ca-certificates.crt` | Trusted PEM roots for mail, Stripe, browser push and triage. PostgreSQL uses `sslrootcert` separately |
+| `SSL_CERT_FILE` | `/etc/ssl/certs/ca-certificates.crt` | Trusted PEM roots for mail, Stripe, browser push, triage and Redis. PostgreSQL uses `sslrootcert` separately |
 | `STRIPE_SECRET_KEY` | unset, no checkout or confirmation | Secret API key for the selected Stripe environment |
 | `STRIPE_WEBHOOK_SECRET` | unset, no signed deliveries | Signing secret of this API's Stripe destination |
 | `STRIPE_URL` | `https://api.stripe.com` | Keep the default. This HTTPS base receives the secret key |
@@ -225,6 +227,9 @@ Include a boss announcement with many subscribed players. Use `docker stats real
 | `POCKETREALM_WEB_BASE_URL` | `PUBLIC_WEB_URL` | `https://play.example.org` for wiki links |
 | `PUBLIC_WEB_URL` | `http://localhost:3002` | Fallback website for the API |
 | `DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL` | unset, no webhook | Private HTTPS webhook URL for a staff channel |
+| `SHARED_WORLD` | 0 | 1 if [other servers](#several-servers-for-one-world) play in the same world |
+| `REDIS_URL` | required in a shared world, otherwise ignored | `rediss://:REDIS_PASS@redis.example.org:6379`, the same Redis as the others |
+| `ALLOW_INSECURE_REDIS` | 0 | 1 permits `redis://` without encryption. Use only on a private network |
 | `ONLINE_TRIAL` | 0 | Leave off. The disposable database trials use 1 |
 | `REFERENCE_DEGRADED` / `REFERENCE_DRAINING` | unset | Replay only. A value of 1 simulates the corresponding health condition |
 
@@ -247,8 +252,8 @@ The log of PostgreSQL can say more.
 A signed-in game tab normally holds one live session. The defaults allow up to 3,584 across players and eight per player.
 Each connection takes an open file. A low limit reduces the connection cap and, at `warn` or more verbose levels,
 logs `The system allows too few open files.` With fewer than eight places the server reports the shortage and stops.
-Allow at least `CONNECTIONS + WORKERS + PASSWORD_THREADS + 32` files. For the defaults leave extra room with
-`LimitNOFILE=8192` in a systemd unit, `ulimit -n 8192` in a shell whose hard limit allows it, or
+Allow at least `CONNECTIONS + WORKERS + PASSWORD_THREADS + 32` files, and `WORKERS + PASSWORD_THREADS + 8` more in a
+shared world. For the defaults leave extra room with `LimitNOFILE=8192` in a systemd unit, `ulimit -n 8192` in a shell whose hard limit allows it, or
 `--ulimit nofile=8192:8192` for Docker where its default is lower. With fewer `CONNECTIONS` lower `PER_ADDRESS` too, or
 one address can take most of them.
 
@@ -261,6 +266,8 @@ Keep secrets out of builds. Leave test switches off.
   new `JWT_SECRET`. Old tokens stop working once every process using the old key has stopped.
 - An open reset link stays valid for up to an hour, even after a change of the address or the password.
   A newer reset link for the same account replaces it.
+- While an account is locked after five wrong passwords, a wrong password gets 401 and the right one 423. Nobody gets in,
+  but somebody who goes on guessing learns which password is right and can use it when the lock has ended.
 
 ## Start and connect
 
@@ -271,6 +278,8 @@ the program unprivileged from `realm/online/hosting`.
 
 1. Run `./online check` with the database settings. It reads one snapshot without installing anything.
    Exit 0 means the stored checks passed, 1 means incompatible rows or schema, 2 means incomplete.
+   In a shared world the first line says whether Redis answers. If Redis fails and the database passes, the exit is 2.
+   Incompatible rows or schema take precedence and give exit 1 even when Redis also fails.
    Fix reported rows on a copy first. The check covers stored limits and catalogues.
    The check counts all worn items. Broken items add no duel or health bonuses, but a broken main-hand weapon
    can still select the attack skill. For `player_equipment.attack` a duel returns 500 if the bonus from working gear
@@ -599,6 +608,114 @@ Stop with SIGTERM or SIGINT. The bot exits immediately, losing queued work, cach
 cooldown and delivery claims. A send can succeed before its receipt is stored, so check for duplicate
 cards and notices after restarting. Keep the bot stopped on a restored test copy.
 
+## Several servers for one world
+
+Several servers can play in one world at the same time. They have one database and one Redis, and each has its own
+website. Each can be this server or the original. [One world, several servers](SHARED.md) has the rules that all
+of them follow, and says what stays on one website.
+
+1. Run one Redis, version 6.2 or newer, near the servers. It needs TLS 1.3 and a password. Whoever has the password can
+   speak for every server, so let nobody else reach it. For a private CA add its certificate to the file of `SSL_CERT_FILE`.
+2. Give each of these servers the same database, the same `REDIS_URL` and `SHARED_WORLD=1`. The port is 6379 if the
+   address has none. The user name can be `default` or missing, and the database can be `/0` or missing. Write special
+   characters of the password as `%XX`. The original knows no `SHARED_WORLD`, it always shares.
+3. Run `./online check` for each. The first line should be `Redis 7.2 answers.` with your version.
+   At the start a server waits up to 10 seconds for Redis. Then it stops with exit 2 and the reason.
+4. Keep the clocks of all servers within a second of each other.
+
+Use a writable Redis with `maxmemory-policy noeviction` and spare memory. It must allow Lua scripts, pattern
+subscriptions and commands on several keys together, including `MGET` on `roulette:current_round`,
+`roulette:resolved_round` and `roulette:last_phase`, and `DEL` across players. A service that confines each
+command to one hash slot cannot do this. Neither startup nor `online check` tests these permissions or slot restrictions.
+
+Allow Redis connections for every process, including any overlap during an update. An original needs its main
+connection, the chat bridge and two for the Socket.IO adapter. For each Rattle server allow for workers asking
+at once, the sender, the thread that polls other servers and a separate listener. Leave room for reconnects and
+administration. With players on both websites send a guild message each way and check that both hear it.
+The database can be ready even when the listener has no slot.
+
+A server **without** `SHARED_WORLD=1` ignores `REDIS_URL` and knows nothing of the others. Never run one beside them.
+Give a test copy of the world an empty Redis of its own, or `SHARED_WORLD=0`. Otherwise it speaks to the players of the real one.
+
+If Redis goes away later, the game goes on. An action waits half a second at most for each answer, and in the second
+after a failure not at all. `/health/ready` only says how the database is. Watch these lines, which appear at `warn`:
+
+| Line | What it means |
+| --- | --- |
+| `Redis is away. …` and `Redis is back.` | The reason follows. The second line comes with the first command that works again. |
+| `No messages come from Redis. …` and `Messages come from Redis again.` | The same for what the other servers say. |
+| `A command to Redis failed. It refuses with the code CODE.` | Redis is there but refuses, for example `OOM` without free memory, `MISCONF` if it cannot save to its disk or `READONLY` on a copy. Nobody gets a lock, and keys that Redis refuses to delete are tried again. With `OOM` and `MISCONF` live messages go on. On a copy they reach only the servers that listen to this copy. With other codes messages can be lost. At most once a minute. |
+| `COUNT live messages may be missing on the other servers.` | The queue filled, a message waited over five seconds or a write went unconfirmed. The count appears after the next successful batch. Chat stays in the history. A sign-out can be among the lost messages. A window elsewhere can then stay connected until its token ends. A listener can miss messages during reconnection without this line. |
+| `TIME - background answer 503 BUSY full` | More people are in one place than one answer to another server can name. The last ones miss messages from other websites there. |
+
+After a sign-out or password change Rattle tries both notices before replying. If the link cannot start
+a write, the notice can wait up to five seconds in the queue. A delayed order can close a newly opened window.
+Once a write starts, Rattle never repeats it, even if the reply is lost.
+
+These lines never show the address, the password, a key or a value.
+
+This server comes back by itself, however long Redis was away. The original does not:
+
+- **One chat message can end it** while Redis is away, for everybody on its website. It asks Redis whether the player may
+  write, and nobody catches the failure. The command fails after three retries, which can take less than two seconds. So let
+  something start an original again whenever it ends, for example a restart policy of Docker.
+- **It gives up** after ten tries, in about 26 seconds, until it is restarted. Nobody can sign in there any more. The wheel,
+  boss rounds, weekly crowns and practice fights stop, it hears nothing from the other servers, and its `/health/ready`
+  answers 503. The next chat message ends it. So restart every original after Redis was away for more than 20 seconds.
+- **It can start without the others.** If Redis did not answer within 2 seconds when it started, its log says
+  `Socket.IO Redis adapter unavailable; using local adapter`. Then its notices and sign-outs stay on its own website,
+  although `/health/ready` is good. Restart it then too.
+
+This comes from its source and from how its client for Redis is documented. No test waits for it.
+
+Supervise originals even when Redis is healthy. If a server disappears while answering a question about a guild
+or place, the original waiting for it can lose the live post. If the adapter rejects the unanswered question,
+the original's handler leaves the error uncaught and its Sentry handler can end the process.
+Keep a Rattle server running to scan for due rounds. An original already running may have no timer for a boss
+or raid started elsewhere. Without a visit it can wait indefinitely. Restart the original to reload the deadlines.
+
+### After a stop or a restore
+
+Let rounds and rewards finish before a planned stop. After an interruption pause play and check where work stopped
+before repeating an order. [Concurrent requests on the original](SHARED.md#when-two-requests-meet) can also
+spend or pay twice on a single website.
+
+- **Redis lost keys.** Suspend original draws and boss rounds through any restart. A round ID left without its lock
+  lets an original draw again and pay twice. Check stored results, bets and credits, wait for old wheel keys to
+  expire and check active bosses' health before resuming. An original can overwrite damage after losing a lock.
+  Exclude restored `expedition:RUN:room:ROOM:player:PLAYER:combat` keys before play or an original can fight
+  with equipment from an earlier attempt for up to two hours.
+- **Wheel.** Check for unpaid bets even on a paid round. If the current key expires during a draw, an original
+  can take new stakes on the old result during its five seconds on display. A win can also be paid just before
+  the original stops, without recording the player's peak gold or awarding Jackpot.
+- **Boss.** If an active boss event has no encounter, confirm the spawn has stopped and have an administrator
+  cancel the event. If the boss is waiting with a paid seat for the next round, have that player sign up again.
+  This activates the boss without a second charge. After a wipe an original can leave a boss `in_progress`
+  with no `next_round_at`. Neither clock can play it and new seats can still cost 200 turns each.
+  Stop signups, check the charges and have an administrator end the event once the resolver has stopped.
+  If a wipe overlapped cancellation, check whether the original reopened the boss and cancel again if necessary.
+  A saved defeat can lack damage credit, experience and some or all loot. Have an administrator end any event
+  still active and check each fighter's grants before making up any shortfall. Replaying the kill can pay twice.
+- **Raids and rooms.** Avoid forcing a round while an original is saving it. Check the party's health, potions
+  and room against the last round. Check tier waits after victories and final wipes. Check bonus tokens and guild
+  experience after victories. A room fight in the activity log can still be missing its experience or loot.
+- **Quest board.** Check the latest daily and weekly resets. An original can record the date and expire the
+  old quests before creating their replacements. Both servers then skip that reset.
+
+### Mondays and the end of a season
+
+If an original stops partway through awarding crowns, keep it stopped until after 00:02 UTC on Monday.
+Restarting it in the first two minutes can give another player first place too. Keep a shared Rattle server
+with the previous scores running through the 15-minute wait and all the jobs that follow it. After the original's
+job check the date of `leaderboard:weekly_snapshot:REALM` for the permanent world and each active season.
+One missing mark can cost that realm its crowns. If Rattle took over and removed the marks, expect them back
+after the original's next job. Check the [two sets of scores](SHARED.md#the-week) before changing servers.
+
+Pause seasonal play before closing a season. After Rattle ends it, restart every original and check the season
+there before reopening play. Its old list can still allow trading. Evaluate rewards and retry only on the
+server type that closed the season, one request at a time. The two rankings can give different players first
+prize and overlapping evaluations on the original can give the same exclusive item twice.
+
 ## Update, move or return
 
 `online` drains for up to 20 seconds after SIGTERM. Exit 0 means the main database pool finished. Exit 1 means
@@ -622,8 +739,17 @@ drain the old process before routing traffic to the new one. Two processes can a
 order and spend turns in two rooms. Presence, live messages and address limits also split between processes.
 Never overlap two bots. Stop the bot first and restart it only after the updated API is ready.
 
-When you change between this server and the original, **never** let the two overlap. Finish fights and collect
-pending loot first. Redis sessions and private tables do not transfer between implementations.
+**Changing between a shared world and a single Rattle server.** Stop new bets and visits to the wheel on every
+website. Keep the old clock running until the last round with bets is paid. When leaving a shared world, keep
+Rattle in shared mode for this, including recovery of forgotten rounds. Wait at least 70 seconds after the last
+round opened and check that neither `roulette:current_round` nor `roulette:resolved_round` remains in Redis.
+A server alone can pay without clearing those keys and an original can draw again on return.
+On Monday keep sharing until this week's jobs exist in `rattle.week_jobs` and all have an `earned` value.
+A server alone skips the shared check for crowns already given. Drain and stop the old servers before switching.
+
+When you change between this server and the original, **never** let the two overlap unless both
+[share the world](#several-servers-for-one-world). Finish fights and collect pending loot first. Redis sessions and
+private tables do not transfer between implementations.
 On a world already hosted by Rattle the following query counts unexpired private records. Check Redis separately when
 leaving the original. Pending loot lasts 10 minutes, cached expedition fighter stats 2 hours and manual room fights
 84 hours from the last save. Check `boss_encounters` and `guild_expeditions` separately for open fights.
@@ -641,15 +767,16 @@ starting the other. Check saved state before retrying a lost reply.
 
 Other records exist only in the original's Redis, and this server starts without them:
 
-- **The scores at the start of the week.** This server saves the scores of its first minutes instead. The crowns of
-  that week count only what players gain after the switch. Nothing is lost on a Monday, soon after the original
-  has paid the crowns of the week before. It begins to pay them at 00:00 UTC.
+- **The scores at the start of the week.** Without earlier scores this server saves those of its first minutes.
+  Only gains after that count towards the next crowns. For a Monday handover pause play from the original's
+  job at 00:00 UTC until both sets of start scores are saved. Gains in between can miss both weeks.
 - **The standings of an ended season** whose rewards are not evaluated yet or that is not merged yet. This server
   ranks its characters again.
 - Sign-in lockouts and the short waits for training, chat and mail.
 
 Both servers keep roulette rounds in PostgreSQL. The original never pays a round that nobody visits between 60 and
-70 seconds after its start. This server pays the newest round, however old it is.
+70 seconds after its start. This server pays the newest round, however old it is, if it is alone. With `SHARED_WORLD=1` it pays
+every unpaid round of the last day that has bets, also those that an original has forgotten, and none that is older.
 
 When taking over a database, run `./online check` on a copy first. It also names bosses other than Alpha Wolf or
 Ancient Spirit, more than 64 signups in a boss round, missing or unknown expedition themes and potions that the fight
@@ -667,8 +794,8 @@ Correct the reported rows and rerun the check.
    tables, including the nine Discord tables and `push_subscriptions`. Keep account expiry, achievements,
    `premium_purchases` with provider identifiers, ticket history and Discord message and thread IDs together.
    A passing `online check` cannot confirm external settings or reconcile a provider account.
-2. On a test copy block outgoing traffic, leave the optional keys and webhook unset and keep both bots off.
-   A restored subscription or pending notice can still point to a real player. Test delivery in a clean world
+2. On a test copy block outgoing traffic, leave the optional keys, the webhook and `SHARED_WORLD` unset and keep both
+   bots off. A restored subscription or pending notice can still point to a real player. Test delivery in a clean world
    with only test accounts, test tickets and a private guild.
 3. Before the switch pause checkout, finish or reconcile outstanding sessions and record any undelivered events.
    Stop the old bot and API. Back up the final database and the runtime secrets separately.
@@ -737,6 +864,7 @@ traffic, verify readiness, login and chat.
 
 ### Return to the original
 
+Follow the [change of servers](#update-move-or-return) above, including the wait for the wheel and the Monday jobs.
 Drain again and restart the original API with its own settings, Redis and the current game tables.
 Use Prisma's TLS options above, `realm_game` for the running API and `realm_owner` for migrations. Set
 `RESEND_API_KEY` before starting. Leave `rattle` alone. Restoring an older backup loses later writes.

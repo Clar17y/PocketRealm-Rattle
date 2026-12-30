@@ -143,7 +143,7 @@ impl Request {
         let Some(row) = rows.get(0) else { return Ok(done) };
         let account = text(row, 0)?;
         let key = format!("reset/{}", digest(&email.to_lowercase()));
-        if identity::count(tx, &key, 3_600_000)? > 3 { return Ok(done); }
+        if !self.counted.get() && identity::count(tx, &key, 3_600_000)? > 3 { return Ok(done); }
         let token = reset_link(tx, &account)?;
         self.deliver(tx, Kind::Reset, email, token, &text(row, 1)?)?;
         Ok(done)

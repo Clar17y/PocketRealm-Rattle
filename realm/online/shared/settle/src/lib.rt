@@ -66,6 +66,8 @@ const UNLOCK: &str = "INSERT INTO player_achievements (player_id,achievement_id,
     ORDER BY d.guild COLLATE \"C\",m.player_id COLLATE \"C\",d.place \
     ON CONFLICT (player_id,achievement_id) DO NOTHING RETURNING player_id,achievement_id";
 
+const MEMBERS: &str = "SELECT player_id FROM guild_members WHERE guild_id=$1::text";
+
 fn word(row: &Row, place: usize) -> Work<String> { rowbase::text(row, place)?.ok_or(Fault::BadRow) }
 
 fn number(row: &Row, place: usize) -> Work<i32> { rowbase::int(row, place)?.ok_or(Fault::BadRow) }
@@ -174,6 +176,10 @@ fn write(tx: &mut Tx<'_>, book: &Book, members: &[Member<'_>], before: &Sums) ->
             "UPDATE guilds SET level=$2::integer,xp=$3::bigint,treasury_turns=$4::integer,renown=$5::integer WHERE id=$1::text",
             &[&book.id, &small(*level)?, &xp, &small(*treasury)?, &small(*renown)?],
         )?)?;
+    }
+    // A higher level has better bonuses, and other servers remember them for each member.
+    if book.risen && tx.shared() {
+        for row in &tx.ask(MEMBERS, &[&book.id])? { tx.forget(format!("guild:modifiers:{}", word(row, 0)?)); }
     }
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
     for member in members.iter().filter(|member| member.credit > 0) {

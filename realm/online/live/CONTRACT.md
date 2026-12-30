@@ -22,7 +22,7 @@ in order before the next input. Report lost streams and requests with Gone.
   connection has no rooms. After three authentication refusals on one session, even
   across an upgrade or in one batch, send the final refusal and close. A polling client
   has up to 20 seconds to collect the terminal packets and cannot send another CONNECT. The expiry delay is capped at 2147483647 ms.
-- Each authenticated socket belongs to its account, player and chat:world.
+- Each authenticated socket belongs to itself, its account, player and chat:world.
   Lookup asks the application for current zone and guild by player. Send back
   Membership with the exact socket and serial, or None on failure. At most
   one lookup runs per socket. Replies for stale serials and gone sockets are ignored.
@@ -31,20 +31,73 @@ in order before the next input. Report lost streams and requests with Gone.
 - Chat asks the application to rate check and save a validated message, or to
   confirm admin status and handle a pin command. The application supplies all
   IDs and persisted values. Return Direct errors or Publish after commit.
-  For a zone or guild, check membership for each player ID from `Hub::players`.
+  `To` names the signed-in sockets in its rooms, or all of them without a room, but nobody in the rooms of `except`.
+  Each socket gets an event once, however many of its rooms are named.
+  For a zone or guild, check membership for each player ID from `Hub::players`. `Others` does that.
   Each answer covers the player's sockets in the room at delivery, even new ones.
   `true` delivers the message. `false` removes those sockets. Unlisted players stay but get nothing.
   Boss announcements use chat. Expedition events go to the guild log.
-  Publish `chat:pinned` with a null `id` to clear a pin.
+  Publish `chat:pinned` with a null `id` to clear a pin. The pin belongs to the `channelId` in its body.
 - A successful refresh, confirmed zone switch or detach of a signed-in socket starts a one-second timer
   if none is running.
-  When it expires, `chat:presence` reports world and zone socket counts.
+  When it expires, `chat:presence` reports world and zone socket counts. After `share` the hub only says `Presence`,
+  also when it stops, and the caller tells the numbers.
   `take_online` returns the signed-in socket count and distinct players on its first call and after sign-in or detach.
   It includes a player until the last device leaves, even before a zone lookup succeeds.
   `Revoke` targets an account or player. It queues `session:revoked` then `41` and detaches in the same step.
   WebSockets close with code `1000`. The original calls `disconnectSockets(true)` without a code.
   Polling adds `1` before detach. Overflow discards the queue.
   Final polling data expires after 20 seconds.
+
+- `Join`, `Leave` and `End` are orders of another server. They reach the casino, zones and guilds. Nobody leaves his own
+  rooms or chat:world, and a socket is in one zone and one guild at most.
+- `people`, `rooms`, `players` and `numbers` tell who is there now.
+
+## Messages that wait, and other servers
+
+`Others` holds every message for a zone or a guild until somebody has said who belongs there. The caller brings what was
+saved (`own`), what Redis says (`heard`), and answers. It does the work that `step` returns, in the same order.
+A server without a name is alone. Then `step` never asks for anything but the database, and nothing here is new.
+After a step, `pending` says whether any locally submitted room message still needs the board kept open at shutdown.
+With a name it follows [SHARED.md](../SHARED.md):
+
+| Rule | How |
+| --- | --- |
+| Everybody hears a message once | What this server said itself comes back from Redis and is dropped. A foreign message is never passed on |
+| The same order everywhere | A message goes to Redis in the same step in which the own people get it |
+| Zone or guild, from here | One question number 5 to all servers, then one read for the people of all websites. Who has left is taken out of the room everywhere (number 3). Then the message names the sockets that may hear it. One question serves all that waited when it began |
+| Nobody answers | 800 ms after the question the message goes to those who are known. The caller comes back every 200 ms, so it is a second at most. Without Redis there is no wait |
+| Zone or guild, from an original | The own people are checked here again, because the original doesn't check anybody before messages of the system |
+| Logout or a new password | `revocation` gives `session:revoked` to the room, then number 4 for the same room. If a worker sent the pair already, give the local `Revoke` directly to the hub |
+| Pins | A pin where nobody is on other websites goes to the room `CHANNEL` without `chat:`. No socket is in it, so only servers that keep pins notice it. A pin, removal or post naming sockets waits behind earlier messages of the same channel, even if only the cache needs it |
+| Online numbers | The own part and the parts of all others. After an original has told only its own part, everybody gets the sum. A changed part from another Rattle server also gets a correction if its sum disagrees. Repeating a part never triggers another correction. The own people get the sum without the extra fields |
+
+An empty list of rooms means everybody. Whatever comes to one here is not sent at all.
+
+Which servers are there: every server listens on a channel of its own for answers, and Redis lists them. `Others` looks after
+each new connection, and every 30 seconds while somebody is online anywhere. Even with the same list, it asks everybody for
+their people (number 5 for `chat:world`) and counts them again, unless it is alone and has no other counts left.
+This corrects a missed change. An unchanged total needs no new broadcast. A server that has just started knows the people of an original
+that is quiet, and one that was killed is forgotten. If an answer is missing or Redis is too slow, the old numbers stay and the
+next look asks again. Without old numbers the answers that came count until then. If an answer is missing in three counts in a row, those
+that came have to be enough, because somebody may listen and never answer. Then the next count comes only after five minutes, until one
+is complete again. A count in which this server did not hear itself, or Redis named no listeners, says nothing and is not one of the three.
+These answers have no name in them. After a complete count, each known server that said nothing meanwhile keeps its
+name on one answer with the same world and zone counts. A server that reported during the count takes the nearest of the rest.
+The first time that a server tells its
+numbers, they replace the nearest part without a name. With several quiet originals this can be wrong until each has told once. It can
+also be wrong if the first count of a new server is partial: a server whose answer was missing can then take the place of another one
+until the next count that is complete, usually 30 seconds later.
+An answer that is too long for the link ends the connection that listens. So if an answer was still missing when this connection broke,
+the same count waits until five minutes after the last one. After a complete count a new connection counts again as soon as 30 seconds
+have passed since then. If Redis gives no list after reconnection, we ask for the list again in two seconds.
+
+Limits: 256 messages in one room, for 30 seconds while the database gives no answer. After a failure 250 ms until the next try.
+64 other servers, 1,000 zones and a million people in the shared numbers of one server. A solo server counts every occupied zone.
+One answer of ours names 10,000 connections and has
+7 MiB at most, because a server like this one reads no more than 10,000 and 8 MiB. Whoever is missing in it misses the messages of
+that place or guild from other websites, and is missing in a new count. The log gets one line when answers begin to be cut.
+The caller keeps 16 MiB of what others have said, and takes 256 messages of it before it looks at its own people again.
 
 Resource limits beyond the original are explicit. The caller bounds sessions.
 At most 256 sessions can be without a player. One that was refused three times belongs to them until its last
@@ -76,5 +129,5 @@ The pure crate requires panic freedom on every production function. Only
 heartbeat intervals and the polling byte admission predicate have functional
 proof clauses. A successful proved build is needed to establish these claims.
 Tests and recording comparisons check transitions with application answers
-supplied at the boundary. The separate bridge crate handles the door. No
+supplied at the boundary. `src/tests/together.rt` lets several hubs talk through a small Redis and a small database. The separate bridge crate handles the door. No
 database, origin checks, socket scheduling or persistence are proved here.

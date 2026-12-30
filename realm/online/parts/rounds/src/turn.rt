@@ -1,0 +1,169 @@
+//! Whose turn it is to play the round of a boss, if several servers share one world. See realm/online/SHARED.md.
+//! PostgreSQL alone cannot say it, because the original writes the health of a boss before it checks the round.
+use onlinelink::{Lock, Store};
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// Redis gives the lock away after so many seconds. An action ends long before that, see `onlineworks::BUDGET`.
+const LIFE: u32 = 30;
+/// Clock and pages together ask for one boss about once a second. The clock ticks a little early or late.
+const PAUSE: Duration = Duration::from_millis(900);
+
+/// The bosses whose lock we did not get lately.
+static REFUSED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+
+fn key(id: &str) -> String { format!("boss_resolve:{id}") }
+
+#[derive(Default)]
+pub struct Turn { lock: Cell<Option<Lock>>, elsewhere: Cell<bool> }
+
+impl Turn {
+    /// Call this before the first read of the round. If it is false, somebody else plays it or Redis is away, and the
+    /// round waits for the next tick.
+    pub fn take(&self, store: &dyn Store, id: &str, now: Instant) -> bool {
+        let fresh = |at: &Instant| now.saturating_duration_since(*at) < PAUSE;
+        if REFUSED.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(fresh) { return false; }
+        let lock = onlinelink::lock(store, key(id), LIFE).ok().flatten();
+        let mine = lock.is_some();
+        self.lock.set(lock);
+        if !mine {
+            let mut refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+            refused.retain(|_, at| fresh(at));
+            refused.insert(id.to_string(), now);
+        }
+        mine
+    }
+
+    /// If nobody knows whether the round is saved, the lock stays until its time is over.
+    pub fn give_back(&self, store: &dyn Store, known: bool) {
+        if let Some(lock) = self.lock.take() { if known { onlinelink::unlock(store, lock); } }
+    }
+
+    /// A failed lookup here says nothing about the resolver on another server.
+    pub fn look(&self, store: &dyn Store, id: &str) {
+        self.elsewhere.set(onlinelink::exists(store, &key(id)).unwrap_or(true));
+    }
+
+    /// Whether another server is playing the round that is next in the database. An original keeps the lock for a moment
+    /// after it has set the next deadline, which is five minutes later. In between a boss can be without a deadline.
+    pub fn elsewhere(&self, next: Option<i64>, now: u64) -> bool {
+        self.elsewhere.get() && !next.is_some_and(|at| at.max(0) as u64 > now.saturating_add(60_000))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use onlinelink::{Answer, Away};
+
+    /// A Redis with one lock.
+    #[derive(Default)]
+    struct Redis { holder: Mutex<Option<Vec<u8>>>, asked: Mutex<Vec<String>>, tokens: Mutex<u32>, away: bool }
+
+    impl Store for Redis {
+        fn ask(&self, words: &[&[u8]], _: Duration) -> Result<Answer, Away> {
+            self.asked.lock().unwrap().push(String::from_utf8(words[0].to_vec()).unwrap());
+            if self.away { return Err(Away); }
+            let mut holder = self.holder.lock().unwrap();
+            match words {
+                [b"SET", _, token, b"EX", b"30", b"NX"] if holder.is_none() => {
+                    *holder = Some(token.to_vec());
+                    Ok(Answer::Text(b"OK".to_vec()))
+                }
+                [b"SET", ..] => Ok(Answer::Nothing),
+                [b"EXISTS", _] => Ok(Answer::Number(i64::from(holder.is_some()))),
+                [b"EVAL", _, b"1", _, token] => {
+                    let own = holder.as_deref() == Some(*token);
+                    if own { *holder = None; }
+                    Ok(Answer::Number(i64::from(own)))
+                }
+                _ => Err(Away),
+            }
+        }
+        fn send(&self, _: Vec<Vec<u8>>) {}
+        fn token(&self) -> String {
+            let mut last = self.tokens.lock().unwrap();
+            *last += 1;
+            format!("token-{last}")
+        }
+    }
+
+    impl Redis {
+        fn holder(&self) -> Option<Vec<u8>> { self.holder.lock().unwrap().clone() }
+        fn asked(&self) -> String { std::mem::take(&mut *self.asked.lock().unwrap()).join(" ") }
+    }
+
+    fn after(start: Instant, millis: u64) -> Instant { start + Duration::from_millis(millis) }
+
+    #[test]
+    fn one_server_plays_and_the_other_looks_again_a_second_later() {
+        let (redis, start) = (Redis::default(), Instant::now());
+        let (ours, theirs) = (Turn::default(), Turn::default());
+        assert!(ours.take(&redis, "one", start) && !theirs.take(&redis, "one", start));
+        assert_eq!(redis.asked(), "SET SET");
+        // Pages and other ticks within this second do not ask again.
+        for millis in [1, 500, 899] { assert!(!theirs.take(&redis, "one", after(start, millis))); }
+        assert_eq!(redis.asked(), "");
+        assert!(!theirs.take(&redis, "one", after(start, 1_000)));
+        ours.give_back(&redis, true);
+        assert!(theirs.take(&redis, "one", after(start, 2_000)));
+        assert_eq!(redis.asked(), "SET EVAL SET");
+    }
+
+    #[test]
+    fn a_lock_that_ran_out_belongs_to_the_next() {
+        let (redis, start) = (Redis::default(), Instant::now());
+        let (slow, next) = (Turn::default(), Turn::default());
+        assert!(slow.take(&redis, "two", start));
+        *redis.holder.lock().unwrap() = None;
+        assert!(next.take(&redis, "two", start));
+        let theirs = redis.holder();
+        slow.give_back(&redis, true);
+        assert!(redis.holder().is_some() && redis.holder() == theirs);
+    }
+
+    #[test]
+    fn an_unknown_end_keeps_the_lock() {
+        let (redis, turn) = (Redis::default(), Turn::default());
+        assert!(turn.take(&redis, "three", Instant::now()));
+        turn.give_back(&redis, false);
+        assert!(redis.holder().is_some() && redis.asked() == "SET");
+        // Nothing is left to give back later.
+        turn.give_back(&redis, true);
+        assert!(redis.holder().is_some() && redis.asked() == "");
+    }
+
+    #[test]
+    fn an_unanswered_check_keeps_new_fighters_out_near_the_deadline() {
+        let (redis, turn, start) = (Redis { away: true, ..Redis::default() }, Turn::default(), Instant::now());
+        for millis in [0, 1, 899] { assert!(!turn.take(&redis, "four", after(start, millis))); }
+        turn.give_back(&redis, true);
+        assert_eq!(redis.asked(), "SET");
+        turn.look(&redis, "four");
+        for at in [None, Some(999), Some(1_000), Some(2_000), Some(61_000)] {
+            assert!(turn.elsewhere(at, 1_000), "{at:?}");
+        }
+        assert!(!turn.elsewhere(Some(61_001), 1_000));
+    }
+
+    #[test]
+    fn nobody_joins_a_round_that_is_being_fought() {
+        let (redis, turn) = (Redis::default(), Turn::default());
+        turn.look(&redis, "five");
+        assert!(!turn.elsewhere(Some(1_000), 1_000));
+        *redis.holder.lock().unwrap() = Some(b"original".to_vec());
+        turn.look(&redis, "five");
+        // Due, due for the clock of the other server, and between two deadlines.
+        assert!(turn.elsewhere(Some(1_000), 1_000) && turn.elsewhere(Some(1_900), 1_000) && turn.elsewhere(None, 1_000));
+        // The next round is five minutes away.
+        assert!(!turn.elsewhere(Some(301_000), 1_000));
+        assert_eq!(redis.asked(), "EXISTS EXISTS");
+    }
+
+    #[test]
+    fn an_action_ends_at_least_five_seconds_before_its_lock() {
+        assert!(onlineworks::BUDGET + Duration::from_secs(5) <= Duration::from_secs(u64::from(LIFE)));
+    }
+}

@@ -5,14 +5,17 @@ use api::routes::{Method, Route};
 use api::{Input, Refusal};
 use json::{Json, object};
 use jwt::Claims;
+use onlinebase::{Base, Source};
 use onlinefighters as fighters;
 use onlinefoes::{self as foes, put, text};
 use onlineparts::{json, refused};
 use onlinesettle::Dues;
 use onlinetactics as tactics;
-use onlineworks::{Act, Done, Fault, Live, Mode, Tx, Work};
+use onlineworks::{Act, Clock, Done, Failure, Fault, Live, Mode, Tx, Work};
 use rows::Record;
 use rows::mob_templates::MobTemplate as Mob;
+use std::cell::Cell;
+use std::time::Instant;
 
 mod clear;
 mod history;
@@ -55,6 +58,12 @@ struct Battle {
     seed: u32,
     action: Action,
     order: Option<rooms::Order>,
+    /// Whether the player is fighting by hand in this site on another website of a shared world. `Away` if nobody knows.
+    elsewhere: Cell<Result<bool, onlinelink::Away>>,
+    /// Length and ends of the fight we may remove after commit. Keep them through transaction retries.
+    observed: std::cell::OnceCell<Vec<u8>>,
+    /// The seconds until the next practice fight, as all websites of a shared world count them.
+    wait: Cell<u64>,
 }
 
 pub fn handles(route: &Route) -> bool {
@@ -107,6 +116,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
     };
     Ok(Some(Box::new(Battle {
         player: sender.player.clone(), username: sender.username.clone(), request: id.to_string(), seed, action, order,
+        elsewhere: Cell::new(Ok(false)), observed: Default::default(), wait: Cell::new(0),
     })))
 }
 
@@ -139,6 +149,11 @@ impl Act for Battle {
     }
     fn seed(&self) -> u32 { self.seed }
 
+    fn enter(&self, _: &mut Option<Base>, _: &Source, _: &Clock, _: Instant) -> Result<Option<Done>, Failure> {
+        if let Some(store) = onlinelink::shared() { self.look(store); }
+        Ok(None)
+    }
+
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let mut dues = Dues::default();
         let mut done = match &self.action {
@@ -151,7 +166,10 @@ impl Act for Battle {
             Action::Enter(id, manual) => self.enter(tx, id, *manual, &mut dues),
             Action::Round(id, target) => self.advance(tx, id, *target, &mut dues),
             Action::Sites(q) => sites::list(tx, &self.player, q),
-            Action::Abandon(zone, id) => sites::abandon(tx, &self.player, zone, id),
+            Action::Abandon(zone, id) => {
+                if let Some(site) = id { self.discard(tx, site)?; }
+                sites::abandon(tx, &self.player, zone, id)
+            }
             Action::Logs(query) => history::list(tx, &self.player, query),
             Action::Detail(id, children) => self.detail(tx, id, *children),
             Action::Start(zone, mob, skill) =>
@@ -164,6 +182,27 @@ impl Act for Battle {
 }
 
 impl Battle {
+    /// A round or abandonment can end a fight elsewhere. Remember its length and ends.
+    fn look(&self, store: &dyn onlinelink::Store) {
+        use onlinelink::{Answer, Away};
+        match &self.action {
+            Action::Enter(id, true) => {
+                self.elsewhere.set(onlinelink::exists(store, &rooms::abroad(&self.player, id)));
+            }
+            Action::Round(id, _) | Action::Abandon(_, Some(id)) => {
+                let key = rooms::abroad(&self.player, id);
+                self.elsewhere.set(match onlinelink::sample(store, &key) {
+                    Ok(Answer::Text(value)) => { let _ = self.observed.set(value); Ok(true) }
+                    Ok(Answer::Nothing) => Ok(false),
+                    _ => Err(Away),
+                });
+            }
+            Action::Train(..) | Action::Cooldown =>
+                self.wait.set(onlinewaits::left(store, &training::key(&self.player)).unwrap_or(0)),
+            _ => {}
+        }
+    }
+
     fn guarded(&self, tx: &mut Tx<'_>, run: impl FnOnce(&mut Tx<'_>) -> Work<Done>) -> Work<Done> {
         let gate = onlineevents::check_activity(tx, &self.player)?;
         let mut done = if let Some(error) = gate.refusal { refused(&error, &self.request) } else { run(tx)? };

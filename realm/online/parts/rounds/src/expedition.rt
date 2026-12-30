@@ -83,9 +83,12 @@ fn updated(tx: &mut Tx<'_>, m: &Member, name: &str, fields: &[Field]) -> Work<Do
     Ok(json(200, &object! { "member": member(m, name)?, "stateUpdates": updates }))
 }
 
+/// In a shared world, with the run locked, this can wait half a second and finish opening the next room.
 pub fn find(tx: &mut Tx<'_>, id: &str) -> Work<Option<Run>> {
     let sql = rows::guild_expeditions::TABLE.select() + " WHERE id=$1::text";
-    tx.ask(&sql, &[&id])?.get(0).map(Run::read).transpose()
+    let mut run = tx.ask(&sql, &[&id])?.get(0).map(Run::read).transpose()?;
+    if let Some(e) = &mut run { crate::rest::resume(tx, e)?; }
+    Ok(run)
 }
 
 pub fn members(tx: &mut Tx<'_>, id: &str) -> Work<Vec<Member>> {
@@ -271,7 +274,7 @@ pub fn start(tx: &mut Tx<'_>, e: &Run, party: &[Member], forced: bool) -> Work<(
 }
 
 fn abandon(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<Done> {
-    crate::raid_stats::clear(tx, &e.id)?;
+    crate::raid_stats::clear(tx, e)?;
     let mut logs = array(e.expedition_attempt_logs.as_deref());
     let participants = party.iter().map(|m| object! {
         "playerId": m.player_id.as_str(), "totalDamage": m.total_damage as f64, "totalHealing": m.total_healing as f64

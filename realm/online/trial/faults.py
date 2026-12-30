@@ -2,7 +2,7 @@
 
 Use scripts/verify-server.sh faults on Linux. Its controls.py runtime RUN_DIRECTORY
 builds the copy with every caller linked to the same modified worker.
-Run python3 -B faults.py check in the trial database with the two copies in bin/faulty and bin/standstill.
+Run python3 -B faults.py check in the trial database with the copies in bin/faulty, bin/standstill and bin/faulty_link.
 """
 import os
 import re
@@ -70,12 +70,76 @@ CASES = {
         "unlinked": ("notices", r"AssertionError\('unlinked preferences'\)"),
     },
     "rounds.py": {
+        "solo_bindings": ("solo_round", r"AssertionError\('solo round changed its five bindings'\)"),
+        "solo_expiry": ("standalone", r"AssertionError\(\('chat rolled back expiry', 200, \[\['active'\]\]\)\)"),
         "warning": ("boss_columns", r"AssertionError\('boss warning at error'\)"),
         "optional": ("refused_event", r"AssertionError\('silent'\)"),
         "deadline": ("broken_run", r"AssertionError\(\('broken run', 200, .*'status': 'in_progress'.*\)\)"),
         "status": ("expedition_status", r"AssertionError\(\('saved status', 200, .*'status': ''.*\)\)"),
         "signup": ("refused_renewal", r"AssertionError\(\(500, .*'INTERNAL_ERROR'.*\)\)"),
         "undone": ("undone_auto", r"AssertionError\(\(409, \{.*'CONCURRENT_MODIFICATION'.*\}\)\)"),
+    },
+    "shared_world.py": {
+        "rewind": ("rewind", r"AssertionError\(\('bank went back', '990', -\d+\)\)"),
+        "fourth_daily": ("daily", r"AssertionError\(\('replaced twice', 'player_quests', 200, \{'quest': .*\}\)\)"),
+        "fourth_contract": ("contract", r"AssertionError\(\('replaced twice', 'guild_contracts', 200, \{'success': True, 'newBalance': 20, .*\}\)\)"),
+        "two_seasons": ("activation", r"AssertionError\(\('competing activations', \[(?:\['spring'\], \['summer'\]|\['summer'\], \['spring'\])\], \['00000'\]\)\)"),
+        "one_realm": ("seasonal", r"AssertionError\(\('crowns by realm', \[\['permanent', 'character_level', '49b2bb4e-beef-4000-8000-000000000001'\]\]\)\)"),
+        "late_bet": ("late", r"AssertionError\(\('late bet saved', 200, \{'roundId': .*\}\)\)"),
+        "slow_page": ("overtaken", r"AssertionError\('slow page reversed the phase'\)"),
+        "second_round": ("openers", r"AssertionError\('more than one round'\)"),
+        "any_draw": ("stuck", r"AssertionError\('drawn without the lock'\)"),
+        "second_crowns": ("crowns", r"AssertionError\(\[\['character_level', '1', .*\], \['character_level', .*\]\)"),
+        "own_count": ("signing", r"AssertionError\(0\)"),
+        "no_marks": ("mondays", r"AssertionError\(\('not once in each week', .*\)\)"),
+        "ten_minutes": ("absent", r"AssertionError\('an old round stays unpaid'\)"),
+        "endless_look": ("endless", r"AssertionError\(\('no end after', 423\)\)"),
+        "endless_count": ("endless", r"AssertionError\(\('no end after', 401\)\)"),
+        "double_credit": ("absent", r"AssertionError\(\[\[.*'f'\].*\]\)"),
+        "phase_back": ("ahead", r"AssertionError\(\('the phase went back', 'betting', 'betting'\)\)"),
+        "repeat_phase": ("ahead", r"AssertionError\('repeated phase announcement'\)"),
+        "frozen_bank": ("fast_clock", r"AssertionError\('bank still hours ahead'\)"),
+    },
+    "beside.py": {
+        "unchecked_seat": ("unanswered", r"AssertionError\(\('unchecked seat', 200, 800\)\)"),
+        "wait_expiry": ("expiry", r"AssertionError\('kill waits behind expiry'\)"),
+        "old_room": ("old_room", r"AssertionError\(\('old room', 200, 950\)\)"),
+        "displaced": ("displaced", r"AssertionError\(\('displaced', 'round', 200\)\)"),
+        "blind_delete": ("replacement", r"AssertionError\('deleted a replacement fight'\)"),
+        "whole_fight": ("long_fight", r"AssertionError\('long fight left in Redis'\)"),
+        "unlock_other": ("stray_site", r"AssertionError\(\('lost fight', 'round'\)\)"),
+        "abandon_other": ("stray_site", r"AssertionError\(\('lost fight', 'abandon'\)\)"),
+        "switch_site": ("stray_site", r"AssertionError\(\('changed sites', 'start-room'\)\)"),
+        "open_deadline": ("next_room", r"AssertionError\('forced from the temporary number'\)"),
+        "no_resume": ("resting", r"AssertionError\(\('no first fight in the new room', \[\['0', '[1-9]\d*'\]\]\)\)"),
+        "stale_membership": ("membership", r"AssertionError\(\('stale after write', 'guild/[0-9a-f-]+/join', \{'guild:member:[0-9a-f-]+': 'old', 'player:zone:[0-9a-f-]+': 'old'\}\)\)"),
+        "any_round": ("boss", r"AssertionError\(\(200, \{.*'roundNumber': 1,.*\}\)\)"),
+        "two_fights": ("rooms", r"AssertionError\(\(200, \{.*\}\)\)"),
+        "old_values": ("caches", r"AssertionError\('old values stayed'\)"),
+        "old_bonus": ("level", r"AssertionError\(\(\[2, 0.*\], \{.*'guild:modifiers:.*\}\)\)"),
+        "early_room": ("next_room", r"AssertionError\(\('auto-resolve', 200, \{.*\}, \[\['1'\]\]\)\)"),
+        "old_clothes": ("attempts", r"AssertionError\(\('old clothes', (\d+), \1\)\)"),
+        "kept_clothes": ("attempts", r"AssertionError\(\('an original keeps old clothes', \[.*\]\)\)"),
+        "stray_round": ("rooms", r"AssertionError\(\('stray round', 400, \{.*'NO_COMBAT_SESSION'.*\}\)\)"),
+        "earlier_clothes": ("attempts", r"AssertionError\(\('old clothes from an earlier attempt', \[.*\]\)\)"),
+        "blind_round": ("unknown", r"AssertionError\(\('round without Redis', 400, \{.*'NO_COMBAT_SESSION'.*\}\)\)"),
+        "seen_number": ("next_room", r"AssertionError\('reused an old round number'\)"),
+    },
+    "link.py": {
+        "surplus_auth": ("greeting", r"AssertionError\('a surplus OK granted a lock'\)"),
+        "late_join": ("joining", r"AssertionError\('still listening during stop'\)"),
+        "solo_setting": ("alone", r"IndexError\('list index out of range'\)"),
+        "closed_board": ("last_chat", r"AssertionError\('last chat lost during shutdown'\)"),
+        "early_logout": ("logout", r"AssertionError\('early logout reply'\)"),
+        "lost_logout": ("stalled_logout", r"AssertionError\('lost logout during Redis rest'\)"),
+        "replay_logout": ("stalled_logout", r"AssertionError\('repeated logout after lost reply'\)"),
+        "rejoin": ("rejoining", r"AssertionError\('subscribed after stop'\)"),
+        "held_messages": ("unsaved", r"AssertionError\('a message waits for refused keys', \[.*\]\)"),
+        "resting_farewell": ("farewell", r"AssertionError\(\('no last try during the rest', \d+, \[.*\]\)\)"),
+        "last_before_stop": ("farewell", r"AssertionError\(\('no try after the stop', \d+, \[.*\]\)\)"),
+        "short_question": ("late", r"AssertionError\('a short question sent everybody to rest: away'\)"),
+        "stray_ear": ("hearing", r"AssertionError\('a connection that was given up still listens'\)"),
+        "refused_ping": ("alive", r"AssertionError\(\('the listener gave up a living connection', \['joined', 'chat first', 'joined'\], \[.*\]\)\)"),
     },
 }
 
@@ -90,8 +154,19 @@ def replace(text, old, new):
     return text.replace(old, new)
 
 
-# Each switch changes just one expression in the disposable copy.
+def either(text, fault, old, new):
+    """The new expression while the fault is on, and otherwise the old one."""
+    return replace(text, old, f'(if {switch(fault)} {{ {new} }} else {{ {old} }})')
+
+
+# Default expression changes in the disposable copy. Some faults need coordinated changes below.
 REPAIRS = {
+    "link/src/socket.rt": ("surplus_auth", 'word == b"OK" && socket.quiet()', 'word == b"OK"'),
+    "turns/src/lib.rt": ("rewind", "now.max(last)", "now"),
+    "parts/awards/src/quests.rt": ("fourth_daily", "gone.rows_affected() != Some(1)", "false"),
+    "parts/awards/src/shop.rt": ("fourth_contract", "gone.rows_affected() != Some(1)", "false"),
+    "parts/office/src/season.rt": ("two_seasons", "tx.strict()?", "()"),
+    "shared/events/src/manage.rt": ("solo_expiry", '!tx.shared() && onlineworks::Failure::of(&error, "").state == "25001"', "false"),
     "app/src/settings.rt": ("release", "VERSION.to_string()", '"old".to_string()'),
     "parts/hall/src/core.rt": ("disband", "onlineworks::log::enabled(onlineworks::log::INFO)", "false"),
     "parts/people/src/duel.rt": ("unarmed", "styles::scaling(3, left.melee, left.form.ranged, left.form.magic, false)", "0"),
@@ -102,17 +177,104 @@ REPAIRS = {
     "parts/rounds/src/boss_json.rt": ("warning", "onlineworks::log::enabled(onlineworks::log::WARN)", "true"),
     "parts/rounds/src/raid.rt": ("deadline", "play == Play::Due && (room.is_none() || theme.is_none())", "false"),
     "parts/rounds/src/expedition.rt": ("status", '"failed"', 'e.status.as_str()'),
+    "parts/awards/src/weekly.rt": ("second_crowns", "Ok(!rows.is_empty())", "Ok(true)"),
+    "parts/entry/src/waits.rt": ("own_count", "failures >= 5", "false"),
+    "parts/rounds/src/turn.rt": ("any_round", "lock.is_some()", "true"),
+    "parts/battle/src/rooms.rt": ("two_fights", "self.elsewhere.get() == Ok(true)", "false"),
+    "shared/settle/src/lib.rt": ("old_bonus", "book.risen && tx.shared()", "false"),
+    "parts/rounds/src/rest.rt": ("early_room", "self.fallen.take()", "None"),
+    "parts/office/src/casino.rt": ("double_credit", "amount.to_string()", "(2 * amount).to_string()"),
 }
 
 
 def change(path, text):
     if path in REPAIRS:
         fault, old, new = REPAIRS[path]
-        return replace(text, old, f'(if {switch(fault)} {{ {new} }} else {{ {old} }})')
+        text = either(text, fault, old, new)
+    if path == "app/src/settings.rt":
+        return either(text, "solo_setting", '(sharing || *key != "REDIS_URL") && close(&upper, key)', "close(&upper, key)")
+    if path == "turns/src/lib.rt":
+        return either(text, "frozen_bank", "now.saturating_add(1_000)", "u64::MAX")
+    if path == "parts/rounds/src/turn.rt":
+        seat = "onlinelink::exists(store, &key(id)).unwrap_or(true)"
+        return either(text, "unchecked_seat", seat, seat.replace("true", "false"))
+    if path == "parts/rounds/src/boss_resolve.rt":
+        kill = 'tx.shared() && tx.ask("SELECT id FROM world_events'
+        return replace(text, kill, f'!({switch("wait_expiry")}) && {kill}')
+    if path == "parts/rounds/src/raid.rt":
+        return replace(text, "if tx.shared() {", f'if {switch("solo_bindings")} || tx.shared() {{')
+    if path == "parts/awards/src/weekly.rt":
+        text = either(text, "one_realm", "given(&mut desk, self.start, &known)",
+                      'given(&mut desk, self.start, &Known { realms: vec!["permanent".to_string()], ..known })')
+        return replace(text, "if given {", f'if given || {switch("no_marks")} {{')
+    if path == "parts/battle/src/lib.rt":
+        return either(text, "whole_fight", "onlinelink::sample(store, &key)",
+                      'store.ask(&[b"GET", key.as_bytes()], onlinelink::PATIENCE)')
+    if path == "parts/battle/src/sites.rt":
+        return either(text, "abandon_other", "release(tx, player, id)?", "lockout(tx, player, None)?")
+    if path == "parts/battle/src/rooms.rt":
+        text = either(text, "unlock_other", "sites::release(tx, player, id)?", "sites::lockout(tx, player, None)?")
+        text = either(text, "switch_site", "!busy.is_empty()", "false")
+        text = either(text, "old_room", "!manual && tx.shared()", "false")
+        query = '"' + text.split('let dropped = tx.ask("', 1)[1].split('"', 1)[0] + '"'
+        text = either(text, "displaced", query, replace(query, "p.gone OR", "false OR"))
+        text = either(text, "blind_delete", "onlinelink::delete_if(store, &key, &value)",
+                      '{ let _ = store.ask(&[b"DEL", key.as_bytes()], onlinelink::PATIENCE); }')
+        text = either(text, "blind_round", "self.elsewhere.get().is_err()", "false")
+        return replace(text, "self.occupied() { return Ok(refusal); }",
+                       f'self.occupied().filter(|_| !({switch("stray_round")})) {{ return Ok(refusal); }}')
+    if path == "parts/rounds/src/rest.rt":
+        text = either(text, "no_resume", "!tx.shared()", "tx.shared()")
+        # Keep the deadline live through rest and let the matching reopen succeed.
+        for name, old, new in (("SHUT", "next_round_at=NULL", "next_round_at=next_round_at"),
+                               ("OPEN", "next_round_at IS NULL", "next_round_at IS NOT NULL")):
+            sql = text.split(f"const {name}: &str = ", 1)[1].split(";", 1)[0]
+            changed = f'if {switch("open_deadline")} {{ {replace(sql, old, new)} }} else {{ {name} }}'
+            text = replace(text, f"tx.ask({name},", f"tx.ask({changed},")
+            if name == "OPEN":
+                text = replace(text, "base.ask(OPEN,", f"base.ask({changed},")
+        return either(text, "seen_number", "last.saturating_add(1)", "if last == 1 { 2 } else { 1 }")
+    if path == "parts/rounds/src/raid_stats.rt":
+        attempt = 'data.get("attempt") != attempt'
+        text = replace(text, attempt, f'!({switch("old_clothes")}) && {attempt}')
+        first = "tx.forget(abroad(e, id));"
+        text = replace(text, first, f'if !({switch("earlier_clothes")}) {{ {first} }}')
+        return replace(text, "abroad(e, id)).collect()", f'abroad(e, id)).filter(|_| !({switch("kept_clothes")})).collect()')
+    if path == "limits/waits/src/lib.rt":
+        # Before the repairs a script gave a life only to a count that it began itself.
+        text = either(text, "endless_count", "tries(store, COUNT, key, seconds)",
+                      """tries(store, b"local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n", key, seconds)""")
+        return either(text, "endless_look", "tries(store, COUNTED, key, seconds)",
+                      """tries(store, b"local n=redis.call('GET',KEYS[1]); return n", key, seconds)""")
+    if path == "link/src/link.rt":
+        text = either(text, "lost_logout", "!started", "false")
+        text = either(text, "replay_logout", "!started", "sent.is_err()")
+        text = replace(text, "if ear.over { return false; }", f'if ear.over && !({switch("rejoin")}) {{ return false; }}')
+        text = replace(text, "matches!(trouble, Trouble::Refused(_)) && batch", f'!({switch("held_messages")}) && matches!(trouble, Trouble::Refused(_)) && batch')
+        text = replace(text, "!last && pool.rest", f'({switch("resting_farewell")} || !last) && pool.rest')
+        text = replace(text, "if last { break; }", f'if last || {switch("last_before_stop")} && queue.stopping {{ break; }}')
+        return replace(text, "Trouble::Late if short =>", f'Trouble::Late if short && !({switch("short_question")}) =>')
+    if path == "link/src/listen.rt":
+        text = either(text, "late_join", "!self.hears(&socket)", "false")
+        text = replace(text, "while !self.deaf() {", f'while {switch("rejoin")} || !self.deaf() {{')
+        text = replace(text, "self.part();", f'if !({switch("stray_ear")}) {{ self.part(); }}')
+        return replace(text, "Err(Trouble::Refused(_)) => asked = false,", f'Err(Trouble::Refused(_)) if asked || !({switch("refused_ping")}) => asked = false,')
     if path == "parts/entry/src/starter.rt":
         link = "tx.aside(|tx| self.confirmation(tx, &a.id, &a.email, name))?;"
         return replace(text, link, "if " + switch("link") + " { self.confirmation(tx, &a.id, &a.email, name)?; } else { " + link + " }")
+    if path == "parts/office/src/wheel.rt":
+        text = either(text, "late_bet", "self.age(now) >= LAST_SAVE_MS", "self.age(now) >= 55_000")
+        text = either(text, "slow_page", "last.unwrap_or_default()", '&b"spinning"[..]')
+        first = "onlinewaits::claim(store, CURRENT, text.as_bytes(), 70).map_err(away)?"
+        text = replace(text, first, f'({first} || {switch("second_round")})')
+        text = either(text, "ten_minutes", "now.saturating_sub(MS_PER_DAY)", "now.saturating_sub(600_000)")
+        text = either(text, "phase_back", "round.is_ahead(now, last.as_deref())", "false")
+        text = either(text, "repeat_phase", "last == Some(phase.as_bytes())", "false")
+        lock = "take(store, &round.id)? { Seat::Ours"
+        return replace(text, lock, f'{switch("any_draw")} || {lock}')
     if path == "works/src/act.rt":
+        text = either(text, "stale_membership", "COPIES.iter()", '["equipment:stats", "guild:modifiers"].iter()')
+        text = replace(text, "if keys.is_empty() { return; }", "if " + switch("old_values") + " || keys.is_empty() { return; }")
         text = replace(text, "if local_refusal(&error) =>", "if local_refusal(&error) && !(" + switch("signup") + ") =>")
         text = replace(text, "if crate::log::enabled(crate::log::ERROR)", "if " + switch("optional") +
                        " || crate::log::enabled(crate::log::ERROR)")
@@ -143,6 +305,8 @@ def change(path, text):
         failed = "if !result.is_ok_and(|done| done.status == 204) {"
         return replace(text, failed, "if !(" + switch("visit") + ") && !result.is_ok_and(|done| done.status == 204) {")
     if path == "app/src/lib.rt":
+        text = either(text, "closed_board", "!messages.pending()", "true")
+        text = either(text, "early_logout", "peers.revoke(done, &bell)", "()")
         drained = "payments.as_ref().is_none_or(|pool| pool.idle())"
         text = replace(text, drained, f'({switch("lost_grant")} || {drained})')
         condition = "(sent && onlinepush::finished() && workers.finished()"
@@ -158,6 +322,9 @@ def fresh_players():
         raise ValueError("expected the disposable database")
     tables = ",".join('public."' + t + '"' for t in rows.tables())
     sql("BEGIN; TRUNCATE " + tables + "; " + Path("players.sql").read_text() + " COMMIT;")
+    # A trial that failed can leave a room fight, and the next one has the same players and sites.
+    if sql("SELECT to_regclass('rattle.room_fights') IS NOT NULL") == [["t"]]:
+        sql("DELETE FROM rattle.room_fights")
 
 
 def repairs():
@@ -196,10 +363,13 @@ def repairs():
 
 def check():
     def run(script, which, *cases):
-        if script in ("payments.py", "discord_links.py", "push.py"):
+        if script in ("payments.py", "discord_links.py", "push.py", "shared_world.py", "link.py"):
             fresh_players()
+        # A week trial can wait across Monday midnight and the original's first fifteen minutes.
+        weekly = {"crowns", "mondays", "seasonal", "interrupted_week"}
+        timeout = 1400 if script == "shared_world.py" and weekly.intersection(cases) else 160
         return subprocess.run([sys.executable, "-B", script, "./bin/faulty", *cases],
-                              env=dict(os.environ, TRIAL_FAULT=which), text=True, capture_output=True, timeout=160)
+                              env=dict(os.environ, TRIAL_FAULT=which), text=True, capture_output=True, timeout=timeout)
 
     missed = []
     for script, faults in CASES.items():

@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod together;
+
 fn now(elapsed: u64) -> Time { Time { elapsed, unix: 100_000 } }
 
 fn open(ticket: Ticket, ws: bool) -> Input {
@@ -74,7 +76,7 @@ fn known(players: &[(&str, bool)]) -> Members {
 }
 
 fn publish(room: &str, players: &[(&str, bool)]) -> Input {
-    Input::Publish { room: room.to_string(), name: "a".to_string(), value: Json::Null, members: known(players) }
+    Input::Publish { to: To::room(room), name: "a".to_string(), values: vec![Json::Null], members: known(players) }
 }
 
 fn inside(hub: &Hub, room: &str, players: &[&str]) -> bool {
@@ -251,7 +253,7 @@ fn rooms_and_stale_answers()
     assert!(sent(&first, 2, r#"42["a",null]"#));
     hub.step(now(0), membership(1, 1));
     assert!(inside(&hub, "chat:guild:g", &["p", "q"]));
-    assert!(hub.players("chat:guild:z").is_empty() && hub.players("chat:world").is_empty());
+    assert!(hub.players("chat:guild:z").is_empty() && inside(&hub, "chat:world", &["p", "q"]));
     // Somebody who came after the question gets nothing, but he stays in the room.
     let late = hub.step(now(0), publish("chat:guild:g", &[("p", true)]));
     assert_eq!(late.len(), 1);
@@ -379,7 +381,7 @@ fn scoped_pins_and_serial_chat_checks()
 {
     let mut hub = Hub::new(1, b"test".to_vec());
     let pin = |id| Input::Publish {
-        room: "chat:guild:g".into(), name: "chat:pinned".into(), value: object! { "id": id },
+        to: To::room("chat:guild:g"), name: "chat:pinned".into(), values: vec![object! { "id": id, "channelId": "guild:g" }],
         members: known(&[("p", true)]),
     };
     hub.step(now(0), pin(Json::from("one")));
@@ -390,7 +392,7 @@ fn scoped_pins_and_serial_chat_checks()
     assert!(hub.step(now(0), send("ignored")).is_empty());
     assert!(hub.step(now(0), send(r" hi\u0001 ")).is_empty());
     let first = hub.step(now(0), membership(1, 1));
-    assert!(sent(&first, 1, r#"42["chat:pinned",{"id":"one"}]"#));
+    assert!(sent(&first, 1, r#"42["chat:pinned",{"id":"one","channelId":"guild:g"}]"#));
     assert!(first.iter().any(|e| matches!(e, Effect::Lookup { serial: 2, .. })));
     let failed = hub.step(now(0), Input::Membership("n1".into(), 2, None));
     assert!(matches!(failed.as_slice(), [Effect::Lookup { serial: 3, .. }]));

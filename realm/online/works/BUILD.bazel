@@ -6,9 +6,11 @@ rattle_library(
     deps = [
         "//realm/online/base:onlinebase",
         "//realm/online/desk:onlinedesk",
+        "//realm/online/link:onlinelink",
         "//realm/wilds:wilds",
         "@rattle//library/std",
     ],
+    test_deps = ["//realm/storage/client:storageclient"],
 )
 
 rattle_test(

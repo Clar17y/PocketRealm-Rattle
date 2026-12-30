@@ -144,6 +144,8 @@ pub fn summaries(zone: &[Event], world: &[Event]) -> Vec<Json> {
 /// worldEventService.ts:223. Enforces per-zone cap, global ambient cap and per-zone effect uniqueness.
 pub fn spawn(tx: &mut Tx<'_>, params: &SpawnParams) -> Work<Option<Event>> {
     if !params.effect_value.is_finite() { return Err(Fault::BadRow); }
+    // An original counts and inserts in a strict transaction. PostgreSQL finds the conflict only if we do the same.
+    tx.strict()?;
     let limits = tx.ask("SELECT count(*) FILTER (WHERE zone_id=$1::text),
         count(*) FILTER (WHERE type <> 'boss'), count(*) FILTER (WHERE zone_id=$1::text AND effect_type=$2::text),
         (SELECT name FROM zones WHERE id=$1::text)
@@ -182,6 +184,20 @@ pub fn spawn(tx: &mut Tx<'_>, params: &SpawnParams) -> Work<Option<Event>> {
 }
 
 pub use onlinenews::system as system_message;
+
+// A standalone expiry never requests stricter isolation. 25001 from the chat insert is an
+// ordinary refusal here. Finish the savepoint that Tx::aside leaves open for a strict restart.
+fn ended(tx: &mut Tx<'_>, kind: &str, channel: &str, line: &str, live: &mut Vec<Live>) -> Work<()> {
+    match system_message(tx, kind, channel, line, false, live) {
+        Err(Fault::Db(error)) if !tx.shared() && onlineworks::Failure::of(&error, "").state == "25001" => {
+            tx.refused("optional step", &error);
+            tx.ask("ROLLBACK TO SAVEPOINT optional_step", &[])?;
+            tx.ask("RELEASE SAVEPOINT optional_step", &[])?;
+            Ok(())
+        }
+        other => other,
+    }
+}
 
 /// worldEventService.ts:297 and eventSchedulerService.ts:363.
 pub fn expire_stale(tx: &mut Tx<'_>, live: &mut Vec<Live>) -> Work<Vec<Event>> {
@@ -222,10 +238,10 @@ pub fn expire_stale(tx: &mut Tx<'_>, live: &mut Vec<Live>) -> Work<Vec<Event>> {
     for event in &transitioned {
         let location = event.zone_name.as_deref().unwrap_or("the world");
         let world_msg = format!("Event ended: {} in {location}", event.row.title);
-        system_message(tx, "world", "world", &world_msg, false, live)?;
+        ended(tx, "world", "world", &world_msg, live)?;
         if let Some(zone_id) = event.row.zone_id.as_deref() {
             let zone_msg = format!("Event ended: {}", event.row.title);
-            system_message(tx, "zone", &format!("zone:{zone_id}"), &zone_msg, false, live)?;
+            ended(tx, "zone", &format!("zone:{zone_id}"), &zone_msg, live)?;
         }
     }
     Ok(transitioned)

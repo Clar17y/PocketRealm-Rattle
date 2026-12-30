@@ -114,6 +114,46 @@ entire change, including rewards, and the board delivers messages after commit.
   Completion, a final wipe and abandonment also set the weekly player cooldown for that tier.
   Failed recruitment skips it.
 
+## A shared world
+
+With `SHARED_WORLD=1` other servers play on the same tables, among them the original. The rules are in [SHARED.md](../../SHARED.md).
+
+* Only the clock's job plays the round of a boss. It takes `boss_resolve:ID` before its first statement and gives it back
+  after its last one. The page of a boss and a signup run the due jobs first, as every boss page does with browser push.
+  If another server has the lock or Redis is away, the job ends without a statement and the next tick tries again.
+  Clock and pages together ask for a refused lock at most once in 0.9 seconds. If the outcome of a COMMIT stays
+  unknown, the lock stays until its 30 seconds are over. An action ends within 15.
+* A signup asks once whether somebody holds the lock. If so, or if the check fails, a new seat on an active boss
+  with no deadline or at most a minute to go gets 409 `ROUND_STARTED` at no cost. A saved seat can still change
+  automatic signup. An original can take the lock after a successful check and miss the new fighter.
+* On a kill we try to lock the event without waiting. If expiry holds it we give up the whole attempt and try again.
+  Otherwise an original expiring the event could wait for the boss while we wait for the event.
+* A raid has no lock. Its round is saved only while the run is in progress, at the round number that it began with, and has a
+  deadline. Automatic play needs no deadline, because an original that begins the same room removes it first and gives up later.
+  A forced round does nothing without a deadline. At that moment an original pays for the room.
+* The clock leaves a due raid alone for two seconds, because the timer of an original starts at the deadline.
+* Every room of a raid begins at round 0, and an original reads the run without a lock. Its claim for automatic play or its
+  round can therefore come after this server has cleared that room. It would take the next room for the old one, and the guild
+  would be paid for a room that nobody has fought. So the next room is saved with a round number that nobody has ever seen in the
+  old one, the last saved number plus one. During rest the deadline is null so an original cannot save a forced round
+  from this temporary number. The real deadline in milliseconds waits in the room snapshot under `rattleDeadline`.
+  Half a second after commit we try to restore it and round 0 together before answering. If the connection fails or
+  the server stops, the next Rattle clock, page or order that locks this run can finish the rest on its own connection.
+  A worker finding the marker waits half a second in case the room has just opened. Only the matching room, temporary
+  number and saved deadline can be restored. A null deadline left by an original has no marker and stays untouched.
+  An original that needs more than half a second to claim the old room can still take the wrong room.
+* Every server keeps the stats of a room for itself: this one in `rattle.expedition_fights`, an original in Redis under
+  `expedition:RUN:room:ROOM:player:PLAYER:combat`. Whenever this server drops its own, it deletes those of the whole party for
+  that room too, after the COMMIT. The first round of a room does the same for its fighters, because a server that stopped after its
+  COMMIT can have left the keys of an earlier attempt. An original does not drop ours. So our rows name the attempt, which is the number of wipes, and
+  count only for that one. If a server goes on with a room that another one began, it reads the fighters anew. Clothes that were
+  changed within the room then count there at once.
+* Events and bosses that appear use a strict transaction, see the contract of the events.
+* An original can also fight with unsupported mobs and over 64 fighters. Here such a round fails and the clock tries again
+  after 5 to 300 seconds. In between the lock is free for the original.
+
+`trial/beside.py` plays these cases with a small Redis and with the statements of another server.
+
 ## Browser messages
 
 An administrative spawn broadcasts the boss and zone. A kill notifies each distinct contributor,

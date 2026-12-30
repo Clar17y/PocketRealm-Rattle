@@ -50,5 +50,30 @@ If opening a connection fails, `connect` replaces the SQL. The state can be a SQ
 `replan`, `row` (unexpected data), `late`, `full` or `random` (seed failure).
 The worker can report `57014` before sending SQL if too little time remains.
 
+## A shared world
+
+All of this rests while `onlinelink::shared()` is `None`: a server alone sends the same statements in the same order.
+
+`Act::enter` runs once before the first transaction and `Act::leave` once after the last one. A lock from `enter` therefore
+covers every try and the question about a lost COMMIT. `enter` can end the action before the database hears of it.
+`leave(false)` says that nobody knows whether the change is saved. Such a lock has to stay until its time is over.
+An action has `BUDGET` (15 seconds) from its admission, and no statement or COMMIT is sent that could last longer.
+
+After a saved write the worker deletes what an original remembers of a player: `equipment:stats`, `guild:member`,
+`guild:modifiers` and `player:zone`, in one `DEL` for all locked players and all members of the locked guilds.
+The members are read when the guilds are locked, before `run`. So whoever leaves is among them, and whoever joins is a locked player.
+`Tx::forget` adds one more key, and `Tx::shared` says whether it is worth a question to find it.
+The command goes out after the COMMIT and before the callbacks and the answer.
+It waits at most 250 ms. After that it stays in the queue of `onlinelink`, because deleting twice does no harm.
+If the outcome of the COMMIT stays unknown, the copies are deleted too. A server that read the old row just before the COMMIT can
+still write its copy afterwards. Two originals have the same gap, and the copies end after 60 to 600 seconds.
+
+`Tx::strict` makes the transaction `SERIALIZABLE`. PostgreSQL allows this only before the first read and refuses it later with
+25001. Then the same try starts again, strict from its BEGIN on and with the same draws. If another strict transaction was
+first, 40001 costs a try, and the next one sees what the other has saved. An action of the kind `One` cannot be strict.
+
+`src/act/tests.rt` plays these orders on a small PostgreSQL and a small Redis of its own: a lock that is taken, Redis away,
+a lost answer, an outcome that stays unknown, and a server alone.
+
 The scheduling and retry rules live in `desk`. The database protocol, callback ordering and timing are
 system boundaries exercised by the trials. There is no deduplication of a new request or delivery after process death.

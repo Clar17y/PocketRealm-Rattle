@@ -1,0 +1,126 @@
+#![dialect(Rust)]
+
+//! The Redis that several servers of one world share. A server that is alone never starts it.
+
+mod address;
+mod link;
+mod listen;
+mod queue;
+mod socket;
+
+pub use address::Address;
+pub use link::check;
+pub use listen::Listener;
+use link::Link;
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+use std::thread;
+use std::time::Duration;
+
+/// Redis did not answer in time, or it refused. Nobody knows whether it has done what was asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Away;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer { Nothing, Number(i64), Text(Vec<u8>), List(Vec<Answer>) }
+
+/// What a server says to Redis. Tests put their own small store in its place.
+pub trait Store: Sync {
+    /// One command and its answer. `within` is the whole time, also for a new connection.
+    fn ask(&self, words: &[&[u8]], within: Duration) -> Result<Answer, Away>;
+    /// Try directly before replying. Only a link that knows it never started writing may queue the notice.
+    fn publish_now(&self, channel: String, body: Vec<u8>) {
+        let _ = self.ask(&[b"PUBLISH", channel.as_bytes(), &body], PATIENCE);
+    }
+    /// Puts a notice (`PUBLISH` or `DEL`) into the queue of the sending thread, which keeps the order. It never waits
+    /// for Redis. While Redis is away, a message is dropped after 5 seconds. A key to delete stays.
+    fn send(&self, words: Vec<Vec<u8>>);
+    /// A text that nobody can guess.
+    fn token(&self) -> String;
+}
+
+/// Held until `unlock`, or until its time is over.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Lock { key: String, token: String }
+
+/// How long an action waits for Redis at most.
+pub const PATIENCE: Duration = Duration::from_millis(500);
+const RELEASE: &[u8] = b"if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end";
+
+static LINK: OnceLock<Link> = OnceLock::new();
+
+/// None if this server has the world for itself.
+pub fn shared() -> Option<&'static dyn Store> { LINK.get().map(|link| link as &dyn Store) }
+
+/// Fails if Redis gives no usable answer within 10 seconds. The reason has no value of a setting.
+/// With `log` it says on stderr when Redis goes away and comes back.
+pub fn start(address: &Address, log: bool) -> Result<(), String> {
+    let link = Link::start(address, log)?;
+    LINK.set(link).map_err(|_| "The link to Redis exists already.")?;
+    let sending = || if let Some(link) = LINK.get() { link.deliver(); };
+    thread::Builder::new().spawn(sending).map_err(|_| "Cannot start the thread that sends to Redis.")?;
+    Ok(())
+}
+
+/// Starts the thread that listens to the other servers. Call it once. A server that is alone listens to nobody.
+/// `patterns` are names with a `*`, `channels` are whole names. No channel may fit two of them, or it is heard twice.
+pub fn listen(patterns: &[&str], channels: &[&str], mut listener: impl Listener + 'static) -> Result<(), &'static str> {
+    let Some(link) = LINK.get() else { return Ok(()) };
+    let all = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    let (patterns, channels) = (all(patterns), all(channels));
+    let listening = move || link.listen(&patterns, &channels, &mut listener);
+    thread::Builder::new().spawn(listening).map(drop).map_err(|_| "Cannot start the thread that listens to Redis.")
+}
+
+/// Stops listening and gives the notices that still wait one second. The server is over after that.
+pub fn stop() { if let Some(link) = LINK.get() { link.stop(); } }
+
+/// None if another server holds this key.
+pub fn lock(store: &dyn Store, key: String, seconds: u32) -> Result<Option<Lock>, Away> {
+    let token = store.token();
+    let words = [&b"SET"[..], key.as_bytes(), token.as_bytes(), b"EX", &seconds.to_string().into_bytes(), b"NX"];
+    Ok(if free(store.ask(&words, PATIENCE)?)? { Some(Lock { key, token }) } else { None })
+}
+
+/// The answer to `SET` with `NX`. Only `OK` says that the key was free.
+pub fn free(answer: Answer) -> Result<bool, Away> {
+    match answer {
+        Answer::Nothing => Ok(false),
+        Answer::Text(word) if word == b"OK" => Ok(true),
+        _ => Err(Away),
+    }
+}
+
+/// Whether somebody holds this key.
+pub fn exists(store: &dyn Store, key: &str) -> Result<bool, Away> {
+    match store.ask(&[b"EXISTS", key.as_bytes()], PATIENCE)? { Answer::Number(count) => Ok(count > 0), _ => Err(Away) }
+}
+
+/// Only its owner removes a lock. If this fails, the lock ends with its time.
+pub fn unlock(store: &dyn Store, lock: Lock) {
+    let _ = store.ask(&[b"EVAL", RELEASE, b"1", lock.key.as_bytes(), lock.token.as_bytes()], PATIENCE);
+}
+
+// The length fixes both slice lengths, even for a short or empty fight. Long logs stay in Redis.
+const SAMPLE: &str = "local k=KEYS[1] if redis.call('EXISTS',k)==0 then return false end \
+    local sample=redis.call('STRLEN',k)..':'..redis.call('GETRANGE',k,0,1999)..redis.call('GETRANGE',k,-2000,-1) ";
+
+pub fn sample(store: &dyn Store, key: &str) -> Result<Answer, Away> {
+    let script = format!("{SAMPLE}return sample");
+    store.ask(&[b"EVAL", script.as_bytes(), b"1", key.as_bytes()], PATIENCE)
+}
+
+/// Compare the same length and ends in Redis. Never retry against a replacement.
+pub fn delete_if(store: &dyn Store, key: &str, sample: &[u8]) {
+    let script = format!("{SAMPLE}if sample==ARGV[1] then return redis.call('DEL',k) else return 0 end");
+    let _ = store.ask(&[b"EVAL", script.as_bytes(), b"1", key.as_bytes(), sample], PATIENCE);
+}
+
+// A panic ends the whole process, so nobody ever finds a mutex in the middle of a change.
+fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> { mutex.lock().unwrap_or_else(|e| e.into_inner()) }
+
+fn wait<'a, T>(news: &Condvar, guard: MutexGuard<'a, T>, time: Duration) -> MutexGuard<'a, T> {
+    news.wait_timeout(guard, time).unwrap_or_else(|e| e.into_inner()).0
+}
+
+#[cfg(test)]
+mod tests;

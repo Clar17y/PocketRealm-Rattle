@@ -8,6 +8,7 @@ how to check it and where it differs. The local game runs independently.
 | [Server libraries](base/REPORT.md) | Read JSON, check requests and credentials, and handle live message formats. |
 | [Reference](reference/README.md) | Records HTTP replies, live messages and row changes for 246 routes, and for 32 more with stand-ins for outside services. Replays the requests against a test server and reports differences. |
 | [Bot lab](bot/README.md) | Records and compares the Discord bot, alone and together with a game server |
+| [Two servers, one world](together/README.md) | Plays on two servers at once with one database and one Redis, for every pair of the original and the Rattle server |
 | [Findings](reference/FINDINGS.md) | What the original really does where its code or its website suggest something else |
 | [Speed](reference/measurements/README.md) | Compares both servers on the same machine: for how many people each stays quick, and how much work it gets done |
 | [Schema](postgres/README.md) | Builds the 87 tables from the original's own 107 migrations |

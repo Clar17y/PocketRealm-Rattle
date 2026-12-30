@@ -40,6 +40,13 @@ EDITS = {
     },
     "limits": {"remaining.exact": ("most.saturating_sub(count)", "count.saturating_sub(most)"),
                "seconds.exact": ("999", "998")},
+    "link/wire": {
+        "read_natural.shorter": ("_ => None", '_ => Some((0, &b"more than there was"[..]))'),
+        "read_text.shorter": ("?), rest)", '?), &b"more than there was"[..])'),
+        "read_list.shorter": ("(items), rest)", '(items), &b"more than there was"[..])'),
+        "read_map.shorter": ("(members), rest)", '(members), &b"more than there was"[..])'),
+        "read_value.shorter": ("(Json::Null, rest)", "(Json::Null, bytes)"),
+    },
     "live": {"delay.ping": ("INTERVAL", "TIMEOUT"), "delay.pong": ("TIMEOUT", "INTERVAL"),
              "fits.bounded": ("return false", "return true")},
     "mail/pure": {
@@ -181,7 +188,7 @@ def mutations():
         for path in sorted((ONLINE / crate / "src").rglob("*.rt"), key=Path.as_posix):
             text = path.read_text(encoding="utf8")
             for match in re.finditer(r"(?m)^\s*(ensures|requires)\s+(\w+)\s*\{", text):
-                function = re.findall(r"\bfn (\w+)\(", text[:match.start()])[-1]
+                function = re.findall(r"\bfn (\w+)[(<]", text[:match.start()])[-1]
                 key = function + "." + match[2]
                 if match[1] != "ensures" or (crate, key) not in pending:
                     raise ValueError(f"need a new control for {crate}/{key}")
@@ -264,7 +271,9 @@ def trial_edits():
     helper = trial_faults()
     outside = outside_edits(helper)
     paths = ("works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt",
-             "parts/entry/src/starter.rt", *helper.REPAIRS, *outside)
+             "parts/entry/src/starter.rt", "parts/office/src/wheel.rt", "parts/rounds/src/raid_stats.rt", "limits/waits/src/lib.rt",
+             "parts/rounds/src/boss_resolve.rt", "parts/battle/src/lib.rt", "parts/battle/src/sites.rt",
+             "link/src/link.rt", "link/src/listen.rt", *helper.REPAIRS, *outside)
     for name in dict.fromkeys(paths):
         text = (ONLINE / name).read_text(encoding="utf8")
         changed = helper.change(name, text)
@@ -281,7 +290,7 @@ def trial_edits():
     write = "write(tx, book, members, &before)?;"
     changes = ('if ' + helper.switch("twice") + ' { book.sums.treasury = book.sums.treasury.saturating_mul(2); }\n'
                '        if ' + helper.switch("reverse") + ' { book.log.reverse(); }\n        ')
-    yield name, helper.replace((ONLINE / name).read_text(encoding="utf8"), write, changes + write)
+    yield name, helper.replace(helper.change(name, (ONLINE / name).read_text(encoding="utf8")), write, changes + write)
 
 
 def harmless(targets):
@@ -368,10 +377,14 @@ def faulty(parent, output):
         (tree / name).write_text(changed, encoding="utf8")
     settle = "shared/settle/trials"
     subprocess.run([*BAZEL, label(tree / "app", "online"), label(tree / "app", "standstill"),
-                    label(tree / settle, "settle_trial")], cwd=ROOT, check=True)
+                    label(tree / "link/trials", "link_trial"), label(tree / settle, "settle_trial")], cwd=ROOT, check=True)
     built = ROOT / "bazel-bin" / tree.relative_to(ROOT)
     shutil.copy2(built / "app/online", output / "bin/faulty")
     shutil.copy2(built / "app/standstill", output / "bin/standstill")
+    # The healthy link_trial stays, because the ordinary trial of the connection runs after this build.
+    # Bazel's files are read-only, so nobody can write over the one of an earlier run.
+    (output / "bin/faulty_link").unlink(missing_ok=True)
+    shutil.copy2(built / "link/trials/link_trial", output / "bin/faulty_link")
     dest = output / "settlement/bin"
     dest.mkdir(parents=True)
     shutil.copy2(built / settle / "settle_trial", dest)

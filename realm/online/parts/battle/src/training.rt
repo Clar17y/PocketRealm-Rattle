@@ -8,6 +8,9 @@ fn by_skill([melee, ranged, magic]: [u32; 3]) -> Json {
     object! { "melee": melee, "ranged": ranged, "magic": magic }
 }
 
+/// The name of the wait, in the table and in Redis.
+pub(super) fn key(player: &str) -> String { format!("training:cooldown:{player}") }
+
 fn remaining(tx: &mut Tx<'_>, key: &str) -> Work<u64> {
     let result = tx.ask("SELECT until_ms FROM rattle.cooldowns WHERE subject=$1::text", &[&key])?;
     let Some(row) = result.get(0) else { return Ok(0); };
@@ -27,7 +30,7 @@ pub(super) fn rest(battle: &tactics::Battle) -> Work<(f64, f64)> {
 
 impl Battle {
     pub(super) fn cooldown(&self, tx: &mut Tx<'_>) -> Work<Done> {
-        let seconds = remaining(tx, &format!("training:cooldown:{}", self.player))?;
+        let seconds = remaining(tx, &key(&self.player))?.max(self.wait.get());
         Ok(json(200, &object! { "cooldownSeconds": seconds }))
     }
 
@@ -40,8 +43,8 @@ impl Battle {
         if rowbase::text(row, 1)?.as_deref() != Some("town") {
             return Ok(self.error(403, "NOT_IN_TOWN", "Must be in a town for this action"));
         }
-        let key = format!("training:cooldown:{player}");
-        let seconds = remaining(tx, &key)?;
+        let key = key(player);
+        let seconds = remaining(tx, &key)?.max(self.wait.get());
         if seconds > 0 {
             return Ok(self.error(429, "TRAINING_COOLDOWN", &format!("Training cooldown: {seconds}s remaining")));
         }
@@ -72,6 +75,7 @@ impl Battle {
         let until = i64::try_from(tx.now.saturating_add(elapsed).saturating_add(60_000)).map_err(|_| Fault::BadRow)?;
         tx.ask("INSERT INTO rattle.cooldowns(subject,until_ms) VALUES ($1::text,$2::bigint)
             ON CONFLICT (subject) DO UPDATE SET until_ms=EXCLUDED.until_ms", &[&key, &until])?;
+        tx.after_commit(move || if let Some(store) = onlinelink::shared() { let _ = onlinewaits::begin(store, &key, 60); })?;
         let battle = result.battle;
         let (stamina, mana) = rest(&battle)?;
         let fight = battle.fight;

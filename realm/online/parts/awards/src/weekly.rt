@@ -2,8 +2,15 @@
 
 //! Monday snapshots and the preceding week's crowns. One transaction per realm and category.
 use super::*;
-use onlineworks::{Locks, Root};
+use onlinebase::Source;
+use onlinelink::{Answer, Away, PATIENCE, Store};
+use onlinewaits::Desk;
+use onlineworks::{Clock, Failure, Locks, Root};
+use rowbase::Session;
 use std::io::{self, Write};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 const WEEK: i64 = 604_800_000;
 const SLOT: i64 = 73_829_106;
@@ -43,21 +50,121 @@ fn empty() -> Done {
     Done { status: 204, body: String::new(), headers: Vec::new(), live: Vec::new(), save_refusal: false }
 }
 
-struct Monday { start: i64 }
-struct Piece { job: i64 }
+struct Monday {
+    start: i64,
+    /// What `enter` has decided, in a world that other servers share.
+    turn: OnceLock<Turn>,
+}
+
+struct Piece {
+    job: i64,
+    /// False if another server gives the crowns of this week. Then only the new start scores are ours.
+    crowns: AtomicBool,
+}
+
+// The original does its job in the first two minutes of a Monday. After this time it is no longer expected to.
+const PATIENT_MS: i64 = 900_000;
+const JOB_SECONDS: u32 = 600;
+
+/// What a tick may do in a shared world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Turn {
+    /// The pieces of this week exist already, and a row tells whether they give crowns.
+    Continue,
+    /// Only new start scores. The crowns are given, or this server has no scores to give them from.
+    Scores,
+    /// The original has done its job. Only the crowns tell whether it had start scores to give them from.
+    Ran,
+    /// We hold the lock after the original ran. Recover only realms without any crowns.
+    Recover,
+    /// The crowns too. This server holds the lock of the week.
+    Crowns,
+}
+
+/// What the database knows about a week.
+struct Known { admitted: bool, scores: bool, realms: Vec<String> }
+
+fn known(desk: &mut Desk<'_>, monday: i64) -> Work<Known> {
+    let rows = desk.ask("SELECT EXISTS (SELECT 1 FROM rattle.week_jobs WHERE monday=$1::bigint),
+        EXISTS (SELECT 1 FROM rattle.week_scores WHERE monday=$2::bigint),
+        ARRAY(SELECT id FROM seasons WHERE status='active')", &[&monday, &monday.saturating_sub(WEEK)])?;
+    let row = rows.get(0).ok_or(Fault::BadRow)?;
+    let mut realms = vec!["permanent".to_string()];
+    realms.extend(rowbase::array(row, 2)?.ok_or(Fault::BadRow)?.into_iter().flatten());
+    Ok(Known {
+        admitted: rowbase::flag(row, 0)?.ok_or(Fault::BadRow)?, scores: rowbase::flag(row, 1)?.ok_or(Fault::BadRow)?, realms,
+    })
+}
+
+/// The first day of the week, as the keys of the original name it.
+fn day(monday: i64) -> String {
+    onlineturns::iso(monday.max(0).unsigned_abs()).chars().take(10).collect()
+}
+
+fn lock_key(monday: i64) -> String { format!("leaderboard:weekly_job_lock:{}", day(monday)) }
+
+fn has_run(store: &dyn Store, monday: i64) -> Result<bool, Away> {
+    let key = format!("leaderboard:weekly_job_ran:{}", day(monday));
+    Ok(store.ask(&[b"GET", key.as_bytes()], PATIENCE)? != Answer::Nothing)
+}
+
+// The original saves its crowns before it writes that it has run. So this is asked after that.
+fn given(desk: &mut Desk<'_>, monday: i64, known: &Known) -> Work<bool> {
+    let rows = desk.ask("SELECT NOT EXISTS (SELECT 1 FROM unnest($2::text[]) AS r(realm)
+        WHERE NOT EXISTS (SELECT 1 FROM player_crowns WHERE realm_id=r.realm
+            AND week_start=TIMESTAMP 'epoch'+($1::bigint/86400000)*INTERVAL '1 day'))",
+        &[&monday.saturating_sub(WEEK), &known.realms])?;
+    rowbase::flag(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)
+}
+
+fn take(store: &dyn Store, monday: i64) -> Result<bool, Away> { onlinewaits::claim(store, lock_key(monday).as_bytes(), b"1", JOB_SECONDS) }
+
+/// Gives the lock back. A transaction ends long before the life of this lock, so it is still ours.
+fn release(store: &dyn Store, monday: i64) {
+    let _ = store.ask(&[b"DEL", lock_key(monday).as_bytes()], PATIENCE);
+}
+
+/// Whose turn it is. None means to look again with the next tick. If Redis fails after the claim, the lock ends with its time.
+/// Giving it back then would let an original go first that finds no marks and gives no crowns.
+fn turn(store: &dyn Store, monday: i64, now: i64, known: &Known) -> Result<Option<Turn>, Away> {
+    if known.admitted { return Ok(Some(Turn::Continue)); }
+    if !known.scores { return Ok(Some(Turn::Scores)); }
+    if now.saturating_sub(monday) < PATIENT_MS { return Ok(None); }
+    if has_run(store, monday)? { return Ok(Some(Turn::Ran)); }
+    if !take(store, monday)? { return Ok(None); }
+    // The original writes that it has finished before it gives the lock back, perhaps since the last question.
+    if has_run(store, monday)? {
+        release(store, monday);
+        return Ok(Some(Turn::Ran));
+    }
+    // Without these marks an original gives no crowns for this week, whenever it starts. So they go before the first
+    // crown: if this server stops now, no crown can be given twice.
+    let marks: Vec<String> = known.realms.iter().map(|realm| format!("leaderboard:weekly_snapshot:{realm}")).collect();
+    let mut words: Vec<&[u8]> = vec![b"DEL"];
+    words.extend(marks.iter().map(|mark| mark.as_bytes()));
+    store.ask(&words, PATIENCE)?;
+    Ok(Some(Turn::Crowns))
+}
+
+/// The original may have lost just one realm's mark. Keep all its fresh marks for next Monday.
+fn after(store: &dyn Store, monday: i64, given: bool) -> Result<Option<Turn>, Away> {
+    if given { return Ok(Some(Turn::Scores)); }
+    Ok(take(store, monday)?.then_some(Turn::Recover))
+}
 
 /// The first available tick of a week may admit it, even after a missed Monday.
 pub fn weekly(now: u64) -> Option<Box<dyn Act + Send>> {
     let monday = ::quests::week(now);
     let start = i64::try_from(monday).ok()?;
     if start < WEEK { return None; }
-    Some(Box::new(Monday { start }))
+    Some(Box::new(Monday { start, turn: OnceLock::new() }))
 }
 
 /// Every minute, including after a restart.
 pub fn weekly_tick(now: u64) -> Box<dyn Act + Send> {
     weekly(now).unwrap_or_else(|| Box::new(Monday {
         start: -1,
+        turn: OnceLock::new(),
     }))
 }
 
@@ -65,7 +172,7 @@ pub fn weekly_tick(now: u64) -> Box<dyn Act + Send> {
 /// The internal reply carries database job numbers, never player or realm names.
 pub fn weekly_pieces(plan: &Done) -> Vec<Box<dyn Act + Send>> {
     plan.body.split_whitespace().filter_map(|s| s.parse::<i64>().ok())
-        .map(|job| Box::new(Piece { job }) as Box<dyn Act + Send>).collect()
+        .map(|job| Box::new(Piece { job, crowns: AtomicBool::new(true) }) as Box<dyn Act + Send>).collect()
 }
 
 impl Act for Monday {
@@ -73,6 +180,30 @@ impl Act for Monday {
     fn mode(&self) -> Mode { Mode::Write }
     fn seed(&self) -> u32 { 0 }
     fn shared_keys(&self) -> Vec<String> { vec![onlineparts::RANKING_WORK.to_string()] }
+
+    // Redis is asked only until the pieces of a week exist.
+    fn enter(&self, base: &mut Option<Base>, source: &Source, clock: &Clock, end: Instant) -> Result<Option<Done>, Failure> {
+        let Some(store) = onlinelink::shared().filter(|_| self.start >= WEEK) else { return Ok(None) };
+        let mut desk = Desk::new(base, source, clock, end);
+        let known = known(&mut desk, self.start);
+        let known = desk.said(known)?;
+        let mut turn = turn(store, self.start, desk.time(), &known);
+        if turn == Ok(Some(Turn::Ran)) {
+            let given = given(&mut desk, self.start, &known);
+            turn = after(store, self.start, desk.said(given)?);
+        }
+        match turn {
+            Ok(Some(turn)) => { let _ = self.turn.set(turn); Ok(None) }
+            _ => Ok(Some(empty())),
+        }
+    }
+
+    fn leave(&self, known: bool) {
+        if let (true, Some(Turn::Crowns | Turn::Recover), Some(store)) = (known, self.turn.get(), onlinelink::shared()) {
+            release(store, self.start);
+        }
+    }
+
     fn locks(&self, _db: &mut Base, _now: u64) -> Work<Locks> {
         Ok(Locks { roots: vec![Root::Slot(SLOT)], due: true })
     }
@@ -82,7 +213,8 @@ impl Act for Monday {
         if i64::try_from(::quests::week(tx.now)).ok() != Some(self.start) { return Ok(done); }
         self.close(tx)?;
         let categories = leaderboard::categories();
-        tx.ask(ADMIT, &[&self.start,&categories])?;
+        // Another server may have admitted them since this one asked, and then its word counts.
+        if tx.ask(ADMIT, &[&self.start,&categories])?.rows_affected() != Some(0) { self.settle_turn(tx)?; }
         let keep = self.start.saturating_sub(WEEK);
         tx.ask("DELETE FROM rattle.week_jobs WHERE monday<$1::bigint", &[&keep])?;
         // Drain a full batch again next tick. Only an exhausted sweep waits an hour.
@@ -106,6 +238,28 @@ impl Act for Monday {
 }
 
 impl Monday {
+    // Every server of ours may work on the pieces, now or after a restart. They all find here whether they give crowns.
+    fn settle_turn(&self, tx: &mut Tx<'_>) -> Work<()> {
+        match self.turn.get() {
+            Some(Turn::Crowns) => {
+                tx.ask("INSERT INTO rattle.cooldowns(subject,until_ms) VALUES ('awards:crowns',$1::bigint)
+                    ON CONFLICT(subject) DO UPDATE SET until_ms=excluded.until_ms", &[&self.start.saturating_add(WEEK)])?;
+            }
+            Some(Turn::Recover) => {
+                // Decide once under the lock. The first recovered category must not suppress its siblings on restart.
+                tx.ask("INSERT INTO rattle.cooldowns(subject,until_ms)
+                    SELECT DISTINCT 'awards:crowns:'||j.realm,$2::bigint FROM rattle.week_jobs j
+                    WHERE j.monday=$1::bigint AND NOT EXISTS (SELECT 1 FROM player_crowns WHERE realm_id=j.realm
+                        AND week_start=TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day')
+                    ON CONFLICT(subject) DO UPDATE SET until_ms=excluded.until_ms",
+                    &[&self.start, &self.start.saturating_add(WEEK), &self.start.saturating_sub(WEEK)])?;
+            }
+            Some(Turn::Scores) => { tx.ask("DELETE FROM rattle.cooldowns WHERE subject='awards:crowns'", &[])?; }
+            Some(Turn::Continue | Turn::Ran) | None => {}
+        }
+        Ok(())
+    }
+
     // What an older week has not finished by now has failed. Without an open piece that week announces nothing.
     fn close(&self, tx: &mut Tx<'_>) -> Work<()> {
         let failed = tx.ask("UPDATE rattle.week_jobs SET earned=0 WHERE monday<$1::bigint AND earned IS NULL RETURNING job",
@@ -154,7 +308,9 @@ impl Act for Piece {
         let pending = db.ask(PENDING, &[&self.job])?;
         let Some(row) = pending.get(0) else { return Ok(Vec::new()) };
         let t = task(row)?;
-        if onlineprogress::crown_group(&t.category).is_none() { return Ok(Vec::new()); }
+        let crowns = onlinelink::shared().is_none() || t.ours(db)?;
+        self.crowns.store(crowns, Ordering::Relaxed);
+        if !crowns || onlineprogress::crown_group(&t.category).is_none() { return Ok(Vec::new()); }
         let previous = db.ask("SELECT 1 FROM rattle.week_scores
             WHERE monday=$1::bigint AND realm=$2::text AND category=$3::text LIMIT 1",
             &[&t.previous,&t.realm,&t.category])?;
@@ -176,7 +332,7 @@ impl Act for Piece {
         let t = task(row)?;
         // Planned before midnight, but the next week has begun. Its tick closes this piece.
         if i64::try_from(::quests::week(tx.now)).ok() != Some(t.monday) { return Ok(done); }
-        let count = t.save(tx)?;
+        let count = t.save(tx, self.crowns.load(Ordering::Relaxed))?;
         if count > 0 { tx.after_commit(forget)?; }
         tx.ask("UPDATE rattle.week_jobs SET earned=$2::int WHERE job=$1::bigint", &[&self.job,&count])?;
         let totals = tx.ask("SELECT sum(earned) FROM rattle.week_jobs WHERE monday=$1::bigint
@@ -191,7 +347,17 @@ impl Act for Piece {
 }
 
 impl Task {
-    fn save(&self, tx: &mut Tx<'_>) -> Work<i32> {
+    // In a shared world somebody else may have begun with this category, even if Redis has forgotten it.
+    fn ours(&self, db: &mut Base) -> Work<bool> {
+        let rows = db.ask("SELECT 1 FROM rattle.cooldowns
+            WHERE subject IN ('awards:crowns','awards:crowns:'||$3::text) AND until_ms=$1::bigint
+            AND NOT EXISTS (SELECT 1 FROM player_crowns WHERE category=$2::text AND realm_id=$3::text
+                AND week_start=TIMESTAMP 'epoch'+($4::bigint/86400000)*INTERVAL '1 day')",
+            &[&self.monday.saturating_add(WEEK), &self.category, &self.realm, &self.previous])?;
+        Ok(!rows.is_empty())
+    }
+
+    fn save(&self, tx: &mut Tx<'_>, crowns: bool) -> Work<i32> {
         let scores = scores(&self.category)?.replace("$CATEGORY", "$3");
         let sql = format!("{scores}, fresh AS (
             INSERT INTO rattle.week_scores(monday,realm,category,id,points,bot)
@@ -199,7 +365,7 @@ impl Task {
             RETURNING id,points,bot
         ) {WINNERS}");
         let winners = tx.ask(&sql, &[&self.previous,&self.realm,&self.category,&self.monday])?;
-        let Some(group) = onlineprogress::crown_group(&self.category) else { return Ok(0) };
+        let Some(group) = onlineprogress::crown_group(&self.category).filter(|_| crowns) else { return Ok(0) };
         let key = format!("crowns_{group}");
         let mut count = 0i32;
         let now = now_ms(tx)?;
@@ -219,5 +385,136 @@ impl Task {
             }
         }
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::time::Duration;
+
+    const MONDAY: i64 = 1_781_481_600_000;
+    const LATE: i64 = MONDAY + PATIENT_MS;
+    const RAN: &str = "leaderboard:weekly_job_ran:2026-06-15";
+    const LOCK: &str = "leaderboard:weekly_job_lock:2026-06-15";
+
+    /// The keys of a small Redis, and what it is asked.
+    #[derive(Default)]
+    struct World {
+        steps: Mutex<Vec<String>>,
+        keys: Mutex<BTreeSet<String>>,
+        /// It answers only so many questions.
+        answers: Option<usize>,
+        /// The original finishes its job just before this server gets the lock.
+        overtaken: bool,
+    }
+
+    fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> { lock.lock().unwrap_or_else(PoisonError::into_inner) }
+
+    impl World {
+        fn with(keys: &[&str]) -> Self {
+            Self { keys: Mutex::new(keys.iter().map(|key| key.to_string()).collect()), ..Self::default() }
+        }
+        fn steps(&self) -> Vec<String> { std::mem::take(&mut *held(&self.steps)) }
+        fn has(&self, key: &str) -> bool { held(&self.keys).contains(key) }
+    }
+
+    impl Store for World {
+        fn ask(&self, words: &[&[u8]], _: Duration) -> Result<Answer, Away> {
+            let words: Vec<String> = words.iter().map(|word| String::from_utf8_lossy(word).into_owned()).collect();
+            let mut steps = held(&self.steps);
+            if self.answers.is_some_and(|most| steps.len() >= most) { return Err(Away); }
+            steps.push(words.join(" "));
+            let mut keys = held(&self.keys);
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            Ok(match words.as_slice() {
+                ["GET", key] => if keys.contains(*key) { Answer::Text(b"1".to_vec()) } else { Answer::Nothing },
+                ["SET", key, "1", "EX", "600", "NX"] => {
+                    if self.overtaken { keys.insert(RAN.to_string()); }
+                    if keys.insert(key.to_string()) { Answer::Text(b"OK".to_vec()) } else { Answer::Nothing }
+                }
+                ["DEL", rest @ ..] => {
+                    for key in rest { keys.remove(*key); }
+                    Answer::Number(1)
+                }
+                _ => return Err(Away),
+            })
+        }
+        fn send(&self, _: Vec<Vec<u8>>) {}
+        fn token(&self) -> String { String::new() }
+    }
+
+    fn week(admitted: bool, scores: bool) -> Known {
+        Known { admitted, scores, realms: vec!["permanent".to_string(), "s1".to_string()] }
+    }
+
+    #[test]
+    fn redis_is_asked_only_when_there_is_something_to_decide() {
+        let world = World::with(&[RAN]);
+        assert_eq!(turn(&world, MONDAY, MONDAY, &week(true, true)), Ok(Some(Turn::Continue)));
+        // Without own start scores nobody waits, and the crowns are for others.
+        assert_eq!(turn(&world, MONDAY, MONDAY, &week(false, false)), Ok(Some(Turn::Scores)));
+        assert_eq!(turn(&world, MONDAY, LATE - 1, &week(false, true)), Ok(None));
+        assert!(world.steps().is_empty());
+    }
+
+    #[test]
+    fn after_the_original_only_scores_are_left() {
+        let world = World::with(&[RAN]);
+        assert_eq!(turn(&world, MONDAY, LATE, &week(false, true)), Ok(Some(Turn::Ran)));
+        assert_eq!(world.steps(), [format!("GET {RAN}")]);
+        assert_eq!(after(&world, MONDAY, true), Ok(Some(Turn::Scores)));
+        assert!(world.steps().is_empty());
+        // It works right now.
+        let world = World::with(&[LOCK]);
+        assert_eq!(turn(&world, MONDAY, LATE, &week(false, true)), Ok(None));
+        assert_eq!(world.steps(), [format!("GET {RAN}"), format!("SET {LOCK} 1 EX 600 NX")]);
+        assert!(world.has(LOCK));
+    }
+
+    #[test]
+    fn an_original_that_had_no_marks_leaves_the_crowns_and_keeps_its_new_ones() {
+        let mark = "leaderboard:weekly_snapshot:permanent";
+        let world = World::with(&[RAN, mark]);
+        assert_eq!(after(&world, MONDAY, false), Ok(Some(Turn::Recover)));
+        assert_eq!(world.steps(), [format!("SET {LOCK} 1 EX 600 NX")]);
+        assert!(world.has(mark));
+        // A second server waits for the lock, and without Redis everybody waits.
+        assert_eq!(after(&world, MONDAY, false), Ok(None));
+        assert_eq!(after(&World { answers: Some(0), ..World::default() }, MONDAY, false), Err(Away));
+    }
+
+    #[test]
+    fn an_original_that_finishes_in_between_is_noticed() {
+        let world = World { overtaken: true, ..World::with(&["leaderboard:weekly_snapshot:permanent"]) };
+        assert_eq!(turn(&world, MONDAY, LATE, &week(false, true)), Ok(Some(Turn::Ran)));
+        assert!(!world.has(LOCK) && world.has("leaderboard:weekly_snapshot:permanent"));
+    }
+
+    #[test]
+    fn whoever_gives_the_crowns_takes_the_marks_first() {
+        let marks = ["leaderboard:weekly_snapshot:permanent", "leaderboard:weekly_snapshot:s1"];
+        let world = World::with(&marks);
+        assert_eq!(turn(&world, MONDAY, LATE, &week(false, true)), Ok(Some(Turn::Crowns)));
+        assert_eq!(world.steps(), [format!("GET {RAN}"), format!("SET {LOCK} 1 EX 600 NX"), format!("GET {RAN}"),
+                                   format!("DEL {} {}", marks[0], marks[1])]);
+        // The lock stays until the pieces are saved, and a second server waits.
+        assert_eq!(turn(&world, MONDAY, LATE, &week(false, true)), Ok(None));
+        world.steps();
+        release(&world, MONDAY);
+        assert_eq!(world.steps(), [format!("DEL {LOCK}")]);
+        assert!(held(&world.keys).is_empty());
+    }
+
+    #[test]
+    fn without_redis_the_week_waits() {
+        for answers in 0..4 {
+            let world = World { answers: Some(answers), ..World::with(&["leaderboard:weekly_snapshot:permanent"]) };
+            assert_eq!(turn(&world, MONDAY, LATE, &week(false, true)), Err(Away));
+            // Nobody gives crowns while the mark is still there.
+            assert!(world.has("leaderboard:weekly_snapshot:permanent"));
+        }
     }
 }

@@ -4,6 +4,8 @@
 use crate::err_done;
 use json::{Json, object};
 use jwt::Claims;
+use onlinebase::{Base, Source};
+use onlinelink::Store;
 use onlinenews::{
     HISTORY_LIMIT, MAX_MESSAGE_LENGTH, chat_rate_limit_ms, emit_room, emit_socket,
     get_npc_activity_reaction, is_valid_channel_type, parse_scoped_channel, push_title_fields,
@@ -11,7 +13,8 @@ use onlinenews::{
 };
 use onlineparts::json;
 use onlineturns::iso;
-use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
+use onlineworks::{Act, Clock, Done, Failure, Fault, Mode, Tx, Work};
+use std::time::Instant;
 
 const SELECT_PLAYER_ZONE: &str = "SELECT current_zone_id FROM players WHERE id = $1::text";
 const SELECT_PLAYER_GUILD: &str = "SELECT guild_id FROM guild_members WHERE player_id = $1::text";
@@ -130,6 +133,25 @@ fn reply(live: Vec<onlineworks::Live>) -> Done {
     Done { status: 204, body: String::new(), headers: Vec::new(), live, save_refusal: false }
 }
 
+impl LiveChatAct {
+    /// The wait counts on all servers of a shared world. It begins before the other checks, as in the memory of one server.
+    fn early(&self, store: &dyn Store) -> bool {
+        let Some(kind) = text_field(&self.value, "channelType").filter(|kind| is_valid_channel_type(kind)) else { return false };
+        let ms = u32::try_from(chat_rate_limit_ms(kind)).unwrap_or(u32::MAX);
+        // Without Redis that memory and the table count, as before.
+        onlinewaits::admits(store, &format!("chat:rl:{}:{kind}", self.actor.player), ms) == Ok(false)
+    }
+
+    fn too_fast(&self) -> Done {
+        let mut live = Vec::new();
+        emit_socket(&mut live, &self.socket, "chat:error", &object! {
+            "code": "RATE_LIMITED",
+            "message": "Sending too fast, slow down."
+        });
+        reply(live)
+    }
+}
+
 impl Act for LiveChatAct {
     fn players(&self) -> &[String] {
         std::slice::from_ref(&self.actor.player)
@@ -142,6 +164,10 @@ impl Act for LiveChatAct {
 
     fn seed(&self) -> u32 {
         self.seed
+    }
+
+    fn enter(&self, _: &mut Option<Base>, _: &Source, _: &Clock, _: Instant) -> Result<Option<Done>, Failure> {
+        Ok(onlinelink::shared().filter(|store| self.early(*store)).map(|_| self.too_fast()))
     }
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
@@ -172,13 +198,7 @@ impl Act for LiveChatAct {
         let cutoff = i64::try_from(rate_limit_cutoff(tx.now, chat_rate_limit_ms(channel_type)))
             .map_err(|_| Fault::BadRow)?;
         let recent = tx.ask(CHECK_CHAT_RATE_LIMIT, &[&self.actor.player, &channel_type, &cutoff, &channel_id])?;
-        if !recent.is_empty() {
-            emit_socket(&mut live, &self.socket, "chat:error", &object! {
-                "code": "RATE_LIMITED",
-                "message": "Sending too fast, slow down."
-            });
-            return Ok(reply(live));
-        }
+        if !recent.is_empty() { return Ok(self.too_fast()); }
 
         let saved = save_message(
             tx,
@@ -204,5 +224,43 @@ impl Act for LiveChatAct {
         let room = format!("chat:{channel_id}");
         emit_room(&mut live, &room, "chat:message", &Json::Object(fields));
         Ok(reply(live))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use onlinelink::{Answer, Away};
+    use std::sync::{Mutex, PoisonError};
+    use std::time::Duration;
+
+    struct Echo { answer: Result<Answer, Away>, asked: Mutex<Vec<String>> }
+
+    impl Store for Echo {
+        fn ask(&self, words: &[&[u8]], _: Duration) -> Result<Answer, Away> {
+            let words: Vec<String> = words.iter().map(|word| String::from_utf8_lossy(word).into_owned()).collect();
+            self.asked.lock().unwrap_or_else(PoisonError::into_inner).push(words.join(" "));
+            self.answer.clone()
+        }
+        fn send(&self, _: Vec<Vec<u8>>) {}
+        fn token(&self) -> String { String::new() }
+    }
+
+    #[test]
+    fn a_message_waits_for_the_last_one_of_every_server() {
+        let actor = Claims { player: "p".to_string(), account: "a".to_string(), role: "player".to_string(), username: "Name".to_string(),
+            season: None, name: None };
+        let say = |kind: &str, answer| {
+            let store = Echo { answer, asked: Mutex::default() };
+            let value = object! { "channelType": kind, "channelId": kind, "message": "hello" };
+            let early = LiveChatAct { socket: "s".to_string(), actor: actor.clone(), value, seed: 0 }.early(&store);
+            (early, store.asked.into_inner().unwrap_or_else(PoisonError::into_inner))
+        };
+        let ok = || Ok(Answer::Text(b"OK".to_vec()));
+        assert_eq!(say("world", ok()), (false, vec!["SET chat:rl:p:world 1 PX 2000 NX".to_string()]));
+        assert_eq!(say("guild", Ok(Answer::Nothing)), (true, vec!["SET chat:rl:p:guild 1 PX 1000 NX".to_string()]));
+        // Without Redis everybody may speak, and an unknown room asks nothing.
+        assert!(!say("zone", Err(Away)).0);
+        assert_eq!(say("moon", ok()), (false, Vec::new()));
     }
 }

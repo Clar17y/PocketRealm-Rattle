@@ -4,7 +4,8 @@
 
 The original website can use one Rattle program and PostgreSQL in place of the Express API,
 its workers and Redis. [Hosting instructions](../../realm/online/HOSTING.md) cover setup and shutdown.
-Run a single process. Its queues, connections and live subscriptions belong to that process.
+Without `SHARED_WORLD=1` one process serves one world. With it several servers can
+[share a world](#several-servers-in-one-world) through Redis. The queues and connections always belong to one process.
 
 ```text
 website -- HTTP and live sockets --> door --> identity and route checks
@@ -151,6 +152,34 @@ The bot met the expectations for @@BOT_STEPS@@ standalone steps, @@BOT_CALLS@@ p
 The paired comparison used named changes in @@PAIR_NAMED@@ steps of `pair-trouble`.
 The export of support tickets matched in all @@TICKET_STEPS@@ steps.
 
+### Several servers in one world
+
+With `SHARED_WORLD=1` this server plays with others on the same database and the same Redis. Each of them can be this
+program or the original. The [rules for a shared world](../../realm/online/SHARED.md) come from the source of the
+original. They fix who may play a round, what others remember of a player and the form of each live message.
+A server without this setting opens no connection to Redis.
+
+A [laboratory](../together/README.md) starts two servers on one empty database and plays ten scenes on both at the same
+time, among them casino rounds, boss and raid rounds, chat, weekly crowns, a stopped Redis and a killed server.
+Two originals are its measure. The page has the [results](../together/README.md#results), with the commit of the server that
+played. The reasons for what [two originals do not manage](../together/README.md#what-two-originals-do-not-manage) come
+from the source, and the results show which checks failed.
+The release script does not start this laboratory.
+
+The release script runs three trials against a small Redis of their own: [the connection](../../realm/online/trial/link.py),
+[the wheel, the week and the waits](../../realm/online/trial/shared_world.py) and
+[bosses, raids and remembered values](../../realm/online/trial/beside.py). Of the runtime faults below @@SHARED_FAULTS@@ belong to these
+three, and five of the proof faults to the [reader of live messages](../../realm/online/link/wire/CONTRACT.md). Unit tests
+read messages that the original's libraries wrote. Runtime faults also test the order of logout and the
+delivery of accepted chat during shutdown. The replay runs without `SHARED_WORLD`.
+Some of the rules are [tested only in part](../../realm/online/SHARED.md#how-it-is-checked).
+
+An original beside this server keeps its own weaknesses. It can pay a room twice if the same player ends a fight there
+and here within hundredths of a second. It counts only its own visitors and shows a pinned note of another website to
+nobody who comes later. While Redis is away one chat message can end it, and after a longer absence it has to be
+restarted. The [rules](../../realm/online/SHARED.md)
+name the rest. Rattle looks back one day for unpaid roulette rounds with bets.
+
 ### Trials and faults
 
 @@SCRIPTS@@ [trial scripts](steps.py) run in @@RUNS@@ fresh databases.
@@ -224,8 +253,8 @@ The [checks](controls.py) in the [saved plan](results/baseline.json) require @@P
 @@GOOD@@ harmless edits to build and @@FAULTS@@ runtime faults to be seen (@@CONTROLS@@).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
-They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback
-and the handling of broken expeditions.
+They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
+the handling of broken expeditions and the rules for a shared world.
 The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
 reward and a level change logged before the contract that earned it. The storm faults change
 stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
@@ -415,7 +444,8 @@ after a lost reply can cost turns in the next room. Guild spending cannot exceed
 Saving a guild specialization now returns success.
 The original could not encode the guild's `xp` in JSON. An attacker who beats another player in the Arena now gets
 the saved result. The original tried to update a missing `pvpWins` field after saving the match.
-Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on database locks.
+Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on
+database locks, and in a shared world also on the locks of the original in Redis.
 Private PostgreSQL tables replace Redis for fights and pending loot. Refresh tokens stay in the public table.
 A refused expedition order keeps its deadline. When a round falls due, a page request or the clock ends the run
 as failed if the room or its monster list is missing, or the theme is missing or unknown. Later orders see an inactive run.
@@ -509,7 +539,9 @@ The [sender trial](../../realm/online/mail/CONTRACT.md) uses a local stand-in. N
 The [Open Rattle packages](../../realm/foreign/openrattle/README.md) at revision `@@COMMIT@@`
 come with the [Apache 2.0 licence](../../realm/foreign/openrattle/LICENSE) and
 [notice](../../realm/foreign/openrattle/NOTICE). Two independent automated reviews of the @@FILES@@ files
-reported no backdoor. No person read every line. The reviews and the log of the first isolated runs are unpublished.
+reported no backdoor. The Redis client came later and had two reviewers of its own. No person read every line. The reviews
+and the logs of the first isolated runs are unpublished. In a watched run the trials of the Redis client used no address
+outside the loopback.
 The release check compares the source and build file hashes, recorded external operations and direct dependencies.
 The foreign libraries disable their own build-time proofs. Their correctness and safety remain unproved.
 

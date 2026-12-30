@@ -1,0 +1,412 @@
+//! One connection to Redis. Everything it does has a limit of time. Redis gives its answers no numbers, so after a
+//! late, half or strange one the connection is over. Otherwise that answer would count for the next command.
+
+use crate::{Address, Answer, held, wait};
+use onlinehttps::Trust;
+use redis::resp::{Limits, Parser, Value};
+use std::fmt;
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+use tls::client::{ClientConfig, ServerName};
+use tls::stream::{ConnectError, TlsStream};
+
+/// An answer has at most 2 MiB, and one text in it 1 MiB. Ask only for the ends of a long fight.
+pub const SHORT: Limits = Limits { max_depth: 8, max_elements: 10_000, max_bulk: 1_048_576, max_line: 16_384, max_reply: 2_097_152 };
+/// For what the others say. An original tells over 1 KiB about each person in a room, all in one text.
+pub const LONG: Limits = Limits { max_depth: 8, max_elements: 10_000, max_bulk: 8_388_608, max_line: 16_384, max_reply: 9_437_184 };
+
+/// Whoever has less time for a connection or a question may fail although Redis is well.
+pub const ENOUGH: Duration = Duration::from_millis(100);
+/// So long the last lookup can stand in for one that takes too long.
+const KNOWN: Duration = Duration::from_secs(30);
+
+/// Why there is no answer. The words are for the log, so they have no value of a setting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// The first word of what Redis says. The rest can repeat a key, a value or the password.
+    Refused(String),
+    /// The same for the sign-in.
+    Password(String),
+    Nobody,
+    Late,
+    Untrusted,
+    Broken,
+    /// The version of a Redis that lacks what the game needs.
+    Old(u32, u32),
+    /// Nobody has tried, because there was no time or the last try failed a moment ago.
+    Resting,
+}
+
+impl fmt::Display for Trouble {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Refused(code) if code == "NOAUTH" => "It wants a password.",
+            Self::Refused(code) => return write!(f, "It refuses with the code {code}."),
+            Self::Password(code) => return write!(f, "It refuses the password with the code {code}."),
+            Self::Nobody => "Nobody answers at its host and port, or nobody knows the name of the host.",
+            Self::Late | Self::Resting => "There was no answer in time.",
+            Self::Untrusted => "The encryption failed. The certificate has to fit the host and the trusted authorities.",
+            Self::Broken => "The connection broke, or its host and port don't answer as Redis does.",
+            Self::Old(major, minor) => return write!(f, "It has version {major}.{minor}. The server needs 6.2 or newer."),
+        })
+    }
+}
+
+impl From<io::Error> for Trouble {
+    fn from(error: io::Error) -> Self {
+        match error.kind() { ErrorKind::TimedOut | ErrorKind::WouldBlock => Self::Late, _ => Self::Broken }
+    }
+}
+
+/// The code at the beginning of a refusal, such as `WRONGPASS`.
+fn code(text: &str) -> String {
+    let word = text.split(' ').next().unwrap_or_default();
+    let known = (1..=32).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_uppercase());
+    (if known { word } else { "ERR" }).to_string()
+}
+
+fn answer(value: Value) -> Result<Answer, Trouble> {
+    Ok(match value {
+        Value::SimpleString(text) => Answer::Text(text.into_bytes()),
+        Value::BulkString(Some(bytes)) => Answer::Text(bytes),
+        Value::Integer(number) => Answer::Number(number),
+        Value::BulkString(None) | Value::Array(None) => Answer::Nothing,
+        Value::Array(Some(values)) => Answer::List(values.into_iter().map(answer).collect::<Result<_, _>>()?),
+        Value::Error(text) => return Err(Trouble::Refused(code(&text))),
+        // Redis has these only for programs that ask for its newer language.
+        _ => return Err(Trouble::Broken),
+    })
+}
+
+pub fn within(time: Duration) -> Result<Instant, Trouble> { Instant::now().checked_add(time).ok_or(Trouble::Late) }
+
+/// The bytes of a command. Each word brings its length, so no word can turn into another command.
+pub fn command<T: AsRef<[u8]>>(words: &[T]) -> Vec<u8> {
+    let words: Vec<&[u8]> = words.iter().map(|word| word.as_ref()).collect();
+    redis::resp::command(&words)
+}
+
+/// A socket, bare or inside TLS. A limit of time counts only for the next call.
+trait Line: Read + Write + Send {
+    fn until(&mut self, end: Instant) -> io::Result<()>;
+    fn bare(&self) -> &TcpStream;
+}
+
+impl Line for TcpStream {
+    fn until(&mut self, end: Instant) -> io::Result<()> {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() { return Err(ErrorKind::TimedOut.into()); }
+        self.set_read_timeout(Some(left))?;
+        self.set_write_timeout(Some(left))
+    }
+    fn bare(&self) -> &TcpStream { self }
+}
+
+impl Line for TlsStream<TcpStream> {
+    fn until(&mut self, end: Instant) -> io::Result<()> { self.set_deadline(Some(end)); Ok(()) }
+    fn bare(&self) -> &TcpStream { self.get_ref() }
+}
+
+pub struct Socket { line: Box<dyn Line>, parser: Parser }
+
+impl Socket {
+    /// Redis owes nothing between two commands. Whatever is here would count for the next one.
+    pub fn quiet(&mut self) -> bool {
+        let Some(soon) = Instant::now().checked_add(Duration::from_secs(1)) else { return false };
+        if self.parser.has_pending() || self.line.until(soon).is_err() || self.line.bare().set_nonblocking(true).is_err() { return false; }
+        // Inside TLS a ticket for the next connection may come at any time. The stream keeps it to itself.
+        let nothing = matches!(self.line.read(&mut [0]), Err(e) if e.kind() == ErrorKind::WouldBlock);
+        nothing && self.line.bare().set_nonblocking(false).is_ok()
+    }
+
+    pub fn say(&mut self, bytes: &[u8], end: Instant) -> Result<(), Trouble> {
+        self.write_command(bytes, end, &mut false)
+    }
+
+    pub fn write_command(&mut self, mut bytes: &[u8], end: Instant, started: &mut bool) -> Result<(), Trouble> {
+        while !bytes.is_empty() {
+            self.line.until(end)?;
+            // Even a failed write can have put bytes on the wire through TLS.
+            *started = true;
+            // Somebody who reads slowly lets each call get a little further. So no call has too much to do.
+            match self.line.write(bytes.get(..65536).unwrap_or(bytes)) {
+                Ok(0) => return Err(Trouble::Broken),
+                Ok(n) => bytes = bytes.get(n..).unwrap_or_default(),
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        self.line.until(end)?;
+        Ok(self.line.flush()?)
+    }
+
+    /// The next thing that Redis says. After `Late` it is possible to go on listening, because nothing gets lost.
+    pub fn next(&mut self, end: Instant) -> Result<Answer, Trouble> {
+        let mut piece = [0; 16384];
+        loop {
+            if let Some(value) = self.parser.next_value().map_err(|_| Trouble::Broken)? { return answer(value); }
+            self.line.until(end)?;
+            match self.line.read(&mut piece) {
+                Ok(0) => return Err(Trouble::Broken),
+                Ok(n) => self.parser.feed(piece.get(..n).unwrap_or_default()),
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// Another handle of the same connection. Whoever shuts it down ends the connection for both.
+    pub fn twin(&self) -> Option<TcpStream> { self.line.bare().try_clone().ok() }
+
+    pub fn ask(&mut self, words: &[&[u8]], end: Instant) -> Result<Answer, Trouble> {
+        self.say(&command(words), end)?;
+        self.next(end)
+    }
+}
+
+/// The system looks up a name without a limit of time, so it does that in a thread of its own. Everybody who needs
+/// the name waits for the same answer. So a name server that hangs costs one thread, not one for each try.
+#[derive(Default)]
+struct Names { state: Mutex<Lookup>, news: Condvar }
+
+#[derive(Default)]
+struct Lookup {
+    /// When the one began that is under way.
+    running: Option<Instant>,
+    count: u64,
+    /// The last addresses, and when somebody found them.
+    found: Vec<SocketAddr>,
+    ended: Option<Instant>,
+    took: Duration,
+}
+
+impl Lookup {
+    /// Whether the last result may still count.
+    fn known(&self) -> bool { !self.found.is_empty() && self.ended.is_some_and(|ended| ended.elapsed() <= KNOWN) }
+
+    /// A name server that fails takes no known address away.
+    fn end(&mut self, found: Vec<SocketAddr>, took: Duration) {
+        if !found.is_empty() || !self.known() {
+            self.found = found;
+            self.ended = Some(Instant::now());
+        }
+        self.running = None;
+        self.count = self.count.wrapping_add(1);
+        self.took = took;
+    }
+}
+
+impl Names {
+    /// A new answer always comes first, because Redis may have moved. But if the last one took longer than this question
+    /// can wait, or if the new one has been under way for so long, it gets only half of the time, and then the last one counts.
+    fn find(self: &Arc<Self>, end: Instant, look: impl FnOnce() -> Vec<SocketAddr> + Send + 'static) -> Result<Vec<SocketAddr>, Trouble> {
+        let mut state = held(&self.state);
+        if state.running.is_none() {
+            let (names, since) = (self.clone(), Instant::now());
+            thread::Builder::new().spawn(move || {
+                let found = look();
+                held(&names.state).end(found, since.elapsed());
+                names.news.notify_all();
+            }).map_err(|_| Trouble::Nobody)?;
+            state.running = Some(since);
+        }
+        let count = state.count;
+        let left = end.saturating_duration_since(Instant::now());
+        let took = state.running.map_or(state.took, |since| state.took.max(since.elapsed()));
+        let spare = if took.saturating_add(ENOUGH) > left { left / 2 } else { Duration::ZERO };
+        while state.count == count {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() { return Err(Trouble::Late); }
+            let spare = if state.known() { spare } else { Duration::ZERO };
+            if left <= spare { break; }
+            state = wait(&self.news, state, left.saturating_sub(spare));
+        }
+        Ok(state.found.clone())
+    }
+}
+
+/// Where new connections come from.
+pub struct Source { address: Address, secret: Option<Arc<ClientConfig>>, names: Arc<Names> }
+
+impl Source {
+    pub fn new(address: Address) -> Result<Self, &'static str> {
+        let secret = if address.secure {
+            let name = ServerName::parse(&address.host).ok()
+                .filter(|name| if let ServerName::Dns(host) = name { x509::verify::ServerName::dns(host).is_ok() } else { true })
+                .ok_or("No certificate can be for its host.")?;
+            Some(Trust::load().ok_or("Cannot read the trusted authorities of SSL_CERT_FILE.")?.client(name))
+        } else { None };
+        Ok(Self { address, secret, names: Arc::default() })
+    }
+
+    fn addresses(&self, end: Instant) -> Result<Vec<SocketAddr>, Trouble> {
+        let (host, port) = (self.address.host.clone(), self.address.port);
+        if let Ok(ip) = host.parse::<IpAddr>() { return Ok(vec![SocketAddr::new(ip, port)]); }
+        self.names.find(end, move || (host.as_str(), port).to_socket_addrs().map(Iterator::collect).unwrap_or_default())
+    }
+
+    /// A new connection that has signed in.
+    pub fn open(&self, limits: Limits, end: Instant) -> Result<Socket, Trouble> { self.first(self.addresses(end)?, limits, end) }
+
+    fn first(&self, addresses: Vec<SocketAddr>, limits: Limits, end: Instant) -> Result<Socket, Trouble> {
+        let mut trouble = Trouble::Nobody;
+        let mut addresses = addresses.into_iter();
+        while let Some(address) = addresses.next() {
+            // One that is silent leaves the others their share of the time.
+            let left = end.saturating_duration_since(Instant::now());
+            let share = u32::try_from(addresses.len()).ok().and_then(|others| left.checked_div(others.saturating_add(1)));
+            let Some(until) = share.and_then(|share| Instant::now().checked_add(share)) else { continue };
+            match self.enter(&address, limits, until) {
+                Err(problem) if !matches!(problem, Trouble::Password(_)) => trouble = problem,
+                done => return done,
+            }
+        }
+        Err(trouble)
+    }
+
+    fn enter(&self, address: &SocketAddr, limits: Limits, end: Instant) -> Result<Socket, Trouble> {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() { return Err(Trouble::Late); }
+        let stream = TcpStream::connect_timeout(address, left).map_err(|e| match Trouble::from(e) {
+            Trouble::Broken => Trouble::Nobody,
+            late => late,
+        })?;
+        let _ = stream.set_nodelay(true);
+        let line: Box<dyn Line> = if let Some(secret) = &self.secret {
+            // The password goes out only after the server has shown its certificate.
+            Box::new(TlsStream::connect(stream, secret.clone(), Some(end)).map_err(|e| match e {
+                ConnectError::Tls(_) => Trouble::Untrusted,
+                ConnectError::Io(e) => e.into(),
+            })?)
+        } else { Box::new(stream) };
+        let mut socket = Socket { line, parser: Parser::new(limits) };
+        let password = self.address.password.as_bytes();
+        if password.is_empty() { return Ok(socket); }
+        match socket.ask(&[b"AUTH", password], end) {
+            Ok(Answer::Text(word)) if word == b"OK" && socket.quiet() => Ok(socket),
+            Ok(_) => Err(Trouble::Broken),
+            Err(Trouble::Refused(code)) => Err(Trouble::Password(code)),
+            Err(trouble) => Err(trouble),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::sync::mpsc::channel;
+
+    #[test]
+    fn a_refusal_shows_only_its_code() {
+        for (text, expected) in [("WRONGPASS invalid password secret", "WRONGPASS"), ("OOM", "OOM"), ("secret", "ERR"), ("", "ERR"),
+                                 ("SECRET1 is wrong", "ERR"), ("NOPERM\nsecret", "ERR"), (&"A".repeat(33), "ERR")] {
+            assert_eq!(answer(Value::Error(text.to_string())), Err(Trouble::Refused(expected.to_string())), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_the_older_language_has_answers() {
+        let text = |text: &str| Value::BulkString(Some(text.as_bytes().to_vec()));
+        assert_eq!(answer(Value::Array(Some(vec![text("a"), Value::Integer(-1), Value::BulkString(None), Value::Array(None)]))),
+            Ok(Answer::List(vec![Answer::Text(b"a".to_vec()), Answer::Number(-1), Answer::Nothing, Answer::Nothing])));
+        // Half of a list is no answer.
+        assert_eq!(answer(Value::Array(Some(vec![text("a"), Value::Error("ERR no".to_string())]))), Err(Trouble::Refused("ERR".to_string())));
+        for value in [Value::Null, Value::Boolean(true), Value::Map(Vec::new()), Value::Push(vec![text("message")]), Value::BlobError(b"OOM".to_vec())] {
+            assert_eq!(answer(value), Err(Trouble::Broken));
+        }
+    }
+
+    fn soon(ms: u64) -> Instant { within(Duration::from_millis(ms)).unwrap() }
+
+    #[test]
+    fn a_silent_address_leaves_time_for_the_next_one() {
+        let listeners = [(); 3].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+        let [silent, open, never] = listeners.each_ref().map(|one| one.local_addr().unwrap());
+        let source = Source::new(Address::read("redis://:pw@localhost").unwrap()).unwrap_or_else(|why| panic!("{why}"));
+        let redis = thread::spawn(move || {
+            for said in ["+OK\r\n", "-WRONGPASS pw\r\n"] {
+                let (mut stream, _) = listeners[1].accept().unwrap();
+                let mut heard = [0; 22];
+                stream.read_exact(&mut heard).unwrap();
+                assert_eq!(&heard[..], &b"*2\r\n$4\r\nAUTH\r\n$2\r\npw\r\n"[..]);
+                stream.write_all(said.as_bytes()).unwrap();
+                let _ = stream.read(&mut heard);
+            }
+            // Whoever refuses the password speaks for all addresses.
+            listeners[2].set_nonblocking(true).unwrap();
+            assert!(listeners[2].accept().is_err());
+        });
+        assert!(source.first(vec![silent, open], SHORT, soon(2000)).is_ok_and(|mut socket| socket.quiet()));
+        assert_eq!(source.first(vec![open, never], SHORT, soon(2000)).err(), Some(Trouble::Password("WRONGPASS".to_string())));
+        redis.join().unwrap();
+    }
+
+    #[test]
+    fn everybody_waits_for_one_lookup_and_nobody_too_long() {
+        let names = Arc::new(Names::default());
+        let (release, gate) = channel::<()>();
+        let address = SocketAddr::from(([127, 0, 0, 1], 6379));
+        let since = Instant::now();
+        assert_eq!(names.find(soon(50), move || { let _ = gate.recv(); vec![address] }), Err(Trouble::Late));
+        // The first one still hangs, so this one is not even asked.
+        assert_eq!(names.find(soon(50), || panic!("a second lookup")), Err(Trouble::Late));
+        assert!(since.elapsed() < Duration::from_secs(5));
+        let waiting = names.clone();
+        let other = thread::spawn(move || waiting.find(soon(5000), || Vec::new()));
+        while Arc::strong_count(&names) < 3 { thread::yield_now(); }
+        thread::sleep(Duration::from_millis(50));
+        release.send(()).unwrap();
+        assert_eq!(other.join().unwrap(), Ok(vec![address]));
+        assert_eq!(Arc::new(Names::default()).find(soon(5000), Vec::new), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_lookup_that_fails_leaves_the_known_address() {
+        let names = Arc::new(Names::default());
+        let address = SocketAddr::from(([127, 0, 0, 1], 1));
+        assert_eq!(names.find(soon(5000), move || vec![address]), Ok(vec![address]));
+        let ended = held(&names.state).ended;
+        for _ in 0..2 { assert_eq!(names.find(soon(5000), Vec::new), Ok(vec![address])); }
+        // A failure doesn't make it younger, so it ends in its time.
+        assert_eq!(held(&names.state).ended, ended);
+        held(&names.state).ended = Instant::now().checked_sub(Duration::from_secs(31));
+        assert_eq!(names.find(soon(5000), Vec::new), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_lookup_that_hangs_leaves_the_known_address() {
+        let names = Arc::new(Names::default());
+        let address = SocketAddr::from(([127, 0, 0, 1], 1));
+        assert_eq!(names.find(soon(5000), move || vec![address]), Ok(vec![address]));
+        // The last lookup was fast, so the first question waits for this one until its end.
+        held(&names.state).took = Duration::ZERO;
+        let (release, gate) = channel::<()>();
+        assert_eq!(names.find(soon(500), move || { let _ = gate.recv(); Vec::new() }), Err(Trouble::Late));
+        // Now everybody knows that it is slow.
+        assert_eq!(names.find(soon(500), || panic!("a second lookup")), Ok(vec![address]));
+        release.send(()).unwrap();
+    }
+
+    #[test]
+    fn a_lookup_that_came_too_late_helps_the_next_question() {
+        let names = Arc::new(Names::default());
+        let [old, new, newest] = [1, 2, 3].map(|port| SocketAddr::from(([127, 0, 0, 1], port)));
+        let slow = |address| move || { thread::sleep(Duration::from_millis(600)); vec![address] };
+        let done = || while held(&names.state).running.is_some() { thread::sleep(Duration::from_millis(5)); };
+        assert_eq!(names.find(soon(500), slow(old)), Err(Trouble::Late));
+        done();
+        assert_eq!(names.find(soon(500), slow(new)), Ok(vec![old]));
+        done();
+        // Redis has moved. Whoever gets a new answer in time never uses the last one.
+        assert_eq!(names.find(soon(500), move || vec![newest]), Ok(vec![newest]));
+        assert_eq!(names.find(soon(500), slow(new)), Err(Trouble::Late));
+        done();
+        held(&names.state).ended = Instant::now().checked_sub(Duration::from_secs(31));
+        assert_eq!(names.find(soon(500), slow(old)), Err(Trouble::Late));
+        done();
+    }
+}

@@ -222,6 +222,7 @@ def render(base, records):
               "TABLES": base["bootstrap"]["tables"], "ITEMS": base["bootstrap"]["visible"], "ZONES": base["bootstrap"]["zones"],
               "PROOFS": len(plan["proof"]), "GOOD": len(plan["harmless"]),
               "FAULTS": sum(len(v) for k, v in plan.items() if k.endswith(".py")),
+              "SHARED_FAULTS": sum(len(plan[k]) for k in ("link.py", "shared_world.py", "beside.py")),
               "CONTROLS": ", ".join(f"{len(plan[k])} by `{k}`" for k in sorted(plan) if k.endswith(".py")),
               "STEPS": sum(s["steps"] for s in base["suites"].values()),
               "FIELDS": base["fields"], "CHANGED": base["changed"],

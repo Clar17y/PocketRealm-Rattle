@@ -1,0 +1,686 @@
+#![dialect(Rust)]
+
+//! The wheel in a world that other servers share. Redis names the round on the table, and whoever gets its lock draws.
+//! The rules are in `realm/online/SHARED.md`. Nothing here asks Redis while rows are locked.
+
+use super::*;
+use super::admin::MS_PER_DAY;
+use onlinelink::{Answer, Away, PATIENCE, Store};
+use onlinewaits::{Desk, away};
+use onlineworks::{Live, Why};
+use rowbase::Session;
+use rows::Record;
+use rows::roulette_rounds::RouletteRound;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+const CURRENT: &[u8] = b"roulette:current_round";
+const RESOLVED: &[u8] = b"roulette:resolved_round";
+const PHASE: &[u8] = b"roulette:last_phase";
+
+/// Shows a result, but only while the table still has its round. Otherwise a newer one has begun.
+const SHOW: &[u8] = b"if redis.call('GET',KEYS[1])==ARGV[1] then redis.call('SET',KEYS[2],ARGV[2],'EX',5); \
+redis.call('DEL',KEYS[1]); redis.call('SET',KEYS[3],'result','EX',70); return 1 end return 0";
+/// A page can spend the whole phase fetching bets. Check both the round and the phase it saw.
+const ANNOUNCE: &[u8] = b"local current=redis.call('GET',KEYS[1]); \
+if current~=ARGV[1] and (current or ARGV[2]=='' or redis.call('GET',KEYS[2])~=ARGV[2]) then return 0 end; \
+if (redis.call('GET',KEYS[3]) or '')~=ARGV[3] then return 0 end; \
+redis.call('SET',KEYS[3],ARGV[4],'EX',70); return 1";
+/// Removes a text that names no round, unless somebody has just replaced it.
+const CLEAR: &[u8] = b"if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0";
+
+/// A draw at second 60 on a clock one second ahead leaves five seconds to commit.
+const LAST_SAVE_MS: i64 = 54_000;
+/// Milliseconds between the looks of a visitor while another server draws, 3 seconds together. Most draws end in the first.
+const PAUSES: [u64; 9] = [50, 100, 150, 300, 480, 480, 480, 480, 480];
+/// After this many looks the draw is slow, or its server is gone. A waiting visitor holds a worker that others need,
+/// so then only a few may stay.
+const SHORT: usize = 3;
+const CHAIRS: usize = 2;
+static SEATED: AtomicUsize = AtomicUsize::new(0);
+
+struct Chair;
+
+impl Chair {
+    fn take() -> Option<Self> {
+        SEATED.fetch_update(Ordering::AcqRel, Ordering::Acquire, |taken| (taken < CHAIRS).then(|| taken.saturating_add(1)))
+            .ok().map(|_| Self)
+    }
+}
+
+impl Drop for Chair {
+    fn drop(&mut self) { SEATED.fetch_sub(1, Ordering::AcqRel); }
+}
+
+/// A round, with the start that all servers count from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Round { pub id: String, pub started: i64 }
+
+impl Round {
+    fn age(&self, now: i64) -> i64 { now.saturating_sub(self.started).max(0) }
+
+    fn phase(&self, now: i64) -> u32 { pure::wheel_phase(self.age(now).unsigned_abs(), false, 0) }
+
+    /// Whether Redis names the phase that our clock reaches within a second. The clock of another server may be that much
+    /// faster, and the phase never goes back.
+    fn is_ahead(&self, now: i64, last: Option<&[u8]>) -> bool {
+        last == Some(casino::phase_name(self.phase(now.saturating_add(1_000))).as_bytes())
+    }
+
+    /// Whether a bet that is saved now might miss the draw.
+    pub fn too_late(&self, now: i64) -> bool { self.age(now) >= LAST_SAVE_MS }
+
+    /// The text of `current_round`, or with a number that of `resolved_round`, as the original writes it.
+    fn text(&self, result: Option<i32>) -> String {
+        let mut value = object! { "roundId": self.id.as_str(), "startedAt": self.started as f64 };
+        if let Some(number) = result { append(&mut value, "result", Json::Number(f64::from(number))); }
+        encode(&value)
+    }
+
+    fn read(text: &[u8]) -> Option<(Self, Option<i32>)> {
+        // Nobody writes more than an ID and two numbers.
+        if text.len() > 1_000 { return None; }
+        let value = json::read(text)?;
+        let (Some(Json::Text(id)), Some(Json::Number(started))) = (value.get("roundId"), value.get("startedAt")) else { return None };
+        // The last moment that a date of JavaScript can hold.
+        if !(0.0..=8.64e15).contains(started) { return None; }
+        let result = match value.get("result") {
+            Some(Json::Number(number)) if (0.0..=36.0).contains(number) => Some(*number as i32),
+            _ => None,
+        };
+        Some((Self { id: id.clone(), started: *started as i64 }, result))
+    }
+}
+
+/// A round that this server has to draw, because it got the lock. Nobody gives that lock back: it runs out by itself.
+pub(super) struct Draw {
+    pub round: Round,
+    /// The exact text of `current_round`, if the round is on the table. Only then may others hear the result,
+    /// because a website settles the bets that it shows with every result it hears.
+    table: Option<Vec<u8>>,
+    /// Whether somebody still has to announce the result phase. A visitor of another server who finds the number in the
+    /// row first can announce it too. That is the same phase twice, but nobody hears it later than the result.
+    pub news: bool,
+    /// The number, once the transaction has it. Gone again if the transaction is.
+    drawn: Arc<Mutex<Option<i32>>>,
+}
+
+impl Draw {
+    fn new(round: Round, table: Option<Vec<u8>>, last: Option<&[u8]>) -> Self {
+        let news = table.is_some() && last != Some(b"result");
+        Self { round, table, news, drawn: Arc::default() }
+    }
+
+    pub fn public(&self) -> bool { self.table.is_some() }
+
+    /// Remembers the number until the end of this try.
+    pub fn note(&self, tx: &mut Tx<'_>, result: i32) -> Work<()> {
+        *self.drawn.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+        let drawn = self.drawn.clone();
+        tx.if_undone(move || *drawn.lock().unwrap_or_else(PoisonError::into_inner) = None)
+    }
+
+    /// After the transaction. If nobody knows how it ended, the lock keeps others away for longer than the round stays
+    /// on the table, so an original can't draw it again.
+    pub fn finish(&self, store: &dyn Store, known: bool) {
+        let drawn = *self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
+        let (true, Some(result), Some(table)) = (known, drawn, &self.table) else { return };
+        let shown = self.round.text(Some(result));
+        let words = [&b"EVAL"[..], SHOW, b"3", CURRENT, RESOLVED, PHASE, table, shown.as_bytes()];
+        let _ = store.ask(&words, PATIENCE);
+    }
+}
+
+/// What `enter` leaves for the transaction.
+pub(super) enum Plan { Bet(Round), Draw(Draw) }
+
+/// Where a visitor finds the wheel.
+#[derive(Debug, PartialEq, Eq)]
+enum Seat {
+    Running(Round),
+    Over(Round, i32),
+    /// It is time to draw, and this server has the lock. With the exact text of `current_round`.
+    Ours(Round, Vec<u8>),
+    /// Another server draws and has not finished in time.
+    Taken,
+}
+
+/// What Redis says about the table.
+struct Table {
+    current: Option<Vec<u8>>,
+    shown: Option<Vec<u8>>,
+    phase: Option<Vec<u8>>,
+}
+
+fn look(store: &dyn Store) -> Result<Table, Failure> {
+    let Answer::List(items) = store.ask(&[b"MGET", CURRENT, RESOLVED, PHASE], PATIENCE).map_err(away)? else { return Err(away(Away)) };
+    let mut texts = items.into_iter().map(|item| match item { Answer::Text(text) => Some(text), _ => None });
+    let mut next = || texts.next().flatten();
+    Ok(Table { current: next(), shown: next(), phase: next() })
+}
+
+fn take(store: &dyn Store, id: &str) -> Result<bool, Failure> {
+    onlinewaits::claim(store, format!("roulette:lock:{id}").as_bytes(), b"1", 30).map_err(away)
+}
+
+/// True for the one who changes the phase, and only that one announces it.
+fn change_phase(store: &dyn Store, round: &Round, result: Option<i32>, last: Option<&[u8]>, phase: &str) -> bool {
+    if last == Some(phase.as_bytes()) { return false; }
+    let current = round.text(None);
+    let shown = result.map(|number| round.text(Some(number))).unwrap_or_default();
+    store.ask(&[b"EVAL", ANNOUNCE, b"3", CURRENT, RESOLVED, PHASE, current.as_bytes(), shown.as_bytes(),
+                last.unwrap_or_default(), phase.as_bytes()], PATIENCE) == Ok(Answer::Number(1))
+}
+
+/// What the wheel asks of the database while no rows are locked. Every step is saved at once.
+trait Rounds {
+    fn begin(&mut self) -> Result<Round, Failure>;
+    fn discard(&mut self, id: &str) -> Result<(), Failure>;
+    fn result(&mut self, id: &str) -> Result<Option<i32>, Failure>;
+    fn pause(&mut self, ms: u64);
+}
+
+/// The round of a visitor, and the last phase. Begins one if there is none, and takes the lock if it is time to draw.
+fn find(store: &dyn Store, rounds: &mut dyn Rounds, now: i64) -> Result<(Seat, Option<Vec<u8>>), Failure> {
+    let Table { current, shown, phase } = look(store)?;
+    let named = current.as_deref().and_then(Round::read);
+    let over = shown.as_deref().and_then(Round::read);
+    let seat = match (named, over) {
+        (Some((round, _)), _) if round.phase(now) != 3 => Seat::Running(round),
+        (_, Some((round, Some(result)))) => Seat::Over(round, result),
+        (Some((round, _)), _) => {
+            if take(store, &round.id)? { Seat::Ours(round, current.unwrap_or_default()) } else { wait(rounds, round)? }
+        }
+        (None, _) => {
+            if let Some(text) = &current { store.ask(&[b"EVAL", CLEAR, b"1", CURRENT, text], PATIENCE).map_err(away)?; }
+            open(store, rounds, now)?
+        }
+    };
+    Ok((seat, phase))
+}
+
+fn wait(rounds: &mut dyn Rounds, round: Round) -> Result<Seat, Failure> {
+    let mut chair = None;
+    for (looks, ms) in PAUSES.into_iter().enumerate() {
+        if let Some(result) = rounds.result(&round.id)? { return Ok(Seat::Over(round, result)); }
+        if looks == SHORT { chair = Chair::take(); }
+        if looks >= SHORT && chair.is_none() { return Ok(Seat::Taken); }
+        rounds.pause(ms);
+    }
+    Ok(rounds.result(&round.id)?.map_or(Seat::Taken, |result| Seat::Over(round, result)))
+}
+
+fn open(store: &dyn Store, rounds: &mut dyn Rounds, now: i64) -> Result<Seat, Failure> {
+    let round = rounds.begin()?;
+    let text = round.text(None);
+    // If the answer is lost, Redis may name this row. So it stays, and at worst it is a round without bets.
+    if onlinewaits::claim(store, CURRENT, text.as_bytes(), 70).map_err(away)? { return Ok(Seat::Running(round)); }
+    // Somebody was faster. Nobody has heard of our row, so it has no bets.
+    rounds.discard(&round.id)?;
+    match look(store)?.current.as_deref().and_then(Round::read) {
+        Some((other, _)) if other.phase(now) != 3 => Ok(Seat::Running(other)),
+        _ => Err(Failure::new(Why::Busy, "wheel", "")),
+    }
+}
+
+/// The first of these rounds that this server may draw. Without rounds it asks Redis nothing.
+fn pick(store: &dyn Store, due: Vec<Round>, now: i64) -> Result<Option<Draw>, Failure> {
+    if due.is_empty() { return Ok(None); }
+    let Table { current, phase, .. } = look(store)?;
+    let named = current.as_deref().and_then(Round::read);
+    for mut round in due {
+        let mut table = None;
+        if let Some((other, _)) = named.as_ref().filter(|(other, _)| other.id == round.id) {
+            // Everybody counts from the start that Redis names. It can be a little later than that of the row.
+            if other.phase(now) != 3 { continue; }
+            round = other.clone();
+            table = current.clone();
+        }
+        if take(store, &round.id)? { return Ok(Some(Draw::new(round, table, phase.as_deref()))); }
+    }
+    Ok(None)
+}
+
+// Rounds that nobody has drawn, although they have bets. The original forgets one whenever a newer round takes its place.
+// A whole day is looked through, for example after Redis or all servers were away.
+fn due(desk: &mut Desk<'_>) -> Work<Vec<Round>> {
+    let now = desk.time();
+    let rows = desk.ask("SELECT r.id, (extract(epoch from r.started_at)*1000)::bigint FROM roulette_rounds r
+        WHERE r.resolved_at IS NULL AND r.result IS NULL
+        AND r.started_at <= timestamp 'epoch' + ($1::bigint - 60000) * interval '1 ms'
+        AND r.started_at > timestamp 'epoch' + $2::bigint * interval '1 ms'
+        AND EXISTS (SELECT 1 FROM roulette_bets b WHERE b.round_id=r.id) ORDER BY r.started_at LIMIT 5",
+        &[&now, &now.saturating_sub(MS_PER_DAY)])?;
+    rowbase::map_rows(&rows, |row| Ok(Round {
+        id: rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, started: rowbase::big(row, 1)?.ok_or(Fault::BadRow)?,
+    }))
+}
+
+impl Rounds for Desk<'_> {
+    fn begin(&mut self) -> Result<Round, Failure> {
+        let made = RouletteRound::default().create(self, &[]);
+        self.said(made).map(|row| Round { id: row.id, started: row.started_at })
+    }
+
+    fn discard(&mut self, id: &str) -> Result<(), Failure> {
+        let gone = self.ask("DELETE FROM roulette_rounds WHERE id=$1::text", &[&id]);
+        self.said(gone).map(|_| ())
+    }
+
+    fn result(&mut self, id: &str) -> Result<Option<i32>, Failure> {
+        let found = self.ask("SELECT result FROM roulette_rounds WHERE id=$1::text", &[&id])
+            .and_then(|rows| rows.get(0).map_or(Ok(None), |row| rowbase::int(row, 0)));
+        self.said(found)
+    }
+
+    fn pause(&mut self, ms: u64) { thread::sleep(Duration::from_millis(ms)); }
+}
+
+pub(super) fn locks(db: &mut Base, plan: &Plan) -> Work<Locks> {
+    match plan {
+        // SHARE keeps every draw away until the bet is saved. The round comes before the player, as in a draw.
+        Plan::Bet(round) => {
+            db.ask("SELECT id FROM roulette_rounds WHERE id=$1::text FOR SHARE", &[&round.id])?;
+            Ok(Locks::default())
+        }
+        // A bet that is not saved yet holds the key of its round. Only UPDATE waits for it, and it lets no new one in.
+        Plan::Draw(draw) => {
+            db.ask("SELECT id FROM roulette_rounds WHERE id=$1::text FOR UPDATE", &[&draw.round.id])?;
+            Ok(Locks { roots: vec![Root::Wheel(draw.round.id.clone())], due: false })
+        }
+    }
+}
+
+impl Office {
+    /// The page of the wheel. It needs a transaction only to draw.
+    pub(super) fn find_page(&self, store: &dyn Store, desk: &mut Desk<'_>) -> Result<Option<Done>, Failure> {
+        let now = desk.time();
+        let (seat, last) = find(store, desk, now)?;
+        let (round, result) = match seat {
+            Seat::Running(round) => (round, None),
+            Seat::Over(round, result) => (round, Some(result)),
+            Seat::Ours(round, table) => return Ok(self.plan(Plan::Draw(Draw::new(round, Some(table), last.as_deref())))),
+            Seat::Taken => return Ok(Some(self.taken())),
+        };
+        let name = casino::phase_name(if result.is_some() { 4 } else { round.phase(now) });
+        let remaining = if result.is_some() { 0 } else { casino::ROUND_DURATION_MS.saturating_sub(round.age(now)) };
+        let bets = casino::public_bets(desk, &round.id);
+        let bets = desk.said(bets)?;
+        let ahead = result.is_none() && round.is_ahead(now, last.as_deref());
+        let live = if !ahead && change_phase(store, &round, result, last.as_deref(), name) {
+            vec![casino::phase_message(&round.id, name, remaining, result, &bets)]
+        } else {
+            Vec::new()
+        };
+        let page = casino::round_page(&round.id, name, result, round.started, remaining, bets, live);
+        desk.said(page).map(Some)
+    }
+
+    /// Everything that a bet needs to know before it locks the player. The place and the form come first. The gold
+    /// is compared later, so a bet without enough of it can begin a round, as in the original.
+    pub(super) fn find_bet(&self, store: &dyn Store, desk: &mut Desk<'_>, input: &casino::PlaceBet) -> Result<Option<Done>, Failure> {
+        let checked = self.check_bet(desk, input);
+        if let Err(refusal) = desk.said(checked)? { return Ok(Some(refusal)); }
+        let now = desk.time();
+        Ok(match find(store, desk, now)? {
+            (Seat::Running(round), _) if round.phase(now) == 1 => self.plan(Plan::Bet(round)),
+            (Seat::Ours(round, table), last) => self.plan(Plan::Draw(Draw::new(round, Some(table), last.as_deref()))),
+            (Seat::Taken, _) => Some(self.taken()),
+            _ => Some(self.closed()),
+        })
+    }
+
+    fn plan(&self, plan: Plan) -> Option<Done> {
+        let _ = self.wheel.set(plan);
+        None
+    }
+
+    fn taken(&self) -> Done { self.error(409, "LOCK_CONTENTION", "Round resolution in progress, retry later") }
+}
+
+/// The clock's plan. Redis is asked only if a round with bets waits, and its silence only means another try in a second.
+pub(super) fn find_due(store: &dyn Store, desk: &mut Desk<'_>, plan: &OnceLock<Plan>) -> Result<Option<Done>, Failure> {
+    let due = due(desk);
+    let due = desk.said(due)?;
+    match pick(store, due, desk.time()) {
+        Ok(Some(draw)) => { let _ = plan.set(Plan::Draw(draw)); Ok(None) }
+        _ => Ok(Some(no_content(Vec::new()))),
+    }
+}
+
+/// After the last try.
+pub(super) fn finish(plan: &OnceLock<Plan>, known: bool) {
+    if let (Some(store), Some(Plan::Draw(draw))) = (onlinelink::shared(), plan.get()) { draw.finish(store, known); }
+}
+
+/// What a draw has to tell. Nobody hears the number of a round that is not on the table.
+pub(super) fn news(draw: &Draw, result: i32, live: &mut Vec<Live>) {
+    if !draw.public() { live.retain(|message| message.event != "casino:result"); }
+    if draw.news { live.push(casino::phase_message(&draw.round.id, "result", 0, Some(result), &[])); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    const NOW: i64 = 1_781_697_600_000;
+
+    /// Redis and the database of a small world. One list shows in which order they are asked.
+    #[derive(Default)]
+    struct World {
+        steps: Mutex<Vec<String>>,
+        keys: Mutex<BTreeMap<String, String>>,
+        /// How many more times Redis answers. None if it always does.
+        answers: Mutex<Option<u32>>,
+        /// What another server writes as `current_round` while this one saves its row.
+        rival: Option<String>,
+        /// A result, and how often the row is read without it.
+        result: Mutex<Option<(u32, i32)>>,
+    }
+
+    fn held<T>(lock: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { lock.lock().unwrap_or_else(PoisonError::into_inner) }
+
+    impl World {
+        fn with(keys: &[(&str, &str)]) -> Self {
+            let world = World::default();
+            for (key, value) in keys { held(&world.keys).insert(key.to_string(), value.to_string()); }
+            world
+        }
+        fn step(&self, text: String) { held(&self.steps).push(text); }
+        fn steps(&self) -> Vec<String> { std::mem::take(&mut *held(&self.steps)) }
+        fn key(&self, key: &str) -> Option<String> { held(&self.keys).get(key).cloned() }
+    }
+
+    fn told(text: Option<&String>) -> Answer { text.map_or(Answer::Nothing, |text| Answer::Text(text.clone().into_bytes())) }
+
+    impl Store for World {
+        fn ask(&self, words: &[&[u8]], within: Duration) -> Result<Answer, Away> {
+            assert_eq!(within, PATIENCE);
+            let words: Vec<String> = words.iter().map(|word| String::from_utf8_lossy(word).into_owned()).collect();
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            self.step(match words.as_slice() {
+                ["EVAL", script, _, rest @ ..] => {
+                    let name = if script.as_bytes() == SHOW { "show" } else if script.as_bytes() == ANNOUNCE { "phase" } else { "clear" };
+                    format!("{name} {}", rest.join(" "))
+                }
+                all => all.join(" "),
+            });
+            if let Some(left) = held(&self.answers).as_mut() {
+                if *left == 0 { return Err(Away); }
+                *left -= 1;
+            }
+            let mut keys = held(&self.keys);
+            Ok(match words.as_slice() {
+                ["MGET", names @ ..] => Answer::List(names.iter().map(|name| told(keys.get(*name))).collect()),
+                ["SET", key, value, "EX", _, "NX"] => {
+                    if keys.contains_key(*key) { return Ok(Answer::Nothing); }
+                    keys.insert(key.to_string(), value.to_string());
+                    Answer::Text(b"OK".to_vec())
+                }
+                ["EVAL", _, "3", current, resolved, phase, old, shown, last, new] => {
+                    let visible = match keys.get(*current) {
+                        Some(text) => text.as_str() == *old,
+                        None => !shown.is_empty() && keys.get(*resolved).map(String::as_str) == Some(*shown),
+                    };
+                    if !visible || keys.get(*phase).map_or("", String::as_str) != *last { return Ok(Answer::Number(0)); }
+                    keys.insert(phase.to_string(), new.to_string());
+                    Answer::Number(1)
+                }
+                ["EVAL", _, "3", current, resolved, phase, old, new] => {
+                    if keys.get(*current).map(String::as_str) != Some(*old) { return Ok(Answer::Number(0)); }
+                    keys.remove(*current);
+                    keys.insert(resolved.to_string(), new.to_string());
+                    keys.insert(phase.to_string(), "result".to_string());
+                    Answer::Number(1)
+                }
+                ["EVAL", _, "1", key, old] => {
+                    if keys.get(*key).map(String::as_str) == Some(*old) { keys.remove(*key); }
+                    Answer::Number(1)
+                }
+                _ => return Err(Away),
+            })
+        }
+        fn send(&self, _: Vec<Vec<u8>>) {}
+        fn token(&self) -> String { String::new() }
+    }
+
+    struct Rows<'a>(&'a World);
+
+    impl Rounds for Rows<'_> {
+        fn begin(&mut self) -> Result<Round, Failure> {
+            self.0.step("insert own".into());
+            if let Some(text) = &self.0.rival { held(&self.0.keys).insert("roulette:current_round".into(), text.clone()); }
+            Ok(Round { id: "own".into(), started: NOW })
+        }
+        fn discard(&mut self, id: &str) -> Result<(), Failure> { self.0.step(format!("delete {id}")); Ok(()) }
+        fn result(&mut self, id: &str) -> Result<Option<i32>, Failure> {
+            self.0.step(format!("read {id}"));
+            let mut result = held(&self.0.result);
+            Ok(match result.as_mut() {
+                Some((0, number)) => Some(*number),
+                Some((left, _)) => { *left -= 1; None }
+                None => None,
+            })
+        }
+        fn pause(&mut self, ms: u64) { self.0.step(format!("pause {ms}")); }
+    }
+
+    const LOOK: &str = "MGET roulette:current_round roulette:resolved_round roulette:last_phase";
+    const LOCK: &str = "SET roulette:lock:r 1 EX 30 NX";
+
+    fn text(id: &str, age: i64) -> String { round(id, age).text(None) }
+    fn round(id: &str, age: i64) -> Round { Round { id: id.into(), started: NOW - age } }
+    fn seat(world: &World) -> Result<Seat, Failure> { find(world, &mut Rows(world), NOW).map(|(seat, _)| seat) }
+    fn busy(state: &str) -> Failure { Failure::new(Why::Busy, state, "") }
+
+    #[test]
+    fn texts_are_those_of_the_original() {
+        assert_eq!(text("r", 0), r#"{"roundId":"r","startedAt":1781697600000}"#);
+        assert_eq!(round("r", 0).text(Some(17)), r#"{"roundId":"r","startedAt":1781697600000,"result":17}"#);
+        assert_eq!(Round::read(br#" {"startedAt":1781697600000,"more":[1],"roundId":"r","result":0}"#), Some((round("r", 0), Some(0))));
+        for bad in [&b""[..], b"1", b"{}", br#"{"roundId":"r"}"#, br#"{"roundId":1,"startedAt":5}"#, br#"{"roundId":"r","startedAt":-1}"#,
+                    br#"{"roundId":"r","startedAt":1e300}"#, br#"{"roundId":"r","startedAt":"5"}"#, b"\xff\xfe"] {
+            assert_eq!(Round::read(bad), None);
+        }
+        assert_eq!(Round::read(format!(r#"{{"roundId":"{}","startedAt":5}}"#, "r".repeat(1_000)).as_bytes()), None);
+    }
+
+    #[test]
+    fn a_running_round_costs_one_question() {
+        for age in [0, 49_999, 50_000, 59_999] {
+            let world = World::with(&[("roulette:current_round", &text("r", age))]);
+            assert_eq!(seat(&world), Ok(Seat::Running(round("r", age))));
+            assert_eq!(world.steps(), [LOOK]);
+        }
+        // A server whose clock is a little behind sees a round that begins in the future.
+        let world = World::with(&[("roulette:current_round", &text("r", -900))]);
+        assert_eq!(seat(&world), Ok(Seat::Running(round("r", -900))));
+    }
+
+    #[test]
+    fn a_new_round_is_saved_before_others_hear_of_it() {
+        let world = World::default();
+        assert_eq!(seat(&world), Ok(Seat::Running(round("own", 0))));
+        assert_eq!(world.steps(), [LOOK, "insert own", &format!("SET roulette:current_round {} EX 70 NX", text("own", 0))]);
+    }
+
+    #[test]
+    fn of_two_openers_the_slower_one_takes_its_row_back() {
+        let world = World { rival: Some(text("r", 1)), ..World::default() };
+        assert_eq!(seat(&world), Ok(Seat::Running(round("r", 1))));
+        let set = format!("SET roulette:current_round {} EX 70 NX", text("own", 0));
+        assert_eq!(world.steps(), [LOOK, "insert own", &set, "delete own", LOOK]);
+        assert_eq!(world.key("roulette:current_round"), Some(text("r", 1)));
+    }
+
+    #[test]
+    fn the_last_result_stays_for_its_time() {
+        let shown = round("r", 61_000).text(Some(0));
+        let world = World::with(&[("roulette:resolved_round", &shown)]);
+        assert_eq!(seat(&world), Ok(Seat::Over(round("r", 61_000), 0)));
+        // A running round counts more than a result.
+        let world = World::with(&[("roulette:resolved_round", &shown), ("roulette:current_round", &text("next", 5))]);
+        assert_eq!(seat(&world), Ok(Seat::Running(round("next", 5))));
+    }
+
+    #[test]
+    fn one_lock_for_each_draw() {
+        let world = World::with(&[("roulette:current_round", &text("r", 60_000))]);
+        assert_eq!(seat(&world), Ok(Seat::Ours(round("r", 60_000), text("r", 60_000).into_bytes())));
+        assert_eq!(world.steps(), [LOOK, LOCK]);
+        // The second one comes too late and waits for the row.
+        *held(&world.result) = Some((2, 36));
+        assert_eq!(seat(&world), Ok(Seat::Over(round("r", 60_000), 36)));
+        assert_eq!(world.steps(), [LOOK, LOCK, "read r", "pause 50", "read r", "pause 100", "read r"]);
+        *held(&world.result) = None;
+        assert_eq!(seat(&world), Ok(Seat::Taken));
+        let waited = |steps: &[String]| steps.iter().filter_map(|step| step.strip_prefix("pause ")?.parse::<u64>().ok()).sum::<u64>();
+        let steps = world.steps();
+        assert_eq!((steps.len(), steps.last().map(String::as_str), waited(&steps)), (21, Some("read r"), 3_000));
+        // Two wait for a server that is gone. Everybody else gives the worker back soon, and a chair is free again afterwards.
+        let two = (Chair::take(), Chair::take());
+        assert!(two.0.is_some() && two.1.is_some() && Chair::take().is_none());
+        assert_eq!(seat(&world), Ok(Seat::Taken));
+        assert_eq!(waited(&world.steps()), 300);
+        drop(two);
+        assert_eq!(seat(&world), Ok(Seat::Taken));
+        assert_eq!(waited(&world.steps()), 3_000);
+        assert_eq!(world.key("roulette:lock:r").as_deref(), Some("1"));
+    }
+
+    fn drawn(world: &World, table: Option<&str>, result: Option<i32>) -> Draw {
+        let phase = world.key("roulette:last_phase");
+        let draw = Draw::new(round("r", 60_000), table.map(|text| text.as_bytes().to_vec()), phase.as_deref().map(str::as_bytes));
+        *held(&draw.drawn) = result;
+        draw
+    }
+
+    #[test]
+    fn a_result_is_shown_after_it_is_saved() {
+        let table = text("r", 60_000);
+        let world = World::with(&[("roulette:current_round", &table), ("roulette:last_phase", "spinning")]);
+        let draw = drawn(&world, Some(&table), Some(5));
+        assert!(draw.news && draw.public());
+        draw.finish(&world, true);
+        let shown = round("r", 60_000).text(Some(5));
+        assert_eq!(world.steps(), [format!("show roulette:current_round roulette:resolved_round roulette:last_phase {table} {shown}")]);
+        assert_eq!((world.key("roulette:current_round"), world.key("roulette:resolved_round")), (None, Some(shown)));
+        assert_eq!(world.key("roulette:last_phase").as_deref(), Some("result"));
+    }
+
+    #[test]
+    fn a_newer_round_keeps_the_table() {
+        let (table, next) = (text("r", 60_000), text("next", 0));
+        let world = World::with(&[("roulette:current_round", &next), ("roulette:last_phase", "betting")]);
+        drawn(&world, Some(&table), Some(5)).finish(&world, true);
+        assert_eq!(world.key("roulette:current_round"), Some(next));
+        assert_eq!((world.key("roulette:resolved_round"), world.key("roulette:last_phase").as_deref()), (None, Some("betting")));
+        // Redis never named the second round, so there is nothing to change.
+        world.steps();
+        drawn(&world, None, Some(5)).finish(&world, true);
+        assert!(world.steps().is_empty());
+    }
+
+    #[test]
+    fn without_a_certain_end_the_lock_stays() {
+        let table = text("r", 60_000);
+        let world = World::with(&[("roulette:current_round", &table), ("roulette:lock:r", "1")]);
+        // Nobody knows whether it is saved.
+        drawn(&world, Some(&table), Some(5)).finish(&world, false);
+        // It is certainly not saved.
+        drawn(&world, Some(&table), None).finish(&world, true);
+        assert!(world.steps().is_empty());
+        assert_eq!((world.key("roulette:current_round"), world.key("roulette:lock:r").as_deref()), (Some(table), Some("1")));
+    }
+
+    #[test]
+    fn nobody_hears_the_number_of_a_forgotten_round() {
+        let world = World::default();
+        let message = |event: &str| Live { to: onlineworks::Target::Room("r".into()), event: event.into(), json: String::new() };
+        let mut live = vec![message("casino:result"), message("achievement:unlocked")];
+        news(&drawn(&world, None, Some(5)), 5, &mut live);
+        assert_eq!(live, [message("achievement:unlocked")]);
+        let mut live = vec![message("casino:result")];
+        news(&drawn(&world, Some("text"), Some(5)), 5, &mut live);
+        assert_eq!(live.iter().map(|message| message.event.as_str()).collect::<Vec<_>>(), ["casino:result", "casino:phase"]);
+        assert_eq!(live.get(1).map(|message| message.json.as_str()),
+                   Some(r#"{"phase":"result","roundId":"r","timeRemainingMs":0,"result":5}"#));
+    }
+
+    #[test]
+    fn without_redis_nothing_begins() {
+        let world = World { answers: Mutex::new(Some(0)), ..World::default() };
+        assert_eq!(seat(&world), Err(busy("redis")));
+        assert_eq!(world.steps(), [LOOK]);
+        // It goes away after the row is saved. Perhaps it names the row, so nobody deletes it.
+        *held(&world.answers) = Some(1);
+        assert_eq!(seat(&world), Err(busy("redis")));
+        assert_eq!(world.steps().iter().filter(|step| step.starts_with("delete")).count(), 0);
+        // Without an answer about the lock nobody draws.
+        let world = World::with(&[("roulette:current_round", &text("r", 60_000))]);
+        *held(&world.answers) = Some(1);
+        assert_eq!(seat(&world), Err(busy("redis")));
+        assert_eq!(world.steps(), [LOOK, LOCK]);
+    }
+
+    #[test]
+    fn a_text_that_names_no_round_makes_room() {
+        let world = World::with(&[("roulette:current_round", "{}"), ("roulette:resolved_round", "[]")]);
+        assert_eq!(seat(&world), Ok(Seat::Running(round("own", 0))));
+        assert_eq!(world.steps().get(1).map(String::as_str), Some("clear roulette:current_round {}"));
+        assert_eq!(world.key("roulette:current_round"), Some(text("own", 0)));
+    }
+
+    #[test]
+    fn bets_close_and_are_saved_in_time() {
+        assert_eq!([49_999, 50_000, 59_999, 60_000].map(|age| round("r", age).phase(NOW)), [1, 2, 2, 3]);
+        assert_eq!([0, 53_999, 54_000, 61_000].map(|age| round("r", age).too_late(NOW)), [false, false, true, true]);
+    }
+
+    #[test]
+    fn a_slower_clock_leaves_the_next_phase() {
+        let ahead = |age, last: &[u8]| round("r", age).is_ahead(NOW, Some(last));
+        assert_eq!([48_999, 49_000, 49_999].map(|age| ahead(age, b"spinning")), [false, true, true]);
+        assert_eq!([58_999, 59_000, 59_999].map(|age| ahead(age, b"result")), [false, true, true]);
+        // The last result is still there when a new round begins, also if this clock is behind. It makes room for the first phase.
+        assert!([-900, 0].iter().all(|age| !ahead(*age, b"result")));
+        assert!(!ahead(49_500, b"betting") && !ahead(59_500, b"spinning") && !round("r", 49_500).is_ahead(NOW, None));
+    }
+
+    #[test]
+    fn a_phase_is_announced_by_whoever_changes_it() {
+        let world = World::with(&[("roulette:current_round", &text("r", 0))]);
+        let r = round("r", 0);
+        assert!(change_phase(&world, &r, None, None, "betting"));
+        assert!(!change_phase(&world, &r, None, Some(b"betting"), "betting"));
+        assert_eq!(world.steps().len(), 1);
+        // Another server was faster since this one looked.
+        assert!(!change_phase(&world, &round("old", 0), None, Some(b"betting"), "spinning"));
+        assert!(change_phase(&world, &r, None, Some(b"betting"), "spinning"));
+        assert!(!change_phase(&world, &r, None, Some(b"betting"), "spinning"));
+        assert!(!change_phase(&world, &r, None, None, "betting"));
+        assert_eq!(world.key("roulette:last_phase").as_deref(), Some("spinning"));
+        *held(&world.answers) = Some(0);
+        assert!(!change_phase(&world, &r, Some(0), Some(b"spinning"), "result"));
+    }
+
+    #[test]
+    fn the_clock_asks_redis_only_for_a_waiting_round() {
+        let world = World::with(&[("roulette:current_round", &text("r", 59_990)), ("roulette:lock:old", "1")]);
+        assert!(pick(&world, Vec::new(), NOW).unwrap().is_none());
+        assert!(world.steps().is_empty());
+        // Redis names a later start than the row. An older round waits behind somebody's lock.
+        let due = || vec![round("old", 90_000), round("r", 60_005)];
+        assert!(pick(&world, due(), NOW).unwrap().is_none());
+        assert_eq!(world.steps(), [LOOK, "SET roulette:lock:old 1 EX 30 NX"]);
+        let draw = pick(&world, due(), NOW + 10).unwrap().unwrap();
+        assert_eq!((draw.round.clone(), draw.public(), draw.news), (round("r", 59_990), true, true));
+        world.steps();
+        // The table has moved on, and the bets of the old round are still paid.
+        let draw = pick(&world, vec![round("lost", 61_000)], NOW).unwrap().unwrap();
+        assert_eq!((draw.round.clone(), draw.public(), draw.news), (round("lost", 61_000), false, false));
+    }
+}

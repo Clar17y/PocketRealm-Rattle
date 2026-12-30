@@ -208,7 +208,11 @@ class Server:
         env = {"PATH": "/usr/bin:/bin", "DATABASE_URL": url, "JWT_SECRET": SECRET, "PORT": "0", "ONLINE_TRIAL": "1", **{k: str(v) for k, v in settings.items()}}
         if program in ("./bin/faulty", standstill("./bin/faulty")):
             env["TRIAL_FAULT"] = os.environ["TRIAL_FAULT"]
-        self.process = subprocess.Popen([program], env=env, stdout=subprocess.PIPE, stderr=log, text=True)
+        # The server gets its own place in the file. Otherwise a trial that reads from the start moves where it writes.
+        own = open(f"/proc/self/fd/{log.fileno()}", "ab") if hasattr(log, "fileno") else None
+        self.process = subprocess.Popen([program], env=env, stdout=subprocess.PIPE, stderr=own or log, text=True)
+        if own:
+            own.close()
         # Quiet levels omit the listener line. The caller supplies a port in that case.
         self.port = int(env["PORT"])
         if not self.port:

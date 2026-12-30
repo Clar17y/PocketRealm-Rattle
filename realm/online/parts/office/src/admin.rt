@@ -9,7 +9,7 @@ use rows::premium_purchases::PremiumPurchase;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-const MS_PER_DAY: i64 = 86_400_000;
+pub(super) const MS_PER_DAY: i64 = 86_400_000;
 const TUTORIAL_COMPLETED: i32 = 13;
 const TUTORIAL_SKIPPED: i32 = -1;
 

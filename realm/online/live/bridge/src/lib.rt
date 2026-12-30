@@ -37,8 +37,9 @@ impl Bridge {
 
     pub fn take_online(&mut self) -> Option<(usize, Vec<String>)> { self.hub.take_online() }
 
-    /// The players in the room of a zone or a guild.
-    pub fn players(&self, room: &str) -> Vec<String> { self.hub.players(room) }
+    pub fn hub(&self) -> &Hub { &self.hub }
+
+    pub fn share(&mut self) { self.hub.share(); }
 
     fn time(&self, unix: u64) -> Time {
         Time { unix, elapsed: u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX) }

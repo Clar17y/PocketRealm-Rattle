@@ -26,6 +26,7 @@ FORBIDDEN = {"unsafe", "extern", "asm", "global_asm", "macro", "union"}
 BUILDS = {
     "crypto/BUILD.bazel": "e5d362bf0e05479959473a8efb53e3708105874c01d8d84e5427787e1abb4668",
     "postgres/BUILD.bazel": "d7d61131e7d2cb6599868e0734bf93f288203155f332b18929eb54b8c2511d6c",
+    "redis/BUILD.bazel": "33a85f00bc6ebd807f5bf3ea138d5441aeb01b27fa0e177a462dbb422983e371",
     "tls/BUILD.bazel": "3a91ab29412da21d9e4a78f0c2abf79a57ece8d61bd8bee93bd27458436c3db5",
     "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59",
 }

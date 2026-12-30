@@ -120,7 +120,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     if only.is_some() && log::enabled(log::WARN) { say("The clock stands still. This program is only for comparisons."); }
     // This has to come before the first thread.
     let Ok(signals) = Signals::new(&[Signal::Interrupt, Signal::Terminate]) else { return complain("The signals to stop can't be caught.") };
-    let settings::Config { address, secret, host, port, workers, hashes, places, kept, rankings, connections, each, ttl, trial, mut outside } =
+    let settings::Config { address, shared, secret, host, port, workers, hashes, places, kept, rankings, connections, each, ttl, trial, mut outside } =
         match settings::load(only) {
             Ok(config) => config,
             Err(message) => return complain(&message),
@@ -129,7 +129,9 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let stripe = outside.key.is_some() || outside.webhook.is_some();
     onlineawards::keep(rankings as u64);
     // At its limit of open files the server could not reach the database again. So the door takes fewer connections.
-    let own = workers.saturating_add(hashes).saturating_add(32);
+    let mut own = workers.saturating_add(hashes).saturating_add(32);
+    // Each of these threads can also have a connection to Redis. The rest is for sending, listening and looking up its name.
+    if shared.is_some() { own = own.saturating_add(workers).saturating_add(hashes).saturating_add(8); }
     let clients = connections.min(onlinedoor::files().unwrap_or(usize::MAX).saturating_sub(own));
     if clients < settings::FEWEST_CONNECTIONS {
         let needed = own.saturating_add(settings::FEWEST_CONNECTIONS);
@@ -141,6 +143,11 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let limits = onlinedoor::Limits { clients, address: each, ..onlinedoor::Limits::default() };
     let options = Limits { kept, ..Limits::default() };
     let Some(source) = Source::new(&address, options) else { return complain("Cannot read trusted authorities for DATABASE_URL.") };
+    // Before the first change of the database.
+    if let Some(address) = &shared {
+        if let Err(message) = onlinelink::start(address, log::enabled(log::WARN)) { return complain(&message); }
+        if log::enabled(log::INFO) { say("This server shares its world with others."); }
+    }
     if let Err(message) = schema(&source) { return complain(&message); }
     // After checking the disposable database, give every worker an unreachable address.
     // Standstill exercises the same health checks as an outage during play.
@@ -167,6 +174,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let mut live = livebridge::Bridge::new(limits.streams(), secret.as_bytes().to_vec());
     let (publish, events) = mpsc::channel::<Vec<onlineworks::Live>>();
     let mut messages = messages::Messages::new(events);
+    if let Err(message) = messages.join(&mut live, &door) { return complain(message); }
     if log::enabled(log::INFO) {
         if let Some(address) = door.address() { println!("Listening on {address}."); }
     }
@@ -321,10 +329,12 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 }
                 Dispatch::Do(act, catch_up) => {
                     let (publish, jobs) = (publish.clone(), board.clone());
+                    let peers = messages.shared.clone();
                     let season = act.shared_keys().iter().any(|key| key == onlineparts::RANKING_WORK);
-                    if board.put_since(since, act, move |result| {
+                    if board.put_since(since, act, move |mut result| {
                         // Also after a failure, because a merge commits in portions.
                         if season { onlineawards::forget(); }
+                        if let (Some(peers), Ok(done)) = (peers, &mut result) { peers.revoke(done, &bell); }
                         let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200));
                         let trace = Trace::background(&own.id, "events");
                         tell(&bell, ticket, result, own, &publish);
@@ -351,12 +361,17 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         if swept.elapsed() >= Duration::from_millis(250) { swept = Instant::now(); board.sweep(); }
         if let Some(since) = end {
             // A disconnected buyer can still have a grant on its way to the board.
-            if !door.under_way() && payments.as_ref().is_none_or(|pool| pool.idle()) { board.close(); }
+            if !door.under_way() && payments.as_ref().is_none_or(|pool| pool.idle()) && !messages.pending() {
+                board.close();
+            }
             // The workers are done, and everybody has the answer.
             let sent = mail.as_ref().map_or(true, onlinemail::Sender::finished);
             if (sent && onlinepush::finished() && workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
         }
     }
+    // The last worker may have saved something after the last look, for example a new password that ends sessions elsewhere.
+    if shared.is_some() { messages.drain(&mut live, &mut door, &mut VecDeque::new(), &board, &publish, &clock); }
+    onlinelink::stop();
     if let Some(mail) = &mail { mail.report(); }
     if onlinepush::dropped() > 0 && log::enabled(log::WARN) { say(&format!("Push dropped {}", onlinepush::dropped())); }
     if workers.finished() { ExitCode::SUCCESS } else { ExitCode::from(1) }

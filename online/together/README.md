@@ -1,0 +1,101 @@
+# Two servers, one world
+
+This laboratory starts two game servers on one empty PostgreSQL database with one Redis, and plays on both at the same time.
+It shows whether they keep the [rules for a shared world](../../realm/online/SHARED.md).
+
+Each server can be the original at `49b2bb4e` or the Rattle server. Two originals are the measure: they were written to run side by side.
+Everything stays on this computer, in containers without a network.
+
+## Run
+
+First build the image of the [reference laboratory](../reference/README.md#run-from-the-rattle-repository-root).
+Then, from the root of this repository, with `GAME` as a repository that contains the original:
+
+```
+python -B -m online.together.lab --game GAME original original
+python -B -m online.together.lab --game GAME --server PROGRAM original rattle
+python -B -m online.together.lab --game GAME --server PROGRAM rattle original wheel boss
+```
+
+The first server is site `a` on port 4000, the second one is site `b` on port 4001. Without names all scenarios are played.
+Each check prints one JSON line with `good` and what was seen. The program ends with 1 if a check fails.
+`--logs FOLDER` keeps what both servers have written.
+
+The clock is the real one, because the casino, boss rounds and sessions of both servers must agree about it. So a complete run takes about ten minutes.
+
+## Scenarios
+
+| Name | Play |
+| --- | --- |
+| [wheel](scenarios/wheel.mjs) | Six players bet in three rounds at the casino, while both sites are asked again and again. They listen for bets, results and phases. With two Rattle servers only the phase `result` may come twice. Then all of them open a round in the same moment |
+| [boss](scenarios/boss.mjs) | Six fighters sign up at both sites for eight rounds. Both sites are asked at the moment when each round is due |
+| [raid](scenarios/raid.mjs) | Five members of a guild go through the start and six rounds of a raid in the same way. Then both sites get the order to play a whole room at once. After a wipe a member comes back in other clothes, once in each direction |
+| [words](scenarios/words.mjs) | World and place chat, notices, a new password, API logout, pinned notes and online numbers. A guild member on each site must hear both posts once in order on the guild channel. A member who leaves hears only the first |
+| [caches](scenarios/caches.mjs) | New clothes, a new guild and a journey on one site, read on the other. With Redis responding, the old guild and place keys must be present before the change and gone immediately afterwards, before reading history |
+| [crowd](scenarios/crowd.mjs) | Ten players sell each of 40 items on both sites at once and change turns into gold at both |
+| [week](scenarios/week.mjs) | Weekly crowns on five Mondays in a row: the original first, the Rattle server first, the Rattle server alone, the original without its marks, and with new ones. In between somebody else holds the lock. With two originals, two jobs in the same moment |
+| [events](scenarios/events.mjs) | Both sites begin world events in the same moment, 25 times for each of three limits |
+| [rooms](scenarios/rooms.mjs) | A room fight by hand that begins on one site and goes on at the other, and a round that is sent to the wrong site |
+| [faults](scenarios/faults.mjs) | Redis stands still for 15 seconds, Redis loses everything, a server dies while bets are open, a lock is left behind, a count of sign-ins has no end. Before each of the first three faults both sites accept bets. After each, match all accepted bets to their rows and check payouts and gold since the start for each player separately |
+
+[formats.json](formats.json) holds what two originals say to each other through Redis, byte for byte. [formats.mjs](formats.mjs) recorded it with the original's own libraries.
+
+A scenario makes its own players through the public addresses of the game, and prepares levels, gold and dates in the tables.
+`faults` and `week` ask [lab.py](lab.py) to pause, stop or restart a container with a line that begins with `@`.
+The original does its weekly job only in the first two minutes of a real Monday. So `week` runs that job of the original
+in its own process and not in one of the two servers, also for two Rattle servers.
+Some checks depend on the pair, so the numbers of checks can differ.
+
+## Results
+
+[`plays.json`](results/plays.json) names every check, the commit of the Rattle server and the SHA-256 of its program.
+In a pair the first server is site `a`, the second is site `b`.
+The table counts the checks recorded at that commit. For new runs [results.py](results.py) checks the pair,
+the requested and completed scenes, the number of checks, the exit status and whether both servers
+were running at the final inspection. A failed check still appears in the table. An interrupted scene
+or a missing final record prevents publication.
+
+<!-- plays -->
+| Scenario | Two originals | Original, then Rattle server | Rattle server, then original | Two Rattle servers |
+| --- | --- | --- | --- | --- |
+| `boss` | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 |
+| `caches` | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 |
+| `crowd` | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
+| `events` | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| `faults` | 8 of 11 | 13 of 13 | 12 of 12 | 14 of 14 |
+| `raid` | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 |
+| `rooms` | 4 of 4 | 6 of 6 | 6 of 6 | 6 of 6 |
+| `week` | 1 of 1 | 6 of 6 | 6 of 6 | 6 of 6 |
+| `wheel` | 5 of 8 | 8 of 8 | 8 of 8 | 8 of 8 |
+| `words` | 11 of 14 | 14 of 14 | 13 of 14 | 14 of 14 |
+
+Checks that failed:
+
+- Two originals, `faults`: bets from before the loss are paid once
+- Two originals, `faults`: bets at a dead server are paid once
+- Two originals, `faults`: nobody has paid a round again until the end
+- Two originals, `wheel`: everybody hears every result once
+- Two originals, `wheel`: bets that open a round in the same moment are all drawn
+- Two originals, `wheel`: no bet is left in a forgotten round
+- Two originals, `words`: everybody sees all people of both sites online
+- Two originals, `words`: and all people of a place
+- Two originals, `words`: and everybody who comes there later
+- Rattle server, then original, `words`: and everybody who comes there later
+<!-- end of plays -->
+
+`words` pins its note on site `a` and looks for it on site `b`. So this weakness of the original shows only when an original is site `b`.
+Two of the checks that two originals pass look only at the answers of a Rattle server, so they cannot fail there.
+
+## What two originals do not manage
+
+These reasons come from reading the source of the original. Its gaps can make a check fail for two copies of it, and some also if one
+original plays beside a Rattle server. The results above show which checks failed. Whether two copies open two rounds at the wheel
+depends on the moment.
+
+| Check | Reason |
+| --- | --- |
+| Online numbers | Each process [counts only its own connections](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/socket/chatHandlers.ts#L26-L37) and tells everybody |
+| A pinned note for people who come later | Each process [keeps notes in its own memory](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/socket/chatHandlers.ts#L9-L10) |
+| Bets from before Redis lost everything | [Only Redis names the round](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/casinoService.ts#L75-L106), and a round without a name is forgotten with its bets |
+| Bets that open a round in the same moment | Both processes can begin a round, and the one that Redis does not name is forgotten with its bets |
+| Exact turns in `crowd` | A purchase that waited for another one [counts with the time from before it waited](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/turnBankService.ts#L131), and can cost one turn more. The check allows one turn for each meeting, up to 40 for each player, if an original plays |

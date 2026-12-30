@@ -1,0 +1,1188 @@
+//! Several servers of one world: real hubs, and a small Redis and a small database between them.
+
+use super::*;
+use linkwire::{Message, Request, Wish};
+
+struct Site {
+    name: &'static str,
+    hub: Hub,
+    others: Others,
+    /// It has a connection that listens, and it answers questions.
+    listens: bool,
+    answers: bool,
+}
+
+#[derive(Default)]
+struct World {
+    now: u64,
+    sites: Vec<Site>,
+    /// Where each player is, and in which guild.
+    places: BTreeMap<String, (&'static str, &'static str)>,
+    /// What each connection has got since it was last asked.
+    got: BTreeMap<Ticket, Vec<String>>,
+    /// Everything that went through Redis since the last look, as a channel and a body.
+    said: Vec<(String, Vec<u8>)>,
+    away: bool,
+    /// Redis doesn't answer the next question in time.
+    slow: bool,
+    broken: bool,
+    /// Questions to the database, and to Redis about who is there.
+    reads: usize,
+    looks: usize,
+}
+
+fn event(name: &str, room: &str, value: Json) -> Input {
+    Input::Publish { to: To::room(room), name: name.to_string(), values: vec![value], members: Members::new() }
+}
+
+fn say(name: &str, room: &str) -> Input { event(name, room, Json::Null) }
+
+fn foreign(rooms: &[&str], except: &[&str], name: &str, value: Json) -> (String, Vec<u8>) {
+    let list = |names: &[&str]| names.iter().map(|it| it.to_string()).collect::<Vec<String>>();
+    linkwire::message(Message {
+        from: "orig".to_string(), rooms: list(rooms), except: list(except), event: name.to_string(), values: vec![value],
+    })
+}
+
+fn order(rooms: &[&str], wish: Wish) -> (String, Vec<u8>) {
+    let rooms = rooms.iter().map(|it| it.to_string()).collect();
+    let id = if matches!(wish, Wish::People | Wish::Connections | Wish::Rooms) { "q".to_string() } else { String::new() };
+    let request = Request { from: "orig".to_string(), id, rooms, except: Vec::new(), wish };
+    (linkwire::REQUESTS.to_string(), linkwire::request(request))
+}
+
+fn presence(value: Json) -> (String, Vec<u8>) { foreign(&["chat:world"], &[], "chat:presence", value) }
+
+impl World {
+    fn new(names: &[&'static str]) -> Self
+        panics_only_if { ⊤ }
+    {
+        let mut world = Self::default();
+        for name in names { world.add(name); }
+        world.run();
+        world.said.clear();
+        world
+    }
+
+    fn add(&mut self, name: &'static str)
+        panics_only_if { ⊤ }
+    {
+        let mut hub = Hub::new(100, b"test".to_vec());
+        hub.share();
+        let mut others = Others::new(Some(name.to_string()));
+        others.joined(self.now);
+        self.sites.push(Site { name, hub, others, listens: true, answers: true });
+    }
+
+    fn add_original(&mut self)
+        panics_only_if { ⊤ }
+    {
+        let hub = Hub::new(9, b"test".to_vec());
+        self.sites.push(Site { name: "orig", hub, others: Others::new(None), listens: true, answers: true });
+    }
+
+    fn hub(&mut self, site: usize, input: Input)
+        panics_only_if { ⊤ }
+    {
+        // What it asks for comes after everything that it has said.
+        let mut answers = Vec::new();
+        for effect in self.sites[site].hub.step(now(self.now), input) {
+            match effect {
+                Effect::Send(ticket, frame) if frame[0] == 129 => {
+                    let start = match frame[1] { 126 => 4, 127 => 10, _ => 2 };
+                    let text = String::from_utf8(frame[start..].to_vec()).unwrap();
+                    if text == "2" { answers.push(ws(ticket, "3")); } else { self.got.entry(ticket).or_default().push(text); }
+                }
+                Effect::Close(ticket) => self.got.entry(ticket).or_default().push("closed".to_string()),
+                Effect::Lookup { socket, serial, player } => {
+                    let (zone, guild) = self.places.get(&player).copied().unwrap_or(("", ""));
+                    let place = Membership { zone: Some(zone.to_string()), guild: Some(guild.to_string()) };
+                    answers.push(Input::Membership(socket, serial, Some(place)));
+                }
+                Effect::Presence => self.sites[site].others.due(),
+                _ => {}
+            }
+        }
+        for answer in answers { self.hub(site, answer); }
+    }
+
+    /// Everybody who listens hears it, also the server that says it. An empty list would be for everybody, and ours never send one.
+    fn redis(&mut self, said: (String, Vec<u8>)) -> usize
+        panics_only_if { ⊤ }
+    {
+        let (channel, body) = said;
+        if let Some(message) = linkwire::read_message(&body) { assert!(message.from == "orig" || !message.rooms.is_empty()); }
+        if let Some(request) = linkwire::read_request(&body) { assert!(request.from == "orig" || !request.rooms.is_empty()); }
+        let (mut listeners, mut passed) = (0, Vec::new());
+        for (i, site) in self.sites.iter_mut().enumerate() {
+            if !site.listens { continue; }
+            listeners += 1;
+            match heard(site.name, &channel, &body) {
+                // The original passes everything on, also the numbers.
+                Some(Heard::Event(it)) if site.name == "orig" => {
+                    let to = To::new(it.rooms, it.except);
+                    passed.push((i, Input::Publish { to, name: it.event, values: it.values, members: Members::new() }));
+                }
+                Some(it) => site.others.heard(self.now, it),
+                None => {}
+            }
+        }
+        for (site, input) in passed { self.hub(site, input); }
+        self.said.push((channel, body));
+        listeners
+    }
+
+    fn perform(&mut self, site: usize, work: Work)
+        panics_only_if { ⊤ }
+    {
+        match work {
+            Work::Give(input) => self.hub(site, input),
+            Work::Say(channel, body) => if !self.away { self.redis((channel, body)); },
+            Work::Ask { id, channel, body, until } => {
+                assert_eq!(until, self.now + 800);
+                let count = if self.away || std::mem::take(&mut self.slow) { None } else { Some(self.redis((channel, body))) };
+                self.sites[site].others.counted(&id, count);
+            }
+            Work::Answer(request) => {
+                let (channel, body, _) = answer(&self.sites[site].hub, request).unwrap();
+                if self.sites[site].answers && !self.away { self.redis((channel, body)); }
+            }
+            Work::Read(room, players) => {
+                self.reads += 1;
+                let mut members = Members::new();
+                for id in players {
+                    let (zone, guild) = self.places.get(&id).copied().unwrap_or(("", ""));
+                    let is_member = room == format!("chat:zone:{zone}") || room == format!("chat:guild:{guild}");
+                    members.insert(id, is_member);
+                }
+                let members = if self.broken { None } else { Some(members) };
+                self.sites[site].others.members(self.now, &room, members);
+            }
+            Work::Look(pattern) => {
+                self.looks += 1;
+                assert_eq!(pattern, "socket.io-response#/#?*");
+                // Redis lists what somebody listens to by its whole name, and not the channel for all.
+                let mut listening = Vec::new();
+                for it in self.sites.iter().filter(|it| it.listens) {
+                    let (pattern, whole) = channels(it.name);
+                    assert_eq!(pattern, "socket.io#/#*");
+                    listening.extend(whole.into_iter().filter(|name| name.starts_with("socket.io-response#/#") && name.len() > 21));
+                }
+                self.sites[site].others.listening(self.now, if self.away { None } else { Some(listening) });
+            }
+            Work::Full | Work::Late => self.got.entry(0).or_default().push("lost".to_string()),
+        }
+    }
+
+    /// Until nobody has anything left to do at this moment.
+    fn run(&mut self)
+        panics_only_if { ⊤ }
+    {
+        for _ in 0..100 {
+            let mut is_quiet = true;
+            for site in 0..self.sites.len() {
+                self.hub(site, Input::Tick);
+                let Site { hub, others, .. } = &mut self.sites[site];
+                for work in others.step(self.now, hub) {
+                    is_quiet = false;
+                    self.perform(site, work);
+                }
+            }
+            if is_quiet { return; }
+        }
+        panic!("they never stop");
+    }
+
+    fn wait(&mut self, time: u64)
+        panics_only_if { ⊤ }
+    {
+        self.now += time;
+        self.run();
+    }
+
+    /// Somebody signs in and has heard everything about it.
+    fn arrive(&mut self, site: usize, ticket: Ticket, player: &str, zone: &'static str, guild: &'static str)
+        panics_only_if { ⊤ }
+    {
+        self.places.insert(player.to_string(), (zone, guild));
+        self.hub(site, open(ticket, true));
+        self.hub(site, ws(ticket, &auth(player, 900)));
+        self.wait(1000);
+        self.got.clear();
+        self.said.clear();
+        self.reads = 0;
+    }
+
+    fn own(&mut self, site: usize, input: Input)
+        panics_only_if { ⊤ }
+    {
+        self.sites[site].others.own(self.now, input);
+    }
+
+    /// Only this, and nothing that somebody has got before.
+    fn heard(&mut self, said: (String, Vec<u8>))
+        panics_only_if { ⊤ }
+    {
+        self.got.clear();
+        self.redis(said);
+        self.run();
+        self.said.clear();
+    }
+
+    /// What this connection has got since the last time.
+    fn got(&mut self, ticket: Ticket) -> String {
+        self.got.remove(&ticket).unwrap_or_default().join(" ")
+    }
+
+    fn channels(&mut self) -> Vec<String> { std::mem::take(&mut self.said).into_iter().map(|it| it.0).collect() }
+
+    /// What all servers answer to these questions of the original.
+    fn answers(&mut self, questions: Vec<(String, Vec<u8>)>) -> Vec<String>
+        panics_only_if { ⊤ }
+    {
+        for question in questions { self.redis(question); }
+        self.run();
+        let mut answers = Vec::new();
+        for (channel, body) in std::mem::take(&mut self.said) {
+            if channel == linkwire::REQUESTS { continue; }
+            assert_eq!(channel, "socket.io-response#/#orig#");
+            answers.push(String::from_utf8(body).unwrap());
+        }
+        answers
+    }
+
+    fn players(&self, site: usize, room: &str) -> String
+        panics_only_if { ⊤ }
+    {
+        self.sites[site].hub.players(room).join(" ")
+    }
+}
+
+/// Everybody is in the zone z and in the guild g: p and q on the first website, r and s on the second one.
+fn four() -> World
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two"]);
+    for (site, ticket, player) in [(0, 1, "p"), (0, 2, "q"), (1, 3, "r"), (1, 4, "s")] { world.arrive(site, ticket, player, "z", "g"); }
+    world
+}
+
+#[test]
+fn everybody_hears_the_world_once_and_in_order()
+    panics_only_if { ⊤ }
+{
+    let mut world = four();
+    for name in ["a", "b", "c"] { world.own(0, say(name, "chat:world")); }
+    world.own(1, say("d", "chat:world"));
+    world.run();
+    assert_eq!(world.channels(), vec!["socket.io#/#chat:world#"; 4]);
+    for ticket in 1..=4 {
+        let got = world.got(ticket);
+        // Nobody says which website is faster.
+        assert_eq!(got.replace(r#" 42["d",null]"#, "").replace(r#"42["d",null] "#, ""), r#"42["a",null] 42["b",null] 42["c",null]"#);
+        assert_eq!(got.matches(r#"["d",null]"#).count(), 1);
+    }
+    // A notice for one player. Nobody else hears it, and what is for one connection stays here.
+    world.own(0, say("n", "r"));
+    world.own(0, Input::Direct("n1".to_string(), "e".to_string(), Json::Null));
+    world.run();
+    assert_eq!((world.got(3), world.got(4)), (r#"42["n",null]"#.to_string(), String::new()));
+    assert_eq!(world.got(1), r#"42["e",null]"#);
+    assert_eq!(world.channels(), ["socket.io#/#r#"]);
+    // Without a room it would be for everybody on all websites. Nothing here says that, so it stays here too.
+    let all = To::new(Vec::new(), Vec::new());
+    world.own(0, Input::Publish { to: all, name: "all".to_string(), values: Vec::new(), members: Members::new() });
+    world.run();
+    assert_eq!((world.got(1), world.got(3)), (r#"42["all"]"#.to_string(), String::new()));
+    assert!(world.channels().is_empty());
+}
+
+#[test]
+fn whoever_has_left_a_zone_hears_nothing_on_any_website()
+    panics_only_if { ⊤ }
+{
+    let mut world = four();
+    // Both have gone, and no hub knows it yet.
+    world.places.insert("q".to_string(), ("y", "g"));
+    world.places.insert("s".to_string(), ("y", "g"));
+    world.own(0, say("a", "chat:zone:z"));
+    world.own(0, say("b", "chat:zone:z"));
+    world.run();
+    let both = r#"42["a",null] 42["b",null]"#;
+    assert_eq!((world.got(1), world.got(3)), (both.to_string(), both.to_string()));
+    assert_eq!((world.got(2), world.got(4)), (String::new(), String::new()));
+    // They are out of the room, but still in their guild.
+    assert_eq!((world.players(0, "chat:zone:z"), world.players(1, "chat:zone:z")), ("p".to_string(), "r".to_string()));
+    assert_eq!((world.players(0, "chat:guild:g"), world.players(1, "chat:guild:g")), ("p q".to_string(), "r s".to_string()));
+    // One question and one read for both messages. Then who has left, before the first message, and only one connection is named.
+    let question = ["socket.io-request#/#", "socket.io-response#/#one#"];
+    assert_eq!(world.channels(), [&question[..], &["socket.io-request#/#", "socket.io#/#n3#", "socket.io#/#n3#"]].concat());
+    assert_eq!(world.reads, 1);
+    // Nobody elsewhere is left who may hear it, so nothing is said at all.
+    world.places.insert("r".to_string(), ("y", "g"));
+    world.own(0, say("c", "chat:zone:z"));
+    world.run();
+    assert_eq!((world.got(1), world.got(3)), (r#"42["c",null]"#.to_string(), String::new()));
+    assert_eq!(world.channels(), [&question[..], &["socket.io-request#/#"]].concat());
+    assert_eq!(world.players(1, "chat:zone:z"), "");
+}
+
+#[test]
+fn a_guild_with_people_only_on_the_other_website_is_asked_about_too()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two", "three"]);
+    world.arrive(1, 1, "p", "z", "g");
+    world.arrive(2, 2, "q", "z", "g");
+    world.arrive(2, 3, "q", "z", "g");
+    world.own(0, say("a", "chat:guild:g"));
+    world.run();
+    // Both windows of the same player hear it, each once.
+    for ticket in 1..=3 { assert_eq!(world.got(ticket), r#"42["a",null]"#); }
+    let last = world.said.last().unwrap();
+    assert_eq!(last.0, "socket.io#/#");
+    assert_eq!(linkwire::read_message(&last.1).unwrap().rooms, ["n1", "n2", "n3"]);
+}
+
+#[test]
+fn a_server_without_an_answer_costs_a_second()
+    panics_only_if { ⊤ }
+{
+    let mut world = four();
+    world.sites[1].answers = false;
+    world.own(0, say("a", "chat:zone:z"));
+    world.run();
+    world.wait(400);
+    // It keeps its place in front of what comes later, and only this room waits.
+    world.own(0, say("b", "chat:zone:z"));
+    world.own(0, say("w", "chat:world"));
+    world.wait(399);
+    for ticket in 1..=4 { assert_eq!(world.got(ticket), r#"42["w",null]"#); }
+    world.wait(1);
+    assert_eq!((world.got(1), world.got(2)), (r#"42["a",null]"#.to_string(), r#"42["a",null]"#.to_string()));
+    world.wait(800);
+    assert_eq!((world.got(1), world.got(3)), (r#"42["b",null]"#.to_string(), String::new()));
+    // An answer that comes too late is for nobody.
+    let (late, _) = linkwire::people("one-1", world.sites[1].hub.people(&To::room("chat:zone:z")));
+    world.heard((linkwire::ANSWERS.to_string(), late));
+    assert_eq!(world.got(3), "");
+}
+
+#[test]
+fn without_redis_a_message_reaches_the_own_website_at_once()
+    panics_only_if { ⊤ }
+{
+    let mut world = four();
+    world.away = true;
+    world.own(0, say("a", "chat:zone:z"));
+    world.own(0, say("b", "chat:world"));
+    world.run();
+    assert_eq!((world.got(1), world.got(3)), (r#"42["b",null] 42["a",null]"#.to_string(), String::new()));
+    // It listens to nobody while its own connection for that is away, and needs no answer either.
+    world.away = false;
+    world.sites[0].listens = false;
+    world.own(0, say("c", "chat:zone:z"));
+    world.run();
+    world.wait(800);
+    assert_eq!(world.got(1), r#"42["c",null]"#);
+}
+
+#[test]
+fn messages_wait_as_long_as_the_database_does()
+    panics_only_if { ⊤ }
+{
+    let mut world = four();
+    world.broken = true;
+    world.own(0, say("a", "chat:zone:z"));
+    world.run();
+    assert_eq!((world.got(1), world.reads), (String::new(), 1));
+    world.wait(249);
+    assert_eq!(world.reads, 1);
+    world.wait(1);
+    assert_eq!(world.reads, 2);
+    world.broken = false;
+    world.wait(250);
+    assert_eq!((world.got(1), world.got(3)), (r#"42["a",null]"#.to_string(), r#"42["a",null]"#.to_string()));
+    // Not for ever, and not any number of them.
+    world.broken = true;
+    world.own(0, say("b", "chat:zone:z"));
+    world.run();
+    for _ in 0..256 { world.own(0, say("c", "chat:zone:z")); }
+    world.run();
+    assert_eq!(world.got(0), "lost");
+    world.wait(30_000);
+    assert_eq!(world.got(0), "lost");
+    world.broken = false;
+    world.wait(250);
+    assert_eq!((world.got(1), world.got(3)), (String::new(), String::new()));
+}
+
+#[test]
+fn what_an_original_says_to_a_zone_is_checked_here_too()
+    panics_only_if { ⊤ }
+{
+    let mut world = four();
+    world.places.insert("q".to_string(), ("y", "g"));
+    // The original checks nobody before the messages of the system.
+    world.redis(foreign(&["chat:zone:z"], &[], "a", Json::Null));
+    world.run();
+    for (ticket, count) in [(1, 1), (2, 0), (3, 1), (4, 1)] { assert_eq!(world.got(ticket).matches("a").count(), count, "{ticket}"); }
+    // Nobody passes it on, or the third server would hear it again.
+    assert_eq!(world.channels(), ["socket.io#/#chat:zone:z#"]);
+    // The same when it waits beside an own message, for which the people of the others are asked about.
+    world.redis(foreign(&["chat:zone:z"], &[], "b", Json::Null));
+    world.own(0, say("c", "chat:zone:z"));
+    world.run();
+    for ticket in [1, 3, 4] { assert_eq!(world.got(ticket), r#"42["b",null] 42["c",null]"#, "{ticket}"); }
+    world.said.clear();
+    // A program without connections says it to nobody but the servers.
+    let body = br#"{"channelId":"guild:g","message":"hi"}"#.to_vec();
+    world.redis((linkwire::CHAT.to_string(), body));
+    world.run();
+    for ticket in 1..=4 { assert_eq!(world.got(ticket), r#"42["chat:message",{"channelId":"guild:g","message":"hi"}]"#); }
+    assert_eq!(world.channels(), [linkwire::CHAT]);
+    // Nobody here is in this zone.
+    world.heard(foreign(&["chat:zone:y"], &[], "b", Json::Null));
+    assert_eq!((world.got(1), world.got(2)), (String::new(), String::new()));
+}
+
+#[test]
+fn nobody_hears_a_message_twice()
+    panics_only_if { ⊤ }
+{
+    let mut world = four();
+    // Four rooms, and p is in all of them.
+    world.heard(foreign(&["p", "account", "chat:world", "n1"], &["r"], "a", Json::Null));
+    for (ticket, count) in [(1, 1), (2, 1), (3, 0), (4, 1)] { assert_eq!(world.got(ticket).matches("a").count(), count, "{ticket}"); }
+    // Whoever is in a room of the exceptions hears nothing, also if only the other server knows that room.
+    world.heard(foreign(&[], &["chat:zone:z", "q"], "b", Json::Null));
+    for ticket in 1..=4 { assert_eq!(world.got(ticket), "", "{ticket}"); }
+    world.heard(foreign(&[], &["n1"], "c", Json::Null));
+    assert_eq!((world.got(1), world.got(2), world.got(3)), (String::new(), r#"42["c",null]"#.to_string(), r#"42["c",null]"#.to_string()));
+    // Together with other rooms nobody was checked, so the zone counts for nobody.
+    world.heard(foreign(&["chat:zone:z", "s"], &[], "d", Json::Null));
+    assert_eq!((world.got(1), world.got(4)), (String::new(), r#"42["d",null]"#.to_string()));
+}
+
+#[test]
+fn a_new_password_ends_the_connections_on_every_website()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two"]);
+    world.arrive(0, 1, "p", "z", "g");
+    world.arrive(1, 2, "p", "z", "g");
+    world.arrive(1, 3, "q", "z", "g");
+    world.own(0, Input::Revoke("p".to_string(), "password_changed".to_string()));
+    world.run();
+    let end = r#"42["session:revoked",{"reason":"password_changed"}] 41 closed"#;
+    assert_eq!((world.got(1), world.got(2), world.got(3)), (end.to_string(), end.to_string(), String::new()));
+    assert_eq!(world.channels(), ["socket.io#/#p#", "socket.io-request#/#"]);
+    // The same from an original, for the account that all have in this test.
+    world.redis(foreign(&["account"], &[], "session:revoked", object! { "reason": "logout" }));
+    world.heard(order(&["account"], Wish::End));
+    assert_eq!(world.got(3), r#"42["session:revoked",{"reason":"logout"}] 41 closed"#);
+    assert_eq!(world.sites[1].hub.count(), 0);
+}
+
+#[test]
+fn orders_reach_only_the_named_connections()
+    panics_only_if { ⊤ }
+{
+    let mut world = four();
+    world.heard(order(&["n1", "n3"], Wish::Leave(vec!["chat:zone:z".to_string(), "chat:world".to_string()])));
+    assert_eq!((world.players(0, "chat:zone:z"), world.players(1, "chat:zone:z")), ("q".to_string(), "s".to_string()));
+    // Nobody can be put out of the room for everybody.
+    assert_eq!(world.players(0, "chat:world"), "p q");
+    let rooms = vec!["chat:zone:y".to_string(), "chat:casino".to_string(), "chat:guild:h".to_string(), "other".to_string()];
+    world.heard(order(&["p"], Wish::Join(rooms)));
+    assert_eq!((world.players(0, "chat:zone:y"), world.players(0, "chat:casino"), world.players(0, "chat:guild:h")),
+        ("p".to_string(), "p".to_string(), "p".to_string()));
+    assert_eq!((world.players(0, "other"), world.players(0, "chat:guild:g")), (String::new(), "q".to_string()));
+    world.heard(order(&["p"], Wish::Leave(vec!["chat:casino".to_string()])));
+    assert_eq!(world.players(0, "chat:casino"), "");
+    // Who is there, in the words of the original.
+    assert_eq!(world.answers(vec![order(&["n1"], Wish::People)]), [
+        concat!(r#"{"requestId":"q","sockets":[{"id":"n1","handshake":{"headers":{},"auth":{}},"#,
+            r#""rooms":["n1","account","p","chat:world","chat:zone:y","chat:guild:h"],"data":{"playerId":"p"}}]}"#),
+        r#"{"requestId":"q","sockets":[]}"#,
+    ]);
+    let answers = world.answers(vec![order(&["chat:zone:z"], Wish::Connections), order(&["n1"], Wish::Rooms)]);
+    for answer in [
+        r#"{"requestId":"q","sockets":["n2"]}"#, r#"{"requestId":"q","sockets":["n4"]}"#,
+        r#"{"requestId":"q","rooms":["account","chat:guild:g","chat:guild:h","chat:world","chat:zone:y","chat:zone:z","n1","n2","p","q"]}"#,
+        r#"{"requestId":"q","rooms":["account","chat:guild:g","chat:world","chat:zone:z","n3","n4","r","s"]}"#,
+    ] {
+        assert!(answers.iter().any(|it| it == answer), "{answer}");
+    }
+}
+
+#[test]
+fn an_unpin_cannot_pass_a_pin_waiting_for_the_database()
+    panics_only_if { ⊤ }
+{
+    for target in ["n1", "guild:g"] {
+        let mut world = four();
+        world.broken = true;
+        let note = |room: &str, id: Json| foreign(&[room], &[], "chat:pinned", object! { "id": id, "channelId": "guild:g" });
+        world.heard(note("chat:guild:g", Json::from("m")));
+        world.heard(note(target, Json::Null));
+        assert_eq!(world.got(1), "", "{target}");
+        world.broken = false;
+        world.wait(250);
+        let first = r#"42["chat:pinned",{"id":"m","channelId":"guild:g"}]"#;
+        let both = format!(r#"{first} 42["chat:pinned",{{"id":null,"channelId":"guild:g"}}]"#);
+        assert_eq!(world.got(1), if target == "n1" { both } else { first.to_string() });
+        assert_eq!(world.got(2), first);
+        world.hub(0, open(5, true));
+        world.hub(0, ws(5, &auth("p", 900)));
+        assert!(!world.got(5).contains("chat:pinned"));
+    }
+}
+
+#[test]
+fn a_note_is_kept_for_people_who_come_later()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two"]);
+    world.arrive(0, 1, "p", "z", "g");
+    let note = |id: Json| event("chat:pinned", "chat:zone:z", object! { "id": id, "channelId": "zone:z" });
+    world.own(0, note(Json::from("m")));
+    world.run();
+    let pinned = r#"42["chat:pinned",{"id":"m","channelId":"zone:z"}]"#;
+    assert_eq!(world.got(1), pinned);
+    // Nobody is there on the second website. The channel is no room, so an original has nobody for it.
+    assert_eq!(world.channels().last().unwrap(), "socket.io#/#zone:z#");
+    world.places.insert("q".to_string(), ("z", "g"));
+    world.hub(1, open(2, true));
+    world.hub(1, ws(2, &auth("q", 900)));
+    assert!(world.got(2).ends_with(pinned));
+    // The end of the note reaches the same connection by its name, and whoever comes later sees none.
+    world.wait(1000);
+    world.got.clear();
+    world.own(0, note(Json::Null));
+    world.run();
+    assert_eq!(world.got(2), r#"42["chat:pinned",{"id":null,"channelId":"zone:z"}]"#);
+    world.hub(1, open(3, true));
+    world.hub(1, ws(3, &auth("q", 900)));
+    assert!(!world.got(3).contains("pinned"));
+    // One of an original, for a guild without anybody here.
+    world.heard(foreign(&["chat:guild:h"], &[], "chat:pinned", object! { "id": "n", "channelId": "guild:h" }));
+    world.places.insert("r".to_string(), ("", "h"));
+    world.hub(0, open(4, true));
+    world.hub(0, ws(4, &auth("r", 900)));
+    assert!(world.got(4).ends_with(r#"42["chat:pinned",{"id":"n","channelId":"guild:h"}]"#));
+}
+
+#[test]
+fn others_can_leave_only_so_many_notes_here()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one"]);
+    let note = |channel: &str, id: Json, size: usize| panics_only_if { ⊤ } {
+        foreign(&["chat:world"], &[], "chat:pinned", object! { "id": id, "channelId": channel, "message": "x".repeat(size) })
+    };
+    let mut later = |world: &mut World, ticket: Ticket| panics_only_if { ⊤ } {
+        world.hub(0, open(ticket, true));
+        world.hub(0, ws(ticket, &auth("p", 900)));
+        world.got(ticket).contains("chat:pinned")
+    };
+    // Whoever is there hears a long one, but it isn't kept.
+    world.heard(note("world", Json::from("m"), 16_384));
+    assert!(!later(&mut world, 1));
+    world.heard(note("world", Json::from("m"), 16_384));
+    assert!(world.got(1).contains("chat:pinned"));
+    for i in 0..256 { world.heard(note(&format!("guild:{i}"), Json::from("m"), 1)); }
+    world.heard(note("world", Json::from("m"), 1));
+    assert!(!later(&mut world, 2));
+    // One ends, and there is a place again.
+    world.heard(note("guild:7", Json::Null, 1));
+    world.heard(note("world", Json::from("m"), 1));
+    assert!(later(&mut world, 3));
+}
+
+fn online(world: u32, zone: u32) -> String {
+    let zones = if zone == 0 { "{}".to_string() } else { format!(r#"{{"z":{zone}}}"#) };
+    format!(r#"42["chat:presence",{{"worldOnline":{world},"zoneOnline":{zones}}}]"#)
+}
+
+/// The same as an original passes it on to its people.
+fn told(world: u32, zone: u32, own: u32, own_zone: u32) -> String {
+    let zones = |count: u32| if count == 0 { "{}".to_string() } else { format!(r#"{{"z":{count}}}"#) };
+    format!(r#"42["chat:presence",{{"worldOnline":{world},"zoneOnline":{},"ownWorldOnline":{own},"ownZoneOnline":{}}}]"#,
+        zones(zone), zones(own_zone))
+}
+
+#[test]
+fn a_lost_update_is_corrected_even_with_the_same_listeners()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two"]);
+    world.arrive(0, 1, "p", "z", "");
+    world.arrive(1, 2, "q", "z", "");
+    world.away = true;
+    world.hub(1, Input::Gone(2));
+    world.wait(1000);
+    world.away = false;
+    assert_eq!(world.got(1), "");
+    world.wait(30_000);
+    assert_eq!(world.got(1), online(1, 1));
+    // A server can start, speak once and die between two identical lists of one.
+    let mut world = World::new(&["one"]);
+    world.arrive(0, 1, "p", "z", "");
+    world.heard(presence(object! { "worldOnline": 1u32, "zoneOnline": object! {} }));
+    assert_eq!(world.got(1), online(2, 1));
+    world.wait(30_000);
+    assert_eq!(world.got(1), online(1, 1));
+}
+
+#[test]
+fn two_changes_at_once_reach_an_original_as_one_corrected_sum()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one"]);
+    world.add_original();
+    world.arrive(1, 2, "q", "z", "");
+    world.heard(presence(object! { "worldOnline": 1u32, "zoneOnline": object! { "z": 1u32 } }));
+    world.arrive(0, 1, "p", "z", "");
+    // Both peers counted the original and their own arrival, but neither heard of the other arrival.
+    let change = || linkwire::message(Message { from: "two".to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(),
+        event: "chat:presence".to_string(), values: vec![object! {
+            "worldOnline": 2u32, "zoneOnline": object! { "z": 2u32 }, "ownWorldOnline": 1u32, "ownZoneOnline": object! { "z": 1u32 }
+        }] });
+    world.redis(change());
+    world.run();
+    assert!(world.got(2).ends_with(&told(3, 3, 1, 1)));
+    assert_eq!(world.channels().len(), 2);
+    world.redis(change());
+    world.run();
+    assert_eq!(world.channels().len(), 1);
+}
+
+#[test]
+fn a_server_alone_counts_every_zone()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(1_100, b"test".to_vec());
+    for ticket in 1..=1_001 {
+        login(&mut hub, ticket, &format!("p{ticket}"));
+        let place = Membership { zone: Some(format!("z{ticket}")), guild: None };
+        hub.step(now(0), Input::Membership(format!("n{ticket}"), 1, Some(place)));
+    }
+    assert!(hub.numbers().json().1.get("z1001") == Some(&Json::from(1u32)));
+    hub.share();
+    assert!(hub.numbers().json().1.get("z1001").is_none());
+}
+
+#[test]
+fn everybody_sees_the_people_of_all_websites()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two"]);
+    world.arrive(0, 1, "p", "z", "");
+    world.arrive(0, 2, "q", "", "");
+    world.places.insert("r".to_string(), ("z", ""));
+    world.hub(1, open(3, true));
+    world.hub(1, ws(3, &auth("r", 900)));
+    // Whoever has not signed in is nobody.
+    world.hub(1, open(4, true));
+    world.wait(1000);
+    // The second website tells the sum, and the first one works out its own.
+    assert_eq!((world.got(1), world.got(2)), (online(3, 2), online(3, 2)));
+    assert!(world.got(3).ends_with(&online(3, 2)));
+    // Its own part is only for the servers.
+    let [(channel, body)] = world.said.as_slice() else { panic!("one message") };
+    let values = linkwire::read_message(body).unwrap().values;
+    assert_eq!(channel, "socket.io#/#chat:world#");
+    assert!(values[0].get("ownWorldOnline") == Some(&Json::from(1u32)) && values[0].get("ownZoneOnline") == Some(&object! { "z": 1u32 }));
+    // Somebody leaves.
+    world.hub(0, Input::Gone(2));
+    world.wait(1000);
+    assert_eq!((world.got(1), world.got(3)), (online(2, 2), online(2, 2)));
+}
+
+#[test]
+fn an_original_is_told_the_sum()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two"]);
+    world.arrive(0, 1, "p", "z", "");
+    // It counts only its own people, and tells everybody. Nobody here sees that number.
+    world.redis(presence(object! { "worldOnline": 5u32, "zoneOnline": object! { "z": 2u32, "y": 3u32 } }));
+    world.run();
+    assert_eq!(world.got(1), r#"42["chat:presence",{"worldOnline":6,"zoneOnline":{"z":3,"y":3}}]"#);
+    // Each of the two answers it once, and none answers the other.
+    assert_eq!(world.channels(), vec!["socket.io#/#chat:world#"; 3]);
+    // If it is right already, nobody says anything.
+    let mut alone = World::new(&["one"]);
+    alone.redis(presence(object! { "worldOnline": 2u32, "zoneOnline": object! {} }));
+    alone.run();
+    assert_eq!(alone.channels().len(), 1);
+}
+
+#[test]
+fn a_server_that_starts_counts_who_was_there_before()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one"]);
+    world.arrive(0, 1, "p", "z", "");
+    world.arrive(0, 2, "q", "", "");
+    world.add("two");
+    world.run();
+    world.said.clear();
+    world.got.clear();
+    world.places.insert("r".to_string(), ("z", ""));
+    world.hub(1, open(3, true));
+    world.hub(1, ws(3, &auth("r", 900)));
+    world.wait(1000);
+    // Without the question at the start it would tell everybody that only one is online.
+    assert!(world.got(3).ends_with(&online(3, 2)));
+    assert_eq!(world.got(1), online(3, 2));
+    // An original has no name in its answer. What it tells later replaces the same part.
+    let mut world = World::new(&[]);
+    world.add_original();
+    world.arrive(0, 8, "s", "z", "");
+    world.add("one");
+    world.run();
+    assert_eq!(world.got(8), told(1, 1, 0, 0));
+    world.places.insert("p".to_string(), ("z", ""));
+    world.hub(1, open(1, true));
+    world.hub(1, ws(1, &auth("p", 900)));
+    world.wait(1000);
+    assert!(world.got(1).ends_with(&online(2, 2)));
+    assert_eq!(world.got(8), told(2, 2, 1, 1));
+    world.redis(presence(object! { "worldOnline": 3u32, "zoneOnline": object! {} }));
+    world.run();
+    assert_eq!(world.got(1), online(4, 1));
+}
+
+#[test]
+fn a_count_that_nobody_has_heard_changes_nothing()
+    panics_only_if { ⊤ }
+{
+    let hub = Hub::new(9, b"test".to_vec());
+    let mut others = Others::new(Some("one".to_string()));
+    let (channel, body) = presence(object! { "worldOnline": 5u32, "zoneOnline": object! {} });
+    others.heard(0, heard("one", &channel, &body).unwrap());
+    assert!(matches!(others.step(0, &hub).as_slice(), [Work::Give(_)]));
+    // As long as this server isn't in the list, it hears nobody, and asks nothing.
+    others.listening(500, Some(vec![linkwire::answers("orig")]));
+    assert!(others.step(500, &hub).is_empty());
+    others.listening(1_000, Some(vec![linkwire::answers("one"), linkwire::answers("orig")]));
+    let work = others.step(1_000, &hub);
+    let [Work::Ask { id, .. }] = work.as_slice() else { panic!("a question") };
+    // The connection that listens breaks. Not even the own question comes back.
+    others.counted(id, Some(2));
+    assert!(others.step(1_800, &hub).is_empty());
+    // The five are still known.
+    others.due();
+    let work = others.step(1_800, &hub);
+    let [Work::Say(_, _), Work::Give(Input::Publish { values, .. })] = work.as_slice() else { panic!("the numbers") };
+    assert!(values[0].get("worldOnline") == Some(&Json::from(5u32)));
+}
+
+#[test]
+fn a_count_that_has_failed_is_made_again()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two"]);
+    world.arrive(0, 1, "p", "", "");
+    world.arrive(1, 2, "q", "", "");
+    // The second server is killed, and Redis is too slow for the question that follows.
+    world.sites[1].listens = false;
+    world.slow = true;
+    world.wait(30_000);
+    assert_eq!(world.got(1), "");
+    // Nobody has come or gone since then, and still it asks.
+    world.wait(30_000);
+    assert_eq!(world.got(1), online(1, 0));
+}
+
+#[test]
+fn a_server_that_is_too_slow_for_a_count_keeps_its_people()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&[]);
+    world.add_original();
+    world.arrive(0, 8, "s", "", "");
+    world.add("one");
+    world.arrive(1, 1, "p", "", "");
+    world.heard(presence(object! { "worldOnline": 1u32, "zoneOnline": object! {} }));
+    // The original is busy while another server starts. It has somebody more, and nobody here has heard of it.
+    world.sites[0].answers = false;
+    world.add("two");
+    world.arrive(0, 9, "r", "", "");
+    world.wait(30_000);
+    world.wait(800);
+    assert_eq!(world.got(1), "");
+    world.sites[0].answers = true;
+    world.wait(30_000);
+    assert_eq!(world.got(1), online(3, 0));
+}
+
+#[test]
+fn one_that_never_answers_keeps_nobody_who_is_gone()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two"]);
+    // The silent listener asks no questions of its own.
+    world.add_original();
+    world.arrive(0, 1, "p", "", "");
+    world.arrive(1, 2, "q", "", "");
+    // One listens and never answers, and another one is killed.
+    world.sites[2].answers = false;
+    world.sites[1].listens = false;
+    for _ in 0..2 {
+        world.wait(30_000);
+        world.wait(800);
+        assert_eq!(world.got(1), "");
+    }
+    world.wait(30_000);
+    world.wait(800);
+    assert_eq!(world.got(1), online(1, 0));
+    // Now it asks only every five minutes, until everybody answers.
+    let has_asked = |world: &mut World| world.channels().iter().any(|it| it == linkwire::REQUESTS);
+    assert!(has_asked(&mut world));
+    for _ in 0..29 { world.wait(10_000); }
+    assert!(!has_asked(&mut world));
+    world.sites[2].answers = true;
+    world.wait(10_000);
+    assert!(has_asked(&mut world));
+    // From then on it notices again within 30 seconds who comes and goes.
+    world.sites[2].listens = false;
+    world.wait(30_000);
+    assert!(has_asked(&mut world));
+}
+
+/// This server asks who is there and hears itself and one answer, but Redis doesn't say who else has heard the question.
+fn half_a_count(others: &mut Others, now: u64, people: usize) -> Vec<Work>
+    panics_only_if { ⊤ }
+{
+    let hub = Hub::new(9, b"test".to_vec());
+    others.listening(now, Some(vec![linkwire::answers("one"), linkwire::answers("orig")]));
+    let work = others.step(now, &hub);
+    let [Work::Ask { id, .. }] = work.as_slice() else { panic!("a question") };
+    others.heard(now, Heard::Echo(id.clone()));
+    let anna = linkwire::Person { id: "n1".to_string(), player: "p".to_string(), rooms: Vec::new() };
+    others.heard(now, Heard::People(id.clone(), vec![anna; people]));
+    others.counted(id, None);
+    others.step(now, &hub)
+}
+
+#[test]
+fn half_a_count_is_better_than_none_and_worse_than_an_old_one()
+    panics_only_if { ⊤ }
+{
+    let mut others = Others::new(Some("one".to_string()));
+    let work = half_a_count(&mut others, 1_000, 3);
+    let Some(Work::Give(Input::Publish { values, .. })) = work.last() else { panic!("the numbers") };
+    assert!(values[0].get("worldOnline") == Some(&Json::from(3u32)));
+    // It is made again, although the same servers are there. Now the three are known.
+    assert!(half_a_count(&mut others, 31_000, 1).is_empty());
+}
+
+#[test]
+fn numbers_that_come_during_a_count_are_newer_than_it()
+    panics_only_if { ⊤ }
+{
+    let hub = Hub::new(9, b"test".to_vec());
+    let mut others = Others::new(Some("one".to_string()));
+    others.listening(1_000, Some(vec![linkwire::answers("one"), linkwire::answers("orig")]));
+    let work = others.step(1_000, &hub);
+    let [Work::Ask { id, .. }] = work.as_slice() else { panic!("a question") };
+    others.heard(1_000, Heard::Echo(id.clone()));
+    let anna = linkwire::Person { id: "n1".to_string(), player: "p".to_string(), rooms: Vec::new() };
+    others.heard(1_000, Heard::People(id.clone(), vec![anna]));
+    // One was there when it answered. Two more have come before the count ends.
+    let (channel, body) = presence(object! { "worldOnline": 3u32, "zoneOnline": object! {} });
+    others.heard(1_001, heard("one", &channel, &body).unwrap());
+    others.counted(id, Some(2));
+    let work = others.step(1_002, &hub);
+    let Some(Work::Give(Input::Publish { values, .. })) = work.last() else { panic!("the numbers") };
+    assert!(values[0].get("worldOnline") == Some(&Json::from(3u32)));
+}
+
+#[test]
+fn a_report_during_a_count_takes_no_answer_from_a_quiet_server()
+    panics_only_if { ⊤ }
+{
+    let hub = Hub::new(9, b"test".to_vec());
+    let mut others = Others::new(Some("one".to_string()));
+    let tell = |others: &mut Others, now: u64, name: &str, count: u32| panics_only_if { ⊤ } {
+        let (channel, body) = linkwire::message(Message {
+            from: name.to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(), event: "chat:presence".to_string(),
+            values: vec![object! { "worldOnline": count, "zoneOnline": object! {} }],
+        });
+        others.heard(now, heard("one", &channel, &body).unwrap());
+    };
+    tell(&mut others, 0, "two", 2);
+    tell(&mut others, 0, "three", 3);
+    others.listening(1_000, Some(vec![linkwire::answers("one"), linkwire::answers("two"), linkwire::answers("three")]));
+    let work = others.step(1_000, &hub);
+    let Some(Work::Ask { id, .. }) = work.iter().find(|it| matches!(it, Work::Ask { .. })) else { panic!("a question") };
+    others.heard(1_000, Heard::Echo(id.clone()));
+    let anna = linkwire::Person { id: "n1".to_string(), player: "p".to_string(), rooms: Vec::new() };
+    others.heard(1_000, Heard::People(id.clone(), vec![anna.clone(); 2]));
+    // Somebody comes to `two`. Now it has as many people as `three`, which has not answered yet.
+    tell(&mut others, 1_001, "two", 3);
+    others.heard(1_002, Heard::People(id.clone(), vec![anna; 3]));
+    others.counted(id, Some(3));
+    let work = others.step(1_003, &hub);
+    let Some(Work::Give(Input::Publish { values, .. })) = work.last() else { panic!("the numbers") };
+    assert!(values[0].get("worldOnline") == Some(&Json::from(6u32)));
+}
+
+#[test]
+fn a_sum_has_only_so_many_servers_and_zones()
+    panics_only_if { ⊤ }
+{
+    let hub = Hub::new(9, b"test".to_vec());
+    let mut others = Others::new(Some("one".to_string()));
+    let zones = |from: usize, to: usize| Json::Object((from..to).map(|i| (format!("z{i}"), Json::from(1u32))).collect());
+    let mut tell = |name: &str, count: u32, zones: Json| panics_only_if { ⊤ } {
+        let (channel, body) = linkwire::message(Message {
+            from: name.to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(), event: "chat:presence".to_string(),
+            values: vec![object! { "worldOnline": count, "zoneOnline": zones }],
+        });
+        others.heard(0, heard("one", &channel, &body).unwrap());
+    };
+    tell("a", 5, zones(0, 600));
+    tell("b", 5, zones(600, 1_200));
+    // One alone never has so many.
+    tell("c", 5, zones(0, 1_001));
+    for i in 0..100 { tell(&format!("s{i}"), 1, object! {}); }
+    let work = others.step(0, &hub);
+    let [Work::Say(_, _), Work::Give(Input::Publish { values, .. })] = work.as_slice() else { panic!("the sum") };
+    assert!(values[0].get("worldOnline") == Some(&Json::from(72u32)));
+    let Some(Json::Object(zones)) = values[0].get("zoneOnline") else { panic!("zones") };
+    assert_eq!(zones.len(), 1_000);
+}
+
+#[test]
+fn a_message_names_only_so_many_connections()
+    panics_only_if { ⊤ }
+{
+    let hub = Hub::new(9, b"test".to_vec());
+    let mut others = Others::new(Some("one".to_string()));
+    others.own(0, say("a", "chat:zone:z"));
+    let work = others.step(0, &hub);
+    let [Work::Ask { id, .. }] = work.as_slice() else { panic!("a question") };
+    others.counted(id, Some(2));
+    others.heard(0, Heard::Echo(id.clone()));
+    let people = (0..5_001).map(|i| linkwire::Person { id: format!("n{i}"), player: "p".to_string(), rooms: Vec::new() }).collect();
+    others.heard(0, Heard::People(id.clone(), people));
+    assert!(matches!(others.step(0, &hub).as_slice(), [Work::Read(_, players)] if *players == ["p"]));
+    others.members(0, "chat:zone:z", Some(known(&[("p", true)])));
+    let mut named = Vec::new();
+    for it in others.step(0, &hub) {
+        if let Work::Say(_, body) = it { named.push(linkwire::read_message(&body).unwrap().rooms.len()); }
+    }
+    assert_eq!(named, [5_000, 1]);
+}
+
+#[test]
+fn a_server_that_is_gone_is_forgotten()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two", "three"]);
+    world.arrive(0, 1, "p", "", "");
+    world.arrive(1, 2, "q", "", "");
+    world.arrive(2, 3, "r", "", "");
+    // It says goodbye.
+    world.hub(1, Input::Stop);
+    world.run();
+    assert_eq!((world.got(1), world.got(3)), (online(2, 0), online(2, 0)));
+    world.sites[1].listens = false;
+    // This one is killed, and another one starts in the same moment.
+    world.sites[2].listens = false;
+    world.sites[1].name = "four";
+    world.sites[1].listens = true;
+    world.wait(30_000);
+    assert_eq!(world.got(1), online(1, 0));
+}
+
+#[test]
+fn an_answer_tells_about_everybody_whom_a_server_reads()
+    panics_only_if { ⊤ }
+{
+    let question = || Request {
+        from: "orig".to_string(), id: "q".to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(), wish: Wish::People,
+    };
+    let mut hub = Hub::new(2_000, b"test".to_vec());
+    let long = "0123456789-abcdef-0123456789-abcdef-0123456789-abcdef-0123456789";
+    for ticket in 0..1_600 {
+        let socket = format!("{long}{ticket}")[4..].to_string();
+        let sid = format!("s{ticket}");
+        hub.step(now(0), Input::Open { ticket, address: ticket as u128, websocket: true, sid, socket: socket.clone() });
+        hub.step(now(0), ws(ticket, &auth(&format!("{long}{ticket}")[4..], 900)));
+        let place = Membership { zone: Some(long.to_string()), guild: Some(long.to_string()) };
+        hub.step(now(0), Input::Membership(socket, 1, Some(place)));
+    }
+    let (_, body, whole) = answer(&hub, question()).unwrap();
+    assert!(linkwire::read_people(&body).unwrap().1.len() == 1_600 && whole);
+    // The names of these rooms alone are longer than what a server reads. Whoever asks learns about the first people.
+    let mut hub = Hub::new(9, b"test".to_vec());
+    for ticket in 1..=8 {
+        login(&mut hub, ticket, &format!("p{ticket}"));
+        let place = Membership { zone: Some("z".repeat(1 << 20)), guild: None };
+        hub.step(now(0), Input::Membership(format!("n{ticket}"), 1, Some(place)));
+    }
+    let (_, body, whole) = answer(&hub, question()).unwrap();
+    assert!(linkwire::read_people(&body).unwrap().1.len() == 6 && !whole);
+}
+
+#[test]
+fn a_connection_that_breaks_again_and_again_asks_for_nobody()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one"]);
+    world.add_original();
+    world.arrive(1, 1, "p", "", "");
+    world.now += 30_000;
+    // An answer to its question is too long, and the connection ends with it. Then the same question waits for five minutes.
+    world.sites[1].answers = false;
+    world.sites[0].others.joined(world.now);
+    world.run();
+    assert!(!std::mem::take(&mut world.said).is_empty());
+    for _ in 0..30 {
+        world.sites[0].others.joined(world.now);
+        world.wait(9_900);
+    }
+    assert!(world.said.is_empty());
+    world.sites[1].answers = true;
+    world.wait(10_000);
+    assert_eq!(world.channels(), ["socket.io-request#/#", "socket.io-response#/#one#", "socket.io#/#chat:world#"]);
+}
+
+#[test]
+fn a_count_keeps_the_names_of_unchanged_servers()
+    panics_only_if { ⊤ }
+{
+    for (neighbours, here, arrivals, total) in [(1, 0, 1, 3), (4, 1, 2, 8), (1, 1, 1, 4)] {
+        let mut world = World::new(&["one", "two", "three"]);
+        world.arrive(0, 1, "p", "z", "");
+        for i in 0..neighbours { world.arrive(1, 2 + i, &format!("q{i}"), "z", ""); }
+        world.arrive(2, 6, "r", "z", "");
+        if here == 0 {
+            world.hub(2, Input::Gone(6));
+            world.wait(1_000);
+        }
+        world.wait(30_000);
+        world.got.clear();
+        for i in 0..arrivals {
+            let player = format!("new{i}");
+            world.places.insert(player.clone(), ("z", ""));
+            world.hub(2, open(7 + i, true));
+            world.hub(2, ws(7 + i, &auth(&player, 900)));
+        }
+        world.wait(1_000);
+        assert_eq!(world.got(1), online(total, total));
+    }
+}
+
+#[test]
+fn a_failed_look_after_a_break_is_repeated_in_two_seconds()
+    panics_only_if { ⊤ }
+{
+    let hub = Hub::new(9, b"test".to_vec());
+    let mut others = Others::new(Some("one".to_string()));
+    others.joined(1_000);
+    assert!(matches!(others.step(1_000, &hub).as_slice(), [Work::Look(_)]));
+    others.listening(1_100, None);
+    assert!(others.step(3_099, &hub).is_empty());
+    assert!(matches!(others.step(3_100, &hub).as_slice(), [Work::Look(_)]));
+}
+
+#[test]
+fn after_a_break_nobody_waits_for_a_new_count()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two"]);
+    world.arrive(0, 1, "p", "", "");
+    world.arrive(1, 2, "q", "", "");
+    // The connection breaks just before the next poll.
+    world.now += 30_000;
+    world.got.clear();
+    // The second server is killed while the first one hears nobody. The last count had every answer, so it has not ended the connection.
+    world.sites[1].listens = false;
+    world.sites[0].others.joined(world.now);
+    world.wait(1_000);
+    assert_eq!(world.got(1), online(1, 0));
+}
+
+#[test]
+fn an_idle_server_is_silent()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two"]);
+    assert_eq!(std::mem::take(&mut world.looks), 2);
+    for _ in 0..100 { world.wait(10_000); }
+    assert!(world.said.is_empty() && world.looks == 0);
+    // With somebody online each recounts every 30 seconds. An unchanged sum needs no broadcast.
+    world.arrive(0, 1, "p", "z", "g");
+    world.looks = 0;
+    for _ in 0..60 { world.wait(10_000); }
+    assert_eq!(world.looks, 40);
+    let channels = world.channels();
+    assert_eq!(channels.iter().filter(|c| c.as_str() == linkwire::REQUESTS).count(), 40);
+    assert_eq!(channels.iter().filter(|c| c.starts_with(linkwire::ANSWERS)).count(), 40);
+    assert_eq!(channels.len(), 80);
+}
+
+#[test]
+fn nonsense_changes_nothing()
+    panics_only_if { ⊤ }
+{
+    let mut world = four();
+    for value in [
+        Json::Null, object! {}, object! { "worldOnline": 1u32 }, object! { "worldOnline": "1", "zoneOnline": object! {} },
+        object! { "worldOnline": Json::Number(-1.0), "zoneOnline": object! {} },
+        object! { "worldOnline": Json::Number(1e7), "zoneOnline": object! {} },
+        object! { "worldOnline": 9u32, "zoneOnline": object! { "z": Json::Null } }, object! { "worldOnline": 9u32, "zoneOnline": vec![1u32] },
+        // Its own part is broken, so the rest isn't the part of an original either.
+        object! { "worldOnline": 9u32, "zoneOnline": object! {}, "ownWorldOnline": "9", "ownZoneOnline": object! {} },
+    ] {
+        world.redis(presence(value));
+    }
+    for said in [
+        (linkwire::REQUESTS, &b"{}"[..]), (linkwire::ANSWERS, b"{}"), (linkwire::CHAT, b"{}"), (linkwire::MESSAGES, b"\x90"),
+        ("other", b"{}"), ("", b""),
+        // The answer for another server, one that nobody has asked for, and a question with a number that means nothing.
+        (linkwire::ANSWERS, br#"{"requestId":"orig-1","sockets":[]}"#), (linkwire::ANSWERS, br#"{"requestId":"one-99","sockets":[]}"#),
+        (linkwire::REQUESTS, br#"{"uid":"orig","requestId":"q","type":6,"opts":{"rooms":["p"]}}"#),
+    ] {
+        assert!(heard("one", said.0, said.1).is_none() || said.1.ends_with(br#""one-99","sockets":[]}"#));
+        world.redis((said.0.to_string(), said.1.to_vec()));
+    }
+    world.said.clear();
+    world.run();
+    for ticket in 1..=4 { assert_eq!(world.got(ticket), ""); }
+    assert!(world.said.is_empty());
+}
+
+#[test]
+fn a_server_alone_asks_only_the_database()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(9, b"test".to_vec());
+    login(&mut hub, 1, "p");
+    hub.step(now(0), membership(1, 1));
+    let mut others = Others::new(None);
+    others.own(0, say("a", "chat:zone:z"));
+    others.own(0, say("b", "chat:world"));
+    others.own(0, Input::Revoke("q".to_string(), "logout".to_string()));
+    let work = others.step(0, &hub);
+    let [Work::Give(Input::Publish { .. }), Work::Give(Input::Revoke(_, _)), Work::Read(room, players)] = work.as_slice() else { panic!() };
+    assert!(room == "chat:zone:z" && *players == ["p"]);
+    // Only the first failure in a row is new.
+    assert!(others.members(0, "chat:zone:z", None));
+    others.step(250, &hub);
+    assert!(!others.members(250, "chat:zone:z", None));
+    others.step(500, &hub);
+    assert!(!others.members(500, "chat:zone:z", Some(known(&[("p", true)]))));
+    assert!(matches!(others.step(500, &hub).as_slice(), [Work::Give(Input::Publish { .. })]));
+    others.own(500, say("c", "chat:zone:z"));
+    others.step(500, &hub);
+    assert!(others.members(500, "chat:zone:z", None));
+    // Its hub tells the numbers itself, in the words of the original.
+    assert!(sent(&hub.step(now(1000), Input::Tick), 1, r#"42["chat:presence",{"worldOnline":1,"zoneOnline":{"z":1}}]"#));
+}

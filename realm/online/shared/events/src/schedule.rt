@@ -51,6 +51,8 @@ pub fn create_boss_encounter(
     mob_template_id: &str,
     base_hp: i32,
 ) -> Work<BossEncounter> {
+    // The boss of a player's discovery does not come through `spawn`.
+    tx.strict()?;
     let next_round_at = Some(time_ms(tx.now.saturating_add(BOSS_INITIAL_WAIT_MS))?);
     BossEncounter {
         event_id: event_id.to_string(),
