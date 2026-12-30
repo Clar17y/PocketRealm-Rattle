@@ -481,7 +481,15 @@ impl Awards {
         tx.rng.count = tx.rng.count.saturating_add(3);
         let new_key = *CONTRACT_KEYS.get(offer.kind as usize).ok_or(Fault::BadRow)?;
 
-        tx.ask("DELETE FROM guild_contracts WHERE id=$1::text", &[&contract_id])?;
+        if tx.shared() {
+            let gone = tx.ask("DELETE FROM guild_contracts WHERE id=$1::text AND guild_id=$2::text AND status='active'",
+                              &[&contract_id, &guild_id])?;
+            if gone.rows_affected() != Some(1) {
+                return Ok(Outcome::Refuse(self.error(400, "INVALID_CONTRACT", "Invalid contract")));
+            }
+        } else {
+            tx.ask("DELETE FROM guild_contracts WHERE id=$1::text", &[&contract_id])?;
+        }
         rows::guild_contracts::GuildContract {
             guild_id: guild_id.clone(),
             contract_key: new_key.to_string(),
