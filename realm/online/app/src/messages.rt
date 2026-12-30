@@ -176,7 +176,7 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    // After commit on the worker, before HTTP success. Never replay a disconnect after a new login.
+    // Try both after commit on the worker, before HTTP success. Never repeat a possible disconnect.
     pub fn revoke(&self, done: &mut Done, bell: &Bell) {
         done.live.retain(|event| {
             let Target::Revoke(room) = &event.to else { return true };
@@ -185,7 +185,7 @@ impl Shared {
             let _ = self.answers.send(Answer::Revoked(Input::Revoke(room.clone(), reason)));
             bell.ring();
             for (channel, body) in notices {
-                let _ = self.store.ask(&[b"PUBLISH", channel.as_bytes(), &body], PATIENCE);
+                self.store.publish_now(channel, body);
             }
             false
         });

@@ -10,7 +10,7 @@ const PLACES: usize = 4096;
 /// 16 MiB.
 const BYTES: usize = 16_777_216;
 /// Keys to delete that are kept while Redis is away. Beyond that a key stays until its own end: a cached value for ten
-/// minutes at most, the stats of a raid room for two hours, a room fight by hand for 84 hours.
+/// minutes at most, the stats of a raid room for two hours.
 const KEYS: usize = 65_536;
 /// Nobody wants to hear a message that is older.
 const FRESH: Duration = Duration::from_secs(5);

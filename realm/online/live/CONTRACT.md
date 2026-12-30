@@ -82,13 +82,15 @@ that is quiet, and one that was killed is forgotten. If an answer is missing or 
 next look asks again. Without old numbers the answers that came count until then. If an answer is missing in three counts in a row, those
 that came have to be enough, because somebody may listen and never answer. Then the next count comes only after five minutes, until one
 is complete again. A count in which this server did not hear itself, or Redis named no listeners, says nothing and is not one of the three.
-These answers have no name in them. The first time that a server tells its
+These answers have no name in them. After a complete count, each known server keeps its name on one
+answer with the same world and zone counts. A report during the count takes precedence.
+The first time that a server tells its
 numbers, they replace the nearest part without a name. With several quiet originals this can be wrong until each has told once. It can
 also be wrong if the first count of a new server is partial: a server whose answer was missing can then take the place of another one
 until the next count that is complete, usually 30 seconds later.
 An answer that is too long for the link ends the connection that listens. So if an answer was still missing when this connection broke,
 the same count waits until five minutes after the last one. After a complete count a new connection counts again as soon as 30 seconds
-have passed since then.
+have passed since then. If Redis gives no list after reconnection, we ask for the list again in two seconds.
 
 Limits: 256 messages in one room, for 30 seconds while the database gives no answer. After a failure 250 ms until the next try.
 64 other servers, 1,000 zones and a million people in the shared numbers of one server. A solo server counts every occupied zone.

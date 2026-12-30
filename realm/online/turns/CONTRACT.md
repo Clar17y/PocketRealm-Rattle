@@ -11,6 +11,7 @@ The elapsed-time clauses on `known` preserve the fractional cycle and leave a fu
 The proved `regen` and `bank` rules compute the displayed balance, progress and time to cap.
 A successful write updates exactly the locked bank. A refusal leaves it alone.
 In a shared world a spend or refund stores the later of the bank's time and the transaction time.
+The stored time can lead the transaction by at most one second, even after a clock correction.
 Alone it stores the transaction time as before.
 
 `checked_change` maps zero, a missing bank and insufficient funds to the standard turn refusals.

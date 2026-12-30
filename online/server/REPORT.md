@@ -152,7 +152,7 @@ The release script does not start this laboratory.
 
 The release script runs three trials against a small Redis of their own: [the connection](../../realm/online/trial/link.py),
 [the wheel, the week and the waits](../../realm/online/trial/shared_world.py) and
-[bosses, raids and remembered values](../../realm/online/trial/beside.py). Of the runtime faults below 48 belong to these
+[bosses, raids and remembered values](../../realm/online/trial/beside.py). Of the runtime faults below 56 belong to these
 three, and five of the proof faults to the [reader of live messages](../../realm/online/link/wire/CONTRACT.md). Unit tests
 read messages that the original's libraries wrote. Runtime faults also test the order of logout and the
 delivery of accepted chat during shutdown. The replay runs without `SHARED_WORLD`.
@@ -215,7 +215,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 127 edits to fail at the intended proof clause,
-91 harmless edits to build and 114 runtime faults to be seen (19 by `beside.py`, 13 by `check.py`, 6 by `discord_desk.py`, 4 by `discord_links.py`, 6 by `faults.py`, 12 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 8 by `rounds.py`, 2 by `settle.py`, 17 by `shared_world.py`, 10 by `storm.py`).
+91 harmless edits to build and 122 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 6 by `discord_desk.py`, 4 by `discord_links.py`, 6 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 8 by `rounds.py`, 2 by `settle.py`, 19 by `shared_world.py`, 10 by `storm.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,

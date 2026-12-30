@@ -105,7 +105,10 @@ fn a_fight_by_hand_looks_at_other_websites() {
         let act = || if round { Action::Round("nest".into(), None) } else { Action::Abandon(None, Some("nest".into())) };
         for (said, elsewhere) in [(Ok(Answer::Text(vec![1])), Ok(true)), (Ok(Answer::Nothing), Ok(false)),
                                   (Ok(Answer::Number(1)), Err(Away)), (Err(Away), Err(Away))] {
-            assert_eq!(look(act(), said), (elsewhere, 0, "GET encounter-combat:p:nest".into()));
+            let (seen, wait, command) = look(act(), said);
+            assert_eq!((seen, wait), (elsewhere, 0));
+            assert!(command.starts_with("EVAL ") && command.ends_with(" 1 encounter-combat:p:nest"));
+            assert!(command.contains("STRLEN") && command.contains("GETRANGE',k,0,1999") && command.contains("GETRANGE',k,-2000,-1"));
         }
     }
     for fight in [false, true] {

@@ -149,6 +149,7 @@
   "observations": "954e4812a058f8fa3d9c1ae03642a27258f862d58fa8665102209007d9b07f3a",
   "plan": {
     "beside.py": {
+      "abandon_other": "stray_site",
       "any_round": "boss",
       "blind_delete": "replacement",
       "blind_round": "unknown",
@@ -165,9 +166,12 @@
       "seen_number": "next_room",
       "stale_membership": "membership",
       "stray_round": "rooms",
+      "switch_site": "stray_site",
       "two_fights": "rooms",
       "unchecked_seat": "unanswered",
-      "wait_expiry": "expiry"
+      "unlock_other": "stray_site",
+      "wait_expiry": "expiry",
+      "whole_fight": "long_fight"
     },
     "check.py": {
       "assume": "lost",
@@ -305,8 +309,10 @@
       "held_messages": "unsaved",
       "last_before_stop": "farewell",
       "late_join": "joining",
+      "lost_logout": "stalled_logout",
       "refused_ping": "alive",
       "rejoin": "rejoining",
+      "replay_logout": "stalled_logout",
       "resting_farewell": "farewell",
       "short_question": "late",
       "solo_setting": "alone",
@@ -486,11 +492,13 @@
       "endless_look": "endless",
       "fourth_contract": "contract",
       "fourth_daily": "daily",
+      "frozen_bank": "fast_clock",
       "late_bet": "late",
       "no_marks": "mondays",
       "one_realm": "seasonal",
       "own_count": "signing",
       "phase_back": "ahead",
+      "repeat_phase": "ahead",
       "rewind": "rewind",
       "second_crowns": "crowns",
       "second_round": "openers",

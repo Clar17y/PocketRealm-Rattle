@@ -272,7 +272,8 @@ def trial_edits():
     outside = outside_edits(helper)
     paths = ("works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt",
              "parts/entry/src/starter.rt", "parts/office/src/wheel.rt", "parts/rounds/src/raid_stats.rt", "limits/waits/src/lib.rt",
-             "parts/rounds/src/boss_resolve.rt", "link/src/link.rt", "link/src/listen.rt", *helper.REPAIRS, *outside)
+             "parts/rounds/src/boss_resolve.rt", "parts/battle/src/lib.rt", "parts/battle/src/sites.rt",
+             "link/src/link.rt", "link/src/listen.rt", *helper.REPAIRS, *outside)
     for name in dict.fromkeys(paths):
         text = (ONLINE / name).read_text(encoding="utf8")
         changed = helper.change(name, text)

@@ -645,8 +645,12 @@ after a failure not at all. `/health/ready` only says how the database is. Watch
 | `Redis is away. …` and `Redis is back.` | The reason follows. The second line comes with the first command that works again. |
 | `No messages come from Redis. …` and `Messages come from Redis again.` | The same for what the other servers say. |
 | `A command to Redis failed. It refuses with the code CODE.` | Redis is there but refuses, for example `OOM` without free memory, `MISCONF` if it cannot save to its disk or `READONLY` on a copy. Nobody gets a lock, and keys that Redis refuses to delete are tried again. With `OOM` and `MISCONF` live messages go on. On a copy they reach only the servers that listen to this copy. With other codes messages can be lost. At most once a minute. |
-| `COUNT live messages may be missing on the other servers.` | Redis was away for more than five seconds, or a connection broke while they went out. Chat messages are still in the history. A sign-out can be among the lost ones. Then a window on another website stays connected until its token ends. After any break, also a short one, messages can be lost without this line, because the other servers first have to connect again. |
+| `COUNT live messages may be missing on the other servers.` | The queue filled, a message waited over five seconds or a write went unconfirmed. The count appears after the next successful batch. Chat stays in the history. A sign-out can be among the lost messages. A window elsewhere can then stay connected until its token ends. A listener can miss messages during reconnection without this line. |
 | `TIME - background answer 503 BUSY full` | More people are in one place than one answer to another server can name. The last ones miss messages from other websites there. |
+
+After a sign-out or password change Rattle tries both notices before replying. If the link cannot start
+a write, the notice can wait up to five seconds in the queue. A delayed order can close a newly opened window.
+Once a write starts, Rattle never repeats it, even if the reply is lost.
 
 These lines never show the address, the password, a key or a value.
 

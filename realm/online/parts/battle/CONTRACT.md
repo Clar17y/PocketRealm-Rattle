@@ -65,12 +65,15 @@ In `recovery`, `resolve-twice`, the original returns 500 for the first order and
 Here an automatic order waits behind a pending automatic order or manual round for the same player and site.
 It then costs nothing and returns 404 if the site is gone or 409 if it remains.
 The overlap check cannot prevent a second charge after a lost response.
-A round without a manual session on any website clears the lockout and returns 400. A terminal refusal can end the session at no cost.
+A round without a manual session on any website returns 400. Alone it clears the lockout.
+A terminal refusal can end the session at no cost.
 If a login outlives its player, fresh entry returns 404. Alone, a manual start can still resume a saved fight.
 Abandoning that site deletes the fight and reports zero sites. The original returns 500 on entry and abandonment
 because it cannot update the missing player.
 
 In a shared world any Rattle server can finish a fight by hand saved in PostgreSQL.
+A round without a fight and a single abandonment clear only the lock of the named site.
+A live fight in the current room and zone blocks manual and automatic starts at another site with 409.
 Under the player lock, before a start can set the site again or a round can use the saved pools,
 we check that the player is still locked into that site. If the lock has gone or changed, we forget
 the displaced fight and return 400 `NO_COMBAT_SESSION` without changing pools, turns or the new lock.
@@ -80,7 +83,9 @@ An original keeps a separate fight in Redis under `encounter-combat:PLAYER:SITE`
 round we ask for that key. With no fight of our own in that room a live key gives 409 `COMBAT_SESSION_ELSEWHERE`.
 Automatic play checks under the player lock (up to 500 ms), refuses a live key with 409 and an unanswered
 check with 503 `COMBAT_SESSION_UNAVAILABLE`. After a successful terminal round or single-site abandonment
-we ask Redis once to remove the exact value seen before the transaction, only after confirmed commit.
+we ask Redis once to delete the fight, only after confirmed commit. Redis compares the byte length
+and the first and last 2,000 bytes with those read before the transaction. A change confined to the
+middle that preserves the length can go unnoticed.
 An unknown commit or a missed deletion can leave the fight there until expiry. We never queue a blind deletion.
 An original cannot see our fights. A site that has gone
 while the player is still locked into it ends the fight only in its last round, as in the original (recording `rooms`, `gone-round-1`).

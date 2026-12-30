@@ -32,6 +32,9 @@ because that says nothing about Redis. `lock` takes nothing but `OK` for a lock,
 
 ## Notices
 
+`publish_now` tries directly for up to half a second. If the pool rests or no connection opens,
+it calls `send`. Once a write starts, even a missing answer only adds to the count of possible losses.
+
 `send` never waits. One thread keeps the order and sends up to 64 commands at once. 4,096 commands or 16 MiB can wait.
 A message goes out at most once. It is dropped after 5 seconds, when the queue is full, and when its connection breaks.
 A key to delete is never dropped, except beyond 65,536 of them during one outage. Then each goes out once, before

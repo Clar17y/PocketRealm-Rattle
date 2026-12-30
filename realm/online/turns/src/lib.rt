@@ -104,7 +104,8 @@ pub fn change(tx: &mut Tx<'_>, player: &str, amount: u32, refund: bool) -> Work<
         _ => return Err(Fault::BadRow),
     }
     // A slower server counted no growth. It must not let a faster one count the same second again.
-    let saved = if tx.shared() { now.max(last) } else { now };
+    // Only one second of skew is allowed. A corrected clock must not freeze the bank for hours.
+    let saved = if tx.shared() { now.max(last).min(now.saturating_add(1_000)) } else { now };
     let changed = tx.ask(WRITE, &[&player, &step.balance, &step.progress, &saved])?;
     if changed.rows_affected() != Some(1) { return Err(Fault::BadRow); }
     Ok(Change::Saved(step))

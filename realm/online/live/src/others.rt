@@ -530,6 +530,7 @@ impl Others {
 
     /// The channels for answers to a single server. Everybody who is there has one. None if Redis has no answer.
     pub fn listening(&mut self, now: u64, channels: Option<Vec<String>>) {
+        if channels.is_none() && !self.counted { self.look = Some(now.saturating_add(2_000)); }
         let (Some(name), Some(servers)) = (&self.name, channels) else { return };
         // Without this server among them it doesn't hear the others at the moment, and `joined` comes later.
         if !servers.contains(&linkwire::answers(name)) { return; }
@@ -559,6 +560,16 @@ impl Others {
         let before = std::mem::take(&mut self.parts);
         for people in &question.answers {
             self.parts.push(Part { name: String::new(), numbers: Numbers::of(people), since: question.since });
+        }
+        // Reserve each unchanged answer once before assigning newer reports to the nearest remaining part.
+        if self.counted {
+            for old in &before {
+                if old.name.is_empty() { continue; }
+                if let Some(part) = self.parts.iter_mut().find(|p| p.name.is_empty()
+                    && p.numbers.world == old.numbers.world && p.numbers.distance(&old.numbers) == 0) {
+                    part.name = old.name.clone();
+                }
+            }
         }
         // Whoever has told its numbers in the meantime knows them better.
         for Part { name, numbers, since } in before {

@@ -244,12 +244,13 @@ def ahead(program):
         page(one)
         later(box, 49.2 - time.time() + json.loads(box.keys[CURRENT])["startedAt"] / 1000)
         box.put(PHASE, "spinning", 70)
-        known = len(box.heard("SET"))
+        known = len(box.heard("EVAL"))
         body = page(one)[1]
         # Whoever changes the phase announces it, so silence towards Redis is silence towards the players.
         assert body["phase"] == "betting" and box.keys[PHASE] == "spinning", ("the phase went back", body["phase"], box.keys[PHASE])
-        time.sleep(1)
-        assert page(one)[1]["phase"] == "spinning" and len(box.heard("SET")) == known, box.heard("SET")[known:]
+        # Only in the last second of spinning does the one-second look ahead stop matching it.
+        later(box, 59.2 - time.time() + json.loads(box.keys[CURRENT])["startedAt"] / 1000)
+        assert page(one)[1]["phase"] == "spinning" and len(box.heard("EVAL")) == known, "repeated phase announcement"
 
 
 def overtaken(program):
@@ -398,6 +399,17 @@ def bank_time(program, credit):
 def rewind(program):
     """A clock 900 ms behind spends without moving the bank's starting time back."""
     bank_time(program, False)
+
+
+def fast_clock(program):
+    """A clock that ran hours ahead costs at most one more second after a spend."""
+    with world(program) as (_, start):
+        one, who = start(), player(1)
+        sql(f"""UPDATE turn_banks SET current_turns=1000,regen_progress=0,last_regen_at=now()+interval '2 hours'
+                WHERE player_id='{who}'""")
+        assert one.ask("POST", "/api/v1/casino/exchange", who, {"turns": 10})[0] == 200
+        assert sql(f"""SELECT current_turns FROM turn_banks WHERE player_id='{who}'
+                       AND last_regen_at <= now()+interval '1 second'""") == [["990"]], "bank still hours ahead"
 
 
 def credit(program):
@@ -729,7 +741,7 @@ def interrupted_week(program):
 
 
 TESTS = (openers, draw, lost, stranger, ahead, overtaken, late, stuck, unheard, forgotten, absent, away, signing, endless, chatting,
-         practice, rewind, credit, daily, contract, activation, crowns, mondays, seasonal, interrupted_week)
+         practice, rewind, credit, fast_clock, daily, contract, activation, crowns, mondays, seasonal, interrupted_week)
 
 
 if __name__ == "__main__":

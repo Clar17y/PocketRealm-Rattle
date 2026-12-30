@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use tls::client::{ClientConfig, ServerName};
 use tls::stream::{ConnectError, TlsStream};
 
-/// Nothing that the game asks for comes near these. An answer has at most 2 MiB, and one text in it 1 MiB.
+/// An answer has at most 2 MiB, and one text in it 1 MiB. Ask only for the ends of a long fight.
 pub const SHORT: Limits = Limits { max_depth: 8, max_elements: 10_000, max_bulk: 1_048_576, max_line: 16_384, max_reply: 2_097_152 };
 /// For what the others say. An original tells over 1 KiB about each person in a room, all in one text.
 pub const LONG: Limits = Limits { max_depth: 8, max_elements: 10_000, max_bulk: 8_388_608, max_line: 16_384, max_reply: 9_437_184 };
@@ -122,9 +122,15 @@ impl Socket {
         nothing && self.line.bare().set_nonblocking(false).is_ok()
     }
 
-    pub fn say(&mut self, mut bytes: &[u8], end: Instant) -> Result<(), Trouble> {
+    pub fn say(&mut self, bytes: &[u8], end: Instant) -> Result<(), Trouble> {
+        self.write_command(bytes, end, &mut false)
+    }
+
+    pub fn write_command(&mut self, mut bytes: &[u8], end: Instant, started: &mut bool) -> Result<(), Trouble> {
         while !bytes.is_empty() {
             self.line.until(end)?;
+            // Even a failed write can have put bytes on the wire through TLS.
+            *started = true;
             // Somebody who reads slowly lets each call get a little further. So no call has too much to do.
             match self.line.write(bytes.get(..65536).unwrap_or(bytes)) {
                 Ok(0) => return Err(Trouble::Broken),

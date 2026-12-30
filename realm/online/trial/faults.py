@@ -97,6 +97,8 @@ CASES = {
         "endless_count": ("endless", r"AssertionError\(\('no end after', 401\)\)"),
         "double_credit": ("absent", r"AssertionError\(\[\[.*'f'\].*\]\)"),
         "phase_back": ("ahead", r"AssertionError\(\('the phase went back', 'betting', 'betting'\)\)"),
+        "repeat_phase": ("ahead", r"AssertionError\('repeated phase announcement'\)"),
+        "frozen_bank": ("fast_clock", r"AssertionError\('bank still hours ahead'\)"),
     },
     "beside.py": {
         "unchecked_seat": ("unanswered", r"AssertionError\(\('unchecked seat', 200, 800\)\)"),
@@ -104,6 +106,10 @@ CASES = {
         "old_room": ("old_room", r"AssertionError\(\('old room', 200, 950\)\)"),
         "displaced": ("displaced", r"AssertionError\(\('displaced', 'round', 200\)\)"),
         "blind_delete": ("replacement", r"AssertionError\('deleted a replacement fight'\)"),
+        "whole_fight": ("long_fight", r"AssertionError\('long fight left in Redis'\)"),
+        "unlock_other": ("stray_site", r"AssertionError\(\('lost fight', 'round'\)\)"),
+        "abandon_other": ("stray_site", r"AssertionError\(\('lost fight', 'abandon'\)\)"),
+        "switch_site": ("stray_site", r"AssertionError\(\('changed sites', 'start-room'\)\)"),
         "open_deadline": ("next_room", r"AssertionError\('forced from the temporary number'\)"),
         "no_resume": ("resting", r"AssertionError\(\('no first fight in the new room', \[\['0', '[1-9]\d*'\]\]\)\)"),
         "stale_membership": ("membership", r"AssertionError\(\('stale after write', 'guild/[0-9a-f-]+/join', \{'guild:member:[0-9a-f-]+': 'old', 'player:zone:[0-9a-f-]+': 'old'\}\)\)"),
@@ -125,6 +131,8 @@ CASES = {
         "solo_setting": ("alone", r"IndexError\('list index out of range'\)"),
         "closed_board": ("last_chat", r"AssertionError\('last chat lost during shutdown'\)"),
         "early_logout": ("logout", r"AssertionError\('early logout reply'\)"),
+        "lost_logout": ("stalled_logout", r"AssertionError\('lost logout during Redis rest'\)"),
+        "replay_logout": ("stalled_logout", r"AssertionError\('repeated logout after lost reply'\)"),
         "rejoin": ("rejoining", r"AssertionError\('subscribed after stop'\)"),
         "held_messages": ("unsaved", r"AssertionError\('a message waits for refused keys', \[.*\]\)"),
         "resting_farewell": ("farewell", r"AssertionError\(\('no last try during the rest', \d+, \[.*\]\)\)"),
@@ -185,6 +193,8 @@ def change(path, text):
         text = either(text, fault, old, new)
     if path == "app/src/settings.rt":
         return either(text, "solo_setting", '(sharing || *key != "REDIS_URL") && close(&upper, key)', "close(&upper, key)")
+    if path == "turns/src/lib.rt":
+        return either(text, "frozen_bank", "now.saturating_add(1_000)", "u64::MAX")
     if path == "parts/rounds/src/turn.rt":
         seat = "onlinelink::exists(store, &key(id)).unwrap_or(true)"
         return either(text, "unchecked_seat", seat, seat.replace("true", "false"))
@@ -197,7 +207,14 @@ def change(path, text):
         text = either(text, "one_realm", "given(&mut desk, self.start, &known)",
                       'given(&mut desk, self.start, &Known { realms: vec!["permanent".to_string()], ..known })')
         return replace(text, "if given {", f'if given || {switch("no_marks")} {{')
+    if path == "parts/battle/src/lib.rt":
+        return either(text, "whole_fight", "onlinelink::sample(store, &key)",
+                      'store.ask(&[b"GET", key.as_bytes()], onlinelink::PATIENCE)')
+    if path == "parts/battle/src/sites.rt":
+        return either(text, "abandon_other", "release(tx, player, id)?", "lockout(tx, player, None)?")
     if path == "parts/battle/src/rooms.rt":
+        text = either(text, "unlock_other", "sites::release(tx, player, id)?", "sites::lockout(tx, player, None)?")
+        text = either(text, "switch_site", "!busy.is_empty()", "false")
         text = either(text, "old_room", "!manual && tx.shared()", "false")
         query = '"' + text.split('let dropped = tx.ask("', 1)[1].split('"', 1)[0] + '"'
         text = either(text, "displaced", query, replace(query, "p.gone OR", "false OR"))
@@ -230,6 +247,8 @@ def change(path, text):
         return either(text, "endless_look", "tries(store, COUNTED, key, seconds)",
                       """tries(store, b"local n=redis.call('GET',KEYS[1]); return n", key, seconds)""")
     if path == "link/src/link.rt":
+        text = either(text, "lost_logout", "!started", "false")
+        text = either(text, "replay_logout", "!started", "sent.is_err()")
         text = replace(text, "if ear.over { return false; }", f'if ear.over && !({switch("rejoin")}) {{ return false; }}')
         text = replace(text, "matches!(trouble, Trouble::Refused(_)) && batch", f'!({switch("held_messages")}) && matches!(trouble, Trouble::Refused(_)) && batch')
         text = replace(text, "!last && pool.rest", f'({switch("resting_farewell")} || !last) && pool.rest')
@@ -250,6 +269,7 @@ def change(path, text):
         text = replace(text, first, f'({first} || {switch("second_round")})')
         text = either(text, "ten_minutes", "now.saturating_sub(MS_PER_DAY)", "now.saturating_sub(600_000)")
         text = either(text, "phase_back", "round.is_ahead(now, last.as_deref())", "false")
+        text = either(text, "repeat_phase", "last == Some(phase.as_bytes())", "false")
         lock = "take(store, &round.id)? { Seat::Ours"
         return replace(text, lock, f'{switch("any_draw")} || {lock}')
     if path == "works/src/act.rt":

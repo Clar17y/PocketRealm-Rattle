@@ -140,7 +140,19 @@ impl Battle {
         if self.order.as_ref().is_some_and(|o| o.overlap) && find(tx, &self.player, id)?.is_some() {
             return Ok(self.error(409, "ENCOUNTER_SITE_UNAVAILABLE", "Encounter site is no longer available"));
         }
-        if manual && displaced(tx, &self.player, id)? { return Ok(self.missing()); }
+        if manual && displaced(tx, &self.player, id)? { return Ok(saved(self.error(400, "NO_COMBAT_SESSION", "Your earlier fight has ended. Start the room again."))); }
+        // Neither a manual nor an automatic start may displace a live fight, even if the new site is missing.
+        if tx.shared() {
+            let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+            let busy = tx.ask("SELECT 1 FROM players p JOIN rattle.room_fights f
+                ON f.player_id=p.id AND f.site_id=p.active_encounter_site_id
+                JOIN encounter_sites s ON s.id=f.site_id AND s.player_id=p.id AND s.zone_id=p.current_zone_id
+                WHERE p.id=$1::text AND f.site_id<>$2::text AND f.expires_ms>$3::bigint
+                AND s.current_room=(f.state#>>'{base,room}')::numeric", &[&self.player, &id, &now])?;
+            if !busy.is_empty() {
+                return Ok(self.error(409, "ENCOUNTER_SITE_UNAVAILABLE", "Finish or abandon your current fight first."));
+            }
+        }
         if !manual && tx.shared() {
             let store = onlinelink::shared().ok_or(Fault::BadRow)?;
             // An original may have saved its fight while we waited for the player.
@@ -225,7 +237,7 @@ impl Battle {
             if self.elsewhere.get().is_err() {
                 return Ok(self.unavailable());
             }
-            sites::lockout(tx, player, None)?;
+            sites::release(tx, player, id)?;
             return Ok(self.missing());
         };
         // The room keeps the potions and the maximum of its start. Only the plan is new.

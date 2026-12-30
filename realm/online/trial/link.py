@@ -753,7 +753,7 @@ def last_chat(program):
 
 
 def logout(program):
-    """Neither publication can still be waiting for Redis when logout succeeds."""
+    """With healthy Redis both publications finish before logout succeeds."""
     with redis() as box, newcomer(program, "LastToken", **shared(box)) as (app, who, refresh, _):
         publish = box.publish
         acknowledged = []
@@ -771,6 +771,24 @@ def logout(program):
         assert app.ask("POST", "/api/v1/auth/logout", body=refresh)[0] == 200
         assert app.stop() == 0
         assert len(acknowledged) == 2, "duplicate logout"
+
+
+def stalled_logout(program):
+    """A rest delays both notices. A lost reply to the first delays only the second."""
+    for command, delay in (("DEL", .3), ("PUBLISH", .6)):
+        with redis() as box, newcomer(program, "SlowToken", **shared(box)) as (app, who, refresh, _):
+            expected = [f"socket.io#/#{who}#", "socket.io-request#/#"]
+
+            def orders():
+                return [channel for _, channel, body in box.heard("PUBLISH") if "session:revoked" in body
+                        or (channel == expected[1] and json.loads(body)["type"] == 4)]
+
+            box.plan(command, delay, "usual")
+            status, _, taken = app.ask("POST", "/api/v1/auth/logout", body=refresh)
+            assert status == 200 and taken < 1, (status, taken)
+            eventually(lambda: len(orders()) >= 2, message="lost logout during Redis rest")
+            assert app.stop() == 0
+            assert orders() == expected, "repeated logout after lost reply"
 
 
 def hearing(_):
@@ -902,7 +920,7 @@ def stubborn(_):
 
 # The check command needs other rows than the trials before it.
 TESTS = (settings, alone, starting, secure, playing, answers, locks, notices, late, halves, surplus, refused, unsaved, restart, patience,
-         greeting, changed, outage, farewell, rejoining, joining, last_chat, logout, hearing, stubborn, alive, idle, checked)
+         greeting, changed, outage, farewell, rejoining, joining, last_chat, logout, stalled_logout, hearing, stubborn, alive, idle, checked)
 
 
 if __name__ == "__main__":

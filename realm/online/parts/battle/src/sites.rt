@@ -14,10 +14,17 @@ pub(super) fn lockout(tx: &mut Tx<'_>, player: &str, site: Option<&str>) -> Work
     Ok(())
 }
 
+pub(super) fn release(tx: &mut Tx<'_>, player: &str, site: &str) -> Work<()> {
+    if !tx.shared() { return lockout(tx, player, None); }
+    tx.ask("UPDATE players SET active_encounter_site_id=NULL WHERE id=$1::text AND active_encounter_site_id=$2::text",
+        &[&player, &site])?;
+    Ok(())
+}
+
 pub(super) fn abandon(tx: &mut Tx<'_>, player: &str, zone: &Option<String>, site: &Option<String>) -> Work<Done> {
     let result = tx.ask("DELETE FROM encounter_sites WHERE player_id=$1::text AND ($2::text IS NULL OR zone_id=$2)
         AND ($3::text IS NULL OR id=$3)", &[&player, zone, site])?;
-    if site.is_some() { lockout(tx, player, None)?; }
+    if let Some(id) = site { release(tx, player, id)?; }
     let count = result.rows_affected().ok_or(Fault::BadRow)?;
     Ok(json(200, &object! { "success": true, "abandoned": count as f64 }))
 }

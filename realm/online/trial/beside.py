@@ -14,17 +14,32 @@ import rows
 import world
 from check import Proxy, eventually, held, put, run_tests, server, soon, sql, standstill, started, turns, waits, warm_visit
 from faults import fresh_players
-from link import Redis, shared
+from link import Redis, bulk, shared
 from rounds import before_step, expedition_fixture, login, long_room, signup_path
 from settle import guild, numbers
 
 CACHES = "equipment:stats", "guild:member", "guild:modifiers", "player:zone"
+SAMPLE = ("local k=KEYS[1] if redis.call('EXISTS',k)==0 then return false end "
+          "local sample=redis.call('STRLEN',k)..':'..redis.call('GETRANGE',k,0,1999)..redis.call('GETRANGE',k,-2000,-1) ")
+REMOVE = SAMPLE + "if sample==ARGV[1] then return redis.call('DEL',k) else return 0 end"
 
 
 class Shared(Redis):
     def answer(self, words, number, line):
         if words[0] == "EXISTS":
             return b":%d\r\n" % sum(key in self.keys for key in words[1:])
+        if words[0] == "EVAL" and words[1] in (SAMPLE + "return sample", REMOVE):
+            key = words[3]
+            if key not in self.keys:
+                return bulk(None)
+            value = self.keys[key].encode()
+            sample = str(len(value)).encode() + b":" + value[:2000] + value[-2000:]
+            if words[1] == REMOVE:
+                if sample != words[4].encode(errors="surrogateescape"):
+                    return b":0\r\n"
+                del self.keys[key]
+                return b":1\r\n"
+            return bulk(sample)
         return super().answer(words, number, line)
 
 
@@ -473,6 +488,39 @@ def rooms(program):
     print("  a second fight by hand and its rounds refused, its key gone with the site, a fight over that was left or won elsewhere")
 
 
+def stray_site(program):
+    """A late round or abandonment for a different site cannot interrupt a played fight."""
+    fresh_players()
+    battle.prepare()
+    with beside(standstill(program)) as (s, _):
+        for i, (action, expected) in enumerate((("round", 400), ("abandon", 200), ("start-room", 409), ("auto-resolve", 409)), 1):
+            who, path = battle.site(i, size=4)
+            other, there = battle.site(i + 4)
+            sql(f"UPDATE encounter_sites SET player_id='{who}' WHERE player_id='{other}'")
+            assert s.ask("POST", path + "start-room", who, {})[0] == 200
+            first = s.ask("POST", path + "round", who, {})[1]
+            assert first["outcome"] == "ongoing"
+            assert s.ask("POST", there + action, who, {})[0] == expected, ("changed sites", action)
+            status, second, _ = s.ask("POST", path + "round", who, {})
+            assert status == 200 and second["roundNumber"] == 2, ("lost fight", action)
+            enemies = {mob["slot"]: mob["hp"] for mob in first["mobStates"]}
+            assert all(mob["hp"] <= enemies[mob["slot"]] for mob in second["mobStates"])
+            assert s.ask("POST", path + "start-room", who, {})[1]["roundLogs"] == [first["roundLog"], second["roundLog"]]
+
+
+def long_fight(program):
+    """A long log on another website cannot break the connection."""
+    fresh_players()
+    battle.prepare()
+    with beside(standstill(program)) as (s, box):
+        who, path = battle.site(1)
+        key = fight_key(who, path)
+        box.keys[key] = "begin" + "x" * (1 << 20) + "end"
+        assert s.ask("POST", path + "abandon", who, {})[0] == 200
+        assert key not in box.keys, "long fight left in Redis"
+        assert s.ask("POST", path + "round", who, {})[0] == 400, "link down after long fight"
+
+
 def displaced(program):
     fresh_players()
     battle.prepare()
@@ -486,6 +534,8 @@ def displaced(program):
             # A wrongly accepted round can still be in progress, with no change to HP or turns yet.
             assert status == 400, ("displaced", action, status)
             assert answer["error"]["code"] == "NO_COMBAT_SESSION", answer
+            if action == "start-room":
+                assert answer["error"]["message"] == "Your earlier fight has ended. Start the room again.", "misleading restart"
             assert state == [[lock, "17"]] and turns(who) == 1000, ("displaced", action, state, turns(who))
             assert not sql(f"SELECT 1 FROM rattle.room_fights WHERE player_id='{who}'")
 
@@ -527,6 +577,7 @@ def replacement(program):
         who, path = battle.site(2)
         key = fight_key(who, path)
         box.keys[key] = "old"
+        box.plan("EVAL", "usual")
         box.plan("EVAL", b"-ERR refused\r\n")
         assert s.ask("POST", path + "abandon", who, {})[0] == 200
         assert box.keys.get(key) == "old" and all(key not in words for words in box.heard("DEL"))
@@ -539,7 +590,8 @@ def replacement(program):
         warm_visit(s, who)
         proxy.plan = "unsaved"
         assert s.ask("POST", path + "abandon", who, {})[0] >= 500
-        assert proxy.plan == "closed" and box.keys.get(key) == "old" and not box.heard("EVAL")
+        assert proxy.plan == "closed" and box.keys.get(key) == "old"
+        assert not any(words[1] == REMOVE for words in box.heard("EVAL"))
 
 
 def unknown(program):
@@ -650,7 +702,7 @@ def level(program):
 
 
 TESTS = [boss, unanswered, expiry, clock, lost, next_room, resting, attempts, events, discovery, rooms, displaced,
-         old_room, replacement, unknown, caches, membership, level]
+         stray_site, long_fight, old_room, replacement, unknown, caches, membership, level]
 
 if __name__ == "__main__":
     run_tests(TESTS)

@@ -60,7 +60,7 @@ struct Battle {
     order: Option<rooms::Order>,
     /// Whether the player is fighting by hand in this site on another website of a shared world. `Away` if nobody knows.
     elsewhere: Cell<Result<bool, onlinelink::Away>>,
-    /// The only value we may remove after commit. Keep it through transaction retries.
+    /// Length and ends of the fight we may remove after commit. Keep them through transaction retries.
     observed: std::cell::OnceCell<Vec<u8>>,
     /// The seconds until the next practice fight, as all websites of a shared world count them.
     wait: Cell<u64>,
@@ -182,16 +182,16 @@ impl Act for Battle {
 }
 
 impl Battle {
-    /// A round or abandonment can end a fight elsewhere. Remember exactly which one we saw.
+    /// A round or abandonment can end a fight elsewhere. Remember its length and ends.
     fn look(&self, store: &dyn onlinelink::Store) {
-        use onlinelink::{Answer, Away, PATIENCE};
+        use onlinelink::{Answer, Away};
         match &self.action {
             Action::Enter(id, true) => {
                 self.elsewhere.set(onlinelink::exists(store, &rooms::abroad(&self.player, id)));
             }
             Action::Round(id, _) | Action::Abandon(_, Some(id)) => {
                 let key = rooms::abroad(&self.player, id);
-                self.elsewhere.set(match store.ask(&[b"GET", key.as_bytes()], PATIENCE) {
+                self.elsewhere.set(match onlinelink::sample(store, &key) {
                     Ok(Answer::Text(value)) => { let _ = self.observed.set(value); Ok(true) }
                     Ok(Answer::Nothing) => Ok(false),
                     _ => Err(Away),
