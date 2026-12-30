@@ -12,7 +12,7 @@ import time
 import battle
 import rows
 import world
-from check import Proxy, eventually, held, put, run_tests, server, soon, sql, standstill, turns, waits, warm_visit
+from check import Proxy, eventually, held, put, run_tests, server, soon, sql, standstill, started, turns, waits, warm_visit
 from faults import fresh_players
 from link import Redis, shared
 from rounds import before_step, expedition_fixture, login, long_room, signup_path
@@ -98,6 +98,33 @@ def boss(program):
     print("  no page and no signup played a round that another server had, one question a second")
 
 
+def unanswered(program):
+    page, lock = due_boss()
+    with beside(program, keys=[lock]) as (s, box):
+        a, _, c, _ = login(s)
+        sql(f"UPDATE players SET current_zone_id=(SELECT current_zone_id FROM players WHERE id='{a}') WHERE id='{c}'")
+        put(c, 1000, last="TIMESTAMP '2099-01-01'")
+        box.close()
+        status, answer, _ = s.ask("POST", page + "/signup", c, {})
+        assert status == 409 and answer["error"]["code"] == "ROUND_STARTED" and turns(c) == 1000, ("unchecked seat", status, turns(c))
+        sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2099-01-01'")
+        assert s.ask("POST", page + "/signup", c, {})[0] == 200 and turns(c) == 800
+
+
+def expiry(program):
+    page, _ = due_boss()
+    sql("UPDATE boss_encounters SET current_hp=1,max_hp=1000000")
+    with beside(program) as (s, _), ThreadPoolExecutor(1) as pool:
+        a = login(s)[0]
+        with held("world_events"):
+            visit = pool.submit(s.ask, "GET", page, a)
+            eventually(lambda: visit.done() or sql("SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%world_events%'"))
+            assert visit.done(), "kill waits behind expiry"
+            assert visit.result()[0] == 200 and played() == 0
+        assert s.ask("GET", page, a)[0] == 200 and played() == 1
+        assert sql("SELECT status FROM boss_encounters") == [["defeated"]]
+
+
 def clock(program):
     page, lock = due_boss()
     with beside(program, keys=[lock], ONLINE_TRIAL=0) as (_, box):
@@ -174,19 +201,60 @@ def next_room(program):
         fallen(2)
         ours = pool.submit(s.ask, "POST", page + "/force-round", a, {})
         eventually(lambda: state()[0][0] == "1")
+        assert state()[0][1] == "3", "reused an old round number"
         late = sql(play(1, 2))
         assert ours.result()[0] == 200 and late == [], ("two rounds behind", late)
         assert state() == [["1", "0", "t"]], state()
-        # A server that plays on before the room is open keeps its round.
+        # A forced round on an original must not play from the temporary number.
         fallen(0)
         ours = pool.submit(s.ask, "POST", page + "/auto-resolve", a, {})
-        eventually(lambda: sql(play(1, 2)))
-        assert ours.result()[0] == 200 and state() == [["1", "2", "t"]], state()
-        # If this server had stopped before it opened the room, the raid would go on like this.
-        sql("UPDATE guild_expeditions SET round_number=1,next_round_at=TIMESTAMP '2001-01-01'")
-        status, answer, _ = s.ask("GET", page, a)
-        assert status == 200 and answer["expedition"]["roundNumber"] == 2, (status, answer)
+        eventually(lambda: state()[0][0] == "1")
+        assert not sql(play(1, 2)), "forced from the temporary number"
+        assert ours.result()[0] == 200 and state() == [["1", "0", "t"]], state()
     print("  nobody took the next room of a raid for the one that had just been cleared")
+
+
+def resting(program):
+    """No spare connection after commit. Another worker has to reopen the room."""
+    for reader in ("force", "page", "clock", "auto"):
+        page = before_step("conquest", "clear-room-1")["requests"][0]["url"].removesuffix("/auto-resolve")
+        sql("""UPDATE guild_expeditions SET room_definitions=jsonb_set(room_definitions,'{1,mobs,0,hp}','170')""")
+        proxy = Proxy()
+        box = Shared()
+        try:
+            with ThreadPoolExecutor(1) as pool, started(program, proxy.url, WORKERS=1, **shared(box)) as s:
+                a = login(s)[0]
+                warm_visit(s, a, fixed=False)
+                order = pool.submit(s.ask, "POST", page + "/auto-resolve", a, {})
+                eventually(lambda: sql("SELECT 1 FROM guild_expeditions WHERE current_room=1"))
+                if reader != "clock":
+                    proxy.plan = "closed"
+                    assert order.result()[0] == 200
+                # Otherwise leave started() now, killing the server during its rest.
+        finally:
+            box.close()
+        assert sql("SELECT round_number,next_round_at IS NULL FROM guild_expeditions") == [["1", "t"]]
+        with beside(program, ONLINE_TRIAL=int(reader != "clock")) as (s, _):
+            a = login(s)[0]
+            if reader == "force":
+                status, answer, _ = s.ask("POST", page + "/force-round", a, {})
+                assert status == 200 and answer["roundNumber"] == 1, ("skipped first round", status, answer)
+                last = sql("SELECT round_summaries->-1->>'roomIndex',round_summaries->-1->>'round' FROM guild_expeditions")
+                assert last == [["1", "1"]], ("no first fight in the new room", last)
+            elif reader == "clock":
+                soon("SELECT round_number FROM guild_expeditions", [["0"]])
+            elif reader == "auto":
+                status, answer, _ = s.ask("POST", page + "/auto-resolve", a, {})
+                assert status == 200 and answer["roundLogs"][0]["round"] == 1, (status, answer)
+            else:
+                status, answer, _ = s.ask("GET", page, a)
+                assert status == 200 and answer["expedition"]["roundNumber"] == 0, "rest survived the page"
+            assert sql("SELECT next_round_at IS NOT NULL FROM guild_expeditions") == [["t"]], ("no deadline after rest", reader)
+            if reader == "page":
+                # A different server may have claimed the room for payment. It has no rest marker.
+                sql("UPDATE guild_expeditions SET next_round_at=NULL,round_number=1")
+                assert s.ask("POST", page + "/force-round", a, {})[1]["roundNumber"] == 1
+                assert sql("SELECT next_round_at IS NULL FROM guild_expeditions") == [["t"]]
 
 
 def attempts(program):
@@ -339,7 +407,10 @@ def rooms(program):
             assert sql(f"SELECT active_encounter_site_id FROM players WHERE id='{who}'") == [[site]]
 
         busy(who, path, key)
-        # Auto-Resolve ends the other fight, and so does leaving the site.
+        # Auto-Resolve waits for that fight to end. Abandonment still ends it.
+        status, answer, _ = s.ask("POST", path + "auto-resolve", who, {})
+        assert status == 409 and answer["error"]["code"] == "COMBAT_SESSION_ELSEWHERE" and key in box.keys
+        box.keys.pop(key)
         status, answer, _ = s.ask("POST", path + "auto-resolve", who, {})
         assert status == 200 and key not in box.keys, (status, answer)
         battle.settled(who, 1)
@@ -396,6 +467,73 @@ def rooms(program):
         status, answer, taken = s.ask("POST", path + "start-room", who, {})
         assert status == 200 and taken < 1.5, (status, answer, taken)
     print("  a second fight by hand and its rounds refused, its key gone with the site, a fight over that was left or won elsewhere")
+
+
+def displaced(program):
+    fresh_players()
+    battle.prepare()
+    with beside(standstill(program)) as (s, _):
+        for i, (action, lock) in enumerate((("round", "new"), ("start-room", "new"), ("round", "")), 1):
+            who, path = battle.site(i)
+            assert s.ask("POST", path + "start-room", who, {})[0] == 200
+            sql(f"UPDATE players SET current_hp=17,active_encounter_site_id=nullif('{lock}','') WHERE id='{who}'")
+            status, answer, _ = s.ask("POST", path + action, who, {})
+            state = sql(f"SELECT active_encounter_site_id,current_hp FROM players WHERE id='{who}'")
+            assert state == [[lock, "17"]] and turns(who) == 1000, ("displaced", action, state, turns(who))
+            assert status == 400 and answer["error"]["code"] == "NO_COMBAT_SESSION", (status, answer)
+            assert not sql(f"SELECT 1 FROM rattle.room_fights WHERE player_id='{who}'")
+
+
+def old_room(program):
+    fresh_players()
+    battle.prepare()
+    with beside(standstill(program)) as (s, box), ThreadPoolExecutor(1) as pool:
+        who, path = battle.site(1, rooms=2)
+        key = f"encounter-combat:{who}:{path.split('/')[-2]}"
+        warm_visit(s, who)
+        with held(f"players WHERE id='{who}'"):
+            order = pool.submit(s.ask, "POST", path + "auto-resolve", who, {})
+            waits()
+            box.keys[key] = "live"
+        status, answer, _ = order.result()
+        assert status == 409 and answer["error"]["code"] == "COMBAT_SESSION_ELSEWHERE", ("old room", status, turns(who))
+        assert box.keys[key] == "live" and turns(who) == 1000
+        box.close()
+        status, answer, _ = s.ask("POST", path + "auto-resolve", who, {})
+        assert status == 503 and answer["error"]["code"] == "COMBAT_SESSION_UNAVAILABLE" and turns(who) == 1000
+
+
+def replacement(program):
+    fresh_players()
+    battle.prepare()
+    with beside(standstill(program)) as (s, box), ThreadPoolExecutor(1) as pool:
+        who, path = battle.site(1)
+        key = f"encounter-combat:{who}:{path.split('/')[-2]}"
+        box.keys[key] = "old"
+        warm_visit(s, who)
+        with held(f"players WHERE id='{who}'"):
+            leave = pool.submit(s.ask, "POST", path + "abandon", who, {})
+            waits()
+            box.keys[key] = "new"
+        assert leave.result()[0] == 200
+        assert box.keys.get(key) == "new", "deleted a replacement fight"
+        # A failed compare-and-delete must never turn into a delayed, unconditional DEL.
+        who, path = battle.site(2)
+        key = f"encounter-combat:{who}:{path.split('/')[-2]}"
+        box.keys[key] = "old"
+        box.plan("EVAL", b"-ERR refused\r\n")
+        assert s.ask("POST", path + "abandon", who, {})[0] == 200
+        assert box.keys.get(key) == "old" and all(key not in words for words in box.heard("DEL"))
+
+    proxy = Proxy()
+    with beside(standstill(program), proxy.url) as (s, box):
+        who, path = battle.site(3)
+        key = f"encounter-combat:{who}:{path.split('/')[-2]}"
+        box.keys[key] = "old"
+        warm_visit(s, who)
+        proxy.plan = "unsaved"
+        assert s.ask("POST", path + "abandon", who, {})[0] >= 500
+        assert proxy.plan == "closed" and box.keys.get(key) == "old" and not box.heard("EVAL")
 
 
 def unknown(program):
@@ -460,6 +598,30 @@ def caches(program):
     print("  cached values gone before the answer, and later without holding it up when Redis was slow or away")
 
 
+def membership(program):
+    """Look at the cache itself. The guild and chat pages can answer straight from SQL."""
+    fresh_players()
+    battle.prepare()
+    who, lord = battle.player(1), battle.player(2)
+    put(who, 10000)
+    team = battle.player(10)
+    sql(f"""INSERT INTO guilds(id,name,tag,leader_id,recruitment_mode) VALUES('{team}','Open guild','OPEN','{lord}','open');
+        INSERT INTO guild_members(guild_id,player_id,role) VALUES('{team}','{lord}','leader');
+        INSERT INTO zone_connections(id,from_zone_id,to_zone_id) VALUES('road','town','{battle.ZONE}');
+        INSERT INTO player_zone_discoveries(id,player_id,zone_id) VALUES('known','{who}','{battle.ZONE}');
+        UPDATE players SET current_zone_id='town',character_level=40 WHERE id='{who}'""")
+    with beside(standstill(program)) as (s, box):
+        warm_visit(s, who)
+        for path, body in [(f"guild/{team}/join", {}), ("zones/travel", {"zoneId": battle.ZONE})]:
+            keys = [f"guild:member:{who}", f"player:zone:{who}"]
+            box.keys.update(dict.fromkeys(keys, "old"))
+            status, answer, _ = s.ask("POST", "/api/v1/" + path, who, body)
+            assert status in (200, 201), (path, status, answer)
+            assert not any(key in box.keys for key in keys), ("stale after write", path, box.keys)
+        assert sql(f"SELECT current_zone_id FROM players WHERE id='{who}'") == [[battle.ZONE]]
+        assert sql(f"SELECT guild_id FROM guild_members WHERE player_id='{who}'") == [[team]]
+
+
 def level(program):
     """A victory lifts the guild. Its bonuses count for every member, also on the servers that remember the old ones."""
     fresh_players()
@@ -481,7 +643,8 @@ def level(program):
     print("  the bonuses of a guild gone for every member when its level rose, and only then")
 
 
-TESTS = [boss, clock, lost, next_room, attempts, events, discovery, rooms, unknown, caches, level]
+TESTS = [boss, unanswered, expiry, clock, lost, next_room, resting, attempts, events, discovery, rooms, displaced,
+         old_room, replacement, unknown, caches, membership, level]
 
 if __name__ == "__main__":
     run_tests(TESTS)

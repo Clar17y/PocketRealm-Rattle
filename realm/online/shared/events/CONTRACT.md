@@ -10,6 +10,8 @@ milliseconds from the end time. At or after `expires_at`, mark active events and
 `waiting` or `in_progress` boss encounters as `expired`. Try to announce expiry worldwide.
 After a local SQL refusal, keep the event change and try the other lines. Timeouts and
 conflicts affect the whole attempt.
+On a standalone server this includes keeping expiry when a chat insert returns 25001.
+The announcement finishes the `optional_step` savepoint opened by `Tx::aside` in that case.
 Send zone messages only for zoned events. Save messages in `chat_messages` before adding them to `Done.live`.
 Cancelling an event expires it at `tx.now` and cancels any active boss encounter.
 

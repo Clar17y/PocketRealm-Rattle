@@ -123,8 +123,11 @@ With `SHARED_WORLD=1` other servers play on the same tables, among them the orig
   If another server has the lock or Redis is away, the job ends without a statement and the next tick tries again.
   Clock and pages together ask for a refused lock at most once in 0.9 seconds. If the outcome of a COMMIT stays
   unknown, the lock stays until its 30 seconds are over. An action ends within 15.
-* A signup asks once whether somebody holds the lock. If so, a new place in the round that is due gets 409 `ROUND_STARTED`
-  and costs nothing. An original reads its fighters without a row lock, so the player would pay for a round without a fight.
+* A signup asks once whether somebody holds the lock. If so, or if the check fails, a new seat on an active boss
+  with no deadline or at most a minute to go gets 409 `ROUND_STARTED` at no cost. A saved seat can still change
+  automatic signup. An original can take the lock after a successful check and miss the new fighter.
+* On a kill we try to lock the event without waiting. If expiry holds it we give up the whole attempt and try again.
+  Otherwise an original expiring the event could wait for the boss while we wait for the event.
 * A raid has no lock. Its round is saved only while the run is in progress, at the round number that it began with, and has a
   deadline. Automatic play needs no deadline, because an original that begins the same room removes it first and gives up later.
   A forced round does nothing without a deadline. At that moment an original pays for the room.
@@ -132,10 +135,13 @@ With `SHARED_WORLD=1` other servers play on the same tables, among them the orig
 * Every room of a raid begins at round 0, and an original reads the run without a lock. Its claim for automatic play or its
   round can therefore come after this server has cleared that room. It would take the next room for the old one, and the guild
   would be paid for a room that nobody has fought. So the next room is saved with a round number that nobody has ever seen in the
-  old one, the last saved number plus one, and goes back to round 0 half a second after the COMMIT and before the answer.
-  Until then every website shows that number and refuses to play the room automatically. The deadline is already the real one.
-  If this server stops in between, the raid goes on with the round after that number, and that room cannot be played
-  automatically. An original that needs more than half a second for such a step can still take the wrong room.
+  old one, the last saved number plus one. During rest the deadline is null so an original cannot save a forced round
+  from this temporary number. The real deadline in milliseconds waits in the room snapshot under `rattleDeadline`.
+  Half a second after commit we try to restore it and round 0 together before answering. If the connection fails or
+  the server stops, the next Rattle clock, page or order that locks this run can finish the rest on its own connection.
+  A worker finding the marker waits half a second in case the room has just opened. Only the matching room, temporary
+  number and saved deadline can be restored. A null deadline left by an original has no marker and stays untouched.
+  An original that needs more than half a second to claim the old room can still take the wrong room.
 * Every server keeps the stats of a room for itself: this one in `rattle.expedition_fights`, an original in Redis under
   `expedition:RUN:room:ROOM:player:PLAYER:combat`. Whenever this server drops its own, it deletes those of the whole party for
   that room too, after the COMMIT. The first round of a room does the same for its fighters, because a server that stopped after its

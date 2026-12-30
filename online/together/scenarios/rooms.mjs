@@ -1,4 +1,4 @@
-// A room fight by hand ends on the site where it began, and no room pays twice.
+// Rattle servers share a fight by hand. No room pays twice.
 import { KINDS, check, one, player, redis, sql } from '../world.mjs'
 
 export default async function () {
@@ -30,11 +30,20 @@ export default async function () {
 
     // The room is played on both sites, one after the other. The second one must not pay for it again.
     const both = await nest()
-    const begun = [await act(here, both, 'start-room'), await act(there, both, 'start-room')].map(reply => reply.status), ends = []
+    const shared = KINDS[here] === 'rattle' && KINDS[there] === 'rattle'
+    const begun = [(await act(here, both, 'start-room')).status], ends = []
+    if (!shared) begun.push((await act(there, both, 'start-room')).status)
     for (const site of [there, here]) {
       let reply
       for (let i = 0; i < 80 && (reply = await act(site, both, 'round')).json?.outcome === 'ongoing'; i++);
       ends.push([site, reply.status, reply.json?.outcome ?? reply.json?.error?.code])
+      if (shared && site === there) {
+        const logs = await sql(`SELECT result->>'mode' mode, turns_spent cost, (result->'rewards'->>'xp')::int xp
+          FROM activity_logs WHERE player_id=$1 AND result->>'siteId'=$2 AND result->>'source'='encounter_site_room'`, me.id, both)
+        check('one manual start finishes and pays on the other site' + way,
+          begun[0] === 200 && reply.status === 200 && reply.json?.roomCleared === true && logs.length === 1 &&
+          logs[0].mode === 'manual' && logs[0].cost > 0 && logs[0].xp > 0, [begun, ends, logs])
+      }
     }
     const auto = await act(there, both, 'auto-resolve')
     const paid = await sql(`SELECT (result->>'room')::int room, count(*)::int n FROM activity_logs WHERE player_id=$1 AND result->>'siteId'=$2

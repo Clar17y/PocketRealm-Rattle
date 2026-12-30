@@ -66,17 +66,23 @@ Here an automatic order waits behind a pending automatic order or manual round f
 It then costs nothing and returns 404 if the site is gone or 409 if it remains.
 The overlap check cannot prevent a second charge after a lost response.
 A round without a manual session on any website clears the lockout and returns 400. A terminal refusal can end the session at no cost.
-If a login outlives its player, fresh entry returns 404. A manual start can still resume a saved fight.
+If a login outlives its player, fresh entry returns 404. Alone, a manual start can still resume a saved fight.
 Abandoning that site deletes the fight and reports zero sites. The original returns 500 on entry and abandonment
 because it cannot update the missing player.
 
-In a shared world a fight by hand ends on the website where it began. An original keeps it in Redis under
-`encounter-combat:PLAYER:SITE`. Before `start-room` and before every round by hand this server asks once for that key. If it is
-there and this server has no fight of its own in the room, the player gets 409 `COMBAT_SESSION_ELSEWHERE`. Nothing is saved then,
-so the player stays locked into the site. Automatic play, the end of a fight here and abandoning the site delete the key after the COMMIT.
-An original cannot see our fights in PostgreSQL. If the player leaves the site or clears the room there, the next request here
-ends the fight at no cost: a round gets 400 `NO_COMBAT_SESSION`, and `start-room` begins what comes next. If the player fights on
-there, both get the 409 until that fight has ended. A site that has gone
+In a shared world any Rattle server can finish a fight by hand saved in PostgreSQL.
+Under the player lock, before a start can set the site again or a round can use the saved pools,
+we check that the player is still locked into that site. If the lock has gone or changed, we forget
+the displaced fight and return 400 `NO_COMBAT_SESSION` without changing pools, turns or the new lock.
+If the room alone has changed, `start-room` can begin the next one.
+
+An original keeps a separate fight in Redis under `encounter-combat:PLAYER:SITE`. Before a manual start or
+round we ask for that key. With no fight of our own in that room a live key gives 409 `COMBAT_SESSION_ELSEWHERE`.
+Automatic play checks under the player lock (up to 500 ms), refuses a live key with 409 and an unanswered
+check with 503 `COMBAT_SESSION_UNAVAILABLE`. After a successful terminal round or single-site abandonment
+we ask Redis once to remove the exact value seen before the transaction, only after confirmed commit.
+An unknown commit or a missed deletion can leave the fight there until expiry. We never queue a blind deletion.
+An original cannot see our fights. A site that has gone
 while the player is still locked into it ends the fight only in its last round, as in the original (recording `rooms`, `gone-round-1`).
 If two fights in one room end one after the other, the second one finds the room gone or its enemies dead, and nobody pays for it
 again. Only if both end in the same moment can an original pay twice, because it changes the site without a condition.

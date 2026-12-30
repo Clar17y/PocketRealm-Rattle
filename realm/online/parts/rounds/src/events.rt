@@ -36,7 +36,7 @@ pub fn page(tx: &mut Tx<'_>, saved: &std::cell::Cell<bool>) -> Work<Done> {
             Ok(done) => live = done.live,
             // Keep the normal View to Write transition, and the one to a strict transaction. Any other failure must
             // first roll back the entire attempt, including its cooldowns and any queued announcements.
-            Err(onlineworks::Fault::Db(onlinebase::Trouble::Refused(code))) if code == "25006" || code == "25001" => {
+            Err(onlineworks::Fault::Db(onlinebase::Trouble::Refused(code))) if code == "25006" || (tx.shared() && code == "25001") => {
                 return Err(onlinebase::Trouble::Refused(code).into());
             }
             Err(_) => {

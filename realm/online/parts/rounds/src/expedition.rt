@@ -85,7 +85,9 @@ fn updated(tx: &mut Tx<'_>, m: &Member, name: &str, fields: &[Field]) -> Work<Do
 
 pub fn find(tx: &mut Tx<'_>, id: &str) -> Work<Option<Run>> {
     let sql = rows::guild_expeditions::TABLE.select() + " WHERE id=$1::text";
-    tx.ask(&sql, &[&id])?.get(0).map(Run::read).transpose()
+    let mut run = tx.ask(&sql, &[&id])?.get(0).map(Run::read).transpose()?;
+    if let Some(e) = &mut run { crate::rest::resume(tx, e)?; }
+    Ok(run)
 }
 
 pub fn members(tx: &mut Tx<'_>, id: &str) -> Work<Vec<Member>> {

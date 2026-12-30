@@ -356,10 +356,10 @@ def recover(program):
 
 
 @contextmanager
-def refuse_insert(table, condition="true"):
+def refuse_insert(table, condition="true", state="P0001"):
     """Only fixed trial table names and conditions belong here."""
     sql(f"""CREATE FUNCTION rattle.refuse_insert() RETURNS trigger LANGUAGE plpgsql AS $$
-            BEGIN RAISE EXCEPTION 'trial refusal'; END $$;
+            BEGIN RAISE EXCEPTION 'trial refusal' USING ERRCODE='{state}'; END $$;
             CREATE TRIGGER refuse_insert BEFORE INSERT ON {table} FOR EACH ROW
             WHEN ({condition}) EXECUTE FUNCTION rattle.refuse_insert()""")
     try:
@@ -381,6 +381,41 @@ def refused_event(program):
                 assert sql("SELECT count(*) FROM chat_messages WHERE message LIKE 'Event ended: %'") == [["0"]]
                 log.seek(0)
                 assert ("optional step refused P0001" in log.read()) == (level == "error"), level
+
+
+def standalone(program):
+    """Only shared spawns have a reason to restart at a stricter isolation level."""
+    rows.load(rows.tables())
+    sql("""INSERT INTO world_events(id,type,title,description,effect_type,effect_value,started_at,expires_at)
+           VALUES ('ended','mob','Ended','Trial','damage_up',0.1,'2001-01-01','2001-01-02')""")
+    with refuse_insert("chat_messages", "NEW.message LIKE 'Event ended: %'", "25001"), server(standstill(program)) as s:
+        status = s.ask("GET", "/api/v1/events", login(s)[0])[0]
+        saved = sql("SELECT status FROM world_events WHERE id='ended'")
+        assert status == 200 and saved == [["expired"]], ("chat rolled back expiry", status, saved)
+
+
+def solo_round(program):
+    """See the statement that PostgreSQL is executing while saving a forced round."""
+    page = long_room()
+    with server(program) as s, ThreadPoolExecutor(1) as pool:
+        a = login(s)[0]
+        sql("""CREATE FUNCTION rattle.pause_round() RETURNS trigger LANGUAGE plpgsql AS $$
+               BEGIN PERFORM pg_advisory_xact_lock(200033); RETURN NEW; END $$;
+               CREATE TRIGGER pause_round BEFORE UPDATE OF room_definitions ON guild_expeditions
+               FOR EACH ROW EXECUTE FUNCTION rattle.pause_round()""")
+        try:
+            holder = Session()
+            try:
+                holder.ask("BEGIN; SELECT pg_advisory_xact_lock(200033);")
+                order = pool.submit(s.ask, "POST", page + "/force-round", a, {})
+                waits()
+                query, = sql("SELECT query LIKE '%$5%' AND query NOT LIKE '%$6%' FROM pg_stat_activity WHERE wait_event_type='Lock'")
+            finally:
+                holder.close()
+            assert order.result()[0] == 200
+            assert query == ["t"], "solo round changed its five bindings"
+        finally:
+            sql("DROP TRIGGER pause_round ON guild_expeditions; DROP FUNCTION rattle.pause_round()")
 
 
 def boss_fall(program, refuse=False):
@@ -1412,6 +1447,7 @@ def event_failure(program):
 
 
 TESTS = {
+    "solo_round": solo_round, "standalone": standalone,
     "aside": aside,
     "refused_fall": lambda p: boss_fall(p, True), "refused_event": refused_event,
     "refused_renewal": refused_renewal,

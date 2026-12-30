@@ -9,10 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-fn due(bosses: bool) -> &'static str {
-    if bosses { boss_resolve::DUE } else { raid::DUE }
-}
-
 struct Scan {
     bosses: bool,
     check: Option<Check>,
@@ -30,7 +26,8 @@ impl Act for Scan {
             _ => {}
         }
         let now = tx.now.saturating_sub(self.patience(tx.shared()));
-        let rows = tx.ask(due(self.bosses), &[&now])?;
+        let query = if self.bosses { boss_resolve::DUE } else { raid::due(tx.shared()) };
+        let rows = tx.ask(query, &[&now])?;
         let mut ids = self.ids.lock().map_err(|_| Fault::BadRow)?;
         for row in &rows { ids.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }
         Ok(crate::empty())
