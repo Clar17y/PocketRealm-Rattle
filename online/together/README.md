@@ -83,6 +83,9 @@ Checks that failed:
 - Rattle server, then original, `words`: and everybody who comes there later
 <!-- end of plays -->
 
+`words` pins its note on site `a` and looks for it on site `b`. So this weakness of the original shows only when an original is site `b`.
+Two of the checks that two originals pass look only at the answers of a Rattle server, so they cannot fail there.
+
 ## What two originals do not manage
 
 These reasons come from reading the source of the original. Its gaps can make a check fail for two copies of it, and some also if one

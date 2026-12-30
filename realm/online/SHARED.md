@@ -259,6 +259,8 @@ Some rules are tested only in part:
 - Both servers of a play use the clock of one computer. Only a trial with one server and a small Redis plays a clock that is behind.
 - The wait of 15 minutes before the weekly crowns has only a unit test.
 - Notices for Discord are tested only on a server that is alone. No test of two servers looks at `dedup_key`.
+- No play had more than two servers, or servers on different computers.
+- No play starts a fight on a Rattle server while an original holds one at another site.
 
 An earlier version also replayed the ordinary recorded suites once with `SHARED_WORLD=1`. The result is not published. Eight steps went
 another way than on a server that is alone. Five steps of `closed` were as in the original, because the server respected the lock of a
