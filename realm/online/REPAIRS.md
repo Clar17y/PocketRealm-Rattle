@@ -1,0 +1,32 @@
+# Two repairs that both servers share
+
+This server keeps the rules of the original, also the odd ones. On this page are two gaps that nobody wanted.
+A later version of the original closes both, and this server closes them in the same way. Everything else stays as it was.
+
+## Gear from hidden caches has its bonuses
+
+A hidden cache can hold an item of a soulbound recipe. The game draws its rarity, but the original then forgets the
+bonuses that every other item of this rarity has. A legendary sword from a cache is an ordinary sword with a golden name.
+
+1. A weapon or a piece of armour gets as many bonus rolls as its rarity says: none for common, then one, two, three, and four for legendary. A roll follows the rules of gear from monsters.
+2. The order of the draws is: the recipe, the rarity, then for each roll the kind of the bonus and its size.
+3. The bonuses are saved with the item, also if it has to wait for space in the backpack.
+4. A cache that would be empty gives a spare item. The answer names it among the new items, like every other one.
+
+An item that somebody found before the repair stays as it is.
+
+## The raid shop sells its fifteen items
+
+In the original every purchase ends with `TEMPLATE_NOT_FOUND`, because no row in `item_templates` has the name of such an item.
+Its list also promises bonuses that no worn item counts, such as `defence` and `maxHp`.
+
+1. [raid_shop.sql](raid_shop.sql) adds the fifteen rows. It leaves a row alone that already has the name. The later original has a migration and a seed with the same rows.
+2. The bonuses are in `base_stats` of the row and nowhere else. The list shows them, and the worn item counts them. Whoever changes the row changes both.
+3. A player of a season gets the season's own row, if there is one, and otherwise the permanent one.
+4. The list leaves out an item without a row. Buying it still ends with `TEMPLATE_NOT_FOUND`, and nothing is paid.
+5. A bought item is epic and bound, has twice the durability of its row, and has no bonuses of its own.
+6. The bonuses for two and four pieces of a set are only a text. Neither server gives them.
+
+Prices, names and sets stay in the programs. A piece needs level 10, the level of the first raids in the original.
+
+An item that somebody bought from a row made by hand keeps the bonuses that were saved with it. The two sources add up.
