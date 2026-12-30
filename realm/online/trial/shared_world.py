@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 import json
 import time
+from typing import NamedTuple
 
 from check import DATABASE, Proxy, Session, eventually, ids, listen, player, polling, run_tests, said, server, signed_in, sql, started, token, waits
 from link import Redis, bulk
@@ -66,18 +67,19 @@ class Table(Redis):
                 self.ends[key] = time.time() + int(life)
             return b":%s\r\n" % self.keys[key].encode() if more else bulk(self.keys[key])
         if name == "EVAL" and rest[1] == "3":
-            _, _, current, resolved, phase, old, new, *change = rest
-            if change:
-                last, requested = change
-                same = self.keys.get(current) == old if current in self.keys else new and self.keys.get(resolved) == new
+            _, _, current, resolved, phase, *args = rest
+            if len(args) == 4:
+                table, shown, last, requested = args
+                same = self.keys.get(current) == table if current in self.keys else shown and self.keys.get(resolved) == shown
                 if not same or self.keys.get(phase, "") != last:
                     return b":0\r\n"
                 self.put(phase, requested, 70)
                 return b":1\r\n"
-            if self.keys.get(current) != old:
+            table, shown = args
+            if self.keys.get(current) != table:
                 return b":0\r\n"
             self.drop(current)
-            self.put(resolved, new, 5)
+            self.put(resolved, shown, 5)
             self.put(phase, "result", 70)
             return b":1\r\n"
         return super().answer(words, number, line)
@@ -587,39 +589,48 @@ def work(start):
     assert one.stop() == 0
 
 
+class Week(NamedTuple):
+    monday: int
+    last_week: str
+    ran: str
+    lock: str
+
+
 def first_scores(box, start):
     # Four timed jobs must fit before rollover. After it the original has fifteen minutes to go first.
-    global MONDAY, LAST_WEEK, RAN, LOCK
     now = time.time_ns() // 1_000_000
-    MONDAY = now - (now - 4 * 86_400_000) % WEEK
-    if MONDAY + WEEK - now < 300_000:
-        MONDAY += WEEK
-    if now < MONDAY + 901_000:
-        time.sleep((MONDAY + 901_000 - now) / 1000)
-    LAST_WEEK = f"TIMESTAMP 'epoch'+{(MONDAY - WEEK) // 86_400_000}*INTERVAL '1 day'"
-    day = time.strftime("%Y-%m-%d", time.gmtime(MONDAY / 1000))
-    RAN, LOCK = (f"leaderboard:weekly_job_{key}:{day}" for key in ("ran", "lock"))
+    monday = now - (now - 4 * 86_400_000) % WEEK
+    if monday + WEEK - now < 300_000:
+        monday += WEEK
+    if now < monday + 901_000:
+        pause = (monday + 901_000 - now) / 1000
+        print(f"  waiting {pause:.1f} seconds for Monday's job", flush=True)
+        time.sleep(pause)
+    last_week = f"TIMESTAMP 'epoch'+{(monday - WEEK) // 86_400_000}*INTERVAL '1 day'"
+    day = time.strftime("%Y-%m-%d", time.gmtime(monday / 1000))
+    ran, lock = (f"leaderboard:weekly_job_{key}:{day}" for key in ("ran", "lock"))
     sql("DELETE FROM player_crowns; DELETE FROM rattle.week_jobs; DELETE FROM rattle.week_scores; DELETE FROM rattle.cooldowns")
-    box.put(RAN, "1", 600)
+    box.put(ran, "1", 600)
     work(start)
     assert sql("SELECT count(*) FROM player_crowns") == [["0"]]
+    return Week(monday, last_week, ran, lock)
 
 
-def week_later(box):
+def week_later(box, week):
     """A week passes, and five players gain something. This Monday comes again, and older crowns move out of its way."""
-    box.drop(RAN)
+    box.drop(week.ran)
     sql(f"""DELETE FROM rattle.week_jobs; DELETE FROM rattle.cooldowns WHERE subject LIKE 'awards:crowns%';
-            DELETE FROM rattle.week_scores WHERE monday<{MONDAY};
+            DELETE FROM rattle.week_scores WHERE monday<{week.monday};
             UPDATE rattle.week_scores SET monday=monday-{WEEK};
             UPDATE player_crowns SET week_start=week_start-interval '7 days'*(SELECT 10+count(DISTINCT week_start) FROM player_crowns)
-            WHERE week_start>={LAST_WEEK};
+            WHERE week_start>={week.last_week};
             UPDATE players SET character_xp=character_xp+1000*right(id,1)::int,character_level=character_level+right(id,1)::int
             WHERE id IN ({ids(map(player, range(1, 6)))})""")
 
 
-def their_crown():
+def their_crown(week):
     sql(f"""INSERT INTO player_crowns(id,player_id,category,realm_id,rank,week_start,awarded_at) VALUES ('theirs','{player(1)}',
-            'character_level','permanent',1,{LAST_WEEK},now())""")
+            'character_level','permanent',1,{week.last_week},now())""")
 
 
 def mondays(program):
@@ -634,20 +645,20 @@ def mondays(program):
         return list(weeks.values())
     want = [(str(i + 1), player(5 - i)) for i in range(3)]
     with world(program, range(1, 6)) as (box, start):
-        first_scores(box, start)
-        week_later(box)
+        week = first_scores(box, start)
+        week_later(box, week)
         box.put(MARK, "start scores of an original", 600)
         work(start)
         assert given() == [want] and MARK not in box.keys, given()
-        week_later(box)
-        box.put(RAN, "1", 600)
+        week_later(box, week)
+        box.put(week.ran, "1", 600)
         box.put(MARK, "its new start scores", 600)
         work(start)
         assert given() == [want, want], ("not once in each week", given())
-        assert MARK in box.keys and LOCK not in box.keys, box.keys
-        week_later(box)
-        box.put(RAN, "1", 600)
-        their_crown()
+        assert MARK in box.keys and week.lock not in box.keys, box.keys
+        week_later(box, week)
+        box.put(week.ran, "1", 600)
+        their_crown(week)
         work(start)
         assert given() == [want, want] and sql("SELECT count(*) FROM player_crowns WHERE week_start>now()-interval '30 days'") == [["1"]]
         assert MARK in box.keys, box.keys
@@ -656,8 +667,8 @@ def mondays(program):
 def crowns(program):
     """Nobody decides about the week without Redis, and no category gets crowns twice, even if Redis has forgotten the first ones."""
     with world(program, range(1, 6)) as (box, start):
-        first_scores(box, start)
-        week_later(box)
+        week = first_scores(box, start)
+        week_later(box, week)
         box.put(MARK, "start scores of an original", 600)
         box.plan("GET", "close")
         second = start(**CLOCK)
@@ -666,7 +677,7 @@ def crowns(program):
         assert sql("SELECT count(*) FROM rattle.week_jobs") == [["0"]] and MARK in box.keys
         assert second.stop() == 0
         # Somebody has given one of the crowns, and nothing in Redis says so.
-        their_crown()
+        their_crown(week)
         start(**CLOCK)
         eventually(finished, 60)
         got = sql("""SELECT category,rank,player_id FROM player_crowns WHERE category IN ('character_level','character_xp')
@@ -680,29 +691,31 @@ def mixed_week(program, interrupt):
         sql(f"""INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('winter','Winter','active',now(),now()+interval '1 day')
                 ON CONFLICT (id) DO UPDATE SET status='active';
                 UPDATE players SET season_id='winter' WHERE id='{player(5)}'""")
-        first_scores(box, start)
-        week_later(box)
-        their_crown()
-        box.put(RAN, "1", 600)
-        box.put(MARK, "new permanent scores", 600)
-        if interrupt:
-            # Hold the seasonal winner while the first server saves the plan and starts paying.
-            with closing(Session()) as peer:
-                peer.ask(f"BEGIN; SELECT id FROM players WHERE id='{player(5)}' FOR UPDATE;")
-                with started(program, SHARED_WORLD=1, REDIS_URL=box.url, ALLOW_INSECURE_REDIS=1, **CLOCK):
-                    waits()
-                    assert sql("SELECT 1 FROM rattle.week_jobs WHERE realm='winter' AND category='character_xp' AND earned IS NULL") == [["1"]]
-                    assert LOCK not in box.keys
-                # Leaving started kills that server before the winner is released.
-            box.drop(RAN)
-        work(start)
-        got = sql(f"""SELECT realm_id,category,player_id FROM player_crowns WHERE week_start={LAST_WEEK}
-                      AND category IN ('character_level','character_xp') ORDER BY 1,2""")
-        assert got == [["permanent", "character_level", player(1)], ["winter", "character_level", player(5)],
-                       ["winter", "character_xp", player(5)]], ("crowns by realm", got)
-        assert MARK in box.keys and LOCK not in box.keys
-        sql(f"""UPDATE players SET season_id=NULL WHERE id='{player(5)}';
-                UPDATE seasons SET status='ended' WHERE id='winter'""")
+        try:
+            week = first_scores(box, start)
+            week_later(box, week)
+            their_crown(week)
+            box.put(week.ran, "1", 600)
+            box.put(MARK, "new permanent scores", 600)
+            if interrupt:
+                # Hold the seasonal winner while the first server saves the plan and starts paying.
+                with closing(Session()) as peer:
+                    peer.ask(f"BEGIN; SELECT id FROM players WHERE id='{player(5)}' FOR UPDATE;")
+                    with started(program, SHARED_WORLD=1, REDIS_URL=box.url, ALLOW_INSECURE_REDIS=1, **CLOCK):
+                        waits()
+                        assert sql("SELECT 1 FROM rattle.week_jobs WHERE realm='winter' AND category='character_xp' AND earned IS NULL") == [["1"]]
+                        assert week.lock not in box.keys
+                    # Leaving started kills that server before the winner is released.
+                box.drop(week.ran)
+            work(start)
+            got = sql(f"""SELECT realm_id,category,player_id FROM player_crowns WHERE week_start={week.last_week}
+                          AND category IN ('character_level','character_xp') ORDER BY 1,2""")
+            assert got == [["permanent", "character_level", player(1)], ["winter", "character_level", player(5)],
+                           ["winter", "character_xp", player(5)]], ("crowns by realm", got)
+            assert MARK in box.keys and week.lock not in box.keys
+        finally:
+            sql(f"""UPDATE players SET season_id=NULL WHERE id='{player(5)}';
+                    UPDATE seasons SET status='ended' WHERE id='winter'""")
 
 
 def seasonal(program):

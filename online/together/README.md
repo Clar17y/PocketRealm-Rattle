@@ -50,9 +50,10 @@ Some checks depend on the pair, so the numbers of checks can differ.
 
 [`plays.json`](results/plays.json) names every check, the commit of the Rattle server and the SHA-256 of its program.
 In a pair the first server is site `a`, the second is site `b`.
-The table counts the checks recorded at that commit. A server can exit after the last check.
-Before publishing, verify the pair and every requested scene in each run, check the laboratory's exit status
-and make sure both servers survived. A list of successful checks alone cannot establish that.
+The table counts the checks recorded at that commit. For new runs [results.py](results.py) checks the pair,
+the requested and completed scenes, the number of checks, the exit status and whether both servers
+were running at the final inspection. A failed check still appears in the table. An interrupted scene
+or a missing final record prevents publication.
 
 <!-- plays -->
 | Scenario | Original, then Rattle server | Rattle server, then original | Two Rattle servers |

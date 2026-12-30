@@ -1,5 +1,5 @@
 // A boss with fighters of both sites. Each round comes due while both sites are asked for it.
-import { check, one, place, player, sql, until, wait, watch } from '../world.mjs'
+import { boss, check, one, player, sql, until, wait, watch } from '../world.mjs'
 
 const ROUNDS = 8
 
@@ -7,11 +7,7 @@ export default async function () {
   const host = await player('a', { name: 'Host', role: 'admin' }), fighters = []
   for (let i = 0; i < 6; i++) fighters.push(await player(i % 2 ? 'b' : 'a', { name: 'Fighter', zone: 'Forest Edge' }))
   // Unlike Ancient Spirit, Alpha Wolf never heals itself.
-  await sql("UPDATE world_events SET status='expired' WHERE status='active'")
-  const wolf = await one("SELECT id FROM mob_templates WHERE season_id IS NULL AND name='Alpha Wolf' AND boss_base_hp IS NOT NULL")
-  const made = await host.ask('a', 'POST', '/admin/boss/spawn', { mobTemplateId: wolf.id, zoneId: await place('Forest Edge') })
-  const id = made.json?.encounter?.id
-  if (!id) throw Error(`no wolf: ${made.status} ${JSON.stringify(made.json)}`)
+  const id = await boss(host, 'Alpha Wolf')
   const signed = []
   for (const me of fighters) signed.push(await me.ask(me.home, 'POST', `/boss/${id}/signup`, { autoSignUp: true }))
   check('fighters of both sites sign up', signed.every(r => r.status === 200), signed.map(r => [r.status, r.json?.error?.code]))

@@ -1,14 +1,10 @@
 // Three rounds and six simultaneous opening bets. Compare each player's purse with their own bets.
-import { KINDS, both, check, heard, leave, live, one, player, redis, sql, until, wait } from '../world.mjs'
+import { KINDS, bag, both, check, heard, leave, live, one, player, purses, redis, sql, until, wait } from '../world.mjs'
 
 const red = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36])
 const STAKES = [['red', 'red', 100], ['black', 'black', 100], ['straight', '0', 10]]
 /** How many times its stake a bet gets back. */
 export const pays = ([kind, value], result) => kind === 'straight' ? (Number(value) === result ? 36 : 0) : result && (kind === 'red') === red.has(result) ? 2 : 0
-
-const bag = list => JSON.stringify(list.map(entry => JSON.stringify(entry)).sort())
-const purses = async people => new Map((await sql('SELECT id, gold FROM players WHERE id = ANY($1)', people.map(me => me.id)))
-  .map(row => [row.id, row.gold]))
 
 async function settlement(people, before, bets) {
   const rounds = [...new Set(bets.map(b => b.round).filter(Boolean))]
@@ -93,8 +89,8 @@ export default async function () {
   const before = await purses(people)
   const opening = await Promise.all(people.map((me, i) => bet(me, STAKES[i % STAKES.length])))
   for (const last = Date.now() + 66000; Date.now() < last; await wait(250)) await both(round)
-  const last = await settlement(people, before, opening)
-  check('bets that open a round in the same moment are all drawn', last.bets === 6 && last.matched && last.paid, last)
+  const opened = await settlement(people, before, opening)
+  check('bets that open a round in the same moment are all drawn', opened.bets === 6 && opened.matched && opened.paid, opened)
   notices(opening, 'opening')
   check('everybody hears every bet once', !missed.length, missed)
   const lost = await sql('SELECT r.spin_number FROM roulette_rounds r JOIN roulette_bets b ON b.round_id=r.id WHERE r.result IS NULL GROUP BY 1')

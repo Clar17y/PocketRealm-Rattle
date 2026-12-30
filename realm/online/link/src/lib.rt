@@ -93,7 +93,12 @@ pub fn exists(store: &dyn Store, key: &str) -> Result<bool, Away> {
 
 /// Only its owner removes a lock. If this fails, the lock ends with its time.
 pub fn unlock(store: &dyn Store, lock: Lock) {
-    let words = [&b"EVAL"[..], RELEASE, b"1", lock.key.as_bytes(), lock.token.as_bytes()];
+    delete_if(store, &lock.key, lock.token.as_bytes());
+}
+
+/// Remove only the value we saw. Never retry against a replacement.
+pub fn delete_if(store: &dyn Store, key: &str, value: &[u8]) {
+    let words = [&b"EVAL"[..], RELEASE, b"1", key.as_bytes(), value];
     let _ = store.ask(&words, PATIENCE);
 }
 

@@ -810,14 +810,16 @@ def hearing(_):
         eventually(lambda: link.notes[-2:] == ["No messages come from Redis. The connection broke, or its host and port don't answer as Redis does.\n",
                                                "Messages come from Redis again.\n"])
     # An original waits for everybody who listens, so a connection that was given up must end before the next one works.
-    with redis() as box, linked(box.url) as link:
+    with redis(password=PASSWORD) as box, linked(box.url) as link:
         link("listen room#* chat")
         eventually(lambda: link.heard == ["joined"])
+        # Interrupt reconnects before registering a new socket could close the old handle for us.
+        greetings = len(box.heard("AUTH"))
         for _ in range(9):
-            box.plan("PSUBSCRIBE", "close")
+            box.plan("AUTH", "close")
         for line, _ in list(box.ears.values()):
             line.sendall(b"+OK\r\n")
-        eventually(lambda: len(box.heard("PSUBSCRIBE")) > 1)
+        eventually(lambda: len(box.heard("AUTH")) > greetings)
         assert not box.ears, "a connection that was given up still listens"
 
 

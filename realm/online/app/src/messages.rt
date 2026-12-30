@@ -73,14 +73,15 @@ fn field(value: &Json, name: &str) -> Option<String> {
     if let Some(Json::Text(s)) = value.get(name) { Some(s.clone()) } else { None }
 }
 
+fn reason(value: Option<Json>) -> String {
+    value.and_then(|v| field(&v, "reason")).unwrap_or_else(|| "session_revoked".to_string())
+}
+
 fn delivery(event: Live) -> Option<Input> {
     let value = json::read(event.json.as_bytes());
     Some(match event.to {
         Target::Socket(id) => Input::Direct(id, event.event, value?),
-        Target::Revoke(id) => {
-            let reason = value.and_then(|v| field(&v, "reason")).unwrap_or_else(|| "session_revoked".to_string());
-            Input::Revoke(id, reason)
-        }
+        Target::Revoke(id) => Input::Revoke(id, reason(value)),
         Target::Room(room) => Input::Publish { to: To::room(&room), name: event.event, values: vec![value?], members: Members::new() },
     })
 }
@@ -178,10 +179,10 @@ impl Shared {
     // After commit on the worker, before HTTP success. Never replay a disconnect after a new login.
     pub fn revoke(&self, done: &mut Done, bell: &Bell) {
         done.live.retain(|event| {
-            if !matches!(event.to, Target::Revoke(_)) { return true; }
-            let Some(Input::Revoke(room, reason)) = delivery(event.clone()) else { return true };
-            let notices = Others::revocation(&self.name, &room, &reason);
-            let _ = self.answers.send(Answer::Revoked(Input::Revoke(room, reason)));
+            let Target::Revoke(room) = &event.to else { return true };
+            let reason = reason(json::read(event.json.as_bytes()));
+            let notices = Others::revocation(&self.name, room, &reason);
+            let _ = self.answers.send(Answer::Revoked(Input::Revoke(room.clone(), reason)));
             bell.ring();
             for (channel, body) in notices {
                 let _ = self.store.ask(&[b"PUBLISH", channel.as_bytes(), &body], PATIENCE);
@@ -222,7 +223,7 @@ impl Messages {
 
     fn now(&self) -> u64 { u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX) }
 
-    pub fn pending(&self) -> bool { self.posting > 0 || self.others.pending() }
+    pub fn pending(&self) -> bool { self.shared.is_some() && (self.posting > 0 || self.others.pending()) }
 
     fn post(&mut self, board: &Board, bell: Bell, publish: &Publish, socket: String, actor: Claims, event: String, value: Json) {
         let (job, pin) = if event == "chat:send" {

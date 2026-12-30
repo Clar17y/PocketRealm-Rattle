@@ -2,11 +2,14 @@
 import { end, ready, tally } from './world.mjs'
 
 await ready()
+const completed = []
 for (const name of process.argv.slice(2)) {
   tally.scenario = name
+  tally.checks = 0
   const { default: play } = await import(`./scenarios/${name}.mjs`)
   try {
     await play()
+    completed.push([name, tally.checks])
   } catch (err) {
     tally.bad++
     console.log(JSON.stringify({ scenario: name, check: 'the scenario itself', good: false, seen: String(err?.stack ?? err).slice(0, 900) }))
@@ -14,3 +17,4 @@ for (const name of process.argv.slice(2)) {
 }
 process.exitCode = tally.bad ? 1 : 0
 await end()
+console.log(JSON.stringify({ completed }))

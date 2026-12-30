@@ -361,7 +361,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         if swept.elapsed() >= Duration::from_millis(250) { swept = Instant::now(); board.sweep(); }
         if let Some(since) = end {
             // A disconnected buyer can still have a grant on its way to the board.
-            if !door.under_way() && payments.as_ref().is_none_or(|pool| pool.idle()) && (shared.is_none() || !messages.pending()) {
+            if !door.under_way() && payments.as_ref().is_none_or(|pool| pool.idle()) && !messages.pending() {
                 board.close();
             }
             // The workers are done, and everybody has the answer.

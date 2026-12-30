@@ -116,8 +116,7 @@ impl Battle {
             let key = abroad(&self.player, id);
             tx.after_commit(move || if let Some(store) = onlinelink::shared() {
                 // Never queue a blind DEL. Another website may already have saved the next fight.
-                let script = b"if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end";
-                let _ = store.ask(&[b"EVAL", script, b"1", key.as_bytes(), &value], onlinelink::PATIENCE);
+                onlinelink::delete_if(store, &key, &value);
             })?;
         }
         Ok(())

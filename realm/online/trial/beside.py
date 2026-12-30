@@ -380,6 +380,10 @@ def discovery(program):
     print("  one of two bosses that woke in the same moment")
 
 
+def fight_key(who, path):
+    return f"encounter-combat:{who}:{path.split('/')[-2]}"
+
+
 def rooms(program):
     """The player already fights in the room on another website."""
     fresh_players()
@@ -387,7 +391,7 @@ def rooms(program):
     with beside(standstill(program), WORKERS=4) as (s, box):
         def elsewhere(i):
             who, path = battle.site(i)
-            key = f"encounter-combat:{who}:{path.split('/')[-2]}"
+            key = fight_key(who, path)
             box.keys[key] = "{}"
             return who, path, key
 
@@ -444,7 +448,7 @@ def rooms(program):
 
         who, path, site = begun(6, rooms=2)
         cleared(site)
-        key = f"encounter-combat:{who}:{site}"
+        key = fight_key(who, path)
         box.keys[key] = "{}"
         busy(who, path, key)
         status, answer, _ = s.ask("POST", path + "start-room", who, {})
@@ -479,8 +483,10 @@ def displaced(program):
             sql(f"UPDATE players SET current_hp=17,active_encounter_site_id=nullif('{lock}','') WHERE id='{who}'")
             status, answer, _ = s.ask("POST", path + action, who, {})
             state = sql(f"SELECT active_encounter_site_id,current_hp FROM players WHERE id='{who}'")
+            # A wrongly accepted round can still be in progress, with no change to HP or turns yet.
+            assert status == 400, ("displaced", action, status)
+            assert answer["error"]["code"] == "NO_COMBAT_SESSION", answer
             assert state == [[lock, "17"]] and turns(who) == 1000, ("displaced", action, state, turns(who))
-            assert status == 400 and answer["error"]["code"] == "NO_COMBAT_SESSION", (status, answer)
             assert not sql(f"SELECT 1 FROM rattle.room_fights WHERE player_id='{who}'")
 
 
@@ -489,7 +495,7 @@ def old_room(program):
     battle.prepare()
     with beside(standstill(program)) as (s, box), ThreadPoolExecutor(1) as pool:
         who, path = battle.site(1, rooms=2)
-        key = f"encounter-combat:{who}:{path.split('/')[-2]}"
+        key = fight_key(who, path)
         warm_visit(s, who)
         with held(f"players WHERE id='{who}'"):
             order = pool.submit(s.ask, "POST", path + "auto-resolve", who, {})
@@ -508,7 +514,7 @@ def replacement(program):
     battle.prepare()
     with beside(standstill(program)) as (s, box), ThreadPoolExecutor(1) as pool:
         who, path = battle.site(1)
-        key = f"encounter-combat:{who}:{path.split('/')[-2]}"
+        key = fight_key(who, path)
         box.keys[key] = "old"
         warm_visit(s, who)
         with held(f"players WHERE id='{who}'"):
@@ -519,7 +525,7 @@ def replacement(program):
         assert box.keys.get(key) == "new", "deleted a replacement fight"
         # A failed compare-and-delete must never turn into a delayed, unconditional DEL.
         who, path = battle.site(2)
-        key = f"encounter-combat:{who}:{path.split('/')[-2]}"
+        key = fight_key(who, path)
         box.keys[key] = "old"
         box.plan("EVAL", b"-ERR refused\r\n")
         assert s.ask("POST", path + "abandon", who, {})[0] == 200
@@ -528,7 +534,7 @@ def replacement(program):
     proxy = Proxy()
     with beside(standstill(program), proxy.url) as (s, box):
         who, path = battle.site(3)
-        key = f"encounter-combat:{who}:{path.split('/')[-2]}"
+        key = fight_key(who, path)
         box.keys[key] = "old"
         warm_visit(s, who)
         proxy.plan = "unsaved"
@@ -544,7 +550,7 @@ def unknown(program):
     with beside(standstill(program), WORKERS=4) as (s, box):
         who, path = battle.site(1)
         site = path.split("/")[-2]
-        key = f"encounter-combat:{who}:{site}"
+        key = fight_key(who, path)
         box.keys[key] = "{}"
         sql(f"UPDATE players SET active_encounter_site_id='{site}' WHERE id='{who}'")
         locked = f"SELECT active_encounter_site_id FROM players WHERE id='{who}'"

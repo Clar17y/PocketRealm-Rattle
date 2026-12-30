@@ -21,13 +21,32 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def read(files):
+def read(pair, files):
     checks = {}
     for file in files.split(","):
+        scenes, completed, final = {}, None, None
         for line in Path(file).read_text(encoding="utf8").splitlines():
-            if line.startswith('{"scenario"'):
-                found = json.loads(line)
-                checks.setdefault(found["scenario"], []).append({"check": found["check"], "good": found["good"]})
+            if not line.startswith(('{"scenario"', '{"completed"', '{"pair"')):
+                continue
+            found = json.loads(line)
+            if final is not None:
+                raise ValueError(f"{file}: extra results after the final record")
+            if "pair" in found:
+                final = found
+            elif completed is not None:
+                raise ValueError(f"{file}: extra results after the scenes ended")
+            elif "completed" in found:
+                completed = found["completed"]
+            else:
+                name = found["scenario"]
+                if type(found["good"]) is not bool:
+                    raise ValueError(f"{file}: invalid check")
+                scenes.setdefault(name, []).append({"check": found["check"], "good": found["good"]})
+        failed = any(not c["good"] for group in scenes.values() for c in group)
+        if (not scenes or checks.keys() & scenes.keys() or completed != [[name, len(group)] for name, group in scenes.items()]
+                or final != {"pair": pair, "requested": list(scenes), "running": {"a": True, "b": True}, "exit": int(failed)}):
+            raise ValueError(f"{file}: incomplete or inconsistent run for {pair}")
+        checks.update(scenes)
     return checks
 
 
@@ -49,7 +68,7 @@ def filled(page, plays):
 
 def main(commit, program, *pairs):
     plays = {"commit": commit, "program": digest(program),
-             "pairs": {name: read(files) for name, files in (pair.split("=", 1) for pair in pairs)}}
+             "pairs": {name: read(name, files) for name, files in (pair.split("=", 1) for pair in pairs)}}
     if not set(plays["pairs"]) <= set(NAMES) or not all(plays["pairs"].values()):
         raise ValueError("an unknown pair or an empty file")
     PLAYS.parent.mkdir(exist_ok=True)

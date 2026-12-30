@@ -152,17 +152,17 @@ The release script does not start this laboratory.
 
 The release script runs three trials against a small Redis of their own: [the connection](../../realm/online/trial/link.py),
 [the wheel, the week and the waits](../../realm/online/trial/shared_world.py) and
-[bosses, raids and remembered values](../../realm/online/trial/beside.py). Of the runtime faults below 27 belong to these
-three, and five of the proof faults to the [reader of live messages](../../realm/online/link/wire/CONTRACT.md). The rules
-for live messages have unit tests with messages that the original's libraries wrote, but no deliberate fault in the
-release script. The replay runs without `SHARED_WORLD`.
+[bosses, raids and remembered values](../../realm/online/trial/beside.py). Of the runtime faults below 48 belong to these
+three, and five of the proof faults to the [reader of live messages](../../realm/online/link/wire/CONTRACT.md). Unit tests
+read messages that the original's libraries wrote. Runtime faults also test the order of logout and the
+delivery of accepted chat during shutdown. The replay runs without `SHARED_WORLD`.
 Some of the rules are [tested only in part](../../realm/online/SHARED.md#how-it-is-checked).
 
 An original beside this server keeps its own weaknesses. It can pay a room twice if the same player ends a fight there
 and here within hundredths of a second. It counts only its own visitors and shows a pinned note of another website to
 nobody who comes later. While Redis is away one chat message can end it, and after a longer absence it has to be
 restarted. The [rules](../../realm/online/SHARED.md)
-name the rest. When an original forgets a roulette round with bets, this server draws and pays it within a day.
+name the rest. Rattle looks back one day for unpaid roulette rounds with bets.
 
 ### Trials and faults
 
@@ -215,7 +215,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 127 edits to fail at the intended proof clause,
-91 harmless edits to build and 91 runtime faults to be seen (11 by `beside.py`, 13 by `check.py`, 6 by `discord_desk.py`, 4 by `discord_links.py`, 6 by `faults.py`, 6 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 6 by `rounds.py`, 2 by `settle.py`, 10 by `shared_world.py`, 10 by `storm.py`).
+91 harmless edits to build and 114 runtime faults to be seen (19 by `beside.py`, 13 by `check.py`, 6 by `discord_desk.py`, 4 by `discord_links.py`, 6 by `faults.py`, 12 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 8 by `rounds.py`, 2 by `settle.py`, 17 by `shared_world.py`, 10 by `storm.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,

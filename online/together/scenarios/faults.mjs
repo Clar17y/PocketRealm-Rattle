@@ -1,5 +1,5 @@
 // Redis stands still, Redis loses everything, a server dies. The laboratory does what `order` says.
-import { KINDS, PASSWORD, alive, boss, check, gold, heard, http, leave, live, one, order, player, redis, sql, until, wait } from '../world.mjs'
+import { KINDS, PASSWORD, alive, bag, boss, check, heard, http, leave, live, one, order, player, purses, redis, sql, until, wait } from '../world.mjs'
 import { pays } from './wheel.mjs'
 
 const said = (me, site) => heard(me, site, 'chat:message').map(m => m.message)
@@ -35,8 +35,7 @@ export default async function () {
       seen[0] === 423 && seen[2] === 401 && [seen[1], seen[3]].every(ttl => ttl > 890 && ttl <= 900), seen)
   }
 
-  const wallets = () => Promise.all(gamblers.map(me => gold([me])))
-  const atFirst = await wallets()
+  const atFirst = await purses(gamblers)
   // The accepted bets of a stage. Every site that is alive must have at least one, or the stage shows nothing about it.
   const accepted = []
   let stage = {}
@@ -61,10 +60,11 @@ export default async function () {
       return (await all()).every(bet => bet.payout !== null)
     }, seconds)
     const rows = await all(), owed = bet => bet.amount * pays([bet.kind, bet.value], bet.result)
-    const tickets = bets => bets.map(b => [b.player, b.round, b.kind, b.value, b.amount].join(':')).sort().join()
+    const tickets = bets => bag(bets.map(b => [b.player, b.round, b.kind, b.value, b.amount]))
     const matched = tickets(rows) === tickets(accepted)
     const due = gamblers.map(me => rows.filter(b => b.player === me.id).reduce((sum, bet) => sum + owed(bet) - bet.amount, 0))
-    const gained = (await wallets()).map((balance, i) => balance - atFirst[i])
+    const now = await purses(gamblers)
+    const gained = gamblers.map(me => now.get(me.id) - atFirst.get(me.id))
     check(what, Object.values(stage).every(bets => bets > 0) && matched
       && rows.every(bet => bet.result !== null && bet.payout === owed(bet)) && gained.every((amount, i) => amount === due[i]),
       { stage, bets: rows.length, matched, results: [...new Set(rows.map(bet => bet.result))], due, gained })

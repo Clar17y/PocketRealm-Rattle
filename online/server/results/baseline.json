@@ -150,16 +150,24 @@
   "plan": {
     "beside.py": {
       "any_round": "boss",
+      "blind_delete": "replacement",
       "blind_round": "unknown",
+      "displaced": "displaced",
       "earlier_clothes": "attempts",
       "early_room": "next_room",
       "kept_clothes": "attempts",
+      "no_resume": "resting",
       "old_bonus": "level",
       "old_clothes": "attempts",
+      "old_room": "old_room",
       "old_values": "caches",
+      "open_deadline": "next_room",
       "seen_number": "next_room",
+      "stale_membership": "membership",
       "stray_round": "rooms",
-      "two_fights": "rooms"
+      "two_fights": "rooms",
+      "unchecked_seat": "unanswered",
+      "wait_expiry": "expiry"
     },
     "check.py": {
       "assume": "lost",
@@ -292,12 +300,18 @@
       "works/trials/src/main.rt"
     ],
     "link.py": {
+      "closed_board": "last_chat",
+      "early_logout": "logout",
       "held_messages": "unsaved",
       "last_before_stop": "farewell",
+      "late_join": "joining",
       "refused_ping": "alive",
+      "rejoin": "rejoining",
       "resting_farewell": "farewell",
       "short_question": "late",
-      "stray_ear": "hearing"
+      "solo_setting": "alone",
+      "stray_ear": "hearing",
+      "surplus_auth": "greeting"
     },
     "mail.py": [
       "letter"
@@ -455,6 +469,8 @@
       "deadline": "broken_run",
       "optional": "refused_event",
       "signup": "refused_renewal",
+      "solo_bindings": "solo_round",
+      "solo_expiry": "standalone",
       "status": "expedition_status",
       "undone": "undone_auto",
       "warning": "boss_columns"
@@ -468,12 +484,19 @@
       "double_credit": "absent",
       "endless_count": "endless",
       "endless_look": "endless",
+      "fourth_contract": "contract",
+      "fourth_daily": "daily",
+      "late_bet": "late",
       "no_marks": "mondays",
+      "one_realm": "seasonal",
       "own_count": "signing",
       "phase_back": "ahead",
+      "rewind": "rewind",
       "second_crowns": "crowns",
       "second_round": "openers",
-      "ten_minutes": "absent"
+      "slow_page": "overtaken",
+      "ten_minutes": "absent",
+      "two_seasons": "activation"
     },
     "storm.py": [
       "boss",
@@ -1314,7 +1337,7 @@
       "steps": 301
     }
   },
-  "template": "de15f9780e7c033fab09f63ac84dfb6a9583163a5d0eaa21d0c3381aae2a57fc",
+  "template": "801a5646a5f10fb7c642de42070a37da903135c1e6fc56f55d810f306c18b661",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000

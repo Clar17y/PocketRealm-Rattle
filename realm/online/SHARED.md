@@ -34,7 +34,7 @@ even if a lock in Redis has run out.
 | --- | --- |
 | Any change | One transaction. Either lock the row before reading it, or name the value that was read in the `WHERE` of the update. Never write back a number that was read without a lock |
 | Gold and counters | `SET gold = gold + $1`, never an absolute value |
-| Turn bank | Lock `turn_banks`, or compare its three old values ([original][bank]) |
+| Turn bank | Lock `turn_banks`, or compare its three old values ([original][bank]). In a shared world Rattle never moves the stored time backwards when spending or refunding turns |
 | Boss round | Update only `WHERE round_number = OLD AND status = 'in_progress'` ([original][boss-guard]) |
 | Raid round | Update only `WHERE round_number = OLD AND status = 'in_progress' AND next_round_at IS NOT NULL` ([original][raid]). Auto-Resolve can proceed without the deadline |
 | Wheel | Set the result only `WHERE result IS NULL`, in the same transaction as the payouts |
@@ -42,8 +42,11 @@ even if a lock in Redis has run out.
 | World event | Check the limits and insert in one `SERIALIZABLE` transaction ([original][event]). A failure with `40001` means that somebody else was first |
 | Discord notice | `dedup_key` is unique |
 
-Every room of a raid begins at round 0, and somebody may still hold the round 0 of the room before. So whoever clears a room
-leaves a round number for half a second that the old room never had, the last one plus one, and only then sets 0.
+Each raid room begins at round 0. For half a second between rooms Rattle saves the last round number plus one
+and clears the deadline. During that pause the original cannot claim the old room or save a forced round. Rattle restores
+round 0 and the deadline saved as `rattleDeadline` in the room snapshot. After a stop keep a shared Rattle server
+running so the next clock, page or order that locks the run can finish opening the room. An original that takes
+longer than half a second to claim the old room can still take the new one by mistake.
 
 ## When two requests meet
 
@@ -86,6 +89,10 @@ without the lock can be wiped out. Even if both servers took the lock, losing it
 write old health over new damage. Without the lock do nothing and look again a second later.
 The transaction must end at least 5 seconds before the lock does. If nobody can say whether it was saved, leave the lock.
 
+Sign up well before a boss round. If the lock check fails or the lock is held, Rattle refuses a new seat
+on an active boss unless the deadline is more than a minute away. Even after a successful check, an original
+can read the roster before the signup commits. The player can spend 200 turns and miss the fight.
+
 `MONDAY` is the first day of the week in UTC as `YYYY-MM-DD`.
 
 ## The wheel
@@ -100,16 +107,17 @@ The round on the table is the one that Redis names, not the newest row.
 
 1. **Which round.** `current_round` younger than 60 seconds counts. Without it, `resolved_round` shows the last result. Without both, a new round begins ([original][round]).
 2. **A new round.** Insert the row, save it, then set `current_round`. Set it only if it is still missing, and otherwise use the round that is there. The original overwrites it. So two rounds can begin in the same moment, and one of them is forgotten.
-3. **Bets** count for 50 seconds. Leave at least 5 seconds before the draw when checking the clock before `COMMIT`. A slow commit or a faster clock on the original can still let it read the bets too early and miss a stake.
+3. **Bets** count for 50 seconds. Rattle refuses a bet aged 54 seconds or more at the last check before commit. This leaves five seconds even when the drawing clock is one second ahead. A longer delay can leave a stake unpaid.
 4. **The draw** comes after 60 seconds. Take the lock, set the result and pay in one transaction. Whoever misses the lock polls the row. The pauses total at most 3 seconds. Time spent reading the database comes on top.
 5. **After the draw** Rattle first tries to set `resolved_round` and delete `current_round` in one script if the table still names this round. Then it sends `casino:result` for a draw on the table. If the writer dies in between, Redis can show the result while a paid bet still looks unpaid in an open window.
-6. **A phase** is announced by whoever changes `last_phase`. If Redis already names the phase that the local clock reaches within the next second, leave it and announce nothing. The server that draws sends `result` together with the number, and meanwhile a visitor of another server can find the number in the row and announce it too. Reading the phase and writing it later can also repeat an earlier phase if another server advances it in between ([original][phase]).
+6. **Phases.** Before a page changes `last_phase`, Rattle checks that Redis still holds the round and phase it read before fetching bets. It leaves a phase alone if a faster clock reached it up to one second early. The [original][phase] can repeat an earlier phase after another server advances it. A page and the server that draws can both announce `result`.
 7. **Forgotten bets.** A new round can open before the last one is paid. Every second Rattle looks back one day for undrawn rounds at least 60 seconds old with bets. It tries the oldest first, drawing at most one per tick. A round no longer on the table is paid silently. The original forgets such rounds.
 
 An original can accept a bet after payment even if only the current key expires during the draw. It then dates
 the result from the time of the draw, so for five seconds the round looks young enough for bets. Nobody pays
 those stakes. Conversely, if the lock expires or disappears while the round ID is still available, an original
 can draw and pay again. A stop after payment can also lose the winner's peak gold and Jackpot badge.
+A delayed result can reach the browser during the next round and settle the wrong bets on screen.
 
 ## Live messages
 
@@ -141,7 +149,8 @@ before it sends a message to a place or a guild, and gives up after 5 seconds.
 - **Places and guilds.** Before a message to one of these rooms the original asks all servers who is in it, checks these players in the database and removes who has gone ([original][prune]). A server that follows this page asks and checks too, and then names the connections that may hear the message as its `rooms`, because every connection is also a room of its own. If a server does not answer within a second, its people find the message only in the history.
 - **Ended sessions.** Send `session:revoked` to the room of the player or the account, then number 4 for the same room ([original][revoke]).
 - **Pinned notes** arrive as `chat:pinned`. If its `id` is `null`, the note has gone. Rattle keeps the note for people who come later. Simultaneous posts can arrive in different orders and leave different pins on two websites until replaced. Make pin changes one at a time on one website.
-- **Online numbers.** The original counts only its own connections and tells everybody. A server that follows this page adds the numbers of all others and sends the sum. Its own part stands in the extra fields `ownWorldOnline` and `ownZoneOnline`, so that others can add too. A message without these fields is the own part of an original, and is answered with the sum. The people of a server that was killed count for up to 30 seconds more, and for up to five minutes if an answer was missing in the last count, because somebody listens and never answers or because the connection to Redis broke.
+- **Online numbers.** The original reports only its own connections. Rattle adds the contributions of other servers and sends the sum, with its own counts in `ownWorldOnline` and `ownZoneOnline`. It treats a message without those fields as the contribution of an original. A player's departure can leave a count out of date until the next update or recount.
+- **Recounts.** While people are online Rattle normally checks every 30 seconds, even if the same servers are listening. Missing replies can delay correction. After three incomplete counts it uses the replies it has and waits five minutes before trying again.
 
 ## What others keep in Redis
 
@@ -177,7 +186,8 @@ it a full life when it next looks at it.
 During a Redis outage Rattle also counts failed sign-ins in PostgreSQL. A lockout there can last its full
 15 minutes from the first failure, even if Redis returns and the player signs in successfully on an original.
 Two practice fights involving an original can both start before either sets the wait.
-If Rattle stops after saving a fight or its Redis write times out, only Rattle may know of the wait.
+Rattle tries to set the minute's wait in Redis after trying to clear cached values and before answering.
+If the server stops after saving the fight or that write fails, only Rattle may know of the wait.
 The extra practice earns no prize.
 
 ## The week
@@ -185,11 +195,11 @@ The extra practice earns no prize.
 1. The original does the weekly job on Monday. It takes the lock, gives crowns from its own start scores, saves new ones and sets `leaderboard:weekly_job_ran:MONDAY`.
 2. A server with its own start scores waits 15 minutes. Check each realm separately. If the job has run and that realm has crowns for the past week, the server only saves new start scores for it.
 3. If the job has not run, it takes the lock, deletes the mark `leaderboard:weekly_snapshot:REALM` for every realm, and then gives the crowns. An original that starts later gives none for this week, also if this server stops in the middle. It writes new marks when it does its next job. Another server that follows this page goes on with the rest.
-4. If the job has run but a realm has no crown for the past week, its mark may have been missing, for example because of step 3 on the Monday before. Take the lock and give the missing crowns where previous scores exist. Leave the original's new marks for next Monday.
+4. If the job has run but a realm has no crown for the past week, its mark may have been missing, for example because of step 3 on the Monday before. Under the lock Rattle records which realms lack crowns. It uses its previous scores for those realms, keeping the decision across restarts. Leave the original's new marks for next Monday.
 
 The two servers save their start scores at different times. If the original awards this Monday and Rattle
 the next, gains between the snapshots can count for neither week. Players keep their experience.
-Conversely, an empty list of crowns can make the same points count for two weeks in two cases.
+Conversely, a realm without crowns can make the same points count for two weeks in two cases.
 
 - **A quiet week.** Nobody has gained anything, and the original rightly gives no crowns. If players gain their first points before this server looks, it gives crowns for the quiet week. It looks 15 minutes after midnight, or later if it was not running then.
 - **A late start.** The original had no marks, and this server starts in the middle of the week. Then it counts everything up to this moment for the past week. The original counts what was gained since Monday again for the next one.
@@ -198,13 +208,14 @@ Conversely, an empty list of crowns can make the same points count for two weeks
 
 These are limits of the original too, or cost more than they are worth.
 
-- Keep a manual room fight on servers of the same kind. Originals use Redis and Rattle servers use PostgreSQL. If a fight began on an original, a Rattle server refuses a second one in this room with a clear message. A round that is sent there is refused in the same way and changes nothing. While Redis is away it cannot see the other fight. Then it still refuses the round, with the 503 of the original, but a second fight can begin. An original does not see the fight of a Rattle server. If both exist, a server that follows this page pays the room only once. An original can pay it a second time if both fights end within a few hundredths of a second. Two requests to one original can do that too.
-- Finish a manual fight on the original before using Auto-Resolve on Rattle. A crash after the room advances but before its Redis fight is deleted can let the original resume the old fight and charge again.
+- Any Rattle server can resume a manual fight saved in PostgreSQL while the player stays locked to that site. If the lock has changed, Rattle discards the displaced fight without healing or unlocking the player. A late round with no saved fight on either server can still clear another site's lock.
+- Finish a manual fight on the original before switching. With no local fight, Rattle refuses a manual start or round for a fight it sees in Redis with 409. When Redis is away the round gets 503 but another manual fight can start. Auto-Resolve checks under the player lock and refuses with 409 for a fight or 503 for a failed check.
+- An original cannot see Rattle's fight. If both fights end together, the original can pay the room a second time. Two requests on one original can do that too. After a confirmed final manual round or single-site abandonment Rattle asks Redis once to delete only the fight value it saw. A crash or missed deletion can leave the original able to resume an old fight and charge again.
 - Loot that waits for space in the bag can be claimed for ten minutes with the session ID. Any Rattle server can find loot saved by Rattle in PostgreSQL. Any original can find loot saved by an original in Redis.
 - Rattle counts requests per address locally. Originals count the broad API limit locally too, but share Redis limits for groups of actions such as crafting.
 - After Rattle ends a season an original can still allow play from its old list. [Restart every original before resuming](HOSTING.md#mondays-and-the-end-of-a-season).
 - Messages that are sent while Redis is away for more than 5 seconds reach only the own website. A short break can lose messages too: what is on its way when the connection breaks is not sent again, and a server hears nothing until it has connected again. Chat is saved and appears in the history everywhere. An order to end connections can be lost in the same ways. After a sign-out or a new password, a window on another website can then stay connected until its token ends, 15 minutes by default.
-- Even with healthy Redis a writer can die after deleting a token or changing a password and before sending the order to disconnect. This can happen after Rattle has answered successfully. Repeating logout with the deleted token sends no new order.
+- Even with healthy Redis a writer can die after deleting a token or changing a password and before sending the order to disconnect. Rattle queues the local notice and tries both Redis publications before answering. A Redis failure still allows a successful reply. Repeating logout with the deleted token sends no new order.
 - An original can stop after a victory or the last failed raid attempt and before setting the tier wait or paying the victory bonus. A room in the activity log can still lack its experience and loot. See [what to check after a stop](HOSTING.md#after-a-stop-or-a-restore).
 - A pinned note is forgotten by every server that restarts, and a server that starts later does not learn of it. An original shows a note of another website only to those who are there when it is pinned.
 - If an original stops after it took a raid's deadline away, no clock moves the raid on. At round 0 an officer can still order Auto-Resolve on any website. Later a forced round on an original ends the room, but only if all enemies or the whole party are down already. This can pay a room twice: the original gives tokens, loot and guild experience before it opens the next room ([original][cleared]). If it stopped in between, the forced round gives them again. An officer can abandon the raid on any website. No test covers this.
@@ -220,8 +231,6 @@ These are limits of the original too, or cost more than they are worth.
 
 The start fails with a clear message if Redis does not answer. All servers use the same `JWT_SECRET` or each its own. The tests use one.
 The clocks of all servers must agree within a second.
-For a server alone the guarded raid update still takes one statement under the same lock and gives the same
-answer in ordinary play. Its SQL also checks the old round, status and deadline, with an exception for automatic play.
 
 ## How it is checked
 

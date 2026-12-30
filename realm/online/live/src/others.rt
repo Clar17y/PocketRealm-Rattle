@@ -267,33 +267,35 @@ impl Others {
 
     // ---- Out
 
+    fn message(from: &str, rooms: Vec<String>, event: &str, values: Vec<Json>) -> (String, Vec<u8>) {
+        linkwire::message(Message { from: from.to_string(), rooms, except: Vec::new(), event: event.to_string(), values })
+    }
+
+    fn request(from: &str, rooms: Vec<String>, wish: Wish) -> (String, Vec<u8>) {
+        let body = linkwire::request(Request { from: from.to_string(), id: String::new(), rooms, except: Vec::new(), wish });
+        (linkwire::REQUESTS.to_string(), body)
+    }
+
     // An empty list would be for everybody.
     fn say(&mut self, rooms: Vec<String>, event: &str, values: &[Json]) {
         let Some(from) = &self.name else { return };
         if rooms.is_empty() { return; }
-        let (channel, body) = linkwire::message(Message {
-            from: from.clone(), rooms, except: Vec::new(), event: event.to_string(), values: values.to_vec(),
-        });
+        let (channel, body) = Self::message(from, rooms, event, values.to_vec());
         self.work.push(Work::Say(channel, body));
     }
 
     fn order(&mut self, rooms: Vec<String>, wish: Wish) {
         let Some(from) = &self.name else { return };
         if rooms.is_empty() { return; }
-        let body = linkwire::request(Request { from: from.clone(), id: String::new(), rooms, except: Vec::new(), wish });
-        self.work.push(Work::Say(linkwire::REQUESTS.to_string(), body));
+        let (channel, body) = Self::request(from, rooms, wish);
+        self.work.push(Work::Say(channel, body));
     }
 
     /// A worker needs the same two publications as the hub, before it can answer the request.
     pub fn revocation(from: &str, room: &str, reason: &str) -> [(String, Vec<u8>); 2] {
-        let notice = linkwire::message(Message {
-            from: from.to_string(), rooms: vec![room.to_string()], except: Vec::new(), event: "session:revoked".to_string(),
-            values: vec![object! { "reason": reason }],
-        });
-        let end = linkwire::request(Request {
-            from: from.to_string(), id: String::new(), rooms: vec![room.to_string()], except: Vec::new(), wish: Wish::End,
-        });
-        [notice, (linkwire::REQUESTS.to_string(), end)]
+        let rooms = vec![room.to_string()];
+        let notice = Self::message(from, rooms.clone(), "session:revoked", vec![object! { "reason": reason }]);
+        [notice, Self::request(from, rooms, Wish::End)]
     }
 
     /// What this server has saved, one after the other.

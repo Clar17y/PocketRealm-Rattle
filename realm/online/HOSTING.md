@@ -626,7 +626,7 @@ of them follow, and says what stays on one website.
 Use a writable Redis with `maxmemory-policy noeviction` and spare memory. It must allow Lua scripts, pattern
 subscriptions and commands on several keys together, including `MGET` on `roulette:current_round`,
 `roulette:resolved_round` and `roulette:last_phase`, and `DEL` across players. A service that confines each
-command to one hash slot cannot do this. A successful `PING` alone tells you none of this.
+command to one hash slot cannot do this. Neither startup nor `online check` tests these permissions or slot restrictions.
 
 Allow Redis connections for every process, including any overlap during an update. An original needs its main
 connection, the chat bridge and two for the Socket.IO adapter. For each Rattle server allow for workers asking
@@ -689,6 +689,7 @@ spend or pay twice on a single website.
   This activates the boss without a second charge. After a wipe an original can leave a boss `in_progress`
   with no `next_round_at`. Neither clock can play it and new seats can still cost 200 turns each.
   Stop signups, check the charges and have an administrator end the event once the resolver has stopped.
+  If a wipe overlapped cancellation, check whether the original reopened the boss and cancel again if necessary.
   A saved defeat can lack damage credit, experience and some or all loot. Have an administrator end any event
   still active and check each fighter's grants before making up any shortfall. Replaying the kill can pay twice.
 - **Raids and rooms.** Avoid forcing a round while an original is saving it. Check the party's health, potions

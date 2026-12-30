@@ -83,6 +83,7 @@ fn updated(tx: &mut Tx<'_>, m: &Member, name: &str, fields: &[Field]) -> Work<Do
     Ok(json(200, &object! { "member": member(m, name)?, "stateUpdates": updates }))
 }
 
+/// In a shared world, with the run locked, this can wait half a second and finish opening the next room.
 pub fn find(tx: &mut Tx<'_>, id: &str) -> Work<Option<Run>> {
     let sql = rows::guild_expeditions::TABLE.select() + " WHERE id=$1::text";
     let mut run = tx.ask(&sql, &[&id])?.get(0).map(Run::read).transpose()?;

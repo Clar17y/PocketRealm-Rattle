@@ -11,11 +11,12 @@ export const SITES = { a: 'http://127.0.0.1:4000', b: 'http://127.0.0.1:4001' }
 export const KINDS = Object.fromEntries((process.env.KINDS ?? '').split(' ').map((kind, i) => [Object.keys(SITES)[i], kind]))
 export const PASSWORD = 'Sample-Only-4567'
 export const redis = new Redis(process.env.REDIS_URL)
-export const tally = { scenario: '', bad: 0 }
+export const tally = { scenario: '', bad: 0, checks: 0 }
 const db = new PrismaClient()
 const plain = (key, value) => typeof value === 'bigint' ? Number(value) : value
 
 export function check(name, good, seen) {
+  tally.checks++
   if (!good) tally.bad++
   console.log(JSON.stringify({ scenario: tally.scenario, check: name, good: Boolean(good), seen }, plain))
 }
@@ -64,12 +65,16 @@ export async function ready() {
 
 export const place = async name => (await one('SELECT id FROM zones WHERE name=$1 AND season_id IS NULL', name)).id
 export const gold = async people => (await one('SELECT sum(gold)::int gold FROM players WHERE id = ANY($1)', people.map(me => me.id))).gold
-// A strong boss at Forest Edge, made by an administrator.
-export async function boss(host) {
+export const bag = list => JSON.stringify(list.map(entry => JSON.stringify(entry)).sort())
+export const purses = async people => new Map((await sql('SELECT id, gold FROM players WHERE id = ANY($1)', people.map(me => me.id)))
+  .map(row => [row.id, row.gold]))
+
+// A named boss or the strongest at Forest Edge, made by an administrator.
+export async function boss(host, name = null) {
   await sql("UPDATE world_events SET status='expired' WHERE status='active'")
-  const mob = await one('SELECT id FROM mob_templates WHERE season_id IS NULL AND boss_base_hp IS NOT NULL ORDER BY level DESC LIMIT 1')
+  const mob = await one('SELECT id FROM mob_templates WHERE season_id IS NULL AND boss_base_hp IS NOT NULL AND ($1::text IS NULL OR name=$1) ORDER BY level DESC LIMIT 1', name)
   const made = await host.ask('a', 'POST', '/admin/boss/spawn', { mobTemplateId: mob.id, zoneId: await place('Forest Edge') })
-  if (!made.json?.encounter) throw Error(`no boss: ${made.status} ${JSON.stringify(made.json)}`)
+  if (!made.json?.encounter?.id) throw Error(`no boss: ${made.status} ${JSON.stringify(made.json)}`)
   return made.json.encounter.id
 }
 

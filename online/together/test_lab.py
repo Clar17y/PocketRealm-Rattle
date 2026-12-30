@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 from online.together import lab, results
 
@@ -34,6 +35,28 @@ class Laboratory(unittest.TestCase):
         page = (HERE / "README.md").read_text(encoding="utf-8")
         for name in lab.scenarios():
             self.assertIn(f"| [{name}](scenarios/{name}.mjs) |", page)
+
+    def test_only_finished_runs_can_be_published(self):
+        pair = "rattle-original"
+        late = {"scenario": "words", "check": "late pin", "good": False}
+        done = {"completed": [["words", 1]]}
+        end = {"pair": pair, "requested": ["words"], "running": {"a": True, "b": True}, "exit": 1}
+
+        def read(*records):
+            with patch.object(Path, "read_text", return_value="\n".join(map(json.dumps, records))):
+                return results.read(pair, "play.log")
+
+        self.assertFalse(read(late, done, end)["words"][0]["good"])
+        good = late | {"good": True}
+        self.assertTrue(read(good, done, end | {"exit": 0})["words"][0]["good"])
+        for records in [(late, done), (late, end), (good, done, end), (late, done, end, late),
+                        (late, late, done, end), (late, {"completed": []}, end),
+                        (late, done, end | {"pair": "original-rattle"}),
+                        (late, done, end | {"requested": ["words", "boss"]}),
+                        (late, done, end | {"exit": 137}),
+                        (late, done, end | {"running": {"a": True, "b": False}})]:
+            with self.subTest(records=records), self.assertRaises(ValueError):
+                read(*records)
 
     def test_orders_reach_only_known_containers(self):
         # A stand-in for Docker prints nothing and ends with 0. The scenario prints what it was told.

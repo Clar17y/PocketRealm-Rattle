@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import ExitStack
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -44,7 +45,7 @@ def server(docker, kind, port, network, opt):
 
 
 def running(docker, cid):
-    return subprocess.run([*docker, "inspect", "--format", "{{.State.Running}}", cid], capture_output=True, timeout=60).stdout.strip() == b"true"
+    return _run(*docker, "inspect", "--format", "{{.State.Running}}", cid, timeout=60) == "true"
 
 
 def play(command, docker, containers):
@@ -98,14 +99,17 @@ def main(argv=None):
         _run(*inside, "node", "-r", "tsx/cjs", "packages/database/prisma/seed.ts", timeout=300)
         servers = {name: stack.enter_context(server(docker, kind, PORTS[name], network, opt)) for name, kind in kinds.items()}
         code = play([*inside, "env", "KINDS=" + " ".join(kinds.values()), "node", "together/run.mjs", *names], docker, {"redis": redis, **servers})
+        alive = {}
         for name, cid in servers.items():
             said = subprocess.run([*docker, "logs", cid], capture_output=True, timeout=60)
             if opt.logs:
                 (opt.logs / f"{'-'.join(kinds.values())}-{'-'.join(names)}-{name}.log").write_bytes(said.stdout + said.stderr)
-            if not running(docker, cid):
+            alive[name] = running(docker, cid)
+            if not alive[name]:
                 print(f"Server {name} has ended by itself.", said.stderr.decode("utf-8", "replace")[-2000:], file=sys.stderr)
                 code = code or 1
-        return code
+    print(json.dumps({"pair": "-".join(kinds.values()), "requested": names, "running": alive, "exit": code}))
+    return code
 
 
 if __name__ == "__main__":

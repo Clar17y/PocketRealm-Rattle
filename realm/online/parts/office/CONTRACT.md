@@ -81,14 +81,13 @@ steps and their tests. A server alone asks the same statements as before.
 - **Waiting visitors** pause for up to 3 seconds in total, plus database reads, then get 409 `LOCK_CONTENTION`. Each one holds a worker, and the website asks
   for its page again and again. So only two of them pause longer than 300 ms, and the others get 409 then. Otherwise a server that
   dies during a draw could stop all actions of another one for seconds.
-- **Who hears the number.** Everybody, if Redis named the round when this server took its lock. An original that waits for the row
+- **Who hears the number.** Rattle broadcasts the result if Redis named the round when this server took its lock. An original that waits for the row
   can begin the next round before the script runs, and even then the players of the last one have to hear their number.
 - **The phase after a draw** goes out together with the number after the Redis update is attempted. A crash can interrupt delivery.
-  Meanwhile a visitor of another server can
-  find the number in the row and announce the phase too. Then players hear the same phase twice, but never later than the number.
+  Another server can find the number in the row and announce the phase too. Players can hear the phase twice.
 - **A refused bet.** Place and form are checked first, and a bet refused for them begins no round and draws none. Everything else is
   checked later, as in the original. So a bet without enough gold can begin a round, and one that comes too late can draw.
-- **Every bet is paid once.** A bet holds `FOR SHARE` on its round. A draw takes `FOR UPDATE`, which waits for bets of
+- **Payment on Rattle.** A bet holds `FOR SHARE` on its round. A draw takes `FOR UPDATE`, which waits for bets of
   every server that are not saved yet and lets no new one in. It pays only if the round has no result.
   A successful bet reaching the final clock check at 54 seconds or later is undone and refused with `BETTING_CLOSED`.
   That leaves five seconds to commit even when the original clock is a second ahead. A longer delay can still leave an
