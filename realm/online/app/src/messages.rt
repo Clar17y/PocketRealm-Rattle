@@ -108,6 +108,7 @@ fn members(players: Vec<String>, answer: Json) -> Option<Members> {
 enum Answer {
     Give(Input),
     Revoked(Input),
+    Posted,
     Members(String, Option<Members>),
     /// How many servers have heard this question, and which channels have a listener.
     Counted(String, Option<usize>),
@@ -202,6 +203,7 @@ pub struct Messages {
     answers: mpsc::Sender<Answer>,
     ready: mpsc::Receiver<Answer>,
     rates: chat::Rates,
+    posting: usize,
     pub(crate) shared: Option<Arc<Shared>>,
     /// How much of what others have said waits in `ready`.
     held: Arc<AtomicUsize>,
@@ -209,27 +211,42 @@ pub struct Messages {
     cut: bool,
 }
 
-// Nobody is an administrator as long as the database doesn't say so.
-fn pin(board: &Board, bell: Bell, publish: Publish, socket: String, actor: Claims, event: String, value: Json) {
-    let trace = Trace::background("-", "chat");
-    let own = trace.clone();
-    if board.put(Box::new(Lookup::Admin(actor.account.clone())), move |result| {
-        if let Err(failure) = &result { own.failed(failure); }
-        let admin = result.is_ok_and(|done| done.status == 200);
-        if let Some(live) = chat::pinned(socket, &actor, &event, &value, admin) { send(&publish, &bell, vec![live]); }
-    }).is_err() { trace.crowded(); }
-}
-
 impl Messages {
     pub fn new(events: mpsc::Receiver<Vec<Live>>) -> Self {
         let (answers, ready) = mpsc::channel();
         Self {
             events, others: Others::new(None), start: Instant::now(), answers, ready, rates: Default::default(), shared: None,
-            held: Arc::default(), cut: false,
+            held: Arc::default(), cut: false, posting: 0,
         }
     }
 
     fn now(&self) -> u64 { u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX) }
+
+    pub fn pending(&self) -> bool { self.posting > 0 || self.others.pending() }
+
+    fn post(&mut self, board: &Board, bell: Bell, publish: &Publish, socket: String, actor: Claims, event: String, value: Json) {
+        let (job, pin) = if event == "chat:send" {
+            let Some(job) = onlinepeople::chat(socket, actor, event, value, 0) else { return };
+            (job, None)
+        } else {
+            (Box::new(Lookup::Admin(actor.account.clone())) as Box<dyn Act + Send>, Some((socket, actor, event, value)))
+        };
+        let trace = Trace::background("-", "chat");
+        let (own, publish) = (trace.clone(), publish.clone());
+        let finished = self.shared.as_ref().map(|_| self.answers.clone());
+        if board.put(job, move |result| {
+            if let Err(failure) = &result { own.failed(failure); }
+            if let Some((socket, actor, event, value)) = pin {
+                let admin = result.is_ok_and(|done| done.status == 200);
+                if let Some(live) = chat::pinned(socket, &actor, &event, &value, admin) { send(&publish, &bell, vec![live]); }
+            } else if let Ok(done) = result {
+                own.answered(done.status, &done.body, None);
+                send(&publish, &bell, done.live);
+            }
+            // The main thread collects this before draining the saved messages. No gap before the room owns them.
+            if let Some(answers) = finished { let _ = answers.send(Answer::Posted); bell.ring(); }
+        }).is_err() { trace.crowded(); } else if self.shared.is_some() { self.posting += 1; }
+    }
 
     fn lookup(&self, board: &Board, bell: Bell, socket: String, serial: u64, player: String) {
         let answers = self.answers.clone();
@@ -301,12 +318,8 @@ impl Messages {
                 match job {
                     Effect::Lookup { socket, serial, player } => self.lookup(board, door.bell(), socket, serial, player),
                     Effect::Chat { socket, actor, event, value } => {
-                        if event != "chat:send" {
-                            pin(board, door.bell(), publish.clone(), socket, actor, event, value);
-                        } else if self.rates.admits(&actor.player, chat::text(&value, "channelType").unwrap_or_default(), clock()) {
-                            if let Some(message) = onlinepeople::chat(socket, actor, event, value, 0) {
-                                crate::schedule::submit(board, publish, &door.bell(), Trace::background("-", "chat"), message);
-                            }
+                        if event != "chat:send" || self.rates.admits(&actor.player, chat::text(&value, "channelType").unwrap_or_default(), clock()) {
+                            self.post(board, door.bell(), publish, socket, actor, event, value);
                         } else {
                             live.apply(door, requests, clock(), chat::early(socket));
                         }
@@ -320,6 +333,7 @@ impl Messages {
                 match answer {
                     Answer::Give(input) => self.others.own(now, input),
                     Answer::Revoked(input) => live.apply(door, requests, clock(), input),
+                    Answer::Posted => self.posting = self.posting.saturating_sub(1),
                     Answer::Members(room, members) => { self.others.members(now, &room, members); }
                     Answer::Counted(id, count) => self.others.counted(&id, count),
                     Answer::Listening(channels) => self.others.listening(now, channels),

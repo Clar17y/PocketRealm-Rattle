@@ -374,6 +374,11 @@ impl Others {
 
     // ---- The rooms of zones and guilds
 
+    /// A local message still needs a reply from another server or a membership read.
+    pub fn pending(&self) -> bool {
+        self.rooms.values().any(|room| room.waiting.iter().any(|it| it.own))
+    }
+
     fn question(&mut self, now: u64, room: &str) {
         let Some(from) = self.name.clone() else { return };
         self.serial = self.serial.wrapping_add(1);

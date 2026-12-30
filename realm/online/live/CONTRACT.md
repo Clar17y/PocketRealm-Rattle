@@ -58,6 +58,7 @@ in order before the next input. Report lost streams and requests with Gone.
 `Others` holds every message for a zone or a guild until somebody has said who belongs there. The caller brings what was
 saved (`own`), what Redis says (`heard`), and answers. It does the work that `step` returns, in the same order.
 A server without a name is alone. Then `step` never asks for anything but the database, and nothing here is new.
+After a step, `pending` says whether any locally submitted room message still needs the board kept open at shutdown.
 With a name it follows [SHARED.md](../SHARED.md):
 
 | Rule | How |

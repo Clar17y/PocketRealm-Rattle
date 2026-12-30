@@ -19,7 +19,7 @@ import threading
 import time
 
 import rows
-from check import DATABASE, SECRET, eventually, newcomer, player, port, put, run_tests, server, standstill
+from check import DATABASE, SECRET, eventually, newcomer, player, polling, port, put, run_tests, said, server, signed_in, standstill
 from outside import certified
 
 PASSWORD = "private-marker"
@@ -711,6 +711,47 @@ def joining(_):
         assert not box.ears, "still listening during stop"
 
 
+def stopping_chat(program, writing):
+    """The answer from another website arrives during shutdown, in time to check its member."""
+    with redis() as box, newcomer(program, "LastChat", **shared(box)) as (app, who, _, _):
+        seat = signed_in(app, who)
+        question = queue.Queue()
+        publish = box.publish
+
+        def peer(channel, body):
+            count = publish(channel, body)
+            if channel == "socket.io-request#/#" and "chat:zone:home" in body:
+                question.put(json.loads(body))
+                return count + 1
+            return count
+
+        box.publish = peer
+        if writing:
+            box.plan("SET", .3, "usual")
+        assert polling(app, seat, said("chat:send", channelType="zone", channelId="zone:home", message="Farewell")) == "ok"
+        if writing:
+            eventually(lambda: any(key.startswith("chat:rl:") for _, key, *_ in box.heard("SET")))
+            app.process.terminate()
+        asked = question.get(timeout=4)
+        if not writing:
+            app.process.terminate()
+        time.sleep(.15)
+        answer = dict(requestId=asked["requestId"], sockets=[
+            dict(id="other", rooms=["chat:zone:home"], data=dict(playerId=who)),
+            dict(id="gone", rooms=["chat:zone:home"], data=dict(playerId="missing")),
+        ])
+        publish("socket.io-response#/#", json.dumps(answer))
+        assert app.process.wait(10) == 0
+        sent = [body for _, channel, body in box.heard("PUBLISH") if channel == "socket.io#/#other#"]
+        assert len(sent) == 1 and "Farewell" in sent[0], "last chat lost during shutdown"
+        assert not any(channel == "socket.io#/#gone#" for _, channel, _ in box.heard("PUBLISH"))
+
+
+def last_chat(program):
+    stopping_chat(program, False)
+    stopping_chat(program, True)
+
+
 def logout(program):
     """Neither publication can still be waiting for Redis when logout succeeds."""
     with redis() as box, newcomer(program, "LastToken", **shared(box)) as (app, who, refresh, _):
@@ -859,7 +900,7 @@ def stubborn(_):
 
 # The check command needs other rows than the trials before it.
 TESTS = (settings, alone, starting, secure, playing, answers, locks, notices, late, halves, surplus, refused, unsaved, restart, patience,
-         greeting, changed, outage, farewell, rejoining, joining, logout, hearing, stubborn, alive, idle, checked)
+         greeting, changed, outage, farewell, rejoining, joining, last_chat, logout, hearing, stubborn, alive, idle, checked)
 
 
 if __name__ == "__main__":
