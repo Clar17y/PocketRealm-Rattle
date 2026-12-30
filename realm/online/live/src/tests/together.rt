@@ -920,14 +920,36 @@ fn a_connection_that_breaks_again_and_again_asks_for_nobody()
 {
     let mut world = World::new(&["one", "two"]);
     world.arrive(1, 1, "p", "", "");
-    // The answer to its question may have been too long, so the same question waits for five minutes.
-    for _ in 0..29 {
+    world.wait(30_000);
+    // An answer to its question is too long, and the connection ends with it. Then the same question waits for five minutes.
+    world.sites[1].answers = false;
+    world.sites[0].others.joined(world.now);
+    world.run();
+    assert!(!std::mem::take(&mut world.said).is_empty());
+    for _ in 0..30 {
         world.sites[0].others.joined(world.now);
-        world.wait(10_000);
+        world.wait(9_900);
     }
     assert!(world.said.is_empty());
+    world.sites[1].answers = true;
     world.wait(10_000);
     assert_eq!(world.channels(), ["socket.io-request#/#", "socket.io-response#/#one#", "socket.io#/#chat:world#"]);
+}
+
+#[test]
+fn after_a_break_nobody_waits_for_a_new_count()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two"]);
+    world.arrive(0, 1, "p", "", "");
+    world.arrive(1, 2, "q", "", "");
+    world.wait(30_000);
+    world.got.clear();
+    // The second server is killed while the first one hears nobody. The last count had every answer, so it has not ended the connection.
+    world.sites[1].listens = false;
+    world.sites[0].others.joined(world.now);
+    world.wait(1_000);
+    assert_eq!(world.got(1), online(1, 0));
 }
 
 #[test]
