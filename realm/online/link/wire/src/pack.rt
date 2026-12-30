@@ -186,7 +186,20 @@ fn read_map<'a>(bytes: &'a [u8], count: u64, depth: u32, left: &mut u32) -> Opti
         let (Json::Text(name), more) = read_value(rest, 0, left)? else {
             return None;
         };
-        let (item, more) = read_value(more, depth, left)?;
+        // In [server, packet, rooms], packet.data[1] holds a whole table of bets. Charge one place
+        // per flat bet (a map and up to five names and values). Never extend a nested array's budget.
+        let (item, more) = if depth == DEEPEST.saturating_sub(4) && matches!(name.as_str(), "bets" | "winningBets")
+            && matches!(more.first(), Some(0xdc | 0xdd)) {
+            let mut budget = left.saturating_mul(11);
+            let (bets, tail) = read_value(more, 2, &mut budget)?;
+            let Json::List(items) = &bets else { return None };
+            if items.len() > MOST as usize { return None; }
+            if !items.iter().all(|bet| matches!(bet, Json::Object(fields) if fields.len() <= 5)) { return None; }
+            *left = left.checked_sub(items.len() as u32)?.checked_sub(1)?;
+            (bets, tail)
+        } else {
+            read_value(more, depth, left)?
+        };
         members.push((name, item));
         rest = more;
         missing -= 1;

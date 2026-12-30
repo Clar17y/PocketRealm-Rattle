@@ -249,6 +249,47 @@ fn depth_number_and_length_have_an_end()
 }
 
 #[test]
+fn the_closing_bytes_of_an_answer_count_too()
+    panics_only_if { ⊤ }
+{
+    let answer = |size: usize| panics_only_if { ⊤ } {
+        people("q", vec![Person { id: "a".to_string(), player: "p".to_string(), rooms: vec!["x".repeat(size)] }])
+    };
+    let room = FULL - answer(0).0.len();
+    let (body, whole) = answer(room);
+    assert!(whole && body.len() == FULL);
+    for extra in [1, 2] {
+        assert!(answer(room + extra) == (people("q", Vec::new()).0, false));
+    }
+}
+
+#[test]
+fn a_full_table_of_winners_reaches_the_other_website()
+    panics_only_if { ⊤ }
+{
+    let win = object! { "playerName": "Anna", "betType": "red", "betValue": "red", "amount": 10u32, "payout": 20u32 };
+    for count in [1_815, 1_816, 14_000] {
+        let value = object! { "result": 7u32, "color": "red", "winningBets": vec![win.clone(); count] };
+        let it = Message { from: "a".to_string(), rooms: list(&["chat:casino"]), except: Vec::new(),
+            event: "casino:result".to_string(), values: vec![value] };
+        let (_, body) = message(it.clone());
+        assert!(body.len() <= LONGEST && read_message(&body) == Some(it), "{count} winners in {} bytes", body.len());
+    }
+    let phase = |bets: Vec<Json>| {
+        let value = object! { "phase": "betting", "bets": bets };
+        let it = Message { from: "a".to_string(), rooms: list(&["chat:casino"]), except: Vec::new(),
+            event: "casino:phase".to_string(), values: vec![value] };
+        read_message(&message(it).1)
+    };
+    let bet = object! { "playerName": "Anna", "betType": "red", "betValue": "red", "amount": 10u32 };
+    assert!(phase(vec![bet; 3_000]).is_some());
+    assert!(phase(vec![win; 20_000]).is_none());
+    assert!(phase(vec![object! {}; 20_000]).is_none());
+    assert!(phase(vec![object! { "nested": object! {} }; 2_000]).is_none());
+    assert!(phase(vec![Json::Null; 20_000]).is_none());
+}
+
+#[test]
 fn an_own_answer_ends_before_nobody_reads_it()
     panics_only_if { ⊤ }
 {
