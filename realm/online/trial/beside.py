@@ -239,7 +239,8 @@ def resting(program):
             if reader == "force":
                 status, answer, _ = s.ask("POST", page + "/force-round", a, {})
                 assert status == 200 and answer["roundNumber"] == 1, ("skipped first round", status, answer)
-                assert sql("SELECT round_summaries->-1->>'round' FROM guild_expeditions") == [["1"]]
+                last = sql("SELECT round_summaries->-1->>'roomIndex',round_summaries->-1->>'round' FROM guild_expeditions")
+                assert last == [["1", "1"]], ("no first fight in the new room", last)
             elif reader == "clock":
                 soon("SELECT round_number FROM guild_expeditions", [["0"]])
             elif reader == "auto":
@@ -248,7 +249,7 @@ def resting(program):
             else:
                 status, answer, _ = s.ask("GET", page, a)
                 assert status == 200 and answer["expedition"]["roundNumber"] == 0, "rest survived the page"
-            assert sql("SELECT next_round_at IS NOT NULL FROM guild_expeditions") == [["t"]]
+            assert sql("SELECT next_round_at IS NOT NULL FROM guild_expeditions") == [["t"]], ("no deadline after rest", reader)
             if reader == "page":
                 # A different server may have claimed the room for payment. It has no rest marker.
                 sql("UPDATE guild_expeditions SET next_round_at=NULL,round_number=1")
