@@ -56,7 +56,8 @@ With the numbers of the original in the table the game is exactly the original's
 
 - A journey is one action. All its turns have the same chance.
 - The level counts when a player signs up. Whoever is on the list stays there.
-- An attribute counts when a player puts a piece on. What somebody wears stays on.
+- An attribute counts when a player puts a piece on. What somebody wears stays on, except after an
+  [Attribute Reset Scroll](#gear-that-asks-for-an-attribute).
 - The rooms of a raid are made when it is launched, and again after a lost attempt. The monsters in them keep their health and strength until then. A monster that is called during a fight has the strength of that moment.
 
 ## Gear that asks for an attribute
@@ -73,7 +74,9 @@ wear plate. With the two numbers of `EQUIPMENT_CONSTANTS` gear can ask for point
 2. Nothing else asks for points: no shield, no jewellery, no bag, no armour without one of these weights.
 3. The points are the ones in `players.attributes`. Bonuses from gear are something else, and points that a player has not spent do not count.
 4. A server checks this when a player puts a piece on, after every check of the original. With too few points it answers 400 with the code `INSUFFICIENT_ATTRIBUTE` and the text `Insufficient strength to equip item (requires 22)`, and changes nothing.
-5. The website shows what a piece asks for only if that is more than 0.
+5. The quest shop sells an Attribute Reset Scroll, which takes all points back. In the same transaction it also takes off every worn piece that asks for at least one point. The pieces are then in the backpack, even if that is full, and the answer stays the original's. Without this a player could put plate on, reset, and keep it without strength.
+6. Putting a piece on and using the scroll exclude each other, on whichever servers they run. Both hold the player's row from the moment they read or change the points until they have changed what the player wears.
+7. The website shows what a piece asks for only if that is more than 0.
 
 ## Rows that servers keep
 
