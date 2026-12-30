@@ -56,21 +56,30 @@ were running at the final inspection. A failed check still appears in the table.
 or a missing final record prevents publication.
 
 <!-- plays -->
-| Scenario | Original, then Rattle server | Rattle server, then original | Two Rattle servers |
-| --- | --- | --- | --- |
-| `wheel` | 7 of 7 | 7 of 7 | 7 of 7 |
-| `boss` | 7 of 7 | 7 of 7 | 7 of 7 |
-| `raid` | 9 of 9 | 9 of 9 | 9 of 9 |
-| `words` | 12 of 12 | 11 of 12 | 12 of 12 |
-| `caches` | 6 of 6 | 6 of 6 | 6 of 6 |
-| `crowd` | 2 of 2 | 2 of 2 | 2 of 2 |
-| `week` | 3 of 3 | 3 of 3 | 3 of 3 |
-| `events` | 4 of 4 | 4 of 4 | 4 of 4 |
-| `rooms` | 5 of 5 | 5 of 5 | 4 of 4 |
-| `faults` | 11 of 11 | 10 of 10 | 11 of 11 |
+| Scenario | Two originals | Original, then Rattle server | Rattle server, then original | Two Rattle servers |
+| --- | --- | --- | --- | --- |
+| `boss` | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 |
+| `caches` | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 |
+| `crowd` | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
+| `events` | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| `faults` | 8 of 11 | 13 of 13 | 12 of 12 | 14 of 14 |
+| `raid` | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 |
+| `rooms` | 4 of 4 | 6 of 6 | 6 of 6 | 6 of 6 |
+| `week` | 1 of 1 | 6 of 6 | 6 of 6 | 6 of 6 |
+| `wheel` | 5 of 8 | 8 of 8 | 8 of 8 | 8 of 8 |
+| `words` | 11 of 14 | 14 of 14 | 13 of 14 | 14 of 14 |
 
 Checks that failed:
 
+- Two originals, `faults`: bets from before the loss are paid once
+- Two originals, `faults`: bets at a dead server are paid once
+- Two originals, `faults`: nobody has paid a round again until the end
+- Two originals, `wheel`: everybody hears every result once
+- Two originals, `wheel`: bets that open a round in the same moment are all drawn
+- Two originals, `wheel`: no bet is left in a forgotten round
+- Two originals, `words`: everybody sees all people of both sites online
+- Two originals, `words`: and all people of a place
+- Two originals, `words`: and everybody who comes there later
 - Rattle server, then original, `words`: and everybody who comes there later
 <!-- end of plays -->
 
