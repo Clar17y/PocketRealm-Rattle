@@ -517,6 +517,29 @@ fn orders_reach_only_the_named_connections()
 }
 
 #[test]
+fn an_unpin_cannot_pass_a_pin_waiting_for_the_database()
+    panics_only_if { ⊤ }
+{
+    for target in ["n1", "guild:g"] {
+        let mut world = four();
+        world.broken = true;
+        let note = |room: &str, id: Json| foreign(&[room], &[], "chat:pinned", object! { "id": id, "channelId": "guild:g" });
+        world.heard(note("chat:guild:g", Json::from("m")));
+        world.heard(note(target, Json::Null));
+        assert_eq!(world.got(1), "", "{target}");
+        world.broken = false;
+        world.wait(250);
+        let first = r#"42["chat:pinned",{"id":"m","channelId":"guild:g"}]"#;
+        let both = format!(r#"{first} 42["chat:pinned",{{"id":null,"channelId":"guild:g"}}]"#);
+        assert_eq!(world.got(1), if target == "n1" { both } else { first.to_string() });
+        assert_eq!(world.got(2), first);
+        world.hub(0, open(5, true));
+        world.hub(0, ws(5, &auth("p", 900)));
+        assert!(!world.got(5).contains("chat:pinned"));
+    }
+}
+
+#[test]
 fn a_note_is_kept_for_people_who_come_later()
     panics_only_if { ⊤ }
 {
@@ -587,6 +610,67 @@ fn told(world: u32, zone: u32, own: u32, own_zone: u32) -> String {
     let zones = |count: u32| if count == 0 { "{}".to_string() } else { format!(r#"{{"z":{count}}}"#) };
     format!(r#"42["chat:presence",{{"worldOnline":{world},"zoneOnline":{},"ownWorldOnline":{own},"ownZoneOnline":{}}}]"#,
         zones(zone), zones(own_zone))
+}
+
+#[test]
+fn a_lost_update_is_corrected_even_with_the_same_listeners()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two"]);
+    world.arrive(0, 1, "p", "z", "");
+    world.arrive(1, 2, "q", "z", "");
+    world.away = true;
+    world.hub(1, Input::Gone(2));
+    world.wait(1000);
+    world.away = false;
+    assert_eq!(world.got(1), "");
+    world.wait(30_000);
+    assert_eq!(world.got(1), online(1, 1));
+    // A server can start, speak once and die between two identical lists of one.
+    let mut world = World::new(&["one"]);
+    world.arrive(0, 1, "p", "z", "");
+    world.heard(presence(object! { "worldOnline": 1u32, "zoneOnline": object! {} }));
+    assert_eq!(world.got(1), online(2, 1));
+    world.wait(30_000);
+    assert_eq!(world.got(1), online(1, 1));
+}
+
+#[test]
+fn two_changes_at_once_reach_an_original_as_one_corrected_sum()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one"]);
+    world.add_original();
+    world.arrive(1, 2, "q", "z", "");
+    world.heard(presence(object! { "worldOnline": 1u32, "zoneOnline": object! { "z": 1u32 } }));
+    world.arrive(0, 1, "p", "z", "");
+    // Both peers counted the original and their own arrival, but neither heard of the other arrival.
+    let change = || linkwire::message(Message { from: "two".to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(),
+        event: "chat:presence".to_string(), values: vec![object! {
+            "worldOnline": 2u32, "zoneOnline": object! { "z": 2u32 }, "ownWorldOnline": 1u32, "ownZoneOnline": object! { "z": 1u32 }
+        }] });
+    world.redis(change());
+    world.run();
+    assert!(world.got(2).ends_with(&told(3, 3, 1, 1)));
+    assert_eq!(world.channels().len(), 2);
+    world.redis(change());
+    world.run();
+    assert_eq!(world.channels().len(), 1);
+}
+
+#[test]
+fn a_server_alone_counts_every_zone()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(1_100, b"test".to_vec());
+    for ticket in 1..=1_001 {
+        login(&mut hub, ticket, &format!("p{ticket}"));
+        let place = Membership { zone: Some(format!("z{ticket}")), guild: None };
+        hub.step(now(0), Input::Membership(format!("n{ticket}"), 1, Some(place)));
+    }
+    assert!(hub.numbers().json().1.get("z1001") == Some(&Json::from(1u32)));
+    hub.share();
+    assert!(hub.numbers().json().1.get("z1001").is_none());
 }
 
 #[test]
@@ -739,7 +823,9 @@ fn a_server_that_is_too_slow_for_a_count_keeps_its_people()
 fn one_that_never_answers_keeps_nobody_who_is_gone()
     panics_only_if { ⊤ }
 {
-    let mut world = World::new(&["one", "two", "mute"]);
+    let mut world = World::new(&["one", "two"]);
+    // The silent listener asks no questions of its own.
+    world.add_original();
     world.arrive(0, 1, "p", "", "");
     world.arrive(1, 2, "q", "", "");
     // One listens and never answers, and another one is killed.
@@ -918,9 +1004,10 @@ fn an_answer_tells_about_everybody_whom_a_server_reads()
 fn a_connection_that_breaks_again_and_again_asks_for_nobody()
     panics_only_if { ⊤ }
 {
-    let mut world = World::new(&["one", "two"]);
+    let mut world = World::new(&["one"]);
+    world.add_original();
     world.arrive(1, 1, "p", "", "");
-    world.wait(30_000);
+    world.now += 30_000;
     // An answer to its question is too long, and the connection ends with it. Then the same question waits for five minutes.
     world.sites[1].answers = false;
     world.sites[0].others.joined(world.now);
@@ -943,7 +1030,8 @@ fn after_a_break_nobody_waits_for_a_new_count()
     let mut world = World::new(&["one", "two"]);
     world.arrive(0, 1, "p", "", "");
     world.arrive(1, 2, "q", "", "");
-    world.wait(30_000);
+    // The connection breaks just before the next poll.
+    world.now += 30_000;
     world.got.clear();
     // The second server is killed while the first one hears nobody. The last count had every answer, so it has not ended the connection.
     world.sites[1].listens = false;
@@ -960,11 +1048,15 @@ fn an_idle_server_is_silent()
     assert_eq!(std::mem::take(&mut world.looks), 2);
     for _ in 0..100 { world.wait(10_000); }
     assert!(world.said.is_empty() && world.looks == 0);
-    // With somebody online each of them looks every 30 seconds who else is there, and still says nothing.
+    // With somebody online each recounts every 30 seconds. An unchanged sum needs no broadcast.
     world.arrive(0, 1, "p", "z", "g");
     world.looks = 0;
     for _ in 0..60 { world.wait(10_000); }
-    assert!(world.said.is_empty() && world.looks == 40, "{}", world.looks);
+    assert_eq!(world.looks, 40);
+    let channels = world.channels();
+    assert_eq!(channels.iter().filter(|c| c.as_str() == linkwire::REQUESTS).count(), 40);
+    assert_eq!(channels.iter().filter(|c| c.starts_with(linkwire::ANSWERS)).count(), 40);
+    assert_eq!(channels.len(), 80);
 }
 
 #[test]

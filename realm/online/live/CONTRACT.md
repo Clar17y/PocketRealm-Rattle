@@ -58,6 +58,7 @@ in order before the next input. Report lost streams and requests with Gone.
 `Others` holds every message for a zone or a guild until somebody has said who belongs there. The caller brings what was
 saved (`own`), what Redis says (`heard`), and answers. It does the work that `step` returns, in the same order.
 A server without a name is alone. Then `step` never asks for anything but the database, and nothing here is new.
+After a step, `pending` says whether any locally submitted room message still needs the board kept open at shutdown.
 With a name it follows [SHARED.md](../SHARED.md):
 
 | Rule | How |
@@ -67,15 +68,16 @@ With a name it follows [SHARED.md](../SHARED.md):
 | Zone or guild, from here | One question number 5 to all servers, then one read for the people of all websites. Who has left is taken out of the room everywhere (number 3). Then the message names the sockets that may hear it. One question serves all that waited when it began |
 | Nobody answers | 800 ms after the question the message goes to those who are known. The caller comes back every 200 ms, so it is a second at most. Without Redis there is no wait |
 | Zone or guild, from an original | The own people are checked here again, because the original doesn't check anybody before messages of the system |
-| A new password | `session:revoked` to the room, then number 4 for the same room |
-| Pins | A pin where nobody is on other websites goes to the room `CHANNEL` without `chat:`. No socket is in it, so only servers that keep pins notice it |
-| Online numbers | The own part and the parts of all others. After an original has told only its own part, everybody gets the sum. What a server like this one tells is never answered. The own people get the sum without the extra fields |
+| Logout or a new password | `revocation` gives `session:revoked` to the room, then number 4 for the same room. If a worker sent the pair already, give the local `Revoke` directly to the hub |
+| Pins | A pin where nobody is on other websites goes to the room `CHANNEL` without `chat:`. No socket is in it, so only servers that keep pins notice it. A pin, removal or post naming sockets waits behind earlier messages of the same channel, even if only the cache needs it |
+| Online numbers | The own part and the parts of all others. After an original has told only its own part, everybody gets the sum. A changed part from another Rattle server also gets a correction if its sum disagrees. Repeating a part never triggers another correction. The own people get the sum without the extra fields |
 
 An empty list of rooms means everybody. Whatever comes to one here is not sent at all.
 
 Which servers are there: every server listens on a channel of its own for answers, and Redis lists them. `Others` looks after
-each new connection, and every 30 seconds while somebody is online anywhere. If the list has changed, it asks everybody for
-their people (number 5 for `chat:world`) and counts them again. So a server that has just started knows the people of an original
+each new connection, and every 30 seconds while somebody is online anywhere. Even with the same list, it asks everybody for
+their people (number 5 for `chat:world`) and counts them again, unless it is alone and has no other counts left.
+This corrects a missed change. An unchanged total needs no new broadcast. A server that has just started knows the people of an original
 that is quiet, and one that was killed is forgotten. If an answer is missing or Redis is too slow, the old numbers stay and the
 next look asks again. Without old numbers the answers that came count until then. If an answer is missing in three counts in a row, those
 that came have to be enough, because somebody may listen and never answer. Then the next count comes only after five minutes, until one
@@ -89,7 +91,8 @@ the same count waits until five minutes after the last one. After a complete cou
 have passed since then.
 
 Limits: 256 messages in one room, for 30 seconds while the database gives no answer. After a failure 250 ms until the next try.
-64 other servers, 1,000 zones and a million people in the numbers of one server. One answer of ours names 10,000 connections and has
+64 other servers, 1,000 zones and a million people in the shared numbers of one server. A solo server counts every occupied zone.
+One answer of ours names 10,000 connections and has
 7 MiB at most, because a server like this one reads no more than 10,000 and 8 MiB. Whoever is missing in it misses the messages of
 that place or guild from other websites, and is missing in a new count. The log gets one line when answers begin to be cut.
 The caller keeps 16 MiB of what others have said, and takes 256 messages of it before it looks at its own people again.

@@ -8,7 +8,8 @@ Without `start`, `shared()` gives `None`, and there is no thread and no connecti
 `start` needs a Redis from version 6.2 on. For 10 seconds it tries again as long as nobody answers or Redis still loads
 its data. Everything else ends the start at once. The first connection stays for the first question.
 With `rediss://` the server speaks only TLS 1.3 and checks the certificate for the host with the roots in `SSL_CERT_FILE`.
-The password goes out after that. `AUTH` has to answer `OK`.
+The password goes out after that. `AUTH` has to answer `OK`. Surplus input already waiting after `AUTH` or the initial
+`PING` ends the connection before another command can use it.
 
 Whoever asks takes an idle connection or opens one, so there are never more than threads that ask in the same moment.
 One that nobody has used for 60 seconds ends within the next 10. If a host has several addresses, each gets its share of
@@ -48,7 +49,8 @@ The pauses between two tries grow from 0.2 to 5 seconds.
 
 ## Stopping
 
-`stop` first ends the connection that listens, because the original waits for an answer from every listener. Then what
+`stop` first ends the connection that listens, including one still waiting for confirmations. A new connection must
+give the server a handle to close it before it subscribes, and cannot do so after the stop. Then what
 waits in `send` gets one second. If Redis was away, there is one more try, also in the second in which nobody else asks.
 
 The log gets the code of a refusal, such as `WRONGPASS`, and never its text, which can repeat a key, a value or the password.

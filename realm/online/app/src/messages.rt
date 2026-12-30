@@ -107,6 +107,8 @@ fn members(players: Vec<String>, answer: Json) -> Option<Members> {
 
 enum Answer {
     Give(Input),
+    Revoked(Input),
+    Posted,
     Members(String, Option<Members>),
     /// How many servers have heard this question, and which channels have a listener.
     Counted(String, Option<usize>),
@@ -165,7 +167,34 @@ fn ask(store: &dyn Store, question: Question) -> Answer {
 }
 
 /// The other servers of the world.
-struct Shared { store: &'static dyn Store, questions: mpsc::Sender<Question> }
+pub(crate) struct Shared {
+    store: &'static dyn Store,
+    name: String,
+    questions: mpsc::Sender<Question>,
+    answers: mpsc::Sender<Answer>,
+}
+
+impl Shared {
+    // After commit on the worker, before HTTP success. Never replay a disconnect after a new login.
+    pub fn revoke(&self, done: &mut Done, bell: &Bell) {
+        done.live.retain(|event| {
+            if !matches!(event.to, Target::Revoke(_)) { return true; }
+            let Some(Input::Revoke(room, reason)) = delivery(event.clone()) else { return true };
+            let notices = Others::revocation(&self.name, &room, &reason);
+            let _ = self.answers.send(Answer::Revoked(Input::Revoke(room, reason)));
+            bell.ring();
+            for (channel, body) in notices {
+                let _ = self.store.ask(&[b"PUBLISH", channel.as_bytes(), &body], PATIENCE);
+            }
+            false
+        });
+    }
+}
+
+fn helpers(asking: std::io::Result<()>, listen: impl FnOnce() -> Result<(), &'static str>) -> Result<(), &'static str> {
+    asking.map_err(|_| "Cannot start the thread that asks Redis.")?;
+    listen()
+}
 
 pub struct Messages {
     events: mpsc::Receiver<Vec<Live>>,
@@ -174,22 +203,12 @@ pub struct Messages {
     answers: mpsc::Sender<Answer>,
     ready: mpsc::Receiver<Answer>,
     rates: chat::Rates,
-    shared: Option<Shared>,
+    posting: usize,
+    pub(crate) shared: Option<Arc<Shared>>,
     /// How much of what others have said waits in `ready`.
     held: Arc<AtomicUsize>,
     /// The last answer for another server was too long, so people are missing in it.
     cut: bool,
-}
-
-// Nobody is an administrator as long as the database doesn't say so.
-fn pin(board: &Board, bell: Bell, publish: Publish, socket: String, actor: Claims, event: String, value: Json) {
-    let trace = Trace::background("-", "chat");
-    let own = trace.clone();
-    if board.put(Box::new(Lookup::Admin(actor.account.clone())), move |result| {
-        if let Err(failure) = &result { own.failed(failure); }
-        let admin = result.is_ok_and(|done| done.status == 200);
-        if let Some(live) = chat::pinned(socket, &actor, &event, &value, admin) { send(&publish, &bell, vec![live]); }
-    }).is_err() { trace.crowded(); }
 }
 
 impl Messages {
@@ -197,11 +216,37 @@ impl Messages {
         let (answers, ready) = mpsc::channel();
         Self {
             events, others: Others::new(None), start: Instant::now(), answers, ready, rates: Default::default(), shared: None,
-            held: Arc::default(), cut: false,
+            held: Arc::default(), cut: false, posting: 0,
         }
     }
 
     fn now(&self) -> u64 { u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX) }
+
+    pub fn pending(&self) -> bool { self.posting > 0 || self.others.pending() }
+
+    fn post(&mut self, board: &Board, bell: Bell, publish: &Publish, socket: String, actor: Claims, event: String, value: Json) {
+        let (job, pin) = if event == "chat:send" {
+            let Some(job) = onlinepeople::chat(socket, actor, event, value, 0) else { return };
+            (job, None)
+        } else {
+            (Box::new(Lookup::Admin(actor.account.clone())) as Box<dyn Act + Send>, Some((socket, actor, event, value)))
+        };
+        let trace = Trace::background("-", "chat");
+        let (own, publish) = (trace.clone(), publish.clone());
+        let finished = self.shared.as_ref().map(|_| self.answers.clone());
+        if board.put(job, move |result| {
+            if let Err(failure) = &result { own.failed(failure); }
+            if let Some((socket, actor, event, value)) = pin {
+                let admin = result.is_ok_and(|done| done.status == 200);
+                if let Some(live) = chat::pinned(socket, &actor, &event, &value, admin) { send(&publish, &bell, vec![live]); }
+            } else if let Ok(done) = result {
+                own.answered(done.status, &done.body, None);
+                send(&publish, &bell, done.live);
+            }
+            // The main thread collects this before draining the saved messages. No gap before the room owns them.
+            if let Some(answers) = finished { let _ = answers.send(Answer::Posted); bell.ring(); }
+        }).is_err() { trace.crowded(); } else if self.shared.is_some() { self.posting += 1; }
+    }
 
     fn lookup(&self, board: &Board, bell: Bell, socket: String, serial: u64, player: String) {
         let answers = self.answers.clone();
@@ -228,14 +273,12 @@ impl Messages {
     }
 
     /// Its threads wake the door, so it can't begin before there is one.
-    fn join(&mut self, live: &mut Bridge, door: &Door) {
-        let Some(store) = onlinelink::shared() else { return };
-        if self.shared.is_some() { return; }
+    pub fn join(&mut self, live: &mut Bridge, door: &Door) -> Result<(), &'static str> {
+        let Some(store) = onlinelink::shared() else { return Ok(()) };
         let name: String = store.token().chars().take(16).collect();
         let (questions, waiting) = mpsc::channel();
         let (answers, bell) = (self.answers.clone(), door.bell());
-        // Without this thread every question ends at once, like one without Redis.
-        let _ = thread::Builder::new().spawn(move || for question in waiting {
+        let asking = thread::Builder::new().spawn(move || for question in waiting {
             let _ = answers.send(ask(store, question));
             bell.ring();
         });
@@ -243,10 +286,11 @@ impl Messages {
         let channels: Vec<&str> = channels.iter().map(String::as_str).collect();
         let bell = door.bell();
         let ear = Ear { name: name.clone(), answers: self.answers.clone(), held: self.held.clone(), lost: false, ring: move || bell.ring() };
-        if let Err(message) = onlinelink::listen(&[pattern.as_str()], &channels, ear) { crate::log::say(message); }
+        helpers(asking.map(drop), || onlinelink::listen(&[pattern.as_str()], &channels, ear))?;
         live.share();
-        self.others = Others::new(Some(name));
-        self.shared = Some(Shared { store, questions });
+        self.others = Others::new(Some(name.clone()));
+        self.shared = Some(Arc::new(Shared { store, name, questions, answers: self.answers.clone() }));
+        Ok(())
     }
 
     /// None if there is no answer, or if the others have had their turn. `heard` counts what they said in this round.
@@ -268,19 +312,14 @@ impl Messages {
 
     pub fn drain(&mut self, live: &mut Bridge, door: &mut Door, requests: &mut VecDeque<(Ticket, onlinedoor::Request)>,
                  board: &Arc<Board>, publish: &Publish, clock: &Arc<Clock>) {
-        self.join(live, door);
         let mut heard_now = 0;
         loop {
             for job in std::mem::take(&mut live.jobs) {
                 match job {
                     Effect::Lookup { socket, serial, player } => self.lookup(board, door.bell(), socket, serial, player),
                     Effect::Chat { socket, actor, event, value } => {
-                        if event != "chat:send" {
-                            pin(board, door.bell(), publish.clone(), socket, actor, event, value);
-                        } else if self.rates.admits(&actor.player, chat::text(&value, "channelType").unwrap_or_default(), clock()) {
-                            if let Some(message) = onlinepeople::chat(socket, actor, event, value, 0) {
-                                crate::schedule::submit(board, publish, &door.bell(), Trace::background("-", "chat"), message);
-                            }
+                        if event != "chat:send" || self.rates.admits(&actor.player, chat::text(&value, "channelType").unwrap_or_default(), clock()) {
+                            self.post(board, door.bell(), publish, socket, actor, event, value);
                         } else {
                             live.apply(door, requests, clock(), chat::early(socket));
                         }
@@ -293,6 +332,8 @@ impl Messages {
             while let Some(answer) = self.next(&mut heard_now) {
                 match answer {
                     Answer::Give(input) => self.others.own(now, input),
+                    Answer::Revoked(input) => live.apply(door, requests, clock(), input),
+                    Answer::Posted => self.posting = self.posting.saturating_sub(1),
                     Answer::Members(room, members) => { self.others.members(now, &room, members); }
                     Answer::Counted(id, count) => self.others.counted(&id, count),
                     Answer::Listening(channels) => self.others.listening(now, channels),
@@ -348,6 +389,14 @@ impl Messages {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn both_threads_are_needed_before_listening() {
+        let failed = Err(std::io::ErrorKind::Other.into());
+        assert_eq!(helpers(failed, || panic!("started listener")), Err("Cannot start the thread that asks Redis."));
+        assert_eq!(helpers(Ok(()), || Err("listener")), Err("listener"));
+        assert_eq!(helpers(Ok(()), || Ok(())), Ok(()));
+    }
 
     /// Answers with what is given, and remembers the words and the time.
     struct Fixed(Result<Reply, onlinelink::Away>, Mutex<Vec<(Vec<u8>, Duration)>>);

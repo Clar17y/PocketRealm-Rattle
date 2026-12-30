@@ -120,23 +120,23 @@ fn number(value: &Json) -> Option<u64> {
 impl Numbers {
     fn at(&self, zone: &str) -> u64 { self.zones.iter().find(|(id, _)| id.as_str() == zone).map_or(0, |(_, count)| *count) }
 
-    fn add_zone(&mut self, zone: &str, more: u64) {
+    fn add_zone(&mut self, zone: &str, more: u64, shared: bool) {
         if let Some((_, count)) = self.zones.iter_mut().find(|(id, _)| id.as_str() == zone) {
             *count = count.saturating_add(more);
-        } else if self.zones.len() < ZONES {
+        } else if !shared || self.zones.len() < ZONES {
             self.zones.push((zone.to_string(), more));
         }
     }
 
     /// One more connection.
-    pub fn count(&mut self, zone: Option<&str>) {
+    pub fn count(&mut self, zone: Option<&str>, shared: bool) {
         self.world = self.world.saturating_add(1);
-        if let Some(id) = zone { self.add_zone(id, 1); }
+        if let Some(id) = zone { self.add_zone(id, 1, shared); }
     }
 
     fn add(&mut self, more: &Numbers) {
         self.world = self.world.saturating_add(more.world);
-        for (id, count) in &more.zones { self.add_zone(id, *count); }
+        for (id, count) in &more.zones { self.add_zone(id, *count, true); }
     }
 
     /// Zero if they are the same.
@@ -151,7 +151,7 @@ impl Numbers {
 
     fn of(people: &[Person]) -> Self {
         let mut numbers = Self::default();
-        for person in people { numbers.count(person.rooms.iter().find_map(|room| zone_of(room))); }
+        for person in people { numbers.count(person.rooms.iter().find_map(|room| zone_of(room)), true); }
         numbers
     }
 
@@ -159,7 +159,7 @@ impl Numbers {
         let Json::Object(counts) = value.get(zones)? else { return None };
         if counts.len() > ZONES { return None; }
         let mut numbers = Self { world: number(value.get(world)?)?, zones: Vec::new() };
-        for (id, count) in counts { numbers.add_zone(id, number(count)?); }
+        for (id, count) in counts { numbers.add_zone(id, number(count)?, true); }
         Some(numbers)
     }
 
@@ -231,8 +231,8 @@ pub struct Others {
     rooms: BTreeMap<String, Room>,
     questions: BTreeMap<String, Question>,
     parts: Vec<Part>,
-    /// The servers that were there when the parts were counted. Empty as long as nobody knows.
-    servers: Vec<String>,
+    /// Even an idle server counts once after joining.
+    counted: bool,
     /// When to look again who is there. None before this server listens.
     look: Option<u64>,
     /// A new connection counts nobody before this time, because the last count may have ended the one before.
@@ -242,7 +242,7 @@ pub struct Others {
     /// Everybody has to be told the online numbers, or only the own people if they are different now.
     due: bool,
     changed: bool,
-    /// What the originals have told since the last step.
+    /// Totals that may need correcting at the next step.
     seen: Vec<Numbers>,
     told: Numbers,
     work: Vec<Work>,
@@ -260,7 +260,7 @@ fn checked(to: &To) -> Option<String> {
 impl Others {
     pub fn new(name: Option<String>) -> Self {
         Self {
-            name, serial: 0, rooms: BTreeMap::new(), questions: BTreeMap::new(), parts: Vec::new(), servers: Vec::new(), look: None,
+            name, serial: 0, rooms: BTreeMap::new(), questions: BTreeMap::new(), parts: Vec::new(), counted: false, look: None,
             rest: None, missed: 0, due: false, changed: false, seen: Vec::new(), told: Numbers::default(), work: Vec::new(),
         }
     }
@@ -284,6 +284,18 @@ impl Others {
         self.work.push(Work::Say(linkwire::REQUESTS.to_string(), body));
     }
 
+    /// A worker needs the same two publications as the hub, before it can answer the request.
+    pub fn revocation(from: &str, room: &str, reason: &str) -> [(String, Vec<u8>); 2] {
+        let notice = linkwire::message(Message {
+            from: from.to_string(), rooms: vec![room.to_string()], except: Vec::new(), event: "session:revoked".to_string(),
+            values: vec![object! { "reason": reason }],
+        });
+        let end = linkwire::request(Request {
+            from: from.to_string(), id: String::new(), rooms: vec![room.to_string()], except: Vec::new(), wish: Wish::End,
+        });
+        [notice, (linkwire::REQUESTS.to_string(), end)]
+    }
+
     /// What this server has saved, one after the other.
     pub fn own(&mut self, now: u64, input: Input) {
         match input {
@@ -292,8 +304,9 @@ impl Others {
                 self.place(now, true, Input::Publish { to, name, values, members });
             }
             Input::Revoke(room, reason) => {
-                self.say(vec![room.clone()], "session:revoked", &[object! { "reason": reason.clone() }]);
-                self.order(vec![room.clone()], Wish::End);
+                if let Some(from) = &self.name {
+                    for (channel, body) in Self::revocation(from, &room, &reason) { self.work.push(Work::Say(channel, body)); }
+                }
                 self.work.push(Work::Give(Input::Revoke(room, reason)));
             }
             other => self.work.push(Work::Give(other)),
@@ -303,7 +316,15 @@ impl Others {
     // Goes out at once, or waits in its room.
     fn place(&mut self, now: u64, own: bool, input: Input) {
         let Input::Publish { to, name, values, members } = input else { return };
-        let Some(room) = checked(&to) else {
+        // A socket list or a cache-only pin can follow an older room broadcast that still waits for a read.
+        // Keep its original recipients, but don't let it pass that broadcast.
+        let behind = || {
+            if own || !matches!(name.as_str(), "chat:pinned" | "chat:message") { return None; }
+            let Json::Text(channel) = values.first()?.get("channelId")? else { return None };
+            let room = format!("chat:{channel}");
+            self.rooms.get(&room).filter(|r| !r.waiting.is_empty()).map(|_| room)
+        };
+        let Some(room) = checked(&to).or_else(behind) else {
             self.work.push(Work::Give(Input::Publish { to, name, values, members }));
             return;
         };
@@ -352,6 +373,11 @@ impl Others {
     }
 
     // ---- The rooms of zones and guilds
+
+    /// A local message still needs a reply from another server or a membership read.
+    pub fn pending(&self) -> bool {
+        self.rooms.values().any(|room| room.waiting.iter().any(|it| it.own))
+    }
 
     fn question(&mut self, now: u64, room: &str) {
         let Some(from) = self.name.clone() else { return };
@@ -453,7 +479,13 @@ impl Others {
 
     fn numbers(&mut self, now: u64, from: String, value: &Json) {
         if value.get("ownWorldOnline").is_some() {
-            if let Some(numbers) = Numbers::read(value, "ownWorldOnline", "ownZoneOnline") { self.learn(now, from, numbers); }
+            if let Some(numbers) = Numbers::read(value, "ownWorldOnline", "ownZoneOnline") {
+                // Two websites can announce their changes at once. Correct a stale sum once.
+                // An answer with the same contribution must never start another exchange.
+                if self.learn(now, from, numbers) && self.seen.len() < SERVERS {
+                    if let Some(total) = Numbers::read(value, "worldOnline", "zoneOnline") { self.seen.push(total); }
+                }
+            }
         } else if let Some(numbers) = Numbers::read(value, "worldOnline", "zoneOnline") {
             // An original has told everybody nothing but its own part.
             if self.seen.len() < SERVERS { self.seen.push(numbers.clone()); }
@@ -462,24 +494,26 @@ impl Others {
     }
 
     // The first time it is most likely the part without a name that is nearest.
-    fn learn(&mut self, now: u64, name: String, numbers: Numbers) {
+    fn learn(&mut self, now: u64, name: String, numbers: Numbers) -> bool {
         self.changed = true;
         let new = Part { name, numbers, since: now };
-        if let Some(part) = self.parts.iter_mut().find(|part| part.name == new.name) {
+        let known = self.parts.iter().position(|part| part.name == new.name);
+        let nearest = || self.parts.iter().enumerate().filter(|(_, part)| part.name.is_empty())
+            .min_by_key(|(_, part)| part.numbers.distance(&new.numbers)).map(|(i, _)| i);
+        if let Some(part) = known.or_else(nearest).and_then(|i| self.parts.get_mut(i)) {
+            let changed = part.numbers.distance(&new.numbers) > 0;
             *part = new;
-            return;
+            return changed;
         }
-        let nameless = self.parts.iter_mut().filter(|part| part.name.is_empty());
-        if let Some(part) = nameless.min_by_key(|part| part.numbers.distance(&new.numbers)) {
-            *part = new;
-        } else if self.parts.len() < SERVERS {
-            self.parts.push(new);
-        }
+        if self.parts.len() >= SERVERS { return false; }
+        let changed = new.numbers.world > 0 || !new.numbers.zones.is_empty();
+        self.parts.push(new);
+        changed
     }
 
     /// The connection that listens is there again. What was said before is lost.
     pub fn joined(&mut self, now: u64) {
-        self.servers.clear();
+        self.counted = false;
         self.look = Some(self.rest.map_or(now, |at| now.max(at)));
     }
 
@@ -487,31 +521,30 @@ impl Others {
         if !self.look.is_some_and(|at| at <= now) { return; }
         // As long as nobody is online, nobody sees the numbers, and none can be wrong.
         let nobody = self.parts.iter().all(|part| part.numbers.world == 0) && hub.numbers().world == 0;
-        if nobody && !self.servers.is_empty() { return; }
+        if nobody && self.counted { return; }
         self.look = Some(now.saturating_add(LOOK));
         self.work.push(Work::Look(format!("{}?*", linkwire::ANSWERS)));
     }
 
     /// The channels for answers to a single server. Everybody who is there has one. None if Redis has no answer.
     pub fn listening(&mut self, now: u64, channels: Option<Vec<String>>) {
-        let (Some(name), Some(mut servers)) = (&self.name, channels) else { return };
-        servers.sort_unstable();
-        servers.dedup();
+        let (Some(name), Some(servers)) = (&self.name, channels) else { return };
         // Without this server among them it doesn't hear the others at the moment, and `joined` comes later.
-        if !servers.contains(&linkwire::answers(name)) || servers == self.servers { return; }
-        self.servers = servers;
+        if !servers.contains(&linkwire::answers(name)) { return; }
+        // A publish can be lost and a whole server can come and go between two identical lists.
+        if self.counted && servers.len() == 1 && self.parts.is_empty() { return; }
         self.rest = Some(now.saturating_add(REST));
         self.question(now, WORLD);
     }
 
-    // All parts are counted again, because somebody has come or gone.
+    // All parts are counted again, even if nobody seems to have come or gone.
     fn recount(&mut self, question: Question) {
         if question.is_complete() {
+            self.counted = true;
             self.missed = 0;
             self.rest = Some(question.since.saturating_add(LOOK));
         } else {
-            // The next look finds another list than this one, and asks again.
-            self.servers = Vec::new();
+            self.counted = false;
             if question.is_heard() { self.missed = self.missed.saturating_add(1); }
             if question.is_heard() && self.missed >= TRIES {
                 // Whoever is silent for so long may never answer. Without this the people of a server that is gone would stay as well.
@@ -529,7 +562,8 @@ impl Others {
         for Part { name, numbers, since } in before {
             if since >= question.since && !name.is_empty() { self.learn(since, name, numbers); }
         }
-        self.due = true;
+        self.changed = true;
+        if self.seen.len() < SERVERS { self.seen.push(self.told.clone()); }
     }
 
     fn tell(&mut self, hub: &Hub) {

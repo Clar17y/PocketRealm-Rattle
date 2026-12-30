@@ -206,7 +206,7 @@ pub fn people(id: &str, mut people: Vec<Person>) -> (Vec<u8>, bool) {
             "id": person.id, "handshake": object! { "headers": object! {}, "auth": object! {} }, "rooms": person.rooms,
             "data": object! { "playerId": person.player },
         });
-        if out.len() > FULL {
+        if out.len().saturating_add(2) > FULL {
             out.truncate(before);
             whole = false;
             break;

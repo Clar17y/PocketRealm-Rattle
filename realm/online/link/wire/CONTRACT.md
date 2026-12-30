@@ -3,10 +3,12 @@
 The forms of `@socket.io/redis-adapter` 8.3.0, as [SHARED.md](../../SHARED.md) lists them. This package turns a body from Redis
 into a value and back. It has no connection, no clock and no names of its own.
 
-- A message is MessagePack, everything else JSON. The writers give the bytes of the original for every body that was recorded
-  from it (`src/formats.json`, a copy of `online/together/formats.json`). Our own answers differ on purpose: the handshake is empty,
+- A message is MessagePack, everything else JSON. Repacking the recorded messages preserves their bytes
+  (`src/formats.json`, a copy of `online/together/formats.json`). Rebuilding a message uses only the default flags,
+  even for the recording with volatility and compression. Our own answers differ on purpose. The handshake is empty,
   so no token leaves the server. The two oldest questions, 0 and 1, were not recorded.
 - A body is read as a whole or refused. It has at most 1 MiB, 32 lists or maps around each other, and 20,000 values if it is a message.
+  In a long `winningBets` or `bets` array of the event body, a flat bet with at most five fields counts as one value.
   Only an answer about who is there may have 8 MiB and 10,000 connections, because an original tells over 1 KiB about each.
   Our own answer ends at 7 MiB and 10,000 connections, and `people` says whether everybody is in it.
   Bytes, dates and short floats are refused, because no message of the game has them.

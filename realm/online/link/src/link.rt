@@ -57,7 +57,7 @@ fn version(info: &[u8]) -> Option<(u32, u32)> {
 /// Its version, if this is a Redis that the server can use.
 fn greet(source: &Source, end: Instant) -> Result<(Socket, String), Trouble> {
     let mut socket = source.open(SHORT, end)?;
-    if socket.ask(&[b"PING"], end)? != Answer::Text(b"PONG".to_vec()) { return Err(Trouble::Broken); }
+    if socket.ask(&[b"PING"], end)? != Answer::Text(b"PONG".to_vec()) || !socket.quiet() { return Err(Trouble::Broken); }
     let Answer::Text(info) = socket.ask(&[b"INFO", b"server"], end)? else { return Err(Trouble::Broken) };
     let (major, minor) = version(&info).ok_or(Trouble::Broken)?;
     if (major, minor) < (6, 2) { return Err(Trouble::Old(major, minor)); }
@@ -230,11 +230,12 @@ impl Link {
         self.news.notify_all();
     }
 
-    /// False if the server stops, so nobody listens any more.
+    /// Register before the first subscription, so stop can interrupt even a missing confirmation.
     pub(crate) fn hears(&self, socket: &Socket) -> bool {
         let mut ear = held(&self.ear);
+        if ear.over { return false; }
         ear.line = socket.twin();
-        !ear.over
+        ear.line.is_some()
     }
 
     /// Ends the connection that listens for Redis too. Otherwise the others would go on waiting for its answers.

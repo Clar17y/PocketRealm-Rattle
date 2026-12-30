@@ -56,11 +56,12 @@ fn close(a: &str, b: &str) -> bool {
 }
 
 fn names() -> Result<(), &'static str> {
+    let sharing = env::var("SHARED_WORLD").as_deref() == Ok("1");
     for (name, _) in env::vars_os() {
         let Some(name) = name.to_str() else { continue };
         if KEYS.contains(&name) || name.len() > 64 || !name.is_ascii() { continue; }
         let upper = name.to_ascii_uppercase();
-        if KEYS.iter().any(|key| close(&upper, key)) ||
+        if KEYS.iter().any(|key| (sharing || *key != "REDIS_URL") && close(&upper, key)) ||
             ["JWT_", "CORS_", "ONLINE_", "TRUST_PROXY", "ALLOW_INSECURE_"].iter().any(|p| upper.starts_with(*p)) {
             if upper.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') { super::say(name); }
             return Err("Unknown server setting.");
