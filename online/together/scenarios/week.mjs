@@ -10,7 +10,12 @@ const { runWeeklyLeaderboardJob: job } = createRequire('/game/apps/api/')('./dis
 export default async function () {
   const ours = Object.keys(KINDS).filter(site => KINDS[site] === 'rattle'), us = ours.length > 1 ? 'our two servers' : 'our server'
   // 1 January 1970 was a Thursday.
-  const monday = Math.floor((Date.now() - 4 * DAY) / WEEK) * WEEK + 4 * DAY, name = new Date(monday).toISOString().slice(0, 10)
+  const now = Date.now()
+  // Leave time for the restarts before rollover and let the real Monday job finish before moving scores.
+  let monday = Math.floor((now - 4 * DAY) / WEEK) * WEEK + 4 * DAY
+  if (monday + WEEK - now < 15 * 60000) monday += WEEK
+  if (now < monday + 901000) await wait(monday + 901000 - now)
+  const name = new Date(monday).toISOString().slice(0, 10)
   const RAN = 'leaderboard:weekly_job_ran:' + name, LOCK = 'leaderboard:weekly_job_lock:' + name, MARK = 'leaderboard:weekly_snapshot:permanent'
   const original = () => job(new Date(monday + 60000))
   const people = []
@@ -42,7 +47,7 @@ export default async function () {
   // The scores that our servers have saved on this Monday become those of the last one, and this Monday comes again.
   const turned = async () => {
     await sql('DELETE FROM rattle.week_scores WHERE monday < $1::bigint', monday)
-    await sql(`WITH gone AS (DELETE FROM rattle.week_jobs), crowns AS (DELETE FROM rattle.cooldowns WHERE subject='awards:crowns')
+    await sql(`WITH gone AS (DELETE FROM rattle.week_jobs), crowns AS (DELETE FROM rattle.cooldowns WHERE subject LIKE 'awards:crowns%')
       UPDATE rattle.week_scores SET monday = monday - ${WEEK} WHERE monday = $1::bigint`, monday)
   }
   // Our server looks at the week as soon as it starts, and then once a minute.
