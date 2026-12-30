@@ -43,8 +43,12 @@ impl Attempt {
 
     pub fn observe(&self, db: &mut Base) -> Work<()> {
         if self.observed.get().is_some() { return Ok(()); }
-        let rows = db.ask("SELECT status,wipe_count,current_room,round_number FROM guild_expeditions
-            WHERE id=$1::text", &[&self.id])?;
+        let query = if onlinelink::shared().is_some() {
+            "SELECT status,wipe_count,current_room,CASE WHEN next_round_at IS NULL AND room_start_snapshot ? 'rattleDeadline'
+                THEN 0 ELSE round_number END FROM guild_expeditions WHERE id=$1::text"
+        } else { "SELECT status,wipe_count,current_room,round_number FROM guild_expeditions
+            WHERE id=$1::text" };
+        let rows = db.ask(query, &[&self.id])?;
         let seen = match rows.get(0) {
             None => Seen::Missing,
             Some(row) if rowbase::text(row, 0)?.as_deref() != Some("in_progress") => Seen::Inactive,
@@ -65,8 +69,14 @@ fn progress(e: &Run) -> Done {
     })
 }
 
-pub const DUE: &str = "SELECT id FROM guild_expeditions WHERE status IN ('recruiting','in_progress')
-    AND next_round_at<=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'";
+pub fn due(shared: bool) -> &'static str {
+    if shared {
+        "SELECT id FROM guild_expeditions WHERE status IN ('recruiting','in_progress')
+            AND (next_round_at<=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'
+                OR (status='in_progress' AND next_round_at IS NULL AND room_start_snapshot ? 'rattleDeadline'))"
+    } else { "SELECT id FROM guild_expeditions WHERE status IN ('recruiting','in_progress')
+    AND next_round_at<=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'" }
+}
 
 // The active page and the lock plan must choose the same guild and expedition.
 const PAGE: &str = "SELECT e.id FROM guild_expeditions e JOIN guild_members m ON m.guild_id=e.guild_id
@@ -118,7 +128,7 @@ impl Rounds {
         };
         let mut played = false;
         if let Some(key) = target {
-            let query = DUE.to_string() + " AND id=$2::text";
+            let query = due(tx.shared()).to_string() + " AND id=$2::text";
             if !tx.ask(&query, &[&now, &key])?.is_empty() {
                 if !tx.roots.contains(&Root::Run(key.clone())) {
                     if tx.roots.is_empty() {
@@ -131,7 +141,7 @@ impl Rounds {
                 if e.status == "recruiting" {
                     let party = expedition::members(tx, &key)?;
                     raid_finish::window(tx, &e, &party)?;
-                } else {
+                } else if !tx.shared() || e.next_round_at.is_some_and(|at| at.max(0) as u64 <= now) {
                     let result = self.advance(tx, &mut e, Play::Due, &mut credits)?;
                     if result.status >= 400 { return self.settle(tx, credits, result); }
                 }

@@ -13,11 +13,33 @@ use std::time::{Duration, Instant};
 /// An original needs less between its look at a room and its own update.
 const MOMENT: Duration = Duration::from_millis(500);
 
-const SHUT: &str = "UPDATE guild_expeditions SET round_number=$2::integer WHERE id=$1::text AND status='in_progress' AND round_number=0
-    AND next_round_at IS NOT NULL RETURNING current_room,(extract(epoch FROM next_round_at)*1000)::bigint";
-/// The room and its deadline show that nobody has played on. If this never happens, the raid goes on after that round.
-const OPEN: &str = "UPDATE guild_expeditions SET round_number=0 WHERE id=$1::text AND status='in_progress' AND round_number=$2::integer
-    AND current_room=$3::integer AND next_round_at=TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms'";
+// An original claims an automatic fight by round number and a forced one by number AND deadline.
+// Keep the deadline in the new snapshot so another worker can finish opening this very room.
+const SHUT: &str = "UPDATE guild_expeditions SET round_number=$2::integer,next_round_at=NULL,
+    room_start_snapshot=room_start_snapshot || jsonb_build_object('rattleDeadline',(extract(epoch FROM next_round_at)*1000)::bigint)
+    WHERE id=$1::text AND status='in_progress' AND round_number=0 AND next_round_at IS NOT NULL
+    RETURNING current_room,(room_start_snapshot->>'rattleDeadline')::bigint";
+const OPEN: &str = "UPDATE guild_expeditions SET round_number=0,room_start_snapshot=room_start_snapshot-'rattleDeadline',
+    next_round_at=TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms'
+    WHERE id=$1::text AND status='in_progress' AND round_number=$2::integer AND current_room=$3::integer
+    AND next_round_at IS NULL AND (room_start_snapshot->>'rattleDeadline')::bigint=$4::bigint";
+
+/// Only our marker can reopen a room. An original also removes deadlines while paying a room.
+pub fn resume(tx: &mut Tx<'_>, e: &mut rows::guild_expeditions::GuildExpedition) -> Work<()> {
+    if !tx.shared() || e.status != "in_progress" || e.next_round_at.is_some() { return Ok(()); }
+    // A page that timed out shows the saved snapshot without writing.
+    if !tx.roots.contains(&onlineworks::Root::Run(e.id.clone())) { return Ok(()); }
+    let Some(snapshot) = e.room_start_snapshot.as_ref().and_then(|s| json::read(s.as_bytes())) else { return Ok(()) };
+    let Some(json::Json::Number(at)) = snapshot.get("rattleDeadline") else { return Ok(()) };
+    let deadline = *at as i64;
+    // A concurrent page can see the commit even before its owner starts waiting.
+    thread::sleep(MOMENT);
+    let opened = tx.ask(OPEN, &[&e.id, &e.round_number, &e.current_room, &deadline])?;
+    if opened.rows_affected() != Some(1) { return Err(Fault::Replan); }
+    e.round_number = 0;
+    e.next_round_at = Some(deadline);
+    Ok(())
+}
 
 struct Room { run: String, round: i32, number: i32, deadline: i64 }
 
@@ -53,11 +75,11 @@ impl Rest {
         Ok(())
     }
 
-    /// After the last transaction and before the answer, so whoever reads it finds the room open.
+    /// Try before the answer. If no connection is free, the next reader can do it on its own connection.
     pub fn open(&self) {
         let (Some(room), Some(source)) = (self.next.take(), self.source.take()) else { return };
         thread::sleep(MOMENT);
-        let Some(end) = Instant::now().checked_add(Duration::from_secs(5)) else { return };
+        let Some(end) = Instant::now().checked_add(MOMENT) else { return };
         if let Ok(mut base) = source.before(end) {
             let _ = base.ask(OPEN, &[&room.run, &room.round, &room.number, &room.deadline]);
         }
@@ -67,7 +89,7 @@ impl Rest {
 #[cfg(test)]
 #[test]
 fn the_next_room_keeps_to_the_rule_for_rounds() {
-    for (statement, rules) in [(SHUT, ["round_number=0", "next_round_at IS NOT NULL"]), (OPEN, ["round_number=$2", "next_round_at=TIMESTAMP"])] {
+    for (statement, rules) in [(SHUT, ["round_number=0", "next_round_at IS NOT NULL"]), (OPEN, ["round_number=$2", "next_round_at IS NULL"])] {
         let known = statement.split_once("WHERE").unwrap().1;
         assert!(known.contains("status='in_progress'") && rules.iter().all(|rule| known.contains(rule)), "{statement}");
     }
