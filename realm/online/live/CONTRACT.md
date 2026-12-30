@@ -82,8 +82,8 @@ that is quiet, and one that was killed is forgotten. If an answer is missing or 
 next look asks again. Without old numbers the answers that came count until then. If an answer is missing in three counts in a row, those
 that came have to be enough, because somebody may listen and never answer. Then the next count comes only after five minutes, until one
 is complete again. A count in which this server did not hear itself, or Redis named no listeners, says nothing and is not one of the three.
-These answers have no name in them. After a complete count, each known server keeps its name on one
-answer with the same world and zone counts. A report during the count takes precedence.
+These answers have no name in them. After a complete count, each known server that said nothing meanwhile keeps its
+name on one answer with the same world and zone counts. A server that reported during the count takes the nearest of the rest.
 The first time that a server tells its
 numbers, they replace the nearest part without a name. With several quiet originals this can be wrong until each has told once. It can
 also be wrong if the first count of a new server is partial: a server whose answer was missing can then take the place of another one

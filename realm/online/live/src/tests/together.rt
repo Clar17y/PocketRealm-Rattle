@@ -902,6 +902,36 @@ fn numbers_that_come_during_a_count_are_newer_than_it()
 }
 
 #[test]
+fn a_report_during_a_count_takes_no_answer_from_a_quiet_server()
+    panics_only_if { ⊤ }
+{
+    let hub = Hub::new(9, b"test".to_vec());
+    let mut others = Others::new(Some("one".to_string()));
+    let tell = |others: &mut Others, now: u64, name: &str, count: u32| panics_only_if { ⊤ } {
+        let (channel, body) = linkwire::message(Message {
+            from: name.to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(), event: "chat:presence".to_string(),
+            values: vec![object! { "worldOnline": count, "zoneOnline": object! {} }],
+        });
+        others.heard(now, heard("one", &channel, &body).unwrap());
+    };
+    tell(&mut others, 0, "two", 2);
+    tell(&mut others, 0, "three", 3);
+    others.listening(1_000, Some(vec![linkwire::answers("one"), linkwire::answers("two"), linkwire::answers("three")]));
+    let work = others.step(1_000, &hub);
+    let Some(Work::Ask { id, .. }) = work.iter().find(|it| matches!(it, Work::Ask { .. })) else { panic!("a question") };
+    others.heard(1_000, Heard::Echo(id.clone()));
+    let anna = linkwire::Person { id: "n1".to_string(), player: "p".to_string(), rooms: Vec::new() };
+    others.heard(1_000, Heard::People(id.clone(), vec![anna.clone(); 2]));
+    // Somebody comes to `two`. Now it has as many people as `three`, which has not answered yet.
+    tell(&mut others, 1_001, "two", 3);
+    others.heard(1_002, Heard::People(id.clone(), vec![anna; 3]));
+    others.counted(id, Some(3));
+    let work = others.step(1_003, &hub);
+    let Some(Work::Give(Input::Publish { values, .. })) = work.last() else { panic!("the numbers") };
+    assert!(values[0].get("worldOnline") == Some(&Json::from(6u32)));
+}
+
+#[test]
 fn a_sum_has_only_so_many_servers_and_zones()
     panics_only_if { ⊤ }
 {

@@ -73,7 +73,8 @@ because it cannot update the missing player.
 
 In a shared world any Rattle server can finish a fight by hand saved in PostgreSQL.
 A round without a fight and a single abandonment clear only the lock of the named site.
-A live fight in the current room and zone blocks manual and automatic starts at another site with 409.
+A live fight of ours in the current room and zone blocks manual and automatic starts at another site with 409.
+A fight that an original holds at another site does not.
 Under the player lock, before a start can set the site again or a round can use the saved pools,
 we check that the player is still locked into that site. If the lock has gone or changed, we forget
 the displaced fight and return 400 `NO_COMBAT_SESSION` without changing pools, turns or the new lock.

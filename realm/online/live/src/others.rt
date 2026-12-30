@@ -561,10 +561,10 @@ impl Others {
         for people in &question.answers {
             self.parts.push(Part { name: String::new(), numbers: Numbers::of(people), since: question.since });
         }
-        // Reserve each unchanged answer once before assigning newer reports to the nearest remaining part.
+        // Whoever said nothing meanwhile and has not changed keeps its name. Newer reports get the nearest of the rest below.
         if self.counted {
             for old in &before {
-                if old.name.is_empty() { continue; }
+                if old.name.is_empty() || old.since >= question.since { continue; }
                 if let Some(part) = self.parts.iter_mut().find(|p| p.name.is_empty()
                     && p.numbers.world == old.numbers.world && p.numbers.distance(&old.numbers) == 0) {
                     part.name = old.name.clone();
