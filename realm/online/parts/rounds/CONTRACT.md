@@ -123,8 +123,11 @@ With `SHARED_WORLD=1` other servers play on the same tables, among them the orig
   If another server has the lock or Redis is away, the job ends without a statement and the next tick tries again.
   Clock and pages together ask for a refused lock at most once in 0.9 seconds. If the outcome of a COMMIT stays
   unknown, the lock stays until its 30 seconds are over. An action ends within 15.
-* A signup asks once whether somebody holds the lock. If so, a new place in the round that is due gets 409 `ROUND_STARTED`
-  and costs nothing. An original reads its fighters without a row lock, so the player would pay for a round without a fight.
+* A signup asks once whether somebody holds the lock. If so, or if the check fails, a new seat on an active boss
+  with no deadline or at most a minute to go gets 409 `ROUND_STARTED` at no cost. A saved seat can still change
+  automatic signup. An original can take the lock after a successful check and miss the new fighter.
+* On a kill we try to lock the event without waiting. If expiry holds it we give up the whole attempt and try again.
+  Otherwise an original expiring the event could wait for the boss while we wait for the event.
 * A raid has no lock. Its round is saved only while the run is in progress, at the round number that it began with, and has a
   deadline. Automatic play needs no deadline, because an original that begins the same room removes it first and gives up later.
   A forced round does nothing without a deadline. At that moment an original pays for the room.

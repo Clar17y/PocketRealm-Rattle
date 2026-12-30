@@ -209,6 +209,11 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
 
     // Boss defeated
     if boss_defeated {
+        // An original expires the event first and then takes the boss row that we already hold.
+        if tx.shared() && tx.ask("SELECT id FROM world_events WHERE id=$1::text FOR NO KEY UPDATE SKIP LOCKED",
+            &[&enc.event_id])?.is_empty() {
+            return Err(Fault::Replan);
+        }
         tx.ask(
             "UPDATE world_events SET status='completed' WHERE id=$1::text AND status='active'",
             &[&enc.event_id],

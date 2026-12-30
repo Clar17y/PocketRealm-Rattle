@@ -230,8 +230,14 @@ impl Rounds {
             let summaries = encode(&Json::List(all));
             let before = e.round_number;
             e.round_number = before.checked_add(report.rounds as i32).ok_or(Fault::BadRow)?;
-            let played = tx.ask(PLAYED, &[&e.id,&e.room_definitions,&e.round_number,&summaries,&next,&before,&auto])?;
-            if played.rows_affected() != Some(1) { return Err(Fault::Replan); }
+            if tx.shared() {
+                let played = tx.ask(PLAYED, &[&e.id,&e.room_definitions,&e.round_number,&summaries,&next,&before,&auto])?;
+                if played.rows_affected() != Some(1) { return Err(Fault::Replan); }
+            } else {
+                tx.ask("UPDATE guild_expeditions SET room_definitions=$2::jsonb,round_number=$3::integer,round_summaries=$4::jsonb,
+                next_round_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms' WHERE id=$1::text",
+                    &[&e.id,&e.room_definitions,&e.round_number,&summaries,&next])?;
+            }
             e.round_summaries = Some(summaries);
             load.save(tx, &e.id, e.theme_id.as_deref().ok_or(Fault::BadRow)?, &killed, auto)?;
         }

@@ -41,9 +41,9 @@ impl Turn {
         if let Some(lock) = self.lock.take() { if known { onlinelink::unlock(store, lock); } }
     }
 
-    /// For somebody who wants to join. Without Redis nobody plays a round, so there is nothing to miss.
+    /// A failed lookup here says nothing about the resolver on another server.
     pub fn look(&self, store: &dyn Store, id: &str) {
-        self.elsewhere.set(onlinelink::exists(store, &key(id)).unwrap_or(false));
+        self.elsewhere.set(onlinelink::exists(store, &key(id)).unwrap_or(true));
     }
 
     /// Whether another server is playing the round that is next in the database. An original keeps the lock for a moment
@@ -136,13 +136,16 @@ mod tests {
     }
 
     #[test]
-    fn without_redis_the_round_waits_and_everybody_may_join() {
+    fn an_unanswered_check_keeps_new_fighters_out_near_the_deadline() {
         let (redis, turn, start) = (Redis { away: true, ..Redis::default() }, Turn::default(), Instant::now());
         for millis in [0, 1, 899] { assert!(!turn.take(&redis, "four", after(start, millis))); }
         turn.give_back(&redis, true);
         assert_eq!(redis.asked(), "SET");
         turn.look(&redis, "four");
-        assert!(!turn.elsewhere(Some(1_000), 1_000));
+        for at in [None, Some(999), Some(1_000), Some(2_000), Some(61_000)] {
+            assert!(turn.elsewhere(at, 1_000), "{at:?}");
+        }
+        assert!(!turn.elsewhere(Some(61_001), 1_000));
     }
 
     #[test]
