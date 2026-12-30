@@ -752,6 +752,11 @@ def last_chat(program):
     stopping_chat(program, True)
 
 
+def signs_out(channel, body):
+    """Whether this notice ends the sessions of a player."""
+    return "session:revoked" in body or (channel == "socket.io-request#/#" and json.loads(body)["type"] == 4)
+
+
 def logout(program):
     """With healthy Redis both publications finish before logout succeeds."""
     with redis() as box, newcomer(program, "LastToken", **shared(box)) as (app, who, refresh, _):
@@ -759,7 +764,7 @@ def logout(program):
         acknowledged = []
 
         def peer(channel, body):
-            if "session:revoked" in body or (channel == "socket.io-request#/#" and json.loads(body)["type"] == 4):
+            if signs_out(channel, body):
                 time.sleep(.1)
                 acknowledged.append(channel)
             return publish(channel, body)
@@ -780,8 +785,7 @@ def stalled_logout(program):
             expected = [f"socket.io#/#{who}#", "socket.io-request#/#"]
 
             def orders():
-                return [channel for _, channel, body in box.heard("PUBLISH") if "session:revoked" in body
-                        or (channel == expected[1] and json.loads(body)["type"] == 4)]
+                return [channel for _, channel, body in box.heard("PUBLISH") if signs_out(channel, body)]
 
             box.plan(command, delay, "usual")
             status, _, taken = app.ask("POST", "/api/v1/auth/logout", body=refresh)

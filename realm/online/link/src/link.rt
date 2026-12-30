@@ -268,14 +268,14 @@ impl Store for Link {
     }
 
     fn publish_now(&self, channel: String, body: Vec<u8>) {
+        let words = vec![b"PUBLISH".to_vec(), channel.into_bytes(), body];
         let mut started = false;
         let sent = deadline(crate::PATIENCE).and_then(|end| self.exchange(end, false, |socket| {
-            let words = [&b"PUBLISH"[..], channel.as_bytes(), &body];
             socket.write_command(&command(&words), end, &mut started)?;
             socket.next(end)
         }));
         if !started {
-            self.send(vec![b"PUBLISH".to_vec(), channel.into_bytes(), body]);
+            self.send(words);
         } else if sent.is_err() {
             let mut queue = held(&self.queue);
             queue.lost = queue.lost.saturating_add(1);

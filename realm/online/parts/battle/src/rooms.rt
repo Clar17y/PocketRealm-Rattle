@@ -123,7 +123,11 @@ impl Battle {
     }
 
     fn missing(&self) -> Done {
-        saved(self.error(400, "NO_COMBAT_SESSION", "No active manual combat session. Call start-room first."))
+        self.no_fight("No active manual combat session. Call start-room first.")
+    }
+
+    fn no_fight(&self, message: &str) -> Done {
+        saved(self.error(400, "NO_COMBAT_SESSION", message))
     }
 
     fn unavailable(&self) -> Done {
@@ -140,7 +144,9 @@ impl Battle {
         if self.order.as_ref().is_some_and(|o| o.overlap) && find(tx, &self.player, id)?.is_some() {
             return Ok(self.error(409, "ENCOUNTER_SITE_UNAVAILABLE", "Encounter site is no longer available"));
         }
-        if manual && displaced(tx, &self.player, id)? { return Ok(saved(self.error(400, "NO_COMBAT_SESSION", "Your earlier fight has ended. Start the room again."))); }
+        if manual && displaced(tx, &self.player, id)? {
+            return Ok(self.no_fight("Your earlier fight has ended. Start the room again."));
+        }
         // Neither a manual nor an automatic start may displace a live fight, even if the new site is missing.
         if tx.shared() {
             let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
