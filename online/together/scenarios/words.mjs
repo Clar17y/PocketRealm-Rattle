@@ -36,17 +36,22 @@ export default async function () {
   const guild = await anna.ask('a', 'POST', '/guild', { name: 'Two Sites ' + anna.username.slice(4), tag: 'TS' + anna.username.slice(4) })
   const guildId = (await one('SELECT guild_id id FROM guild_members WHERE player_id=$1', anna.id))?.id
   check('a guild is founded', guild.status === 201 && guildId, [guild.status, guild.json?.error])
-  await sql('INSERT INTO guild_members (guild_id, player_id, role) VALUES ($1, $2, $3)', guildId, bert.id, 'member')
-  await forget(bert.id)
-  for (const [me, site] of [[anna, 'a'], [bert, 'b']]) me.socket[site].emit('chat:refresh-rooms')
+  await sql("INSERT INTO guild_members (guild_id, player_id, role) VALUES ($1, $2, 'member'), ($1, $3, 'member')", guildId, bert.id, cleo.id)
+  await forget(bert.id, cleo.id)
+  const members = [[anna, 'a'], [cleo, 'b'], [bert, 'b']]
+  for (const [me, site] of members) me.socket[site].emit('chat:refresh-rooms')
   await wait(900)
   say(anna, 'a', 'guild', 'guild:' + guildId, 'guild from a')
   await wait(1200)
   const left = await bert.ask('a', 'POST', `/guild/${guildId}/leave`, {})
   say(anna, 'a', 'guild', 'guild:' + guildId, 'secret from a')
   await wait(900)
-  const secrets = said(bert, 'b').filter(text => /guild|secret/.test(text))
-  check('a member hears the guild on the other site, and nothing after leaving it', left.status === 200 && secrets.join() === 'guild from a', [left.status, left.json?.error, secrets])
+  const expected = ['guild from a', 'secret from a']
+  const lines = members.map(([me, site]) => heard(me, site, 'chat:message').filter(m => expected.includes(m.message)))
+  const right = lines.every((list, i) => list.length === (members[i][0] === bert ? 1 : 2)
+    && list.every((m, j) => m.channelType === 'guild' && m.channelId === 'guild:' + guildId && m.message === expected[j]))
+  check('members on both sites hear both guild posts once in order, the one who leaves only the first',
+    left.status === 200 && right, [left.status, lines.map(list => list.map(m => [m.channelType, m.channelId, m.message]))])
 
   // Whoever travels on one site hears the old place no longer on the other.
   const road = await place('Forest Edge')
