@@ -284,6 +284,18 @@ impl Others {
         self.work.push(Work::Say(linkwire::REQUESTS.to_string(), body));
     }
 
+    /// A worker needs the same two publications as the hub, before it can answer the request.
+    pub fn revocation(from: &str, room: &str, reason: &str) -> [(String, Vec<u8>); 2] {
+        let notice = linkwire::message(Message {
+            from: from.to_string(), rooms: vec![room.to_string()], except: Vec::new(), event: "session:revoked".to_string(),
+            values: vec![object! { "reason": reason }],
+        });
+        let end = linkwire::request(Request {
+            from: from.to_string(), id: String::new(), rooms: vec![room.to_string()], except: Vec::new(), wish: Wish::End,
+        });
+        [notice, (linkwire::REQUESTS.to_string(), end)]
+    }
+
     /// What this server has saved, one after the other.
     pub fn own(&mut self, now: u64, input: Input) {
         match input {
@@ -292,8 +304,9 @@ impl Others {
                 self.place(now, true, Input::Publish { to, name, values, members });
             }
             Input::Revoke(room, reason) => {
-                self.say(vec![room.clone()], "session:revoked", &[object! { "reason": reason.clone() }]);
-                self.order(vec![room.clone()], Wish::End);
+                if let Some(from) = &self.name {
+                    for (channel, body) in Self::revocation(from, &room, &reason) { self.work.push(Work::Say(channel, body)); }
+                }
                 self.work.push(Work::Give(Input::Revoke(room, reason)));
             }
             other => self.work.push(Work::Give(other)),

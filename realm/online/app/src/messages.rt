@@ -107,6 +107,7 @@ fn members(players: Vec<String>, answer: Json) -> Option<Members> {
 
 enum Answer {
     Give(Input),
+    Revoked(Input),
     Members(String, Option<Members>),
     /// How many servers have heard this question, and which channels have a listener.
     Counted(String, Option<usize>),
@@ -165,7 +166,29 @@ fn ask(store: &dyn Store, question: Question) -> Answer {
 }
 
 /// The other servers of the world.
-struct Shared { store: &'static dyn Store, questions: mpsc::Sender<Question> }
+pub(crate) struct Shared {
+    store: &'static dyn Store,
+    name: String,
+    questions: mpsc::Sender<Question>,
+    answers: mpsc::Sender<Answer>,
+}
+
+impl Shared {
+    // After commit on the worker, before HTTP success. Never replay a disconnect after a new login.
+    pub fn revoke(&self, done: &mut Done, bell: &Bell) {
+        done.live.retain(|event| {
+            if !matches!(event.to, Target::Revoke(_)) { return true; }
+            let Some(Input::Revoke(room, reason)) = delivery(event.clone()) else { return true };
+            let notices = Others::revocation(&self.name, &room, &reason);
+            let _ = self.answers.send(Answer::Revoked(Input::Revoke(room, reason)));
+            bell.ring();
+            for (channel, body) in notices {
+                let _ = self.store.ask(&[b"PUBLISH", channel.as_bytes(), &body], PATIENCE);
+            }
+            false
+        });
+    }
+}
 
 fn helpers(asking: std::io::Result<()>, listen: impl FnOnce() -> Result<(), &'static str>) -> Result<(), &'static str> {
     asking.map_err(|_| "Cannot start the thread that asks Redis.")?;
@@ -179,7 +202,7 @@ pub struct Messages {
     answers: mpsc::Sender<Answer>,
     ready: mpsc::Receiver<Answer>,
     rates: chat::Rates,
-    shared: Option<Shared>,
+    pub(crate) shared: Option<Arc<Shared>>,
     /// How much of what others have said waits in `ready`.
     held: Arc<AtomicUsize>,
     /// The last answer for another server was too long, so people are missing in it.
@@ -248,8 +271,8 @@ impl Messages {
         let ear = Ear { name: name.clone(), answers: self.answers.clone(), held: self.held.clone(), lost: false, ring: move || bell.ring() };
         helpers(asking.map(drop), || onlinelink::listen(&[pattern.as_str()], &channels, ear))?;
         live.share();
-        self.others = Others::new(Some(name));
-        self.shared = Some(Shared { store, questions });
+        self.others = Others::new(Some(name.clone()));
+        self.shared = Some(Arc::new(Shared { store, name, questions, answers: self.answers.clone() }));
         Ok(())
     }
 
@@ -296,6 +319,7 @@ impl Messages {
             while let Some(answer) = self.next(&mut heard_now) {
                 match answer {
                     Answer::Give(input) => self.others.own(now, input),
+                    Answer::Revoked(input) => live.apply(door, requests, clock(), input),
                     Answer::Members(room, members) => { self.others.members(now, &room, members); }
                     Answer::Counted(id, count) => self.others.counted(&id, count),
                     Answer::Listening(channels) => self.others.listening(now, channels),

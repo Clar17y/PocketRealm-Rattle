@@ -68,6 +68,10 @@ lower it too if one address may not take them all. See the door and the live par
 connections and events.
 
 Before releasing board keys, a committed action normally queues its reply and live messages.
+In a shared world, after deleting a refresh token for logout or changing a password, the worker
+queues the local revocation and waits for the two Redis publications in order before replying.
+Each has half a second. A Redis failure does not undo the change. A lost notice is never retried
+because it might close a later session. A crash after commit can still prevent notification.
 Payment confirmation queues a status read after the grant and replies later. The bridge
 handles upgrades, heartbeats and session revocation. Membership reads and chat commands run on
 the board. A message for the room of a zone or a guild waits for a read of the players who listen

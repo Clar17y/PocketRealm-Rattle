@@ -329,10 +329,12 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 }
                 Dispatch::Do(act, catch_up) => {
                     let (publish, jobs) = (publish.clone(), board.clone());
+                    let peers = messages.shared.clone();
                     let season = act.shared_keys().iter().any(|key| key == onlineparts::RANKING_WORK);
-                    if board.put_since(since, act, move |result| {
+                    if board.put_since(since, act, move |mut result| {
                         // Also after a failure, because a merge commits in portions.
                         if season { onlineawards::forget(); }
+                        if let (Some(peers), Ok(done)) = (peers, &mut result) { peers.revoke(done, &bell); }
                         let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200));
                         let trace = Trace::background(&own.id, "events");
                         tell(&bell, ticket, result, own, &publish);

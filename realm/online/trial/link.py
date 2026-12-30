@@ -7,6 +7,7 @@ Only for the closed box. bin/link_trial says single commands through the connect
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from fnmatch import fnmatchcase
+import json
 import os
 import queue
 import re
@@ -18,7 +19,7 @@ import threading
 import time
 
 import rows
-from check import DATABASE, SECRET, eventually, player, port, put, run_tests, server, standstill
+from check import DATABASE, SECRET, eventually, newcomer, player, port, put, run_tests, server, standstill
 from outside import certified
 
 PASSWORD = "private-marker"
@@ -710,6 +711,27 @@ def joining(_):
         assert not box.ears, "still listening during stop"
 
 
+def logout(program):
+    """Neither publication can still be waiting for Redis when logout succeeds."""
+    with redis() as box, newcomer(program, "LastToken", **shared(box)) as (app, who, refresh, _):
+        publish = box.publish
+        acknowledged = []
+
+        def peer(channel, body):
+            if "session:revoked" in body or (channel == "socket.io-request#/#" and json.loads(body)["type"] == 4):
+                time.sleep(.1)
+                acknowledged.append(channel)
+            return publish(channel, body)
+
+        box.publish = peer
+        assert app.ask("POST", "/api/v1/auth/logout", body=refresh)[0] == 200
+        assert acknowledged == [f"socket.io#/#{who}#", "socket.io-request#/#"], "early logout reply"
+        # A retry has no refresh row and must not send another pair.
+        assert app.ask("POST", "/api/v1/auth/logout", body=refresh)[0] == 200
+        assert app.stop() == 0
+        assert len(acknowledged) == 2, "duplicate logout"
+
+
 def hearing(_):
     """The listening thread hands on what others say, and comes back after every break."""
     with redis() as box, linked(box.url) as link:
@@ -837,7 +859,7 @@ def stubborn(_):
 
 # The check command needs other rows than the trials before it.
 TESTS = (settings, alone, starting, secure, playing, answers, locks, notices, late, halves, surplus, refused, unsaved, restart, patience,
-         greeting, changed, outage, farewell, rejoining, joining, hearing, stubborn, alive, idle, checked)
+         greeting, changed, outage, farewell, rejoining, joining, logout, hearing, stubborn, alive, idle, checked)
 
 
 if __name__ == "__main__":

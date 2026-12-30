@@ -67,7 +67,7 @@ With a name it follows [SHARED.md](../SHARED.md):
 | Zone or guild, from here | One question number 5 to all servers, then one read for the people of all websites. Who has left is taken out of the room everywhere (number 3). Then the message names the sockets that may hear it. One question serves all that waited when it began |
 | Nobody answers | 800 ms after the question the message goes to those who are known. The caller comes back every 200 ms, so it is a second at most. Without Redis there is no wait |
 | Zone or guild, from an original | The own people are checked here again, because the original doesn't check anybody before messages of the system |
-| A new password | `session:revoked` to the room, then number 4 for the same room |
+| Logout or a new password | `revocation` gives `session:revoked` to the room, then number 4 for the same room. If a worker sent the pair already, give the local `Revoke` directly to the hub |
 | Pins | A pin where nobody is on other websites goes to the room `CHANNEL` without `chat:`. No socket is in it, so only servers that keep pins notice it. A pin, removal or post naming sockets waits behind earlier messages of the same channel, even if only the cache needs it |
 | Online numbers | The own part and the parts of all others. After an original has told only its own part, everybody gets the sum. A changed part from another Rattle server also gets a correction if its sum disagrees. Repeating a part never triggers another correction. The own people get the sum without the extra fields |
 
