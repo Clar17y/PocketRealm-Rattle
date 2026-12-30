@@ -74,23 +74,25 @@ steps and their tests. A server alone asks the same statements as before.
 | Every page and bet, before its transaction | `MGET` of the round, the last result and phase | A running round, a result, a draw or a new round |
 | No round | Saves a row, then `SET roulette:current_round … EX 70 NX` | If another server was faster, its round counts and the own row goes |
 | A round is 60 seconds old | `SET roulette:lock:ROUND 1 EX 30 NX` | It draws, or it looks for the result in the row |
-| After the commit of a draw | One script that shows the result only if the table still has this round | Then the phase |
-| A phase has changed | `SET roulette:last_phase PHASE EX 70 GET` | Only the server that changed it announces it. After a draw the phase "result" can be told twice. If Redis already names the phase that comes next within a second, because another clock is faster, it stays and nobody hears anything |
+| After the commit of a draw | One script shows the number and sets the result phase together | Only while the table still has this round |
+| A page sees a new phase | One script compares the round and the last observed phase before setting `roulette:last_phase` for 70 seconds | Only the page that changed it announces it. A page leaves the next phase alone if a faster clock reached it up to one second early |
 
 - **Order.** Redis is asked before the transaction and after it, never while rows are locked. A page needs a transaction only to draw.
-- **Waiting visitors** look for up to 3 seconds and then get 409 `LOCK_CONTENTION`. Each one holds a worker, and the website asks
-  for its page again and again. So only two of them wait longer than 300 ms, and the others get 409 then. Otherwise a server that
+- **Waiting visitors** pause for up to 3 seconds in total, plus database reads, then get 409 `LOCK_CONTENTION`. Each one holds a worker, and the website asks
+  for its page again and again. So only two of them pause longer than 300 ms, and the others get 409 then. Otherwise a server that
   dies during a draw could stop all actions of another one for seconds.
 - **Who hears the number.** Everybody, if Redis named the round when this server took its lock. An original that waits for the row
   can begin the next round before the script runs, and even then the players of the last one have to hear their number.
-- **The phase after a draw** goes out together with the number, before Redis is asked. Meanwhile a visitor of another server can
+- **The phase after a draw** goes out together with the number after the Redis update is attempted. A crash can interrupt delivery.
+  Meanwhile a visitor of another server can
   find the number in the row and announce the phase too. Then players hear the same phase twice, but never later than the number.
 - **A refused bet.** Place and form are checked first, and a bet refused for them begins no round and draws none. Everything else is
   checked later, as in the original. So a bet without enough gold can begin a round, and one that comes too late can draw.
 - **Every bet is paid once.** A bet holds `FOR SHARE` on its round. A draw takes `FOR UPDATE`, which waits for bets of
   every server that are not saved yet and lets no new one in. It pays only if the round has no result.
-  A bet that is not saved within 55 seconds is undone and refused with `BETTING_CLOSED`, because the original reads the bets
-  before it locks the round.
+  A successful bet reaching the final clock check at 54 seconds or later is undone and refused with `BETTING_CLOSED`.
+  That leaves five seconds to commit even when the original clock is a second ahead. A longer delay can still leave an
+  unpaid stake because the original reads the bets before locking the round.
 - **An uncertain end.** If nobody knows whether a draw was saved, Redis stays as it is, and the lock keeps everybody away for the
   rest of its 30 seconds. After that the row tells whether the round still has to be drawn. A lost answer to the opening of a
   round leaves at most a row without bets.
@@ -106,9 +108,9 @@ steps and their tests. A server alone asks the same statements as before.
 
 [`trial/shared_world.py`](../../trial/shared_world.py) plays the moments that players can't produce: twenty first bets at once, a draw
 that visitors and two clocks want, a connection that breaks at the `COMMIT` of a draw while another server looks on, a bet of another
-server that is not saved yet, a bet that reaches second 55, a server that died with the lock, a Redis that breaks, is away or has
+server that is not saved yet, a bet that reaches 54.5 seconds, a server that died with the lock, a Redis that breaks, is away or has
 lost everything, and a day without anybody. After each of them it checks that every bet of the last day is paid once.
-It also plays a clock that is almost a second behind another one, and checks that the phase does not go back.
+It also checks that neither a clock almost a second behind nor a page overtaken while reading bets reverses the phase.
 
 ## Seasons
 
@@ -117,6 +119,8 @@ Only an upcoming season with no content can be copied. Bootstrap checks mob zone
 material key spellings before copying the permanent catalog. Three ID maps link the copies of zones,
 item templates and mob templates. Mob families remain shared.
 Activation checks status, starter and content, then any other active season.
+In a shared world activation runs at serializable isolation so an original activating a different
+season cannot also commit after both found no active season.
 Closure cancels active events only in that season's zones. Archive and hall pages are public for
 one hour in HTTP caches.
 

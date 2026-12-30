@@ -22,12 +22,17 @@ const PHASE: &[u8] = b"roulette:last_phase";
 
 /// Shows a result, but only while the table still has its round. Otherwise a newer one has begun.
 const SHOW: &[u8] = b"if redis.call('GET',KEYS[1])==ARGV[1] then redis.call('SET',KEYS[2],ARGV[2],'EX',5); \
-redis.call('DEL',KEYS[1]); return 1 end return 0";
+redis.call('DEL',KEYS[1]); redis.call('SET',KEYS[3],'result','EX',70); return 1 end return 0";
+/// A page can spend the whole phase fetching bets. Check both the round and the phase it saw.
+const ANNOUNCE: &[u8] = b"local current=redis.call('GET',KEYS[1]); \
+if current~=ARGV[1] and (current or ARGV[2]=='' or redis.call('GET',KEYS[2])~=ARGV[2]) then return 0 end; \
+if (redis.call('GET',KEYS[3]) or '')~=ARGV[3] then return 0 end; \
+redis.call('SET',KEYS[3],ARGV[4],'EX',70); return 1";
 /// Removes a text that names no round, unless somebody has just replaced it.
 const CLEAR: &[u8] = b"if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0";
 
-/// The others draw from 60 seconds on, and read the bets first. Whatever is saved by then is paid.
-const LAST_SAVE_MS: i64 = 55_000;
+/// A draw at second 60 on a clock one second ahead leaves five seconds to commit.
+const LAST_SAVE_MS: i64 = 54_000;
 /// Milliseconds between the looks of a visitor while another server draws, 3 seconds together. Most draws end in the first.
 const PAUSES: [u64; 9] = [50, 100, 150, 300, 480, 480, 480, 480, 480];
 /// After this many looks the draw is slow, or its server is gone. A waiting visitor holds a worker that others need,
@@ -123,8 +128,8 @@ impl Draw {
         let drawn = *self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
         let (true, Some(result), Some(table)) = (known, drawn, &self.table) else { return };
         let shown = self.round.text(Some(result));
-        let words = [&b"EVAL"[..], SHOW, b"2", CURRENT, RESOLVED, table, shown.as_bytes()];
-        if store.ask(&words, PATIENCE) == Ok(Answer::Number(1)) && self.news { change_phase(store, None, "result"); }
+        let words = [&b"EVAL"[..], SHOW, b"3", CURRENT, RESOLVED, PHASE, table, shown.as_bytes()];
+        let _ = store.ask(&words, PATIENCE);
     }
 }
 
@@ -161,13 +166,12 @@ fn take(store: &dyn Store, id: &str) -> Result<bool, Failure> {
 }
 
 /// True for the one who changes the phase, and only that one announces it.
-fn change_phase(store: &dyn Store, last: Option<&[u8]>, phase: &str) -> bool {
+fn change_phase(store: &dyn Store, round: &Round, result: Option<i32>, last: Option<&[u8]>, phase: &str) -> bool {
     if last == Some(phase.as_bytes()) { return false; }
-    match store.ask(&[b"SET", PHASE, phase.as_bytes(), b"EX", b"70", b"GET"], PATIENCE) {
-        Ok(Answer::Text(before)) => before != phase.as_bytes(),
-        Ok(_) => true,
-        Err(Away) => false,
-    }
+    let current = round.text(None);
+    let shown = result.map(|number| round.text(Some(number))).unwrap_or_default();
+    store.ask(&[b"EVAL", ANNOUNCE, b"3", CURRENT, RESOLVED, PHASE, current.as_bytes(), shown.as_bytes(),
+                last.unwrap_or_default(), phase.as_bytes()], PATIENCE) == Ok(Answer::Number(1))
 }
 
 /// What the wheel asks of the database while no rows are locked. Every step is saved at once.
@@ -305,7 +309,7 @@ impl Office {
         let bets = casino::public_bets(desk, &round.id);
         let bets = desk.said(bets)?;
         let ahead = result.is_none() && round.is_ahead(now, last.as_deref());
-        let live = if !ahead && change_phase(store, last.as_deref(), name) {
+        let live = if !ahead && change_phase(store, &round, result, last.as_deref(), name) {
             vec![casino::phase_message(&round.id, name, remaining, result, &bets)]
         } else {
             Vec::new()
@@ -399,7 +403,7 @@ mod tests {
             let words: Vec<&str> = words.iter().map(String::as_str).collect();
             self.step(match words.as_slice() {
                 ["EVAL", script, _, rest @ ..] => {
-                    let name = if script.as_bytes() == SHOW { "show" } else { "clear" };
+                    let name = if script.as_bytes() == SHOW { "show" } else if script.as_bytes() == ANNOUNCE { "phase" } else { "clear" };
                     format!("{name} {}", rest.join(" "))
                 }
                 all => all.join(" "),
@@ -416,11 +420,20 @@ mod tests {
                     keys.insert(key.to_string(), value.to_string());
                     Answer::Text(b"OK".to_vec())
                 }
-                ["SET", key, value, "EX", "70", "GET"] => told(keys.insert(key.to_string(), value.to_string()).as_ref()),
-                ["EVAL", _, "2", current, resolved, old, new] => {
+                ["EVAL", _, "3", current, resolved, phase, old, shown, last, new] => {
+                    let visible = match keys.get(*current) {
+                        Some(text) => text.as_str() == *old,
+                        None => !shown.is_empty() && keys.get(*resolved).map(String::as_str) == Some(*shown),
+                    };
+                    if !visible || keys.get(*phase).map_or("", String::as_str) != *last { return Ok(Answer::Number(0)); }
+                    keys.insert(phase.to_string(), new.to_string());
+                    Answer::Number(1)
+                }
+                ["EVAL", _, "3", current, resolved, phase, old, new] => {
                     if keys.get(*current).map(String::as_str) != Some(*old) { return Ok(Answer::Number(0)); }
                     keys.remove(*current);
                     keys.insert(resolved.to_string(), new.to_string());
+                    keys.insert(phase.to_string(), "result".to_string());
                     Answer::Number(1)
                 }
                 ["EVAL", _, "1", key, old] => {
@@ -553,8 +566,7 @@ mod tests {
         assert!(draw.news && draw.public());
         draw.finish(&world, true);
         let shown = round("r", 60_000).text(Some(5));
-        assert_eq!(world.steps(), [format!("show roulette:current_round roulette:resolved_round {table} {shown}"),
-                                   "SET roulette:last_phase result EX 70 GET".to_string()]);
+        assert_eq!(world.steps(), [format!("show roulette:current_round roulette:resolved_round roulette:last_phase {table} {shown}")]);
         assert_eq!((world.key("roulette:current_round"), world.key("roulette:resolved_round")), (None, Some(shown)));
         assert_eq!(world.key("roulette:last_phase").as_deref(), Some("result"));
     }
@@ -625,7 +637,7 @@ mod tests {
     #[test]
     fn bets_close_and_are_saved_in_time() {
         assert_eq!([49_999, 50_000, 59_999, 60_000].map(|age| round("r", age).phase(NOW)), [1, 2, 2, 3]);
-        assert_eq!([0, 54_999, 55_000, 61_000].map(|age| round("r", age).too_late(NOW)), [false, false, true, true]);
+        assert_eq!([0, 53_999, 54_000, 61_000].map(|age| round("r", age).too_late(NOW)), [false, false, true, true]);
     }
 
     #[test]
@@ -640,15 +652,19 @@ mod tests {
 
     #[test]
     fn a_phase_is_announced_by_whoever_changes_it() {
-        let world = World::default();
-        assert!(change_phase(&world, None, "betting"));
-        assert!(!change_phase(&world, Some(b"betting"), "betting"));
-        assert_eq!(world.steps(), ["SET roulette:last_phase betting EX 70 GET"]);
+        let world = World::with(&[("roulette:current_round", &text("r", 0))]);
+        let r = round("r", 0);
+        assert!(change_phase(&world, &r, None, None, "betting"));
+        assert!(!change_phase(&world, &r, None, Some(b"betting"), "betting"));
+        assert_eq!(world.steps().len(), 1);
         // Another server was faster since this one looked.
-        assert!(change_phase(&world, Some(b"betting"), "spinning"));
-        assert!(!change_phase(&world, Some(b"betting"), "spinning"));
+        assert!(!change_phase(&world, &round("old", 0), None, Some(b"betting"), "spinning"));
+        assert!(change_phase(&world, &r, None, Some(b"betting"), "spinning"));
+        assert!(!change_phase(&world, &r, None, Some(b"betting"), "spinning"));
+        assert!(!change_phase(&world, &r, None, None, "betting"));
+        assert_eq!(world.key("roulette:last_phase").as_deref(), Some("spinning"));
         *held(&world.answers) = Some(0);
-        assert!(!change_phase(&world, None, "result"));
+        assert!(!change_phase(&world, &r, Some(0), Some(b"spinning"), "result"));
     }
 
     #[test]

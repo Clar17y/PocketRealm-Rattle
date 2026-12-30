@@ -103,7 +103,9 @@ pub fn change(tx: &mut Tx<'_>, player: &str, amount: u32, refund: bool) -> Work<
         3 => return Ok(Change::Insufficient),
         _ => return Err(Fault::BadRow),
     }
-    let changed = tx.ask(WRITE, &[&player, &step.balance, &step.progress, &now])?;
+    // A slower server counted no growth. It must not let a faster one count the same second again.
+    let saved = if tx.shared() { now.max(last) } else { now };
+    let changed = tx.ask(WRITE, &[&player, &step.balance, &step.progress, &saved])?;
     if changed.rows_affected() != Some(1) { return Err(Fault::BadRow); }
     Ok(Change::Saved(step))
 }

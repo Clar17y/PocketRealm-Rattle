@@ -10,22 +10,18 @@ from contextlib import ExitStack, closing, contextmanager
 import json
 import time
 
-from check import DATABASE, Proxy, Session, eventually, ids, listen, player, polling, run_tests, said, server, signed_in, sql, token, waits
+from check import DATABASE, Proxy, Session, eventually, ids, listen, player, polling, run_tests, said, server, signed_in, sql, started, token, waits
 from link import Redis, bulk
 from outside import certified
 
 WHEEL = "/api/v1/casino/roulette/"
 CURRENT, RESOLVED, PHASE = "roulette:current_round", "roulette:resolved_round", "roulette:last_phase"
-STAKES = ("red", "red", 100), ("black", "black", 100), ("straight", "7", 10)
+STAKES = ("red", "red", 100), ("black", "black", 100), ("straight", "0", 10)
 RED = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 PEOPLE = 1, 2, 3
 CLOCK = {"ONLINE_TRIAL": 0}
 GOOD, WRONG = "Sample-Only-4567", "Wrong-Only-4567"
 WEEK = 604_800_000
-# 1 January 1970 was a Thursday.
-MONDAY = (time.time_ns() // 1_000_000 - 4 * 86_400_000) // WEEK * WEEK + 4 * 86_400_000
-LAST_WEEK = f"TIMESTAMP 'epoch'+{(MONDAY - WEEK) // 86_400_000}*INTERVAL '1 day'"
-RAN, LOCK = (f"leaderboard:weekly_job_{key}:" + time.strftime("%Y-%m-%d", time.gmtime(MONDAY / 1000)) for key in ("ran", "lock"))
 MARK = "leaderboard:weekly_snapshot:permanent"
 
 
@@ -69,12 +65,20 @@ class Table(Redis):
             if more and self.keys[key] == "1" or "'TTL'" in script and key not in self.ends:
                 self.ends[key] = time.time() + int(life)
             return b":%s\r\n" % self.keys[key].encode() if more else bulk(self.keys[key])
-        if name == "EVAL" and rest[1] == "2":
-            _, _, current, resolved, old, new = rest
+        if name == "EVAL" and rest[1] == "3":
+            _, _, current, resolved, phase, old, new, *change = rest
+            if change:
+                last, requested = change
+                same = self.keys.get(current) == old if current in self.keys else new and self.keys.get(resolved) == new
+                if not same or self.keys.get(phase, "") != last:
+                    return b":0\r\n"
+                self.put(phase, requested, 70)
+                return b":1\r\n"
             if self.keys.get(current) != old:
                 return b":0\r\n"
             self.drop(current)
             self.put(resolved, new, 5)
+            self.put(phase, "result", 70)
             return b":1\r\n"
         return super().answer(words, number, line)
 
@@ -121,28 +125,28 @@ def bet(one, i, kind="red", value="red", amount=100):
 
 
 def stake(*servers):
-    """Everybody bets on red, on black and on the seven. The round of these bets."""
+    """Cover every number, so even a string of zeros tests the credits."""
     answers = [bet(servers[i % len(servers)], i, *one) for i in PEOPLE for one in STAKES]
     assert all(status == 200 for status, _ in answers), answers
     round_, = {body["roundId"] for _, body in answers}
     return round_
 
 
-def owed(kind, amount, result):
+def owed(kind, value, amount, result):
     if kind == "straight":
-        return 36 * amount * (result == 7)
+        return 36 * amount * (result == int(value))
     return 2 * amount * (result != 0 and (kind == "red") == (result in RED))
 
 
 def settled(round_, bets=9):
     """The number, if there is one. Then every bet must be paid exactly once: the payouts are right, and the gold of everybody
     is what all their bets have left of 10,000. One statement, so no draw comes in between."""
-    rows = sql(f"""SELECT coalesce(r.result,-1),b.bet_type,b.amount,coalesce(b.payout,-1),
+    rows = sql(f"""SELECT coalesce(r.result,-1),b.bet_type,b.bet_value,b.amount,coalesce(b.payout,-1),
         p.gold-10000=(SELECT sum(coalesce(o.payout,0)-o.amount) FROM roulette_bets o WHERE o.player_id=p.id)
         FROM roulette_rounds r JOIN roulette_bets b ON b.round_id=r.id JOIN players p ON p.id=b.player_id WHERE r.id='{round_}'""")
     result = int(rows[0][0])
-    assert len(rows) == bets and all(right == "t" and int(payout) == (-1 if result < 0 else owed(kind, int(amount), result))
-                                     for _, kind, amount, payout, right in rows), rows
+    assert len(rows) == bets and all(right == "t" and int(payout) == (-1 if result < 0 else owed(kind, value, int(amount), result))
+                                     for _, kind, value, amount, payout, right in rows), rows
     return None if result < 0 else result
 
 
@@ -246,8 +250,23 @@ def ahead(program):
         assert page(one)[1]["phase"] == "spinning" and len(box.heard("SET")) == known, box.heard("SET")[known:]
 
 
+def overtaken(program):
+    """A visitor reads no phase, another announces spinning while the visitor still fetches bets."""
+    with world(program) as (box, start), ThreadPoolExecutor(1) as pool, closing(Session()) as peer:
+        one = start()
+        stake(one)
+        box.drop(PHASE)
+        peer.ask("BEGIN; LOCK TABLE roulette_bets IN ACCESS EXCLUSIVE MODE;")
+        job = pool.submit(page, one)
+        waits()
+        box.put(PHASE, "spinning", 70)
+        peer.ask("COMMIT;")
+        assert job.result()[0] == 200
+        assert box.keys[PHASE] == "spinning", "slow page reversed the phase"
+
+
 def late(program):
-    """Two rows hold up a bet until second 55. It is undone, because an original has read the bets by then."""
+    """A bet at 54.5 seconds cannot leave five seconds to commit with a one-second clock difference."""
     with world(program) as (box, start), ThreadPoolExecutor(1) as pool, closing(Session()) as first, closing(Session()) as second:
         one = start()
         round_ = stake(one)
@@ -259,11 +278,11 @@ def late(program):
         job = pool.submit(bet, one, 1)
         waits()
         for number, holder in enumerate((first, second), 1):
-            time.sleep(begun + 2.7 * number - time.monotonic())
+            time.sleep(begun + 2.4 * number - time.monotonic())
             assert not job.done(), job.result()
             holder.ask("COMMIT;")
         status, body = job.result()
-        assert (status, body["error"]["code"]) == (400, "BETTING_CLOSED"), body
+        assert status == 400 and body["error"]["code"] == "BETTING_CLOSED", ("late bet saved", status, body)
         assert settled(round_) is None
         later(box, 10)
         number = page(one)[1]["result"]
@@ -355,6 +374,106 @@ def away(program):
         later(box, 61)
         start(**CLOCK)
         eventually(lambda: settled(round_) is not None)
+
+
+def bank_time(program, credit):
+    with world(program) as (_, start):
+        one, who = start(), player(2 if credit else 1)
+        if credit:
+            sql(f"INSERT INTO player_achievements(player_id,achievement_id,unlocked_at) VALUES ('{who}','explore_zones_3',now())")
+        stamp = "(extract(epoch FROM last_regen_at)*1000)::bigint"
+        [[last]] = sql(f"""UPDATE turn_banks SET current_turns=1000,regen_progress=0,last_regen_at=now()+interval '900 ms'
+                          WHERE player_id='{who}' RETURNING {stamp}""")
+        if credit:
+            status, body, _ = one.ask("POST", "/api/v1/achievements/explore_zones_3/claim", who)
+        else:
+            status, body, _ = one.ask("POST", "/api/v1/casino/exchange", who, {"turns": 10})
+        assert status == 200, body
+        [[turns, saved]] = sql(f"SELECT current_turns,{stamp} FROM turn_banks WHERE player_id='{who}'")
+        assert turns == ("2000" if credit else "990") and int(saved) >= int(last), ("bank went back", turns, int(saved) - int(last))
+
+
+def rewind(program):
+    """A clock 900 ms behind spends without moving the bank's starting time back."""
+    bank_time(program, False)
+
+
+def credit(program):
+    """The same clock credits a reward without reusing a second."""
+    bank_time(program, True)
+
+
+def replaced(one, table, target, path, who, body, error):
+    """Another transaction replaces the target while this server still sees its old ID."""
+    with ThreadPoolExecutor(1) as pool, closing(Session()) as peer:
+        assert peer.ask(f"BEGIN; UPDATE {table} SET id=gen_random_uuid()::text WHERE id='{target}' RETURNING 1;") == ["1"]
+        job = pool.submit(one.ask, "POST", path, who, body)
+        waits()
+        peer.ask("COMMIT;")
+        status, answer, _ = job.result()
+        assert status == 400 and answer["error"]["code"] == error, ("replaced twice", table, status, answer)
+
+
+def daily(program):
+    """The losing reroll neither adds a fourth daily nor uses the player's allowance."""
+    with world(program, [610]) as (_, start):
+        one, who = start(), player(610)
+        sql(f"UPDATE players SET character_level=20 WHERE id='{who}'")
+        status, board, _ = one.ask("GET", "/api/v1/quests", who)
+        assert status == 200, board
+        targets = [q["id"] for q in board["quests"] if q["cadence"] == "daily"]
+        assert len(targets) == 3, board
+        replaced(one, "player_quests", targets[0], f"/api/v1/quests/{targets[0]}/reroll", who, None, "QUEST_NOT_ACTIVE")
+        assert sql(f"SELECT rerolls_used FROM player_quest_state WHERE player_id='{who}'") == [["0"]]
+        assert one.ask("POST", f"/api/v1/quests/{targets[1]}/reroll", who)[0] == 200
+        assert sql(f"SELECT count(*) FROM player_quests WHERE player_id='{who}' AND cadence='daily'") == [["3"]]
+
+
+def contract(program):
+    """A lost contract rolls back both the shop debit and the purchase record."""
+    with world(program, [611]) as (_, start):
+        one, who, item = start(), player(611), player(710)
+        sql(f"""INSERT INTO guilds(id,name,tag,leader_id) VALUES ('reroll','Reroll','RRL','{who}');
+                INSERT INTO guild_members(guild_id,player_id,role) VALUES ('reroll','{who}','leader');
+                INSERT INTO player_quest_state(id,player_id,last_daily_reset,last_weekly_reset,quest_tokens)
+                  VALUES ('buyer','{who}',now(),now(),40);
+                INSERT INTO shop_items(id,key,name,description,cost,category,enabled,sort_order)
+                  VALUES ('{item}','guild_contract_reroll','Reroll','New contract',20,'guild',true,1);
+                INSERT INTO guild_contracts(id,guild_id,contract_key,target_value,status,reward_guild_xp,
+                  reward_treasury_turns,reward_renown,week_started_at,expires_at)
+                  SELECT id,'reroll',key,10,'active',500,5000,0,now(),now()+interval '7 days' FROM
+                  (VALUES ('{player(711)}','kill_count'),('{player(712)}','craft_count'),('{player(713)}','gather_count')) c(id,key)""")
+        path = "/api/v1/shop/purchase/" + item
+        replaced(one, "guild_contracts", player(711), path, who, {"targetContractId": player(711)}, "INVALID_CONTRACT")
+        assert sql("SELECT quest_tokens FROM player_quest_state WHERE id='buyer'") == [["40"]]
+        assert sql(f"SELECT count(*) FROM player_shop_purchases WHERE player_id='{who}'") == [["0"]]
+        status, answer, _ = one.ask("POST", path, who, {"targetContractId": player(712)})
+        assert status == 200 and answer["newBalance"] == 20, answer
+        assert sql("SELECT count(*) FROM guild_contracts WHERE guild_id='reroll'") == [["3"]]
+
+
+def activation(program):
+    """An original has read the empty active set and changed a different season, but has not committed."""
+    with world(program, [97]) as (_, start), closing(Session()) as peer:
+        one = start()
+        sql("""UPDATE accounts SET role='admin' WHERE id='account-97';
+               INSERT INTO seasons(id,name,status,starts_at,ends_at)
+                 SELECT s,s,'upcoming',now(),now()+interval '1 day' FROM unnest(ARRAY['spring','summer']) s;
+               INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+                 VALUES ('rat','Rat','town',8,8,1,2,1,3,4);
+               INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,turn_cost,xp_reward,materials)
+                 VALUES ('make','weaponsmithing',1,'starter_wayfinder_buckler',1,5,'[]')""")
+        for name in ("spring", "summer"):
+            status, answer, _ = one.ask("POST", f"/api/v1/admin/seasons/{name}/bootstrap", player(97))
+            assert status == 200, answer
+        assert not peer.ask("BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT id FROM seasons WHERE status='active';")
+        peer.ask("UPDATE seasons SET status='active' WHERE id='spring';")
+        status, answer, _ = one.ask("POST", "/api/v1/admin/seasons/summer/activate", player(97))
+        assert status == 200, answer
+        result = peer.ask("\\set ON_ERROR_STOP off\nCOMMIT;\n\\echo :SQLSTATE")
+        active = sql("SELECT id FROM seasons WHERE status='active'")
+        sql("UPDATE seasons SET status='ended' WHERE status='active'")
+        assert active == [["summer"]] and result[-1] == "40001", ("competing activations", active, result)
 
 
 def register(one, name):
@@ -469,6 +588,17 @@ def work(start):
 
 
 def first_scores(box, start):
+    # Four timed jobs must fit before rollover. After it the original has fifteen minutes to go first.
+    global MONDAY, LAST_WEEK, RAN, LOCK
+    now = time.time_ns() // 1_000_000
+    MONDAY = now - (now - 4 * 86_400_000) % WEEK
+    if MONDAY + WEEK - now < 300_000:
+        MONDAY += WEEK
+    if now < MONDAY + 901_000:
+        time.sleep((MONDAY + 901_000 - now) / 1000)
+    LAST_WEEK = f"TIMESTAMP 'epoch'+{(MONDAY - WEEK) // 86_400_000}*INTERVAL '1 day'"
+    day = time.strftime("%Y-%m-%d", time.gmtime(MONDAY / 1000))
+    RAN, LOCK = (f"leaderboard:weekly_job_{key}:{day}" for key in ("ran", "lock"))
     sql("DELETE FROM player_crowns; DELETE FROM rattle.week_jobs; DELETE FROM rattle.week_scores; DELETE FROM rattle.cooldowns")
     box.put(RAN, "1", 600)
     work(start)
@@ -478,7 +608,8 @@ def first_scores(box, start):
 def week_later(box):
     """A week passes, and five players gain something. This Monday comes again, and older crowns move out of its way."""
     box.drop(RAN)
-    sql(f"""DELETE FROM rattle.week_jobs; DELETE FROM rattle.week_scores WHERE monday<{MONDAY};
+    sql(f"""DELETE FROM rattle.week_jobs; DELETE FROM rattle.cooldowns WHERE subject LIKE 'awards:crowns%';
+            DELETE FROM rattle.week_scores WHERE monday<{MONDAY};
             UPDATE rattle.week_scores SET monday=monday-{WEEK};
             UPDATE player_crowns SET week_start=week_start-interval '7 days'*(SELECT 10+count(DISTINCT week_start) FROM player_crowns)
             WHERE week_start>={LAST_WEEK};
@@ -544,7 +675,48 @@ def crowns(program):
         eventually(lambda: not box.keys)
 
 
-TESTS = openers, draw, lost, stranger, ahead, late, stuck, unheard, forgotten, absent, away, signing, endless, chatting, practice, crowns, mondays
+def mixed_week(program, interrupt):
+    with world(program, range(1, 6)) as (box, start):
+        sql(f"""INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('winter','Winter','active',now(),now()+interval '1 day')
+                ON CONFLICT (id) DO UPDATE SET status='active';
+                UPDATE players SET season_id='winter' WHERE id='{player(5)}'""")
+        first_scores(box, start)
+        week_later(box)
+        their_crown()
+        box.put(RAN, "1", 600)
+        box.put(MARK, "new permanent scores", 600)
+        if interrupt:
+            # Hold the seasonal winner while the first server saves the plan and starts paying.
+            with closing(Session()) as peer:
+                peer.ask(f"BEGIN; SELECT id FROM players WHERE id='{player(5)}' FOR UPDATE;")
+                with started(program, SHARED_WORLD=1, REDIS_URL=box.url, ALLOW_INSECURE_REDIS=1, **CLOCK):
+                    waits()
+                    assert sql("SELECT 1 FROM rattle.week_jobs WHERE realm='winter' AND category='character_xp' AND earned IS NULL") == [["1"]]
+                    assert LOCK not in box.keys
+                # Leaving started kills that server before the winner is released.
+            box.drop(RAN)
+        work(start)
+        got = sql(f"""SELECT realm_id,category,player_id FROM player_crowns WHERE week_start={LAST_WEEK}
+                      AND category IN ('character_level','character_xp') ORDER BY 1,2""")
+        assert got == [["permanent", "character_level", player(1)], ["winter", "character_level", player(5)],
+                       ["winter", "character_xp", player(5)]], ("crowns by realm", got)
+        assert MARK in box.keys and LOCK not in box.keys
+        sql(f"""UPDATE players SET season_id=NULL WHERE id='{player(5)}';
+                UPDATE seasons SET status='ended' WHERE id='winter'""")
+
+
+def seasonal(program):
+    """An original crowned the permanent realm but had no mark for the season."""
+    mixed_week(program, False)
+
+
+def interrupted_week(program):
+    """The realm decision must survive both the deciding server and the Redis completion flag."""
+    mixed_week(program, True)
+
+
+TESTS = (openers, draw, lost, stranger, ahead, overtaken, late, stuck, unheard, forgotten, absent, away, signing, endless, chatting,
+         practice, rewind, credit, daily, contract, activation, crowns, mondays, seasonal, interrupted_week)
 
 
 if __name__ == "__main__":

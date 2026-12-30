@@ -177,6 +177,8 @@ impl Office {
                 Ok(json(200, &object! { "message": "Season bootstrapped", "seasonId": id }))
             }
             Change::Activate => {
+                // The original also checks the active set in a serializable transaction.
+                tx.strict()?;
                 let ready = !tx.ask(&format!("SELECT s.id FROM seasons s WHERE s.id=$1::text AND {READY}"), &[&id])?.is_empty();
                 let other = !tx.ask("SELECT id FROM seasons WHERE status IN ('active','ending') AND id<>$1::text LIMIT 1", &[&id])?.is_empty();
                 match seasons::activate(status, ready, other) {

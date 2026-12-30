@@ -371,7 +371,15 @@ impl Awards {
         }
 
         let chosen = *choose(tx, &available)?;
-        tx.ask("DELETE FROM player_quests WHERE id=$1::text", &[&quest_id])?;
+        if tx.shared() {
+            let gone = tx.ask("DELETE FROM player_quests WHERE id=$1::text AND player_id=$2::text AND status='active'",
+                              &[&quest_id, &player])?;
+            if gone.rows_affected() != Some(1) {
+                return Ok(self.error(400, "QUEST_NOT_ACTIVE", "Quest not found or not active"));
+            }
+        } else {
+            tx.ask("DELETE FROM player_quests WHERE id=$1::text", &[&quest_id])?;
+        }
         let assigned_at = now_ms(tx)?;
         let created = draw_quest(tx, player, chosen, bracket, assigned_at, expires_at)?;
         tx.ask("UPDATE player_quest_state SET rerolls_used=rerolls_used+1 WHERE player_id=$1::text", &[&player])?;

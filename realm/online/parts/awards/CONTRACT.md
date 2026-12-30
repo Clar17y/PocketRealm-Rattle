@@ -20,6 +20,9 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   at the same cadence, then checks the stored allowance. After midnight an unused reroll lasts
   until the first board read resets the count. The new row retains the old expiry. An online
   board can have extra rows. Single draws use the kernel's terms reproduced for these partial boards.
+- In a shared world each reroll must delete exactly one active quest of the player or one active contract of
+  the guild. Losing the target returns 400 `QUEST_NOT_ACTIVE` or `INVALID_CONTRACT` and rolls back the
+  whole action, including the token debit and shop purchase for a contract.
 - `POST /quests/:id/claim` pays a completed quest once. `POST /quests/bonus` checks prior payment,
   presence of dailies and whether all are claimed, in that order. A new state row survives even
   a refusal. The reward is five plus half the character level rounded down.
@@ -91,17 +94,19 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
 
 With `SHARED_WORLD=1` a tick first decides whose crowns they are. It asks Redis only until the pieces of the week exist.
 
-1. **The pieces exist.** Any of our servers goes on with them, as above. A row `awards:crowns` in `rattle.cooldowns` tells whether
-   they give crowns.
+1. **The pieces exist.** Any of our servers goes on with them. A row in `rattle.cooldowns` expiring next Monday
+   allows crowns for all realms (`awards:crowns`) or for one realm (`awards:crowns:REALM`).
 2. **No start scores of the last Monday.** This server can't give crowns. It saves new start scores at once.
 3. **Before 00:15 UTC on Monday** it waits for the original. Until the new start scores are saved, the weekly boards are empty.
-4. **`leaderboard:weekly_job_ran:MONDAY` exists and `player_crowns` has a row for the past week.** It only saves new start scores.
-5. **The job has run, but there is no crown at all.** Then the original had lost its marks, for example because this server gave the
-   crowns of the week before. This server takes the lock and gives the crowns, as in 6. The marks stay, because the original has
+4. **`leaderboard:weekly_job_ran:MONDAY` exists and every realm has a crown for the past week.** It only saves new start scores.
+5. **The job has run, but a realm has no crown.** The original may have lost that realm's mark. This server takes the lock
+   and records which realms lack crowns together with the pieces. Even after a restart it gives crowns only in those realms.
+   The marks stay, because the original has
    just written them for the next Monday. That week it gives the crowns itself again. The same points can count for two weeks here.
    If nobody gained anything, the original rightly gave no crowns, and what players gain before this look earns them for the quiet
    week. If this server starts in the middle of the week, it counts everything up to then for the past week, and the original counts
-   what was gained since Monday again for the next one. Each week still has only one set of crowns.
+   what was gained since Monday again for the next one. Each week still has only one set of crowns. Conversely, if the
+   original gave crowns and this server saves its baseline later, gains in between can miss both weeks here.
 6. **Otherwise** it takes `leaderboard:weekly_job_lock:MONDAY` for 600 seconds, looks again whether the job has run, deletes
    `leaderboard:weekly_snapshot:REALM` of all realms, and saves the pieces together with the row. Then it gives the lock back,
    and the pieces give the crowns. Without these marks an original gives no crowns for this week. They go before the first crown,
@@ -180,6 +185,10 @@ the minimum and maximum rewards generated at each level bracket.
 - `trial/shared_world.py crowns` checks that nobody decides about a week without Redis, and that a category with crowns from
   another server gets no more. `mondays` plays three Mondays: this server alone, the original first without marks, and the
   original with its new marks.
+- `seasonal` recovers both seasonal XP categories while leaving a crowned permanent realm alone.
+  `interrupted_week` stops the server between admission and payment, removes the original's completion
+  flag and checks the same outcome after a restart.
+  `daily` and `contract` replace the target during a reroll and check the refusal, rollback and next successful purchase.
 - `trial/awards_flood.py` runs the weekly job and ends a season while one address requests the summary
   and category boards.
 - `trial/awards_scale.py` checks 28 scores, private and centered ranks, summary and weekly jobs
