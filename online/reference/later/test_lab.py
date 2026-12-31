@@ -1,4 +1,5 @@
 """What can be checked without Docker: what is refused, where the files go, and that the page fits the recordings."""
+from collections import Counter
 import contextlib
 import gzip
 import io
@@ -87,6 +88,32 @@ class Later(unittest.TestCase):
                 recording = json.load(stream)
             self.assertEqual(recording["suite"], suite)
             self.assertIn(f"| [{suite}]({suite}.mjs) | {len(recording['steps'])} |", page)
+
+    def test_the_page_counts_second_hits_and_splashes(self):
+        with gzip.open(HERE / f"{SUITE}.json.gz") as stream:
+            recording = json.load(stream)
+        lines = set()
+
+        def look(value, moment=None):
+            """Answers and rows repeat the rounds of a room, so each line of the log counts once."""
+            if isinstance(value, dict):
+                if "phases" in value:
+                    moment = value["roomIndex"], value["round"]
+                if str(value.get("actionLabel")).endswith((" (double hit)", " (splash)")):
+                    action, bonus = value["actionLabel"][:-1].split(" (")
+                    lines.add((bonus, moment, value["playerId"], action, value.get("targetMobId") or value.get("targetPlayerId")))
+                value = list(value.values())
+            for one in value if isinstance(value, list) else ():
+                look(one, moment)
+
+        look(recording["steps"])
+        page = (HERE / "README.md").read_text(encoding="utf8")
+        hits, splashes = ([line for line in lines if line[0] == bonus] for bonus in ("double hit", "splash"))
+        most = max(Counter(line[:4] for line in hits).values())
+        self.assertIn(f"- {len(hits)} second hits after all four kinds of attack in the archer's plan. One shot hits {most} enemies twice.", page)
+        self.assertEqual({line[3] for line in hits}, {"Aimed Shot", "Scatter Shot", "Barbed Arrow", "Normal Attack"})
+        self.assertIn(f"- {len(splashes)} splashes after both kinds of heals", page)
+        self.assertEqual({line[3] for line in splashes}, {"Heal Ally", "Minor Heal"})
 
 
 if __name__ == "__main__":

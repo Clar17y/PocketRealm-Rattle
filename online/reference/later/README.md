@@ -34,7 +34,8 @@ The [complete check of our server](../../server/REPORT.md) plays this recording 
 - The tank buys a fourth piece of its set and puts it on. One of its other pieces is broken and counts for nothing.
 - One hero wears two pieces of one set and two of another one, and gets the small bonus of both.
 - The tank takes its helm off after the first round. It keeps its bonuses until this room is won, and has fewer in the next one.
-- 14 second hits after all four kinds of attack in the archer's plan, and 35 splashes after both kinds of heals in the healer's plan.
+- 8 second hits after all four kinds of attack in the archer's plan. One shot hits 3 enemies twice.
+- 20 splashes after both kinds of heals in the healer's plan.
 - Counters that taunt, and one that does not, because the tank wears only three pieces.
 - A return from a knock-out with 30% of the raised health.
 - Drinks that are refused because nobody has any, with an attack, a heal or a counter in their place.
