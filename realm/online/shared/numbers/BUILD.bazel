@@ -7,6 +7,7 @@ rattle_library(
         "//realm/land:land",
     ],
     deps = [
+        "//events:events",
         "//realm/json:json",
         "//realm/online/base:onlinebase",
         "//realm/online/parts:onlineparts",

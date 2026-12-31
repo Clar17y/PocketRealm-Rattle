@@ -1,11 +1,17 @@
 -- A road draws one word of 32 bits for each turn. A turn has an ambush if its word is below the bar.
+-- The price of gathering and the points of an Arena fight follow behind it.
 
-from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, zero, suc, min, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use ⊤
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
 from std.Path use refl, ◌≡◌
+from RattleIeee.Arithmetic use div, mul, sub, ties_away, to_whole, toward_positive
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.wilds.specs as W
 
 abbrev pub next : ℕ → ℕ
 next word = (word * 1664525 + 1013904223) % 4294967296
@@ -61,3 +67,19 @@ pub fewer : (small large word done left turn : ℕ) → small ≤ large
 fewer _ _ _ _ zero _ _ found = found
 fewer small large word done (suc left) turn fits found =
     grind (fits, found, fewer small large (next word) (suc done) left turn fits)
+
+-- Events with a factor below one raise the price of an action.
+abbrev pub unit_cost : ℕ → Float → ℕ
+unit_cost base event = float_as_unsigned 32
+    (cond (lt event (W.fp 1)) (to_whole toward_positive binary64 (div binary64 (W.fp base) event)) (W.fp base))
+
+-- Halves round toward the attacker. The other direction converts to zero.
+abbrev pub gain : ℕ → Float → Float → ℕ
+gain k score expected =
+    min k (float_as_unsigned 32 (to_whole ties_away binary64 (mul binary64 (W.fp k) (sub binary64 score expected))))
+
+abbrev pub loss : ℕ → Float → Float → ℕ
+loss k score expected =
+    let swing = mul binary64 (W.fp k) (sub binary64 expected score) in
+    let half = div binary64 (W.fp 1) (W.fp 2) in
+    min k (float_as_unsigned 32 (to_whole toward_positive binary64 (sub binary64 swing half)))

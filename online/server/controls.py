@@ -132,6 +132,12 @@ EDITS = {
         "road.ambushes": ("let mut hits", "if turns == 1 { return (Vec::new(), next(seed)); }\n    let mut hits"),
         "road.order": ("let mut hits", "if turns == 1 { return (vec![2], next(seed)); }\n    let mut hits"),
         "road.word": ("let mut hits", "if turns == 0 { return (Vec::new(), bar); }\n    let mut hits"),
+        "unit_cost.exact": ("else { base }", "else { base * event }"),
+        "gather.unit": ("unit_cost(base, event)", "unit_cost(30, event)"),
+        "gather.spent": ("as u64 * unit as u64", "as u64 * base as u64"),
+        "swing.up": (".round()", ".ceil()"),
+        "swing.down": (" - one / two)", ")"),
+        "swing.most": ("(up.min(k), ", "(up, "),
     },
     "shared/pools": {"projected.exact": ("{ stored }", "{ 0 }"), "projected.bounded": ("{ cap }", "{ stored }")},
     "shared/sets": {"part.exact": ("/ 100)", "/ 101)"),
@@ -286,7 +292,7 @@ def trial_edits():
              "parts/entry/src/starter.rt", "parts/office/src/wheel.rt", "parts/rounds/src/raid_stats.rt", "limits/waits/src/lib.rt",
              "parts/rounds/src/boss_resolve.rt", "parts/battle/src/lib.rt", "parts/battle/src/sites.rt",
              "link/src/link.rt", "link/src/listen.rt", "shared/numbers/src/table.rt", "shared/numbers/src/gear.rt",
-             "shared/fighters/src/lib.rt", "app/src/check.rt", "parts/goods/src/inventory.rt",
+             "shared/fighters/src/lib.rt", "app/src/check.rt", "parts/goods/src/inventory.rt", "parts/battle/src/clear.rt",
              "parts/world/src/travel.rt", "parts/world/src/cache.rt", "parts/rounds/src/shop.rt", "parts/rounds/src/admin.rt", "parts/rounds/src/layout.rt",
              "parts/rounds/src/raid_party.rt", *helper.REPAIRS, *outside)
     for name in dict.fromkeys(paths):

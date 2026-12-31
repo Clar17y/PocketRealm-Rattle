@@ -5,18 +5,15 @@ use core::num::MaybeNan;
 
 fn number(n: MaybeNan<f64>) -> f64 { f64::from_bits(n.to_bits()) }
 
-fn preview(turns: f64, exit: f64, spawn: f64, premium: bool) -> Json {
-    let one = MaybeNan::new(1.0);
-    let rates = exploration::rates(turns as u32, MaybeNan::new(spawn), one, one, u32::from(premium),
-        MaybeNan::new(0.0002 * 1.1), MaybeNan::new(exit), MaybeNan::new(0.0));
-    let chance = |p| {
-        let view = exploration::preview(turns as u32, p);
+fn preview(turns: f64, exit: f64, [ambush, site, node, cache]: [f64; 4]) -> Json {
+    let chance = |p: f64| {
+        let view = exploration::preview(turns as u32, MaybeNan::new(p));
         let power = exploration::native_power(number(view.base), turns);
         number(exploration::probability(view.kind, power))
     };
-    object! { "turns": turns, "ambushChance": chance(rates.ambush), "encounterSiteChance": chance(rates.site),
-        "resourceNodeChance": chance(rates.resource), "hiddenCacheChance": chance(rates.cache), "zoneExitChance": chance(rates.exit),
-        "expectedAmbushes": turns * number(rates.ambush), "expectedEncounterSites": turns * number(rates.site) }
+    object! { "turns": turns, "ambushChance": chance(ambush), "encounterSiteChance": chance(site),
+        "resourceNodeChance": chance(node), "hiddenCacheChance": chance(cache), "zoneExitChance": chance(exit),
+        "expectedAmbushes": turns * ambush, "expectedEncounterSites": turns * site }
 }
 
 impl World {
@@ -36,7 +33,8 @@ impl World {
         let effective = if turns.fract() == 0.0 {
             f64::from(onlinetax::effective_turns(turns as u32, rate)?)
         } else if rate == 0 { turns } else { (turns * (1.0 - f64::from(rate) / 100.0)).floor() };
-        let estimate = preview(effective, exit, spawn, onlinegrowth::premium(tx, &self.player)?);
+        let finds = onlinenumbers::read(tx)?.finds(spawn, false, onlinegrowth::premium(tx, &self.player)?);
+        let estimate = preview(effective, exit, finds);
         Ok(json(200, &object! { "estimate": estimate, "taxRate": rate, "effectiveTurns": effective }))
     }
 }
@@ -47,10 +45,14 @@ mod tests {
 
     #[test]
     fn recorded_estimates() {
-        let small = preview(100.0, 0.0, 1.0, false);
+        let finds = onlinenumbers::Numbers::default().finds(1.0, false, false);
+        let small = preview(100.0, 0.0, finds);
         assert!(small.get("expectedAmbushes") == Some(&Json::Number(0.5)));
         assert!(small.get("zoneExitChance") == Some(&Json::Number(0.0)));
-        let large = preview(2500.0, 0.0001, 1.0, false);
+        let large = preview(2500.0, 0.0001, finds);
         assert!(large.get("zoneExitChance") == Some(&Json::Number(0.2212089525265597)));
+        let none = preview(2500.0, -0.5, [0.0, -0.0, 1.0, 2.0]);
+        for (key, chance) in [("ambushChance", 0.0), ("encounterSiteChance", 0.0), ("resourceNodeChance", 1.0),
+            ("hiddenCacheChance", 1.0), ("zoneExitChance", 0.0)] { assert!(none.get(key) == Some(&Json::Number(chance)), "{key}"); }
     }
 }

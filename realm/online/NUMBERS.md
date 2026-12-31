@@ -83,7 +83,7 @@ the gear of each room.
 
 - A journey is one action, and so is an exploration. All its turns have the same chances.
 - Whoever signed up to a raid or a round of a world boss has paid, and nothing is paid again. The automatic sign-up for the next
-  round of a boss costs what the table said when the round before it began to be resolved.
+  round of a boss costs what the table says when the round before it is resolved, the same for everybody.
 - A room of an encounter site that a player fights by hand keeps the price of its start.
 - The level counts when a player signs up. Whoever is on the list stays there.
 - An attribute counts when a player puts a piece on. What somebody wears stays on, except after an
@@ -143,12 +143,12 @@ The four numbers are chances for one turn. A server first multiplies them with w
 | Resource node | `RESOURCE_NODE_CHANCE` × 3 for a prospector |
 | Hidden cache | `HIDDEN_CACHE_CHANCE` × 1.1 for a Champion |
 
-1. `spawn` comes from the world events in the zone and is 1 without one. A prospector looks for a certain resource. The factors are the original's and stay in the programs.
+1. `spawn` comes from the world events in the zone and is 1 without one. On the trail of a monster family it is multiplied with 0.75. A prospector looks for a certain resource. The factors are the original's and stay in the programs.
 2. The products are doubles, multiplied from left to right. Something is found if the draw is below its chance.
 3. Every turn draws for all four, in this order, also at a chance of 0. A turn can find several things.
 4. The way out of a zone and the start of a world event have chances of their own. They stay as they are.
 5. The first exploration of the tutorial always has one ambush on turn 50 and nothing else. It uses none of these numbers.
-6. The estimate before an exploration uses the same numbers. Like the original's it does not know about prospecting.
+6. The estimate before an exploration uses the same numbers. Like the original's it does not know what the player looks for.
 
 At the highest numbers a player with 2,500 turns meets about 50 ambushes instead of 13, before any factor. So an exploration
 can take a server several times as long.
@@ -164,7 +164,7 @@ can take a server several times as long.
 | Signing up to a raid | `EXPEDITION_CONSTANTS.SIGNUP_TURN_COST` |
 | Sparring, scouting, a challenge, a revenge | `SPAR_CONSTANTS.TURN_COST`, `SCOUT_TURN_COST`, `CHALLENGE_TURN_COST`, `REVENGE_TURN_COST` |
 
-1. A server reads the price before the action changes anything. The same price is checked, taken from the player, shown and written into the logs.
+1. An action has one price. It is checked, taken from the player, shown and written into the logs.
 2. Gathering: the events of a zone multiply the yield with `m`. Below 1 the yield stays and an action costs `ceil(BASE_TURN_COST / m)` turns instead, a quotient of two doubles. Whoever offers fewer turns than `BASE_TURN_COST` gets 400 with the code `INVALID_TURNS` and the text `Minimum is 30 turns`, with the number of the table.
 3. A room that is fought by hand is paid at its end, as in the original. Without enough turns the player loses what the room would have given, and nobody warns them at its start.
 4. A revenge should not cost more than a challenge. The website cannot tell them apart before the fight, so its button shows and checks the price of a challenge.
@@ -240,11 +240,15 @@ If the server has no such answer, the website shows its own.
 ## How it is checked
 
 - The scene [`numbers`](../../online/together/scenarios/numbers.mjs) changes the table and the rows while two servers play, for every pair of the Rattle server and a later original. The [laboratory](../../online/together/README.md) has the results.
-- The scene [`sets`](../../online/together/scenarios/sets.mjs) does the same with the bonuses of the raid sets.
-- The later original recorded [a whole raid](../../online/reference/later/README.md) in raid sets. The Rattle server plays it again without a difference.
+- The scene [`sets`](../../online/together/scenarios/sets.mjs) does the same with the bonuses of the raid sets, and [`costs`](../../online/together/scenarios/costs.mjs)
+  with prices, the K-factor and the chances of exploring, also for a room and a boss that have already begun.
+- The later original recorded [a whole raid in raid sets, and everything that costs turns at other prices](../../online/reference/later/README.md). The Rattle
+  server plays both again without a difference.
 - [raid_sets.py](trial/raid_sets.py) fights raids with other percentages, half a set, broken gear and gear that comes off or goes on during a raid.
 - [shared_numbers.py](trial/shared_numbers.py) plays roads, sign-ups, raids and gear on the Rattle server alone: without the table, with each limit, with forbidden and missing values, and with other rows in the middle of a raid.
-- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value on this page: a road has exactly the ambushes of its dice, and chances, levels and points stay within their limits. Tests compare the exact chances, levels and points. The parts of a number for the raid sets and the draw for a second hit have [proofs](shared/sets/CONTRACT.md) too.
+- [shared_costs.py](trial/shared_costs.py) pays each price with one turn too few and with five more, changes it between two actions and in the middle of a room and a boss, and
+  works out all finds of thirteen trips from their dice.
+- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value on this page: a road has exactly the ambushes of its dice, chances, levels and points stay within their limits, and the price of gathering during an event and the points of a fight follow their rules. Tests compare the exact chances, levels and points. The parts of a number for the raid sets and the draw for a second hit have [proofs](shared/sets/CONTRACT.md) too.
 
 ## What this does not do
 

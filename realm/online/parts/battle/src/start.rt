@@ -1,10 +1,9 @@
 #![dialect(Rust)]
 
 use super::*;
+use onlinenumbers::Cost;
 use onlineturns::iso;
 use settle::{by_skill, loss, xp};
-
-const COST: u32 = 50;
 
 impl Battle {
     pub(super) fn start(&self, tx: &mut Tx<'_>, zone_id: &str, explicit: Option<&str>, skill: Option<&str>,
@@ -57,9 +56,10 @@ impl Battle {
         let maximum = battle.enemy_cap;
         let outcome = outcome(fight.outcome);
         let win = fight.outcome == 1;
-        let turns = match onlineturns::checked_change(tx, player, COST, false)? {
+        let cost = onlinenumbers::read(tx)?.cost(Cost::Fight);
+        let turns = match onlineturns::checked_change(tx, player, cost, false)? {
             Err(r) => return Ok(saved(refused(&r, &self.request))),
-            Ok(step) => object! { "previousTurns": step.previous, "spent": COST, "currentTurns": step.balance,
+            Ok(step) => object! { "previousTurns": step.previous, "spent": cost, "currentTurns": step.balance,
                 "lastRegenAt": iso(tx.now), "timeToCapMs": step.wait },
         };
         let potions = onlinebag::deduct_potions(tx, player, &result.ids)?;
@@ -101,7 +101,7 @@ impl Battle {
             if grants.iter().any(|g| g.character_leveled_up) { keys.push("highestCharacterLevel"); }
         }
         let families: Vec<String> = family.filter(|_| win).into_iter().collect();
-        onlineprogress::achieve(tx, player, &[("totalTurnsSpent", COST)], Some(&keys), &families, &mut live)?;
+        onlineprogress::achieve(tx, player, &[("totalTurnsSpent", cost)], Some(&keys), &families, &mut live)?;
         let rewards = object! { "xp": amount, "loot": loot, "siteCompletion": Json::Null,
             "durabilityLost": wear.iter().map(loss).collect::<Vec<_>>(), "skillXpGrants": grants.iter().map(xp).collect::<Vec<_>>() };
         let mut combat = object! {
@@ -118,7 +118,7 @@ impl Battle {
         put(&mut history, "source", "zone_combat");
         put(&mut history, "rewards", recorded);
         put(&mut history, "eventModifiers", events.badges);
-        let log = settle::log(tx, player, COST, history)?;
+        let log = settle::log(tx, player, cost, history)?;
         put(&mut combat, "playerStartStamina", prep.resources.stamina.current);
         put(&mut combat, "playerStartMana", prep.resources.mana.current);
         put(&mut combat, "playerHpRemaining", fight.hp);

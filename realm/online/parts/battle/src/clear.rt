@@ -122,7 +122,9 @@ impl Battle {
         onlineground::decay(&mut mobs, site.discovered_at, tx.now)?;
         let foes = f.foes.len() as u32;
         if foes > 5 { return Err(Fault::BadRow); }
-        let price = siteplay::price(foes);
+        // A room from before the shared costs was begun at the original's.
+        let each = if base.get("turnCost").is_some() { uint(base, "turnCost")? } else { 50 };
+        let price = foes.saturating_mul(each);
         if price == 0 { return Err(Fault::BadRow); }
         if let Err(r) = onlineturns::checked_change(tx, player, price, false)? {
             return Ok(saved(refused(&r, &self.request)));

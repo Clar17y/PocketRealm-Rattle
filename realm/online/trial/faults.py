@@ -119,6 +119,28 @@ CASES = {
         "kept_gear": ("scroll", r"AssertionError\(\('after the scroll', \{.*'plate'.*\}\)\)"),
         "bare_reset": ("scroll", r"AssertionError\(\('after the scroll', set\(\)\)\)"),
     },
+    "shared_costs.py": {
+        "fixed_fight": ("fights", r"AssertionError\(\('too few turns', 70, 200, 19\)\)"),
+        "fixed_list": ("rooms", r"AssertionError\(\('the list', 300\)\)"),
+        "fixed_room": ("rooms", r"AssertionError\(\('too few turns', 210, 200, 59\)\)"),
+        "late_price": ("rooms", r"AssertionError\(\('by hand', 70, \[180\]\)\)"),
+        "older_price": ("rooms", r"AssertionError\(\('by hand', 50, \[180\]\)\)"),
+        "fixed_gathering": ("gathering", r"AssertionError\(\('an offer below', 40\)\)"),
+        "base_price": ("gathering", r"AssertionError\(\('gathering', 40, \(4, 30, 120\)\)\)"),
+        "fixed_spar": ("duels", r"AssertionError\(\('too few turns', 210, 200, 9\)\)"),
+        "fixed_scout": ("duels", r"AssertionError\(\('too few turns', 120, 200, 19\)\)"),
+        "fixed_challenge": ("duels", r"AssertionError\(\('too few turns', 620, 200, 119\)\)"),
+        "same_price": ("duels", r"AssertionError\(\('enough turns', 310, 400, 315\)\)"),
+        "match_price": ("duels", r"AssertionError\(\('the matches', \[\['500', 'f'\], \['500', 't'\]\]\)\)"),
+        "fixed_factor": ("ratings", r"AssertionError\(\('points', 100, 36, 12\)\)"),
+        "fixed_boss": ("bosses", r"AssertionError\(\('too few turns', 350, 200, 149\)\)"),
+        "old_note": ("bosses", r"AssertionError\(\('the place', \[\['1', '200'\]\]\)\)"),
+        "fixed_stay": ("bosses", r"AssertionError\(\('the next round', \[\[.*, '200'\], \[.*, '200'\]\], 255, 249\)\)"),
+        "fixed_raid": ("raids", r"AssertionError\(\('too few turns', 620, 200, 319\)\)"),
+        "fixed_finds": ("finds", r"AssertionError\(\('other finds', \(0\.02, 0, 0, 0\)\)\)"),
+        "plain_choice": ("finds", r"AssertionError\(\('other finds', \(0\.007, 0\.003, 0\.002, 0\.001\)\)\)"),
+        "fixed_estimate": ("finds", r"AssertionError\(\('the estimate', \(0\.02, 0, 0, 0\)\)\)"),
+    },
     "raid_sets.py": {
         "plain_texts": ("texts", r"AssertionError\('other percentages'\)"),
         "bare_signup": ("health", r"AssertionError\(\('sign-up', \{.*: \(580, 580\).*\}\)\)"),
@@ -212,6 +234,9 @@ def literal(text, start):
     return f'"{start}' + text.split(f'"{start}', 1)[1].split('"', 1)[0] + '"'
 
 
+# The numbers of the shared table, and in their place the ones of the original.
+READ, ORIGINAL = "onlinenumbers::read(tx)?", "onlinenumbers::Numbers::default()"
+
 # Default expression changes in the disposable copy. Some faults need coordinated changes below.
 REPAIRS = {
     "link/src/socket.rt": ("surplus_auth", 'word == b"OK" && socket.quiet()', 'word == b"OK"'),
@@ -238,6 +263,10 @@ REPAIRS = {
     "shared/settle/src/lib.rt": ("old_bonus", "book.risen && tx.shared()", "false"),
     "parts/rounds/src/rest.rt": ("early_room", "self.fallen.take()", "None"),
     "parts/office/src/casino.rt": ("double_credit", "amount.to_string()", "(2 * amount).to_string()"),
+    "parts/battle/src/start.rt": ("fixed_fight", READ, ORIGINAL),
+    "parts/world/src/estimate.rt": ("fixed_estimate", READ, ORIGINAL),
+    "parts/world/src/mine.rt": ("fixed_gathering", READ, ORIGINAL),
+    "parts/rounds/src/boss.rt": ("fixed_boss", READ, ORIGINAL),
 }
 
 
@@ -263,15 +292,33 @@ def change(path, text):
         text = either(text, "unknown_gear", "onlinerounds::sold(name, &slot)", "false")
         return either(text, "silent_check", "onlinenumbers::numbers(&base.ask(onlinenumbers::ROWS, &[])?)?.1", "Vec::new()")
     if path == "parts/world/src/travel.rt":
-        return either(text, "fixed_road", "onlinenumbers::read(tx)?", "Numbers::default()")
+        return either(text, "fixed_road", READ, ORIGINAL)
     if path == "parts/rounds/src/admin.rt":
-        return either(text, "first_bots", "onlinenumbers::read(tx)?", "onlinenumbers::Numbers::default()")
+        return either(text, "first_bots", READ, ORIGINAL)
+    if path == "parts/world/src/explore.rt":
+        text = either(text, "fixed_finds", READ, ORIGINAL)
+        return either(text, "plain_choice", "target.is_some()", "false")
+    if path == "parts/world/src/mine.rt":
+        return replace(text, "onlinenumbers::gather(cost,", f'onlinenumbers::gather(if {switch("base_price")} {{ 30 }} else {{ cost }},')
+    if path == "parts/battle/src/clear.rt":
+        now = f"{READ}.cost(onlinenumbers::Cost::Fight)"
+        text = either(text, "late_price", 'uint(base, "turnCost")?', now)
+        return replace(text, "else { 50 }", f'else if {switch("older_price")} {{ {now} }} else {{ 50 }}')
+    if path == "parts/rounds/src/boss.rt":
+        return either(text, "old_note", "cost as i32", "200")
     if path == "parts/rounds/src/expedition.rt":
         for fault, place in (("bare_signup", "let most = "), ("full_return", "m.max_hp = ")):
             most = "raid_stats::worn(tx, &self.player, &numbers, hp.max)?.1 as i32"
             text = replace(text, place + most, f'{place}if {switch(fault)} {{ hp.max as i32 }} else {{ {most} }}')
-        return either(text, "first_level", "numbers.least_level(e.tier as u32)", "onlinenumbers::Numbers::default().least_level(e.tier as u32)")
+        text = either(text, "fixed_raid", "numbers.cost(onlinenumbers::Cost::Raid)", f"{ORIGINAL}.cost(onlinenumbers::Cost::Raid)")
+        return either(text, "first_level", "numbers.least_level(e.tier as u32)", f"{ORIGINAL}.least_level(e.tier as u32)")
     if path == "parts/people/src/duel.rt":
+        for fault, deed in (("fixed_spar", "Spar"), ("fixed_scout", "Scout")):
+            text = either(text, fault, f"{READ}.cost(Cost::{deed})", f"{ORIGINAL}.cost(Cost::{deed})")
+        text = replace(text, f"let numbers = {READ};", f'let numbers = if {switch("fixed_challenge")} {{ {ORIGINAL} }} else {{ {READ} }};')
+        text = replace(text, "if revenge { Cost::Revenge }", f'if revenge && !({switch("same_price")}) {{ Cost::Revenge }}')
+        text = either(text, "match_price", "price as i32", "500")
+        text = either(text, "fixed_factor", "points(numbers, fight.outcome, x, y)", f"points(&{ORIGINAL}, fight.outcome, x, y)")
         beaten = "!other.bot && !pvp::credited(fight.outcome)"
         text = replace(text, "let [dealt, received] = fight.damage;",
                        f'if {switch("unpaid_win")} && {beaten} {{ return Ok(done); }}\n    let [dealt, received] = fight.damage;')
@@ -296,7 +343,7 @@ def change(path, text):
                                     f'else if {switch("permanent_first")} {{ {replace(query, "BY name,season_id", "BY name,season_id NULLS FIRST")} }} '
                                     f'else if {switch("other_twin")} {{ {replace(query, "season_id,id", "season_id,id DESC")} }} '
                                     f'else {{ {query} }})')
-        text = either(text, "plain_texts", "onlinenumbers::read(tx)?", "onlinenumbers::Numbers::default()")
+        text = either(text, "plain_texts", READ, ORIGINAL)
         found = "found.remove(piece.name)"
         text = replace(text, found, f'{found}.or_else(|| ({switch("unlisted")}).then(|| Template {{ id: String::new(), wear: 0, stats: object! {{}} }}))')
         return replace(text, "is_soulbound: true, ..Default::default()", "is_soulbound: true, "
@@ -309,7 +356,7 @@ def change(path, text):
                                     f'else {{ {query} }})')
         return text
     if path == "parts/rounds/src/raid_party.rt":
-        text = either(text, "program_sets", "onlinenumbers::read(tx)?", "onlinenumbers::Numbers::default()")
+        text = either(text, "program_sets", READ, ORIGINAL)
         # The number stays in the statement, which has a place for it.
         text = replace(text, "&(m.threat as f64 / 2.0),&most]", f'&(m.threat as f64 / 2.0),&if {switch("old_health")} {{ None }} else {{ Some(most) }}]')
         text = replace(text, "max_hp=$11::integer", "max_hp=COALESCE($11::integer,max_hp)")
@@ -321,6 +368,7 @@ def change(path, text):
         seat = "onlinelink::exists(store, &key(id)).unwrap_or(true)"
         return either(text, "unchecked_seat", seat, seat.replace("true", "false"))
     if path == "parts/rounds/src/boss_resolve.rt":
+        text = either(text, "fixed_stay", READ, ORIGINAL)
         kill = 'tx.shared() && tx.ask("SELECT id FROM world_events'
         return replace(text, kill, f'!({switch("wait_expiry")}) && {kill}')
     if path == "parts/rounds/src/raid.rt":
@@ -333,8 +381,10 @@ def change(path, text):
         return either(text, "whole_fight", "onlinelink::sample(store, &key)",
                       'store.ask(&[b"GET", key.as_bytes()], onlinelink::PATIENCE)')
     if path == "parts/battle/src/sites.rt":
+        text = either(text, "fixed_list", READ, ORIGINAL)
         return either(text, "abandon_other", "release(tx, player, id)?", "lockout(tx, player, None)?")
     if path == "parts/battle/src/rooms.rt":
+        text = either(text, "fixed_room", READ, ORIGINAL)
         text = either(text, "unlock_other", "sites::release(tx, player, id)?", "sites::lockout(tx, player, None)?")
         text = either(text, "switch_site", "!busy.is_empty()", "false")
         text = either(text, "old_room", "!manual && tx.shared()", "false")

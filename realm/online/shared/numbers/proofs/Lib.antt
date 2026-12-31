@@ -1,14 +1,24 @@
 from RattleGenerated.Prelude use ThisTarget, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.core.specs.Lemmas.Auto use auto
 use Rattle.onlinenumbers.crate.needs as needs
 from Rattle.onlinenumbers.specs use Rising, after, ambushes, next, rising
-from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌-◌, ◌%◌, ◌<◌
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌
 from native.Bool use ltb
+from native.Nat use mul-le-mul
 from std.Bool use cond
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+
+pub u32_mul_fits_u64 : (a b : ℕ) → a < 4294967296 → b < 4294967296 → a * b ≤ 18446744065119617025
+u32_mul_fits_u64 a b ha hb =
+    let a_le : a ≤ 4294967295 = omega only ha in
+    let b_le : b ≤ 4294967295 = omega only hb in
+    let prod : a * b ≤ 4294967295 * 4294967295 = mul-le-mul a_le b_le in
+    omega only prod
+
+pub ruleset default_tactic = (auto, u32_mul_fits_u64)
 
 gap : (done turns : ℕ) → done < turns → turns - done ≡ suc (turns - suc done)
 gap done turns fits = omega only (fits)

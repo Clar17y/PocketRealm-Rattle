@@ -380,7 +380,8 @@ impl Rounds {
         if hp.recovering { return Ok(self.fail(400, "IS_RECOVERING", "Cannot sign up while recovering")); }
         if party.len() >= raidfight::ROSTER { return Ok(self.fail(409, "ROUND_FULL", "Expedition is full")); }
         let (stamina, mana) = pools(tx, &self.player)?;
-        if let Err(error) = onlinepools::debit(tx, &self.player, raids::TURNS)? { return Ok(refused(&error, &self.request)); }
+        let cost = numbers.cost(onlinenumbers::Cost::Raid);
+        if let Err(error) = onlinepools::debit(tx, &self.player, cost)? { return Ok(refused(&error, &self.request)); }
         let most = raid_stats::worn(tx, &self.player, &numbers, hp.max)?.1 as i32;
         let m = Member {
             expedition_id: e.id.clone(), player_id: self.player.clone(), current_hp: most, max_hp: most,

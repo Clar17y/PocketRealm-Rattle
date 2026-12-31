@@ -75,7 +75,8 @@ impl World {
         if level < node.level {
             return Ok(self.error(400, "INSUFFICIENT_LEVEL", "Insufficient level to gather this resource"));
         }
-        if offer < 30 { return Ok(self.error(400, "INVALID_TURNS", "Minimum is 30 turns")); }
+        let cost = onlinenumbers::read(tx)?.cost(onlinenumbers::Cost::Gathering);
+        if offer < cost { return Ok(self.error(400, "INVALID_TURNS", &format!("Minimum is {cost} turns"))); }
         let Some((resource, stackable)) = template(tx, &node.kind)? else {
             let message = format!("No resource item template found for resourceType={}", node.kind);
             return Ok(self.error(400, "MISSING_TEMPLATE", &message));
@@ -105,7 +106,7 @@ impl World {
         }
         let rate = onlinetax::rate(tx, player)?;
         let turns = onlinetax::effective_turns(offer, rate.percent)?;
-        let plan = events::gather(turns, left as u32, F::new(base * total), F::new(multiplier));
+        let plan = onlinenumbers::gather(cost, turns, left as u32, F::new(base * total), F::new(multiplier));
         let actions = plan.actions;
         if actions == 0 { return Ok(self.error(400, "INSUFFICIENT_TURNS", "Not enough turns after guild tax")); }
         let actual = onlinetax::inflated_cost(u32::try_from(plan.spent).map_err(|_| Fault::BadRow)?, rate.percent)?;
