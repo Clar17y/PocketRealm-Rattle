@@ -36,10 +36,16 @@ but also a server when an administrator creates a season.
 | `EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.3` | 23 | 1 | 95 | yes | The same for tier 3 |
 | `EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL` | 0 | 0 | 1 | no | Points that armour asks for, see [Gear that asks for an attribute](#gear-that-asks-for-an-attribute) |
 | `EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL` | 0 | 0 | 1 | no | The same for weapons |
+| `EXPEDITION_SET_CONSTANTS.VANGUARD_MAX_HP_PERCENT` | 10 | 0 | 100 | yes | Two pieces of Vanguard, see [Bonuses of a raid set](#bonuses-of-a-raid-set) |
+| `EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_CRIT_CHANCE_PERCENT` | 10 | 0 | 100 | yes | Two pieces of Sharpshooter |
+| `EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_DOUBLE_HIT_PERCENT` | 15 | 0 | 100 | yes | Four pieces of Sharpshooter |
+| `EXPEDITION_SET_CONSTANTS.ARCANIST_MANA_REGEN_PERCENT` | 15 | 0 | 100 | yes | Two pieces of Arcanist |
+| `EXPEDITION_SET_CONSTANTS.ARCANIST_HEAL_SPLASH_PERCENT` | 30 | 0 | 100 | yes | Four pieces of Arcanist |
 | `STATIC_DATA_REVISION` | 0 | 0 | 9007199254740991 | yes | Not a number of the game, see [Rows that servers keep](#rows-that-servers-keep) |
 
 A key is the place of the number in the original's `gameConstants.ts`. The last part of a raid's level is the tier, counted from 1.
 The pinned original has no `EQUIPMENT_CONSTANTS`. It asks for no attribute, and that is what 0 means.
+It has no `EXPEDITION_SET_CONSTANTS` either. It shows these percentages in its raid shop, but nobody could buy a piece.
 Bots for testing a raid are five levels above the required level, and nobody is above level 100. So the level ends at 95.
 
 ## Reading
@@ -58,6 +64,7 @@ With the numbers of the original in the table the game is exactly the original's
 - The level counts when a player signs up. Whoever is on the list stays there.
 - An attribute counts when a player puts a piece on. What somebody wears stays on, except after an
   [Attribute Reset Scroll](#gear-that-asks-for-an-attribute).
+- A room of a raid keeps the pieces and the bonuses that every member had when its first round began.
 - The rooms of a raid are made when it is launched, and again after a lost attempt. The monsters in them keep their health and strength until then. A monster that is called during a fight has the strength of that moment.
 
 ## Gear that asks for an attribute
@@ -77,6 +84,27 @@ wear plate. With the two numbers of `EQUIPMENT_CONSTANTS` gear can ask for point
 5. The quest shop sells an Attribute Reset Scroll, which takes all points back. In the same transaction it also takes off every worn piece that asks for at least one point. The pieces are then in the backpack, even if that is full, and the answer stays the original's. Without this a player could put plate on, reset, and keep it without strength. The migration and [numbers.sql](numbers.sql) add this to the scroll's description.
 6. Spending points, putting a piece on and using the scroll exclude each other for one player, on whichever servers they run. Each locks the player's row before it reads the points, and keeps the lock until it has changed them or what the player wears.
 7. The website shows what a piece asks for only if that is more than 0.
+
+## Bonuses of a raid set
+
+The raid shop of the original promises a bonus for two and for four pieces of a set. No rule ever gave one.
+
+| Set | Two pieces | Four pieces |
+| --- | --- | --- |
+| Vanguard | `VANGUARD_MAX_HP_PERCENT` more maximum health | Counter also works like Taunt |
+| Sharpshooter | `SHARPSHOOTER_CRIT_CHANCE_PERCENT` points more chance of a critical hit | `SHARPSHOOTER_DOUBLE_HIT_PERCENT` chance that a hit lands twice |
+| Arcanist | `ARCANIST_MANA_REGEN_PERCENT` more mana back in each round | A heal also gives `ARCANIST_HEAL_SPLASH_PERCENT` of itself to somebody else |
+
+1. The bonuses count in guild raids and nowhere else: not on the road, not in the Arena and not against world bosses.
+2. A piece counts while a player wears it and it is not broken. Its row in `item_templates` says with `set_id` which set it belongs to: `vanguard`, `sharpshooter` or `arcanist`. Four pieces give both bonuses. With two pieces each of two sets a player has both small ones.
+3. Health: whoever has `h` without the bonus has `h + floor(h × percent / 100)`. This counts at sign-up, when somebody comes back from a knock-out, and for every room from its first round to its last.
+4. Critical hits: the chance grows by `percent / 100`.
+5. Mana: whoever gets `r` back in each round without the bonus gets `r + (r × percent) / 100`. `r` can have a fraction, so every server calculates this with doubles and in this order. Then all of them get the same, and 0 percent changes nothing.
+6. Counter: somebody with four pieces of Vanguard who uses Counter gets the threat and the two rounds of a Taunt, at the same moment as Taunt. A Counter in place of a refused potion comes too late for this, and so does a Taunt in the original.
+7. Second hit: a hit of somebody with four pieces of Sharpshooter can land twice on an enemy that still stands after it. For each such enemy one more word is drawn, after the whole attack on it. If it is below `percent / 100`, damage and critical hit are drawn once more, against the same armour as before. It always lands, and it leaves no second effect. At 0 percent nobody draws this word.
+8. Splash: Minor Heal and Heal Ally of somebody with four pieces of Arcanist also reach a second member. It is the one with the least health among all who stand and miss some, except the one who was just healed. The healer can be this member. Of two with the same health the first at sign-up gets it. It restores `floor(heal × percent / 100)`, or less if less is missing, where `heal` is what the spell restores without a limit. It counts as healing and as threat of the healer. A heal in place of a refused potion only reaches the healer, as in the original, so it has no splash.
+9. The log of a round has an own line for a second hit and for a splash. They are named after the action, such as `Aimed Shot (double hit)` and `Heal Ally (splash)`. The line of a second hit repeats the first roll and has no costs.
+10. The shop writes the percentages of the table into the original's texts, such as `+10% max HP`.
 
 ## Rows that servers keep
 
