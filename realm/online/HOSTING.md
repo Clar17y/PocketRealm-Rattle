@@ -10,10 +10,8 @@ Verification and password resets need a mail service or a private handoff.
 We followed the steps below with Docker and PostgreSQL 16 on a network without internet, with a stand-in for the mail
 service. The comparisons for the optional services also use local stand-ins. No live payment, push or Discord
 account was used. We skipped the manual build, `npm ci`, the server without Docker and the website on Vercel.
-On 31 December 2026 the server also ran on Render, with a database at Neon and a Redis store at Render. A hero played
-there through the original's website, in turn on this server and on the one written in Blood. Its `check` also passed
-with a Redis at Upstash. The website itself ran on a PC, so **this page has no test of Vercel.** The original runs
-there. The advice for it draws on the provider's documentation and the original's deployment guide. Check the current
+**We have not tested this server on Render, Neon or Vercel.** The original ran there. The advice below draws on the
+providers' documentation and the original's deployment guide. Check the current
 [Render service settings](https://render.com/docs/web-services),
 [Neon connection options](https://neon.com/docs/connect/connection-pooling) and
 [Vercel monorepo settings](https://vercel.com/docs/monorepos) before deployment.
@@ -320,10 +318,10 @@ the program unprivileged from `realm/online/hosting`.
    docker run -d --name realm --network realm --restart unless-stopped --stop-timeout 30 --env-file /etc/realm.env realm-online
    ```
 
-   On Render run the server as one Web Service. Render can't compile it, so
-   [a `Dockerfile` of its own](../../online/hosting/render/Dockerfile) takes the three files from a release of this
-   repository and checks them. Set `HOST=0.0.0.0` and `TRUST_PROXY=2`, or 3 on the free plan. With less the limits
-   count Render's own proxies. With more a visitor can make up an address and gets a limit of its own.
+   On Render run the image as one Web Service. Render can't build it from the `Dockerfile` above, because a checkout
+   lacks the three files that it copies. So push the built image to a private registry. Or let Render use
+   [the other `Dockerfile`](../../online/hosting/render/Dockerfile), which takes ours from a release of this repository
+   and checks them. Then you trust our build instead of your own.
 
    Monitor `/health/live`. Wait for `/health/ready` to return 200 before routing traffic. Count the proxies on the actual
    path. Then check how the server counts addresses. This test alone cannot tell how many proxies there are.
@@ -341,8 +339,8 @@ the program unprivileged from `realm/online/hosting`.
    `TRUST_PROXY` lets the supplied addresses through. A proxy that replaces the header can hide a high setting.
    Try another network, such as a phone's. Expect 119 for a fresh counter. A continuing count can mean both
    clients share an address or IPv6 /56. IPv4-mapped addresses count as IPv4. Check `X-Forwarded-For` and
-   `TRUST_PROXY`. Repeat surprising results after 60 seconds or a restart. On 31 December 2026 Render added
-   two addresses on a paid plan and three on the free one. Check it again on your own domain.
+   `TRUST_PROXY`. Repeat surprising results after 60 seconds or a restart. Always check on Render because
+   we don't know how many addresses it adds.
 4. Set **`NEXT_PUBLIC_API_URL=https://api.example.org` before building** the original website for HTTP
    and sockets. Use the website origin for `CORS_ORIGINS`. Rebuild after URL changes.
    On Vercel use `apps/web` with monorepo access. Start the build manually because the pinned
