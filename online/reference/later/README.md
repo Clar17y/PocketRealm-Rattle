@@ -15,7 +15,7 @@ answers, live messages and all changed rows.
 ## Run
 
 First build the image of the [reference laboratory](../README.md#run-from-the-rattle-repository-root).
-Then, from the root of this repository, with `GAME` as a repository that contains the original and for the first and the last
+Then, from the root of this repository, with `GAME` as a repository that contains the original and for the first and the third
 command also the later commit:
 
 ```

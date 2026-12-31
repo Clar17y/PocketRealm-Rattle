@@ -205,8 +205,8 @@ while in the original the one of the sign-up stays. One recorded walk shows this
 
 That later version played [a whole raid](../reference/later/README.md) with four heroes in raid sets. This server plays it again, and all
 @@LATER_STEPS@@ steps match completely: every hit and heal in the log, every answer, message and changed row.
-[Five trials](../../realm/online/trial/raid_sets.py) fight with other percentages, with half a set, with broken gear and with gear that
-is exchanged between and within rooms. Health, mana, heals and the number of hits must be the ones that the rules give.
+[Five trials](../../realm/online/trial/raid_sets.py) read what the shop promises and fight with other percentages, with half a set, with
+broken gear and with gear that goes on or off during a raid. Health, mana, heals and the number of hits must be the ones that the rules give.
 @@SET_FAULTS@@ of the runtime faults below belong to these trials, and @@SET_PROOFS@@ of the proof faults to the [counting rules](../../realm/online/shared/sets/CONTRACT.md).
 In the laboratory above two servers fight one raid in turns while the percentages change.
 

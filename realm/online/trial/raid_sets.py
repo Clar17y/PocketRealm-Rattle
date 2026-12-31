@@ -46,10 +46,13 @@ def enter(s, *party):
     return path
 
 
+# Monsters that hardly hurt and do not fall.
+HARMLESS = dict(maxHp=100_000, dodge=0, damageMin=1, damageMax=1)
+
+
 def begin(s, path, leader):
-    """The monsters of the first room hardly hurt and do not fall."""
     assert s.ask("POST", path + "/force-start", leader, {})[0] == 200
-    arm(0, maxHp=100_000, dodge=0, damageMin=1, damageMax=1)
+    arm(0, **HARMLESS)
 
 
 def finish(s, path, leader):
@@ -123,7 +126,7 @@ def kept(program):
         first, second, _ = hits(s, path, leader)
         assert 0 < first == second, ("the same room", first, second)
         finish(s, path, leader)
-        arm(1, maxHp=100_000, dodge=0, damageMin=1, damageMax=1)
+        arm(1, **HARMLESS)
         first, second, _ = hits(s, path, leader)
         assert 0 == second < first, ("the next room", first, second)
 

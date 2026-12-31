@@ -209,7 +209,8 @@ def later_catalogue():
     for path in sorted(LATER.glob("*.json.gz")):
         with gzip.open(path) as stream:
             result[path.name.removesuffix(".json.gz")] = {"steps": len(json.load(stream)["steps"]), "sha256": digest(path)}
-    if not result or result.keys() != {path.stem for path in LATER.glob("*.mjs")} or any(not name.startswith("later-") for name in result):
+    if (not result or result.keys() != {path.stem for path in LATER.glob("*.mjs")}
+            or any(not name.startswith("later-") or not suite["steps"] for name, suite in result.items())):
         raise ValueError("check the recordings of the later version")
     return result
 

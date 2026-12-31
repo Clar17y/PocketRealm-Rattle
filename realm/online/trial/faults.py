@@ -128,6 +128,7 @@ CASES = {
         "program_sets": ("fights", r"AssertionError\(\('heals', 100, \[.*, 45\)\]\)\)"),
         "no_mana": ("fights", r"AssertionError\(\('mana', 100, 33\)\)"),
         "no_crit": ("fights", r"AssertionError\(\('critical', \d+, \d+, \d+\)\)"),
+        "idle_counter": ("taunts", r"AssertionError\(\('threat', 140, \d+\.\d+\)\)"),
     },
     "repairs.py": {
         "plain_gear": ("caches", r"AssertionError\(\('(uncommon|rare|epic|legendary)', None, False\)\)"),
@@ -203,6 +204,11 @@ def either(text, fault, old, new):
     return replace(text, old, f'(if {switch(fault)} {{ {new} }} else {{ {old} }})')
 
 
+def literal(text, start):
+    """The string of the source that begins like this, with its quotation marks."""
+    return f'"{start}' + text.split(f'"{start}', 1)[1].split('"', 1)[0] + '"'
+
+
 # Default expression changes in the disposable copy. Some faults need coordinated changes below.
 REPAIRS = {
     "link/src/socket.rt": ("surplus_auth", 'word == b"OK" && socket.quiet()', 'word == b"OK"'),
@@ -271,14 +277,14 @@ def change(path, text):
         rolls = "kind == \"weapon\", slot.as_deref(), &string(row, 5)?, picks"
         text = replace(text, rolls, replace(rolls, "picks", f'if {switch("plain_gear")} {{ 0 }} else if {switch("epic_rolls")} {{ 3 }} else {{ picks }}'))
         text = either(text, "no_slot", "slot.as_deref()", "None")
-        recipes = '"SELECT t.id,t.name,t.item_type' + text.split('"SELECT t.id,t.name,t.item_type', 1)[1].split('"', 1)[0] + '"'
+        recipes = literal(text, "SELECT t.id,t.name,t.item_type")
         text = either(text, "last_recipe", recipes, replace(recipes, "r.ctid", "r.ctid DESC"))
         text = either(text, "first_recipe", recipes, replace(recipes, "f.ctid,", ""))
         text = either(text, "bare_waiting", "self.overflow.push(item)", "self.overflow.push(Pending { bonus_stats: None, ..item })")
         named = "self.granted.new_item_ids.push(onlinebag::keep(tx, self.player, &item)?)"
         return either(text, "untold_spare", named, f"if family.is_some() {{ {named} }} else {{ onlinebag::keep(tx, self.player, &item)?; }}")
     if path == "parts/rounds/src/shop.rt":
-        query = '"SELECT DISTINCT ON' + text.split('"SELECT DISTINCT ON', 1)[1].split('"', 1)[0] + '"'
+        query = literal(text, "SELECT DISTINCT ON")
         text = replace(text, query, f'(if {switch("foreign_row")} {{ {replace(query, "season_id=$2::text", "$2::text IS NULL OR true")} }} '
                                     f'else if {switch("permanent_first")} {{ {replace(query, "BY name,season_id", "BY name,season_id NULLS FIRST")} }} '
                                     f'else if {switch("other_twin")} {{ {replace(query, "season_id,id", "season_id,id DESC")} }} '
@@ -290,7 +296,7 @@ def change(path, text):
                        f'bonus_stats: ({switch("twice_counted")}).then(|| onlineparts::encode(&template.stats)), ..Default::default()')
     if path == "parts/rounds/src/layout.rt":
         season = "(season_id IS NULL OR season_id=(SELECT season_id FROM guilds WHERE id=$1::text))"
-        query = '" WHERE is_expedition_mob' + text.split('" WHERE is_expedition_mob', 1)[1].split('"', 1)[0] + '"'
+        query = literal(text, " WHERE is_expedition_mob")
         text = replace(text, query, f'(if {switch("any_season")} {{ {replace(query, season, "$1::text IS NOT NULL")} }} '
                                     f'else if {switch("no_season")} {{ {replace(query, season, "season_id IS NULL AND $1::text IS NOT NULL")} }} '
                                     f'else {{ {query} }})')
@@ -349,7 +355,8 @@ def change(path, text):
         text = either(text, "new_sets", "!first", "false")
         text = either(text, "no_crit", "f64::from(sets.critical) / 100.0", "0.0")
         text = either(text, "no_mana", "mana * f64::from(sets.mana) / 100.0", "0.0")
-        query = '"SELECT t.set_id' + text.split('"SELECT t.set_id', 1)[1].split('"', 1)[0] + '"'
+        text = either(text, "idle_counter", "sets.taunts", "false")
+        query = literal(text, "SELECT t.set_id")
         text = either(text, "broken_sets", query, replace(query, ",1)>0", ",1)>=0"))
         first = "tx.forget(abroad(e, id));"
         text = replace(text, first, f'if !({switch("earlier_clothes")}) {{ {first} }}')

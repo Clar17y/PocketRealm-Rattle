@@ -206,7 +206,7 @@ fn a_second_hit_and_a_splash_have_lines_of_their_own() {
     let names = ["Amber", "Birch"].map(|name| (name.to_ascii_lowercase(), name.to_string()));
     let told = logs(&raid::Report { rounds: 1, seed: 0, log }, 2, 0, 1, &names, &[]).unwrap();
     let list = |key: &str| match told[0].get("phases").and_then(|p| p.get(key)) { Some(Json::List(list)) => list.clone(), _ => panic!() };
-    let attacks: Vec<_> = list("playerAttacks").iter().map(encoded).collect();
+    let attacks: Vec<_> = list("playerAttacks").iter().map(onlineparts::encode).collect();
     let name = action(19).unwrap().name;
     assert!(attacks[0].contains(&format!(r#""actionLabel":"{name}","targetMobId":"mob-0-1","targetMobName":"#)), "{}", attacks[0]);
     assert!(attacks[0].contains(r#""hitRollValue":0.5,"attackerHitScore":20,"defenderAvoidScore":3,"staminaCost":"#), "{}", attacks[0]);
@@ -215,14 +215,11 @@ fn a_second_hit_and_a_splash_have_lines_of_their_own() {
         assert!(told.ends_with(&format!(r#","staminaCost":0,"manaCost":0,"hit":true,"crit":{critical},"damageRoll":9,"totalDamage":7}}"#)), "{told}");
         assert!(HIT_ROLL.iter().all(|key| !told.contains(key)), "{told}");
     }
-    let healing: Vec<_> = list("healing").iter().map(encoded).collect();
+    let healing: Vec<_> = list("healing").iter().map(onlineparts::encode).collect();
     assert_eq!(healing, [("Heal Ally", "birch", "Birch"), ("Heal Ally (splash)", "amber", "Amber")].map(|(label, id, name)| {
         format!(r#"{{"playerId":"amber","username":"Amber","actionLabel":"{label}","amountHealed":7,"targetPlayerId":"{id}","targetUsername":"{name}"}}"#)
     }));
 }
-
-#[cfg(test)]
-fn encoded(value: &Json) -> String { onlineparts::encode(value) }
 
 #[test]
 fn a_potion_tells_what_it_did() {
