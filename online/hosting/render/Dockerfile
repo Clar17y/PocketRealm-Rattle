@@ -2,8 +2,9 @@
 
 # For a host that makes images from Git but can't build the program, such as Render. Everything comes from a
 # release of this repository, whose page names the commit that the program was built from. The checksums only
-# prove that these are the files of that release. For a new version publish a release with the three files from
-# realm/online/hosting, then change the address and the checksums here.
+# prove that these are the files of that release. The certificate authorities come from the machine that built it.
+# For a new version publish a release with the three files from realm/online/hosting, then change the address and
+# the checksums here.
 FROM scratch
 ARG RELEASE=https://github.com/Clar17y/PocketRealm-Rattle/releases/download/online-2026-12-31b
 # The mode also counts for the new folders above a file, so everything gets one that opens folders.
