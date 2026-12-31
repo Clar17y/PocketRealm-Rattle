@@ -190,6 +190,7 @@
       "deadlock": "circle",
       "disband": "disband_log",
       "early": "lost",
+      "left_behind": "farewell",
       "release": "release",
       "repeat": "lost",
       "stale": "order",
@@ -335,6 +336,7 @@
       "surplus_auth": "greeting"
     },
     "mail.py": [
+      "second_reward",
       "letter"
     ],
     "payments.py": {
@@ -1442,7 +1444,7 @@
       "steps": 301
     }
   },
-  "template": "3f0ab7282d182f61707271bfa2e38af0ddcc7d9b19130c31963235ce061d95d4",
+  "template": "967403020153d51c6e44dedf55414c27366e7cd6f07aa8bd7ee78be8a592b877",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000

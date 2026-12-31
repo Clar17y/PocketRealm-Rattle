@@ -38,7 +38,9 @@ socket. It misses writes that cancel within a step and activity after its observ
 Replay uses `standstill` with a fixed game clock and no periodic game jobs. Live pings and timeouts still run.
 Replay sets `RANKING_SECONDS=0` so each request gets a fresh ranking. The default cache lifetime is 60 seconds.
 The API and live probes check early refusals, routing and live messages against recordings of the original
-and generated cases. Other probes run the original's code for emails, game mail, friendships and player combat.
+and generated cases. Other probes run the original's code for game mail, friendships and player combat.
+The account emails are [those of the later original](../../realm/online/mail/CONTRACT.md#what-the-letters-say).
+A probe compares them with emails that its code wrote.
 
 Follows with the release.
 
@@ -269,7 +271,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 142 edits to fail at the intended proof clause,
-93 harmless edits to build and 184 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
+93 harmless edits to build and 186 runtime faults to be seen (23 by `beside.py`, 14 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
