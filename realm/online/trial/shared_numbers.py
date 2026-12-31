@@ -15,7 +15,7 @@ import subprocess
 from uuid import UUID
 
 from awards import seed_shop_items
-from check import PSQL, Session, database_check, dice, ids, player, put_many, run_tests, server, sql, standstill, token, waits, warm_visit
+from check import PSQL, Session, database_check, dice, ids, player, put_many, run_tests, seeded, server, sql, standstill, token, waits, warm_visit
 from faults import fresh_players
 import rounds
 import rows
@@ -170,7 +170,7 @@ def journeys(program):
             for i, who in enumerate(TRAVELLERS):
                 seed = i * (2**32 // len(TRAVELLERS))
                 status, body, _ = s.ask("POST", "/api/v1/zones/travel", who, {"zoneId": TOWN},
-                                        headers={"x-request-id": f"49b2bb4e-beef-4000-8000-0000{seed:08x}", "x-forwarded-for": f"192.0.2.{i + 1}"})
+                                        headers={"x-request-id": seeded(seed), "x-forwarded-for": f"192.0.2.{i + 1}"})
                 assert status == 200 and not body["aborted"], (status, body)
                 assert {event["type"] for event in body["events"]} <= {"ambush_victory"}
                 assert [event["turn"] for event in body["events"]] == chosen(seed, 50, chance), (seed, chance)

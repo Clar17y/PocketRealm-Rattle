@@ -84,6 +84,11 @@ def dice(seed: int):
         yield seed / 2**32
 
 
+def seeded(seed: int) -> str:
+    """The number of a request that gets these draws."""
+    return f"49b2bb4e-beef-4000-8000-0000{seed:08x}"
+
+
 def token(who: str, secret: str = SECRET, **more) -> str:
     def part(value) -> str:
         raw = value if isinstance(value, bytes) else json.dumps(value, separators=(",", ":")).encode()

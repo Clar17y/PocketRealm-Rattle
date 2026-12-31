@@ -27,8 +27,12 @@ const ids = people => people.map(me => me.id)
 // A bank gains a turn each second, so a few of them are back.
 const paid = (turns, price) => turns <= price && turns > price - 20
 
-export default async function () {
-  const before = await sql('SELECT key, value FROM game_numbers')
+const before = []
+/** The next scene finds the numbers as they were, whatever happens here. */
+export default () => play().finally(() => after(async () => { for (const { key, value } of before) await tune(key, value) }))
+
+async function play() {
+  before.push(...await sql('SELECT key, value FROM game_numbers'))
   const forest = await place('Forest Edge')
   const { id: vermin } = await one("SELECT id FROM mob_families WHERE name='Vermin'")
   const { id: mouse } = await one("SELECT id FROM mob_templates WHERE name='Field Mouse' AND season_id IS NULL")
@@ -147,7 +151,7 @@ export default async function () {
     rounds.every(([noted, banks]) => text(noted) === text(fighters.map(() => PRICES.boss[NEW])) && banks.every(turns => paid(turns, PRICES.boss[NEW]))), [joined, rounds])
   await sql("UPDATE world_events SET status='expired' WHERE status='active'")
 
-  const trips = () => both(async site => {
+  const trips = () => calm().then(() => both(async site => {
     const { hunter } = heroes[site], found = FINDS.map(() => 0)
     const { json: { estimate } } = await hunter.ask(site, 'GET', `/exploration/estimate?turns=${TURNS}&zoneId=${forest}`)
     for (let i = 0; i < TRIPS; i++) {
@@ -158,7 +162,7 @@ export default async function () {
       for (const { type } of events) FINDS.forEach(([, kind], i) => { if (type === kind) found[i]++ })
     }
     return [found, FINDS.map(([, , name]) => estimate[name])]
-  })
+  }))
   // Give or take four of the steps that chance does.
   const likely = (count, p) => Math.abs(count - TRIPS * TURNS * p) <= 4 * Math.sqrt(TRIPS * TURNS * p)
   const fits = (seen, list) => seen.every(([found, page]) => list.every((p, i) => likely(found[i], p) && Math.abs(page[i] - (1 - (1 - p) ** TURNS)) < 1e-9))
@@ -173,6 +177,4 @@ export default async function () {
   check('a trip finds everything but caches when only they have no chance', fits(others, [0.02, 0.01, 0.01, 0]), others)
   const still = await both(site => duel(site, heroes[site].pair))
   check('at K-factor 0 no fight moves a rating', still.every(({ points }) => points.length === 4 && points.every(moved => moved === 0)), still)
-
-  for (const { key, value } of before) await tune(key, value)
 }

@@ -9,7 +9,7 @@ import time
 from uuid import uuid4
 
 import battle
-from check import dice, player, put, run_tests, server, sql, standstill, token, turns
+from check import dice, player, put, run_tests, seeded, server, sql, standstill, token, turns
 from faults import fresh_players
 import rounds
 from shared_numbers import COSTS, change, launch, member, refusal, table
@@ -243,7 +243,7 @@ def finds(program):
     """The four chances decide what a trip finds, multiplied with what the zone, the player's choice and the Champion add.
     The page that estimates a trip shows the same chances, but knows nothing of the choice."""
     woods()
-    original = [COSTS[key][0] for key in FINDS]
+    usual = [COSTS[key][0] for key in FINDS]
     highest = [COSTS[key][1][-1] for key in FINDS]
     alone = [tuple(chance if i == n else 0 for i, chance in enumerate(highest)) for n in range(4)]
     seen, slowest, trips = set(), 0.0, 0
@@ -252,18 +252,18 @@ def finds(program):
             nonlocal slowest, trips
             trips += 1
             seed = trips * 0x01234567
-            headers = {"x-request-id": f"49b2bb4e-beef-4000-8000-0000{seed:08x}", "x-forwarded-for": f"192.0.2.{trips}"}
+            headers = {"x-request-id": seeded(seed), "x-forwarded-for": f"192.0.2.{trips}"}
             # An event that the trip before has found would change the chances.
             sql(f"""UPDATE players SET current_hp=600,last_hp_regen_at={battle.NOW} WHERE id='{A}';
                     DELETE FROM encounter_sites; DELETE FROM player_resource_nodes; DELETE FROM world_events WHERE created_by='player_discovery'""")
             put(A, TURNS, last=LATER)
             ambush, site, vein, cache = chances
 
-            def chance(spawn, site_share, vein_share):
+            def scaled(spawn, site_share, vein_share):
                 return ambush * spawn, site * spawn * site_share, vein * vein_share, cache * (1.1 if champion else 1)
 
             status, body, _ = s.ask("GET", f"/api/v1/exploration/estimate?turns=1000&zoneId={ZONE}", A, headers=headers)
-            page, plain = body["estimate"], chance(spawn, 1, 1)
+            page, plain = body["estimate"], scaled(spawn, 1, 1)
             shown = [page[find + "Chance"] for find in ("ambush", "encounterSite", "resourceNode", "hiddenCache")]
             assert status == 200 and all(isclose(got, 1 - (1 - p) ** 1000, rel_tol=1e-9) for got, p in zip(shown, plain)), ("the estimate", chances)
             assert (page["expectedAmbushes"], page["expectedEncounterSites"]) == (1000 * plain[0], 1000 * plain[1]), page
@@ -274,13 +274,13 @@ def finds(program):
             slowest = max(slowest, time.monotonic() - begun)
             assert status == 200 and not body["aborted"], (status, body.get("error"))
             told = [(event["turn"], event["type"]) for event in body["events"] if event["type"] in KINDS]
-            expected = foretold(seed, chance(spawn * (0.75 if tracking else 1), 1 / 3 if prospector else 1, 3 if prospector else 1))
+            expected = foretold(seed, scaled(spawn * (0.75 if tracking else 1), 1 / 3 if prospector else 1, 3 if prospector else 1))
             assert told == [find for find in expected or [(TURNS, "hidden_cache")] if find[1] != "world event"], ("other finds", chances)
             seen.update(kind for _, kind in expected)
 
-        travel(original)
+        travel(usual)
         with table():
-            travel(original)
+            travel(usual)
             for chances in (*alone, highest, (0, 0, 0, 0), (0.007, 0.003, 0.002, 0.001)):
                 for key, value in zip(FINDS, chances):
                     change(key, value)
