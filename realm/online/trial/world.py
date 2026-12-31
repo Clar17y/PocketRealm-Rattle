@@ -81,9 +81,9 @@ def tutorial(who, gained=0):
     """)
 
 
-def trip(one, number, turns, **choice):
+def trip(one, number, turns, who=A, **choice):
     """The number decides the dice, and the address too, because each address has 30 trips a minute."""
-    status, data, _ = one.ask("POST", "/api/v1/exploration/start", A, {"zoneId": ZONE, "turns": turns, **choice},
+    status, data, _ = one.ask("POST", "/api/v1/exploration/start", who, {"zoneId": ZONE, "turns": turns, **choice},
                               headers={"x-request-id": player(1000 + number), "x-forwarded-for": f"192.0.2.{number % 250}"})
     assert status == 200, (status, data.get("error", {}).get("code"))
     return data
@@ -442,7 +442,8 @@ def luck():
             INSERT INTO player_equipment(player_id,slot,item_id) VALUES ('{A}','ring','lucky')""")
         gear = awards()
         assert plain == gear == ["common", "rare", "common", "common", "rare"], (plain, gear)
-        assert character == ["uncommon", "epic", "common", "uncommon", "epic"], character
+        # The first trip finds two caches. The bonus of the first one takes dice, so the second one is another draw.
+        assert character == ["uncommon", "uncommon", "common", "uncommon", "epic"], character
     print("Rarities without Luck, with character Luck and with gear Luck", plain, character, gear)
 
 
@@ -543,6 +544,32 @@ def chosen():
     assert met == [{"Mice", "Mouse", "Spinner"}] * 3 + [{"Mice", "Mouse", "Spinner", "Spiders"}], met
     assert sql(f"SELECT count(*) FROM player_zone_discoveries WHERE player_id='{A}' AND zone_id='lair'") == [["1"]]
     print("A chosen tier, a tracked family, a paused and a complete exploration passed")
+
+
+def families():
+    """Two families live in one zone. A draw means the family whose row is stored first, whatever the order of the families."""
+    meadow()
+    sql(f"""
+        UPDATE zones SET name='Forest Edge' WHERE id='{ZONE}';
+        INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+        VALUES ('mouse','Field Mouse','{ZONE}',1,1,0,0,1,1,1);
+        INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large)
+        VALUES ('mice','Mice','Nest','Nest','Nest'),('rats','Rats','Nest','Nest','Nest');
+        INSERT INTO mob_family_members(mob_family_id,mob_template_id,role) VALUES ('mice','mouse','trash'),('rats','mouse','trash');
+        INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at)
+        VALUES ('blade','{A}','melee',{NOW}),('sword','{B}','melee',{NOW});
+        UPDATE players SET current_hp=100,last_hp_regen_at={NOW} WHERE id IN ('{A}','{B}');
+    """)
+    with server("./standstill", WORKERS=2) as one:
+        def sites(who, *stored):
+            rows = ",".join(f"('{ZONE}','{family}','small','small')" for family in stored)
+            sql(f"DELETE FROM zone_mob_families; INSERT INTO zone_mob_families(zone_id,mob_family_id,min_size,max_size) VALUES {rows}")
+            return [event["details"]["mobFamilyName"] for number in range(3)
+                    for event in trip(one, number, 2500, who)["events"] if event["type"] == "encounter_site"]
+        found = sites(A, "mice", "rats"), sites(B, "rats", "mice")
+    other = {"Mice": "Rats", "Rats": "Mice"}
+    assert set(found[0]) == set(other) and found[1] == [other[name] for name in found[0]], found
+    print("The stored order of a zone's families decides", len(found[0]), "sites")
 
 
 def laden():
@@ -760,7 +787,7 @@ def tax():
 
 if __name__ == "__main__":
     trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "locked": locked,
-              "beaten": beaten, "found": found, "chosen": chosen, "laden": laden, "guarded": guarded,
+              "beaten": beaten, "found": found, "chosen": chosen, "families": families, "laden": laden, "guarded": guarded,
               "negative_xp": negative_xp, "journey": journey, "tax": tax, "crowd": crowd, "parallel": parallel,
               "page": page, "luck": luck, "order": order}
     if len(sys.argv) != 2 or sys.argv[1] not in trials:

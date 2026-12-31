@@ -8881,6 +8881,1026 @@
     ]
   },
   {
+    "suite": "expedition",
+    "step": "expedition-shop-list",
+    "reason": "The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one.",
+    "reference": "REPAIRS.md, The list leaves out an item without a row.",
+    "fields": [
+      {
+        "path": "/responses/0/json/items/0",
+        "expected": {
+          "sha256": "0dbf1826409ea92590d3bddb3e2cb164d97ffd9c6fe1c8d327a894c1551fa192"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/1",
+        "expected": {
+          "sha256": "93e542fb0da9f39a5240e1a9987ea44c94fcb49c253a82e36d277edd2671e5b7"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/2",
+        "expected": {
+          "sha256": "4009180f839cd8ca5bffc7a64f57e11294e332482c7feb4178ee451cb5dd0f83"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/3",
+        "expected": {
+          "sha256": "28678bbf994fd10bb1db0f241df63a413f688c81caec7cfc951833b29e3489b2"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/4",
+        "expected": {
+          "sha256": "95d6002a49bb558fb7953f96fcc7f691e2a89cabbfb3a26d7f2a070f62635ce4"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/5",
+        "expected": {
+          "sha256": "8bd3bfa6379a0f1ef711d12f4b7943f85afc9ec39ec7beeb70a6af0c55e321c6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/6",
+        "expected": {
+          "sha256": "c4e6d0744f5fe249ba4829202bbb9d47574f940d3ff949b7a1d32117f21aa38b"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/7",
+        "expected": {
+          "sha256": "f9470135efb131712816976002afa928abc1b40354db06dd5a94fba01786afa6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/8",
+        "expected": {
+          "sha256": "b6bc849458f0eb6c634d73a70108fa570d02b07b6eac2a8e1832cbc0a2ebe37d"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/9",
+        "expected": {
+          "sha256": "3206c0e0344ab4e1297242cb6921cb17c300bcc333a1ce9cc85d9ce0a7bb0367"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/10",
+        "expected": {
+          "sha256": "327b84954d5f1a0411a399953bd11fde6c1b293d6d3566bf370e64131b81b4b0"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/11",
+        "expected": {
+          "sha256": "dbc652b31c6dc05b656f1ffd1d50e545db4c689563d219706b8ba99913dce383"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/12",
+        "expected": {
+          "sha256": "30ee2df2d20cb01d981d7ee79891fac13195795aae0feaa9d0031b601cfefe42"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/13",
+        "expected": {
+          "sha256": "22031ef8a8c8eb6d161226875bcdd0a8cc37c2396a10f67e256d784f93714493"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/14",
+        "expected": {
+          "sha256": "4dc6a60533be5aede20b3c2e1bd24aa30f3a6ca5eb14f6d56f987ade67886080"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "expedition",
+    "step": "expedition-shop-purchase-success",
+    "reason": "The recording makes a row for this one item. The bonuses are in the row, and the bought item has none of its own.",
+    "reference": "REPAIRS.md, A bought item is epic and bound, has twice the durability of its row, and has no bonuses of its own.",
+    "fields": [
+      {
+        "path": "/rows/0/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "dfec20f6-3ce3-4c25-870e-80b7b1442670"
+        },
+        "expected": {
+          "sha256": "4d6399905cf86f73fd7d8d1b99e06c9f441460201f0ca68f731b2b77eb1ad231"
+        },
+        "actual": null
+      }
+    ]
+  },
+  {
+    "suite": "walk-trade-2",
+    "step": "6-outfits",
+    "reason": "The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one.",
+    "reference": "REPAIRS.md, The list leaves out an item without a row.",
+    "fields": [
+      {
+        "path": "/responses/0/json/items/0",
+        "expected": {
+          "sha256": "0dbf1826409ea92590d3bddb3e2cb164d97ffd9c6fe1c8d327a894c1551fa192"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/1",
+        "expected": {
+          "sha256": "93e542fb0da9f39a5240e1a9987ea44c94fcb49c253a82e36d277edd2671e5b7"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/2",
+        "expected": {
+          "sha256": "4009180f839cd8ca5bffc7a64f57e11294e332482c7feb4178ee451cb5dd0f83"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/3",
+        "expected": {
+          "sha256": "28678bbf994fd10bb1db0f241df63a413f688c81caec7cfc951833b29e3489b2"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/4",
+        "expected": {
+          "sha256": "95d6002a49bb558fb7953f96fcc7f691e2a89cabbfb3a26d7f2a070f62635ce4"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/5",
+        "expected": {
+          "sha256": "8bd3bfa6379a0f1ef711d12f4b7943f85afc9ec39ec7beeb70a6af0c55e321c6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/6",
+        "expected": {
+          "sha256": "c4e6d0744f5fe249ba4829202bbb9d47574f940d3ff949b7a1d32117f21aa38b"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/7",
+        "expected": {
+          "sha256": "f9470135efb131712816976002afa928abc1b40354db06dd5a94fba01786afa6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/8",
+        "expected": {
+          "sha256": "b6bc849458f0eb6c634d73a70108fa570d02b07b6eac2a8e1832cbc0a2ebe37d"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/9",
+        "expected": {
+          "sha256": "3206c0e0344ab4e1297242cb6921cb17c300bcc333a1ce9cc85d9ce0a7bb0367"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/10",
+        "expected": {
+          "sha256": "327b84954d5f1a0411a399953bd11fde6c1b293d6d3566bf370e64131b81b4b0"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/11",
+        "expected": {
+          "sha256": "dbc652b31c6dc05b656f1ffd1d50e545db4c689563d219706b8ba99913dce383"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/12",
+        "expected": {
+          "sha256": "30ee2df2d20cb01d981d7ee79891fac13195795aae0feaa9d0031b601cfefe42"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/13",
+        "expected": {
+          "sha256": "22031ef8a8c8eb6d161226875bcdd0a8cc37c2396a10f67e256d784f93714493"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/14",
+        "expected": {
+          "sha256": "4dc6a60533be5aede20b3c2e1bd24aa30f3a6ca5eb14f6d56f987ade67886080"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-trade-2",
+    "step": "230-expedition-shop",
+    "reason": "The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one.",
+    "reference": "REPAIRS.md, The list leaves out an item without a row.",
+    "fields": [
+      {
+        "path": "/responses/0/json/items/0",
+        "expected": {
+          "sha256": "0dbf1826409ea92590d3bddb3e2cb164d97ffd9c6fe1c8d327a894c1551fa192"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/1",
+        "expected": {
+          "sha256": "93e542fb0da9f39a5240e1a9987ea44c94fcb49c253a82e36d277edd2671e5b7"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/2",
+        "expected": {
+          "sha256": "4009180f839cd8ca5bffc7a64f57e11294e332482c7feb4178ee451cb5dd0f83"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/3",
+        "expected": {
+          "sha256": "28678bbf994fd10bb1db0f241df63a413f688c81caec7cfc951833b29e3489b2"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/4",
+        "expected": {
+          "sha256": "95d6002a49bb558fb7953f96fcc7f691e2a89cabbfb3a26d7f2a070f62635ce4"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/5",
+        "expected": {
+          "sha256": "8bd3bfa6379a0f1ef711d12f4b7943f85afc9ec39ec7beeb70a6af0c55e321c6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/6",
+        "expected": {
+          "sha256": "c4e6d0744f5fe249ba4829202bbb9d47574f940d3ff949b7a1d32117f21aa38b"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/7",
+        "expected": {
+          "sha256": "f9470135efb131712816976002afa928abc1b40354db06dd5a94fba01786afa6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/8",
+        "expected": {
+          "sha256": "b6bc849458f0eb6c634d73a70108fa570d02b07b6eac2a8e1832cbc0a2ebe37d"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/9",
+        "expected": {
+          "sha256": "3206c0e0344ab4e1297242cb6921cb17c300bcc333a1ce9cc85d9ce0a7bb0367"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/10",
+        "expected": {
+          "sha256": "327b84954d5f1a0411a399953bd11fde6c1b293d6d3566bf370e64131b81b4b0"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/11",
+        "expected": {
+          "sha256": "dbc652b31c6dc05b656f1ffd1d50e545db4c689563d219706b8ba99913dce383"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/12",
+        "expected": {
+          "sha256": "30ee2df2d20cb01d981d7ee79891fac13195795aae0feaa9d0031b601cfefe42"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/13",
+        "expected": {
+          "sha256": "22031ef8a8c8eb6d161226875bcdd0a8cc37c2396a10f67e256d784f93714493"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/14",
+        "expected": {
+          "sha256": "4dc6a60533be5aede20b3c2e1bd24aa30f3a6ca5eb14f6d56f987ade67886080"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-trade-2",
+    "step": "278-expedition-shop",
+    "reason": "The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one.",
+    "reference": "REPAIRS.md, The list leaves out an item without a row.",
+    "fields": [
+      {
+        "path": "/responses/0/json/items/0",
+        "expected": {
+          "sha256": "0dbf1826409ea92590d3bddb3e2cb164d97ffd9c6fe1c8d327a894c1551fa192"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/1",
+        "expected": {
+          "sha256": "93e542fb0da9f39a5240e1a9987ea44c94fcb49c253a82e36d277edd2671e5b7"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/2",
+        "expected": {
+          "sha256": "4009180f839cd8ca5bffc7a64f57e11294e332482c7feb4178ee451cb5dd0f83"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/3",
+        "expected": {
+          "sha256": "28678bbf994fd10bb1db0f241df63a413f688c81caec7cfc951833b29e3489b2"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/4",
+        "expected": {
+          "sha256": "95d6002a49bb558fb7953f96fcc7f691e2a89cabbfb3a26d7f2a070f62635ce4"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/5",
+        "expected": {
+          "sha256": "8bd3bfa6379a0f1ef711d12f4b7943f85afc9ec39ec7beeb70a6af0c55e321c6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/6",
+        "expected": {
+          "sha256": "c4e6d0744f5fe249ba4829202bbb9d47574f940d3ff949b7a1d32117f21aa38b"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/7",
+        "expected": {
+          "sha256": "f9470135efb131712816976002afa928abc1b40354db06dd5a94fba01786afa6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/8",
+        "expected": {
+          "sha256": "b6bc849458f0eb6c634d73a70108fa570d02b07b6eac2a8e1832cbc0a2ebe37d"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/9",
+        "expected": {
+          "sha256": "3206c0e0344ab4e1297242cb6921cb17c300bcc333a1ce9cc85d9ce0a7bb0367"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/10",
+        "expected": {
+          "sha256": "327b84954d5f1a0411a399953bd11fde6c1b293d6d3566bf370e64131b81b4b0"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/11",
+        "expected": {
+          "sha256": "dbc652b31c6dc05b656f1ffd1d50e545db4c689563d219706b8ba99913dce383"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/12",
+        "expected": {
+          "sha256": "30ee2df2d20cb01d981d7ee79891fac13195795aae0feaa9d0031b601cfefe42"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/13",
+        "expected": {
+          "sha256": "22031ef8a8c8eb6d161226875bcdd0a8cc37c2396a10f67e256d784f93714493"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/14",
+        "expected": {
+          "sha256": "4dc6a60533be5aede20b3c2e1bd24aa30f3a6ca5eb14f6d56f987ade67886080"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-odd-6",
+    "step": "151-sensible",
+    "reason": "The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one.",
+    "reference": "REPAIRS.md, The list leaves out an item without a row.",
+    "fields": [
+      {
+        "path": "/responses/0/json/items/0",
+        "expected": {
+          "sha256": "0dbf1826409ea92590d3bddb3e2cb164d97ffd9c6fe1c8d327a894c1551fa192"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/1",
+        "expected": {
+          "sha256": "93e542fb0da9f39a5240e1a9987ea44c94fcb49c253a82e36d277edd2671e5b7"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/2",
+        "expected": {
+          "sha256": "4009180f839cd8ca5bffc7a64f57e11294e332482c7feb4178ee451cb5dd0f83"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/3",
+        "expected": {
+          "sha256": "28678bbf994fd10bb1db0f241df63a413f688c81caec7cfc951833b29e3489b2"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/4",
+        "expected": {
+          "sha256": "95d6002a49bb558fb7953f96fcc7f691e2a89cabbfb3a26d7f2a070f62635ce4"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/5",
+        "expected": {
+          "sha256": "8bd3bfa6379a0f1ef711d12f4b7943f85afc9ec39ec7beeb70a6af0c55e321c6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/6",
+        "expected": {
+          "sha256": "c4e6d0744f5fe249ba4829202bbb9d47574f940d3ff949b7a1d32117f21aa38b"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/7",
+        "expected": {
+          "sha256": "f9470135efb131712816976002afa928abc1b40354db06dd5a94fba01786afa6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/8",
+        "expected": {
+          "sha256": "b6bc849458f0eb6c634d73a70108fa570d02b07b6eac2a8e1832cbc0a2ebe37d"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/9",
+        "expected": {
+          "sha256": "3206c0e0344ab4e1297242cb6921cb17c300bcc333a1ce9cc85d9ce0a7bb0367"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/10",
+        "expected": {
+          "sha256": "327b84954d5f1a0411a399953bd11fde6c1b293d6d3566bf370e64131b81b4b0"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/11",
+        "expected": {
+          "sha256": "dbc652b31c6dc05b656f1ffd1d50e545db4c689563d219706b8ba99913dce383"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/12",
+        "expected": {
+          "sha256": "30ee2df2d20cb01d981d7ee79891fac13195795aae0feaa9d0031b601cfefe42"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/13",
+        "expected": {
+          "sha256": "22031ef8a8c8eb6d161226875bcdd0a8cc37c2396a10f67e256d784f93714493"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/14",
+        "expected": {
+          "sha256": "4dc6a60533be5aede20b3c2e1bd24aa30f3a6ca5eb14f6d56f987ade67886080"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "conquest",
+    "step": "tokens-a",
+    "reason": "The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one.",
+    "reference": "REPAIRS.md, The list leaves out an item without a row.",
+    "fields": [
+      {
+        "path": "/responses/0/json/items/0",
+        "expected": {
+          "sha256": "0dbf1826409ea92590d3bddb3e2cb164d97ffd9c6fe1c8d327a894c1551fa192"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/1",
+        "expected": {
+          "sha256": "93e542fb0da9f39a5240e1a9987ea44c94fcb49c253a82e36d277edd2671e5b7"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/2",
+        "expected": {
+          "sha256": "4009180f839cd8ca5bffc7a64f57e11294e332482c7feb4178ee451cb5dd0f83"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/3",
+        "expected": {
+          "sha256": "28678bbf994fd10bb1db0f241df63a413f688c81caec7cfc951833b29e3489b2"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/4",
+        "expected": {
+          "sha256": "95d6002a49bb558fb7953f96fcc7f691e2a89cabbfb3a26d7f2a070f62635ce4"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/5",
+        "expected": {
+          "sha256": "8bd3bfa6379a0f1ef711d12f4b7943f85afc9ec39ec7beeb70a6af0c55e321c6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/6",
+        "expected": {
+          "sha256": "c4e6d0744f5fe249ba4829202bbb9d47574f940d3ff949b7a1d32117f21aa38b"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/7",
+        "expected": {
+          "sha256": "f9470135efb131712816976002afa928abc1b40354db06dd5a94fba01786afa6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/8",
+        "expected": {
+          "sha256": "b6bc849458f0eb6c634d73a70108fa570d02b07b6eac2a8e1832cbc0a2ebe37d"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/9",
+        "expected": {
+          "sha256": "3206c0e0344ab4e1297242cb6921cb17c300bcc333a1ce9cc85d9ce0a7bb0367"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/10",
+        "expected": {
+          "sha256": "327b84954d5f1a0411a399953bd11fde6c1b293d6d3566bf370e64131b81b4b0"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/11",
+        "expected": {
+          "sha256": "dbc652b31c6dc05b656f1ffd1d50e545db4c689563d219706b8ba99913dce383"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/12",
+        "expected": {
+          "sha256": "30ee2df2d20cb01d981d7ee79891fac13195795aae0feaa9d0031b601cfefe42"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/13",
+        "expected": {
+          "sha256": "22031ef8a8c8eb6d161226875bcdd0a8cc37c2396a10f67e256d784f93714493"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/14",
+        "expected": {
+          "sha256": "4dc6a60533be5aede20b3c2e1bd24aa30f3a6ca5eb14f6d56f987ade67886080"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "conquest",
+    "step": "tokens-b",
+    "reason": "The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one.",
+    "reference": "REPAIRS.md, The list leaves out an item without a row.",
+    "fields": [
+      {
+        "path": "/responses/0/json/items/0",
+        "expected": {
+          "sha256": "0dbf1826409ea92590d3bddb3e2cb164d97ffd9c6fe1c8d327a894c1551fa192"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/1",
+        "expected": {
+          "sha256": "93e542fb0da9f39a5240e1a9987ea44c94fcb49c253a82e36d277edd2671e5b7"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/2",
+        "expected": {
+          "sha256": "4009180f839cd8ca5bffc7a64f57e11294e332482c7feb4178ee451cb5dd0f83"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/3",
+        "expected": {
+          "sha256": "28678bbf994fd10bb1db0f241df63a413f688c81caec7cfc951833b29e3489b2"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/4",
+        "expected": {
+          "sha256": "95d6002a49bb558fb7953f96fcc7f691e2a89cabbfb3a26d7f2a070f62635ce4"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/5",
+        "expected": {
+          "sha256": "8bd3bfa6379a0f1ef711d12f4b7943f85afc9ec39ec7beeb70a6af0c55e321c6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/6",
+        "expected": {
+          "sha256": "c4e6d0744f5fe249ba4829202bbb9d47574f940d3ff949b7a1d32117f21aa38b"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/7",
+        "expected": {
+          "sha256": "f9470135efb131712816976002afa928abc1b40354db06dd5a94fba01786afa6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/8",
+        "expected": {
+          "sha256": "b6bc849458f0eb6c634d73a70108fa570d02b07b6eac2a8e1832cbc0a2ebe37d"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/9",
+        "expected": {
+          "sha256": "3206c0e0344ab4e1297242cb6921cb17c300bcc333a1ce9cc85d9ce0a7bb0367"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/10",
+        "expected": {
+          "sha256": "327b84954d5f1a0411a399953bd11fde6c1b293d6d3566bf370e64131b81b4b0"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/11",
+        "expected": {
+          "sha256": "dbc652b31c6dc05b656f1ffd1d50e545db4c689563d219706b8ba99913dce383"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/12",
+        "expected": {
+          "sha256": "30ee2df2d20cb01d981d7ee79891fac13195795aae0feaa9d0031b601cfefe42"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/13",
+        "expected": {
+          "sha256": "22031ef8a8c8eb6d161226875bcdd0a8cc37c2396a10f67e256d784f93714493"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/14",
+        "expected": {
+          "sha256": "4dc6a60533be5aede20b3c2e1bd24aa30f3a6ca5eb14f6d56f987ade67886080"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
     "suite": "interruptions",
     "step": "check-due",
     "reason": "The page closes the due expedition with a retired theme, logs one failure and reports no active run. The original returns NO_THEMES and leaves it due.",
@@ -10497,7 +11517,7 @@
   {
     "suite": "push-matches",
     "step": "winner",
-    "reason": "The original saved the win and then failed. The server returns the saved match. The cooldown and later bot match agree.",
+    "reason": "The original saved the win and then failed. The server returns the saved match, counts the win and sends the defender's notice. The cooldown agrees.",
     "reference": "parts/people/CONTRACT.md, A saved human victory in `push-matches` also returns 200 where the original returned 500.",
     "fields": [
       {
@@ -10679,6 +11699,134 @@
         },
         "actual": {
           "sha256": "d76f6305ee30a8877b16d247ced5e59636e0d1e12240ecfe4a0aed50a6ed4057"
+        }
+      },
+      {
+        "path": "/messages/c",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "0e54c6f724ef7578906eeaf63b35ba7782222bbd38d96e37d5a92a3d960c9ad8"
+        }
+      },
+      {
+        "path": "/messages/outside:push",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "dff5740f2e086209771f206268e7ace83d5c0fd2ee13ae945ee6de0351fc29b8"
+        }
+      },
+      {
+        "path": "/rows/10",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "activity_logs",
+        "actual": {
+          "sha256": "e3c339f3607bf65743ed734bfedf02a5571b6bf85c12f300dc4aa849ca29d60f"
+        }
+      },
+      {
+        "path": "/rows/11",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "chat_activities",
+        "actual": {
+          "sha256": "09413d389e58b13167762cb0260e5a99ec52cd306b7e6cdc898973bebd3a3a01"
+        }
+      },
+      {
+        "path": "/rows/12",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "chat_messages",
+        "actual": {
+          "sha256": "ee131f8ed70fc13fe66ef3561d4dedced8013dfc09ddd530d4292108e223d082"
+        }
+      },
+      {
+        "path": "/rows/13",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "player_achievements",
+        "actual": {
+          "sha256": "5bfaaca844aca091655534f7286f7fbb40cfe3d1537ea3db6dad561b7773f502"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "push-matches",
+    "step": "beat-bot",
+    "reason": "The achievement has come with the victory before.",
+    "reference": "parts/people/CONTRACT.md, So the achievement Gladiator comes with the victory in `winner` and no longer with the later one in `beat-bot`.",
+    "fields": [
+      {
+        "path": "/messages/c",
+        "expected": {
+          "sha256": "0e54c6f724ef7578906eeaf63b35ba7782222bbd38d96e37d5a92a3d960c9ad8"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "07aac885-cf9e-4aa0-8582-947c4c0110e3"
+        },
+        "expected": {
+          "sha256": "e3e9bbc71b55ec7b3884f179bbab0883c8339b0211b5ada258015f568275bf18"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/1",
+        "table": "chat_activities",
+        "primaryKey": {
+          "id": "f6ab147d-ceb2-41fa-b24c-1c3d843052f5"
+        },
+        "expected": {
+          "sha256": "5f30d35139b7fc72119325f20cf4de5695d5940ad818755b021b0913eb55d85f"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/2",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "dccda88a-1ad4-40c3-99ed-9254f3374d8a"
+        },
+        "expected": {
+          "sha256": "4c007116f1500622ef1ce974291673e595f8ffa878b5d9a4b7b61585a882d6ee"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/4",
+        "table": "player_achievements",
+        "primaryKey": {
+          "player_id": "bd39d948-82e2-48de-9d48-7b8c7ee087bc",
+          "achievement_id": "combat_pvp_1"
+        },
+        "expected": {
+          "sha256": "5bfaaca844aca091655534f7286f7fbb40cfe3d1537ea3db6dad561b7773f502"
+        },
+        "actual": {
+          "$absent": true
         }
       }
     ]

@@ -223,6 +223,8 @@ def render(base, records):
               "PROOFS": len(plan["proof"]), "GOOD": len(plan["harmless"]),
               "FAULTS": sum(len(v) for k, v in plan.items() if k.endswith(".py")),
               "SHARED_FAULTS": sum(len(plan[k]) for k in ("link.py", "shared_world.py", "beside.py")),
+              "REPAIR_FAULTS": len(plan["repairs.py"]), "NUMBER_FAULTS": len(plan["shared_numbers.py"]),
+              "NUMBER_PROOFS": sum(name.startswith("shared/numbers") for name in plan["proof"]),
               "CONTROLS": ", ".join(f"{len(plan[k])} by `{k}`" for k in sorted(plan) if k.endswith(".py")),
               "STEPS": sum(s["steps"] for s in base["suites"].values()),
               "FIELDS": base["fields"], "CHANGED": base["changed"],

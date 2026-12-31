@@ -1,5 +1,6 @@
 """Count the server's SQL in the disposable lab. Run with try statements.py."""
 import json
+from pathlib import Path
 import socket
 import subprocess
 import re
@@ -140,6 +141,7 @@ def main():
     meter = Meter()
     meter.reset()
     load(names)
+    sql(Path("numbers.sql").read_text())
     with server("./standstill", meter.url, WORKERS=1, log=subprocess.DEVNULL) as s:
         s.tokens[who] = token(who, accountId=actor["accountId"], username=actor["username"])
         # Warm the worker and first visit outside the measured requests.

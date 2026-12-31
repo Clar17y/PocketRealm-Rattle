@@ -103,7 +103,10 @@ pub fn pattern(index: u32) -> Work<Json> {
     Ok(Json::List(result))
 }
 
-pub fn enemy(m: &MobTemplate, id: String, theme: u32, code: u32) -> Work<Json> {
+/// An enemy as its room stores it, with the numbers of its row.
+pub fn enemy(templates: &[MobTemplate], id: String, theme: u32, code: u32) -> Work<Json> {
+    let name = raidfight::enemy(theme, code).ok_or(Fault::BadRow)?.name;
+    let m = templates.iter().find(|m| m.name == name).ok_or(Fault::BadRow)?;
     let index = theme.saturating_mul(10).saturating_add(code);
     let stats = object! {
         "hp": f64::from(m.hp), "maxHp": f64::from(m.hp), "attack": f64::from(m.accuracy),
@@ -131,10 +134,17 @@ pub fn choose(tx: &mut Tx<'_>) -> Work<&'static str> {
     THEMES.get(raids::theme(tx.rng.x) as usize).copied().ok_or(Fault::BadRow)
 }
 
-pub fn generate(tx: &mut Tx<'_>, theme: u32, tier: u32) -> Work<Vec<Json>> {
+/// The raid monsters that this guild meets. Of two with the same name the first one counts: that of the guild's season,
+/// or the permanent one if the season has none.
+pub fn templates(tx: &mut Tx<'_>, guild: &str) -> Work<Vec<MobTemplate>> {
+    let sql = rows::mob_templates::TABLE.select() + " WHERE is_expedition_mob
+        AND (season_id IS NULL OR season_id=(SELECT season_id FROM guilds WHERE id=$1::text)) ORDER BY season_id NULLS LAST";
+    tx.ask(&sql, &[&guild])?.iter().map(MobTemplate::read).collect()
+}
+
+pub fn generate(tx: &mut Tx<'_>, guild: &str, theme: u32, tier: u32) -> Work<Vec<Json>> {
     if tier < 1 || tier > 3 || raids::themes(tier) == 0 { return Err(Fault::BadRow); }
-    let sql = rows::mob_templates::TABLE.select() + " WHERE is_expedition_mob";
-    let templates = tx.ask(&sql, &[])?.iter().map(MobTemplate::read).collect::<Work<Vec<_>>>()?;
+    let templates = templates(tx, guild)?;
     let mut frames = [Default::default(); 8];
     let (count, seed) = raids::generate(tier, tx.rng.x, &mut frames);
     tx.rng.x = seed;
@@ -144,9 +154,7 @@ pub fn generate(tx: &mut Tx<'_>, theme: u32, tier: u32) -> Work<Vec<Json>> {
         let kind = match f.0 { 0 => "trash", 1 => "elite", 4 => "final_boss", _ => return Err(Fault::BadRow) };
         let mut mobs = Vec::new();
         for (i, &(code, _, _)) in [f.3, f.4, f.5, f.6, f.7].iter().take(f.1 as usize).enumerate() {
-            let spec = raidfight::enemy(theme, code).ok_or(Fault::BadRow)?;
-            let m = templates.iter().find(|m| m.name == spec.name).ok_or(Fault::BadRow)?;
-            mobs.push(enemy(m, format!("mob-{room}-{i}"), theme, code)?);
+            mobs.push(enemy(&templates, format!("mob-{room}-{i}"), theme, code)?);
         }
         rooms.push(object! { "roomIndex": room as u32, "roomType": kind, "mobs": Json::List(mobs) });
     }

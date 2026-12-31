@@ -85,7 +85,7 @@ pub fn resolve_target(tx: &mut Tx<'_>, template: &Template, zone_id: Option<&str
     if template.targeting == "family" {
         let rows_out = tx.ask(
             "SELECT f.id, f.name FROM zone_mob_families zmf JOIN mob_families f ON f.id=zmf.mob_family_id \
-             WHERE ($1::text IS NULL OR zmf.zone_id=$1::text)",
+             WHERE ($1::text IS NULL OR zmf.zone_id=$1::text) ORDER BY zmf.ctid",
             &[&zone_id],
         )?;
         let mut families = Vec::with_capacity(rows_out.len());

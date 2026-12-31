@@ -24,7 +24,7 @@ A migration of the original creates it and fills in the original's numbers. The 
 somebody is still looking at it. For a database that no later original migrates, [numbers.sql](numbers.sql) makes the same table.
 Never use that file where the migration still has to run.
 
-A server only reads the table. Its role needs `SELECT` on it, or roads and sign-ups fail. Whoever changes the
+A server only reads the table. Its role needs `SELECT` on it, or roads, raid sign-ups and putting gear on fail. Whoever changes the
 [rows that servers keep](#rows-that-servers-keep) also needs `UPDATE` for the triggers. That is a person with SQL,
 but also a server when an administrator creates a season.
 
@@ -70,12 +70,12 @@ wear plate. With the two numbers of `EQUIPMENT_CONSTANTS` gear can ask for point
 | Head, chest, gloves, belt, legs or boots of `weight_class` `heavy`, `medium` or `light` | strength, dexterity or intelligence | `required_level` × `ARMOR_ATTRIBUTE_PER_LEVEL` |
 | Weapon with the `required_skill` `melee`, `ranged` or `magic` | strength, dexterity or intelligence | `required_level` × `WEAPON_ATTRIBUTE_PER_LEVEL` |
 
-1. The product of the two doubles is rounded down. With 0.75 a piece of level 30 asks for 22 points. With 0 it asks for none.
+1. The product of the two doubles is rounded down. With 0.75 a piece of level 30 asks for 22 points. With 0 it asks for none. At exactly 1 even a weapon of level 1 asks for a point, such as the first one of the tutorial.
 2. Nothing else asks for points: no shield, no jewellery, no bag, no armour without one of these weights.
 3. The points are the ones in `players.attributes`. Bonuses from gear are something else, and points that a player has not spent do not count.
 4. A server checks this when a player puts a piece on, after every check of the original. With too few points it answers 400 with the code `INSUFFICIENT_ATTRIBUTE` and the text `Insufficient strength to equip item (requires 22)`, and changes nothing.
-5. The quest shop sells an Attribute Reset Scroll, which takes all points back. In the same transaction it also takes off every worn piece that asks for at least one point. The pieces are then in the backpack, even if that is full, and the answer stays the original's. Without this a player could put plate on, reset, and keep it without strength.
-6. Putting a piece on and using the scroll exclude each other, on whichever servers they run. Both hold the player's row from the moment they read or change the points until they have changed what the player wears.
+5. The quest shop sells an Attribute Reset Scroll, which takes all points back. In the same transaction it also takes off every worn piece that asks for at least one point. The pieces are then in the backpack, even if that is full, and the answer stays the original's. Without this a player could put plate on, reset, and keep it without strength. The migration and [numbers.sql](numbers.sql) add this to the scroll's description.
+6. Spending points, putting a piece on and using the scroll exclude each other for one player, on whichever servers they run. Each locks the player's row before it reads the points, and keeps the lock until it has changed them or what the player wears.
 7. The website shows what a piece asks for only if that is more than 0.
 
 ## Rows that servers keep
@@ -137,7 +137,7 @@ If the server has no such answer, the website shows its own.
 ## How it is checked
 
 - The scene [`numbers`](../../online/together/scenarios/numbers.mjs) changes the table and the rows while two servers play, for every pair of the Rattle server and a later original. The [laboratory](../../online/together/README.md) has the results.
-- [shared_numbers.py](trial/shared_numbers.py) plays roads, sign-ups and raids on the Rattle server alone: without the table, with each limit, with forbidden and missing values, and with other rows in the middle of a raid.
+- [shared_numbers.py](trial/shared_numbers.py) plays roads, sign-ups, raids and gear on the Rattle server alone: without the table, with each limit, with forbidden and missing values, and with other rows in the middle of a raid.
 - The rules for chances, levels, roads and points are [proved](shared/numbers/CONTRACT.md) for every value on this page.
 
 ## What this does not do

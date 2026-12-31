@@ -24,12 +24,15 @@ class Laboratory(unittest.TestCase):
         self.refuses("original", "blood", says="invalid choice")
         self.refuses("original", "original", "weel", says="unknown scenario weel")
         self.refuses("original", "rattle", says="needs --server")
+        self.refuses("later", "later", says="needs --later")
+        self.refuses("original", "later", "numbers", says="the original cannot play")
 
     def test_the_page_shows_the_published_plays(self):
         plays = json.loads(results.PLAYS.read_text(encoding="utf8"))
         page = results.PAGE.read_text(encoding="utf8")
         self.assertEqual(results.filled(page, plays), page)
-        self.assertEqual({len(p) for p in plays["pairs"].values()}, {len(lab.scenarios())})
+        for pair, scenes in plays["pairs"].items():
+            self.assertEqual(sorted(scenes), lab.playable(pair.split("-")), pair)
 
     def test_every_scenario_is_explained(self):
         page = (HERE / "README.md").read_text(encoding="utf-8")
@@ -37,21 +40,21 @@ class Laboratory(unittest.TestCase):
             self.assertIn(f"| [{name}](scenarios/{name}.mjs) |", page)
 
     def test_only_finished_runs_can_be_published(self):
-        pair = "rattle-original"
+        pair, commit = "rattle-later", "c0"
         late = {"scenario": "words", "check": "late pin", "good": False}
         done = {"completed": [["words", 1]]}
-        end = {"pair": pair, "requested": ["words"], "running": {"a": True, "b": True}, "exit": 1}
+        end = {"pair": pair, "later": commit, "requested": ["words"], "running": {"a": True, "b": True}, "exit": 1}
 
         def read(*records):
             with patch.object(Path, "read_text", return_value="\n".join(map(json.dumps, records))):
-                return results.read(pair, "play.log")
+                return results.read(pair, "play.log", commit)
 
         self.assertFalse(read(late, done, end)["words"][0]["good"])
         good = late | {"good": True}
         self.assertTrue(read(good, done, end | {"exit": 0})["words"][0]["good"])
         for records in [(late, done), (late, end), (good, done, end), (late, done, end, late),
                         (late, late, done, end), (late, {"completed": []}, end),
-                        (late, done, end | {"pair": "original-rattle"}),
+                        (late, done, end | {"pair": "original-rattle"}), (late, done, end | {"later": None}),
                         (late, done, end | {"requested": ["words", "boss"]}),
                         (late, done, end | {"exit": 137}),
                         (late, done, end | {"running": {"a": True, "b": False}})]:

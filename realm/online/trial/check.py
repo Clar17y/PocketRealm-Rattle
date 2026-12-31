@@ -77,6 +77,13 @@ def player(i: int) -> str:
     return f"49b2bb4e-beef-4000-8000-{i:012}"
 
 
+def dice(seed: int):
+    """The draws of a request whose number ends with this seed. `standstill` and the yardstick deal them."""
+    while True:
+        seed = (seed * 1664525 + 1013904223) % 2**32
+        yield seed / 2**32
+
+
 def token(who: str, secret: str = SECRET, **more) -> str:
     def part(value) -> str:
         raw = value if isinstance(value, bytes) else json.dumps(value, separators=(",", ":")).encode()

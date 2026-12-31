@@ -7,6 +7,7 @@ use json::{Json, object};
 use jwt::Claims;
 use onlinedoor::{Answer, Door, Method, Request, Ticket};
 use onlineentry::Stop;
+use onlinenumbers::Page;
 use onlineworks::{Act, Board, Done, Failure, Mode, Tx, Work};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -315,7 +316,12 @@ impl Game {
                 _ => return Err(internal().into()),
             }
         };
-        let Some((route, params)) = matched else { return Ok(missing(request.method, &request.path)) };
+        let Some((route, params)) = matched else {
+            let path = request.path.strip_suffix('/').unwrap_or(&request.path);
+            let reads = matches!(request.method, Method::Get | Method::Head);
+            if reads && path == Page::PATH { return Ok(Dispatch::Do(Box::new(Page), None)); }
+            return Ok(missing(request.method, &request.path));
+        };
         // An address that nobody can decode stays empty until `walk` refuses it.
         let address = address(params).unwrap_or(Json::Null);
         let seed = (self.seed)(&trace.id).ok_or_else(internal)?;

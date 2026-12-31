@@ -35,12 +35,14 @@ adding a block. Ordinary blocking deletes it and a later spar cannot find it.
 * In `pvp/challenge-revenge-b-vs-a` the match and rating changes commit. An achievement
   update then tries to write `pvpWins`, which the original Prisma model does not accept.
   The client gets `INTERNAL_ERROR`. A normal challenge also has a successful recording.
+  On the Rattle server the win [counts](../../realm/online/REPAIRS.md#beating-another-player-counts).
 * The recording for unreadable manual combat sessions uses a Redis list where the
   original expects a string. Both start and round return 503 `COMBAT_SESSION_UNAVAILABLE`.
   Removing the bad key lets the next start succeed.
 * The seed omits the advertised Vanguard Gauntlets template. The expedition shop returns
   `TEMPLATE_NOT_FOUND`. A separate setup inserts a template for the advertised item, then
-  exercises the real purchase and token deduction.
+  exercises the real purchase and token deduction. The Rattle server
+  [sells all fifteen items](../../realm/online/REPAIRS.md) once their rows are there.
 * `expedition/expedition-no-room-auto` returns `NO_ROOM` after clearing the next-round
   timestamp. `recovery/decayed` returns `NODE_DEPLETED` after removing the resource node.
 

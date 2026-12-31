@@ -20,7 +20,7 @@ An item that somebody found before the repair stays as it is.
 In the original every purchase ends with `TEMPLATE_NOT_FOUND`, because no row in `item_templates` has the name of such an item.
 Its list also promises bonuses that no worn item counts, such as `defence` and `maxHp`.
 
-1. [raid_shop.sql](raid_shop.sql) adds the fifteen rows. It leaves a row alone that already has the name. The later original has a migration and a seed with the same rows.
+1. [raid_shop.sql](raid_shop.sql) adds the fifteen rows. It leaves a row alone that already has the name. The later original has a migration and a seed with the same rows. Update every server before you add them: an older one also saves the bonuses of its list with each bought item.
 2. The bonuses are in `base_stats` of the row and nowhere else. The list shows them, and the worn item counts them. Whoever changes the row changes both.
 3. A player of a season gets the season's own row, if there is one, and otherwise the permanent one. If two such rows have the same name, the smallest id counts.
 4. The list leaves out an item without a row. Buying it still ends with `TEMPLATE_NOT_FOUND`, and nothing is paid.

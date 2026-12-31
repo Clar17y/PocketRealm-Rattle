@@ -1,9 +1,9 @@
 # Two servers, one world
 
 This laboratory starts two game servers on one empty PostgreSQL database with one Redis, and plays on both at the same time.
-It shows whether they keep the [rules for a shared world](../../realm/online/SHARED.md).
+It shows whether they keep the [rules for a shared world](../../realm/online/SHARED.md) and for the [shared numbers](../../realm/online/NUMBERS.md).
 
-Each server can be the original at `49b2bb4e` or the Rattle server. Two originals are the measure: they were written to run side by side.
+Each server can be the original at `49b2bb4e`, a later version of it or the Rattle server. Two originals are the measure: they were written to run side by side.
 Everything stays on this computer, in containers without a network.
 
 ## Run
@@ -15,9 +15,11 @@ Then, from the root of this repository, with `GAME` as a repository that contain
 python -B -m online.together.lab --game GAME original original
 python -B -m online.together.lab --game GAME --server PROGRAM original rattle
 python -B -m online.together.lab --game GAME --server PROGRAM rattle original wheel boss
+python -B -m online.together.lab --game GAME --server PROGRAM --later COMMIT later rattle
 ```
 
-The first server is site `a` on port 4000, the second one is site `b` on port 4001. Without names all scenarios are played.
+The first server is site `a` on port 4000, the second one is site `b` on port 4001. Without names all scenarios are played that the two know.
+`later` is the TypeScript server of the commit after `--later`. The laboratory builds its image from the image of the original, without a network.
 Each check prints one JSON line with `good` and what was seen. The program ends with 1 if a check fails.
 `--logs FOLDER` keeps what both servers have written.
 
@@ -36,6 +38,7 @@ The clock is the real one, because the casino, boss rounds and sessions of both 
 | [week](scenarios/week.mjs) | Weekly crowns on five Mondays in a row: the original first, the Rattle server first, the Rattle server alone, the original without its marks, and with new ones. In between somebody else holds the lock. With two originals, two jobs in the same moment |
 | [events](scenarios/events.mjs) | Both sites begin world events in the same moment, 25 times for each of three limits |
 | [rooms](scenarios/rooms.mjs) | A room fight by hand that begins on one site and goes on at the other, and a round that is sent to the wrong site |
+| [numbers](scenarios/numbers.mjs) | Somebody changes shared numbers and rows of monsters, places and recipes while both sites play. Ten seconds later every road, sign-up and raid on both must follow, and what has already begun must stay. Gear begins to ask for attribute points. Heroes put plate on at one site and take their points back at the other in the same moment, and nobody may keep plate without strength. The original does not know that table, so it sits this one out |
 | [faults](scenarios/faults.mjs) | Redis stands still for 15 seconds, Redis loses everything, a server dies while bets are open, a lock is left behind, a count of sign-ins has no end. Before each of the first three faults both sites accept bets. After each, match all accepted bets to their rows and check payouts and gold since the start for each player separately |
 
 [formats.json](formats.json) holds what two originals say to each other through Redis, byte for byte. [formats.mjs](formats.mjs) recorded it with the original's own libraries.
@@ -48,7 +51,7 @@ Some checks depend on the pair, so the numbers of checks can differ.
 
 ## Results
 
-[`plays.json`](results/plays.json) names every check, the commit of the Rattle server and the SHA-256 of its program.
+[`plays.json`](results/plays.json) names every check, the commits of the Rattle server and of the later version, and the SHA-256 of our program.
 In a pair the first server is site `a`, the second is site `b`.
 The table counts the checks recorded at that commit. For new runs [results.py](results.py) checks the pair,
 the requested and completed scenes, the number of checks, the exit status and whether both servers

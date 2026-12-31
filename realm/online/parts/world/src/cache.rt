@@ -3,7 +3,6 @@
 //! Deferred cache awards. All caches share the backpack space left after ambushes.
 use super::*;
 use onlinebag::{Granted, Pending};
-use rows::items::Item;
 
 pub(super) struct Cache {
     pub turn: u32,
@@ -11,15 +10,16 @@ pub(super) struct Cache {
     pub index: usize,
 }
 
-fn rarity(draw: f64, luck: f64) -> &'static str {
+/// The name of the rarity and its number of bonus rolls.
+fn rarity(draw: f64, luck: f64) -> (&'static str, usize) {
     let bonus = luck * 0.005;
     let common = (50.0 - bonus * 100.0).max(5.0);
     let uncommon = common + (30.0 + bonus * 30.0);
     let rare = uncommon + (15.0 + bonus * 40.0);
     let epic = rare + (5.0 + bonus * 30.0);
     let n = draw * (epic + 1.0);
-    if n < common { "common" } else if n < uncommon { "uncommon" } else if n < rare { "rare" }
-    else if n < epic { "epic" } else { "legendary" }
+    if n < common { ("common", 0) } else if n < uncommon { ("uncommon", 1) } else if n < rare { ("rare", 2) }
+    else if n < epic { ("epic", 3) } else { ("legendary", 4) }
 }
 
 pub(super) fn gem(skill: &str, need: i32) -> Option<&'static str> {
@@ -42,7 +42,7 @@ fn cut_gems(tx: &mut Tx<'_>, zone: &str) -> Work<Vec<(String, String)>> {
         let rows = tx.ask("SELECT t.id,t.name FROM crafting_recipes r JOIN item_templates t ON t.id=r.result_template_id
             WHERE r.skill_type='refining' AND EXISTS (
                 SELECT 1 FROM jsonb_array_elements(r.materials) m JOIN item_templates i ON i.id=m->>'templateId'
-                WHERE i.item_type='resource' AND i.name=ANY($1::text[]))", &[&names])?;
+                WHERE i.item_type='resource' AND i.name=ANY($1::text[])) ORDER BY r.ctid", &[&names])?;
         for row in &rows { pool.push((string(row, 0)?, string(row, 1)?)); }
     }
     Ok(pool)
@@ -58,26 +58,29 @@ struct Pack<'a> {
 
 impl Pack<'_> {
     fn equipment(&mut self, tx: &mut Tx<'_>, zone: &str, family: Option<&str>, luck: f64) -> Work<Option<(String, String, Json)>> {
-        let recipes = tx.ask("SELECT t.id,t.name,t.item_type,t.max_durability FROM crafting_recipes r
-            JOIN item_templates t ON t.id=r.result_template_id WHERE r.soulbound AND
-            (r.mob_family_id=$1::text OR ($1::text IS NULL AND r.mob_family_id IN
-              (SELECT mob_family_id FROM zone_mob_families WHERE zone_id=$2::text)))", &[&family, &zone])?;
+        // The original names no order. PostgreSQL answers it family by family, so with this order the same draw means the same item.
+        let recipes = tx.ask("SELECT t.id,t.name,t.item_type,t.max_durability,t.slot,t.base_stats::text FROM crafting_recipes r
+            JOIN item_templates t ON t.id=r.result_template_id JOIN mob_families f ON f.id=r.mob_family_id WHERE r.soulbound AND
+            (f.id=$1::text OR ($1::text IS NULL AND f.id IN
+              (SELECT mob_family_id FROM zone_mob_families WHERE zone_id=$2::text))) ORDER BY f.ctid,r.ctid", &[&family, &zone])?;
         if recipes.is_empty() { return Ok(None); }
         let row = recipes.get((tx.rng.unit() * recipes.len() as f64) as usize).ok_or(Fault::BadRow)?;
         let id = string(row, 0)?;
         let name = string(row, 1)?;
-        let quality = rarity(tx.rng.unit(), luck);
-        let wear = match string(row, 2)?.as_str() { "weapon" | "armor" => rowbase::int(row, 3)?, _ => None };
+        let (quality, picks) = rarity(tx.rng.unit(), luck);
+        let kind = string(row, 2)?;
+        let (wear, bonus_stats) = if matches!(kind.as_str(), "weapon" | "armor") {
+            // The pinned original forgets the bonuses. REPAIRS.md
+            let slot = rowbase::text(row, 4)?;
+            let bonus = onlinefighters::bonus(&mut tx.rng, kind == "weapon", slot.as_deref(), &string(row, 5)?, picks)?;
+            (rowbase::int(row, 3)?.map(f64::from), bonus)
+        } else { (None, None) };
+        let item = Pending { template_id: id.clone(), template_name: name.clone(), rarity: quality.into(), quantity: 1,
+            bonus_stats, current_durability: wear, max_durability: wear };
         if self.slots > 0 {
-            let item = Item { owner_id: self.player.into(), template_id: id.clone(), rarity: quality.into(),
-                current_durability: wear.map(f64::from), max_durability: wear, ..Default::default() }.create(tx, &["rarity"])?;
-            // The fallback grant is absent from the original inventory delta.
-            if family.is_some() { self.granted.new_item_ids.push(item.id); }
+            self.granted.new_item_ids.push(onlinebag::keep(tx, self.player, &item)?);
             self.slots = self.slots.saturating_sub(1);
-        } else {
-            self.overflow.push(Pending { template_id: id.clone(), template_name: name.clone(), rarity: quality.into(),
-                quantity: 1, bonus_stats: None, current_durability: wear.map(f64::from), max_durability: wear.map(f64::from) });
-        }
+        } else { self.overflow.push(item); }
         let summary = object! { "itemTemplateId": id, "name": name.as_str(), "rarity": quality };
         Ok(Some((name, quality.into(), summary)))
     }

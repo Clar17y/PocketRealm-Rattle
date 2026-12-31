@@ -1,8 +1,8 @@
 """Publish what the scenarios found. Every FILE holds the lines that the laboratory printed for one pair, or for a part of it.
 
-    python -B -m online.together.results COMMIT PROGRAM original-rattle=FILE[,FILE] [rattle-original=FILE] [...]
+    python -B -m online.together.results COMMIT PROGRAM LATER original-rattle=FILE[,FILE] [later-rattle=FILE] [...]
 
-Writes results/plays.json and the table in README.md.
+LATER is the commit of every `later`. Writes results/plays.json and the table in README.md.
 """
 import hashlib
 import json
@@ -14,14 +14,16 @@ PLAYS = HERE / "results/plays.json"
 PAGE = HERE / "README.md"
 MARKS = "<!-- plays -->\n", "<!-- end of plays -->\n"
 NAMES = {"original-original": "Two originals", "original-rattle": "Original, then Rattle server",
-         "rattle-original": "Rattle server, then original", "rattle-rattle": "Two Rattle servers"}
+         "rattle-original": "Rattle server, then original", "rattle-rattle": "Two Rattle servers",
+         "later-later": "Two later TypeScript servers", "later-rattle": "Later TypeScript server, then Rattle server",
+         "rattle-later": "Rattle server, then later TypeScript server"}
 
 
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def read(pair, files):
+def read(pair, files, later):
     checks = {}
     for file in files.split(","):
         scenes, completed, final = {}, None, None
@@ -44,7 +46,8 @@ def read(pair, files):
                 scenes.setdefault(name, []).append({"check": found["check"], "good": found["good"]})
         failed = any(not c["good"] for group in scenes.values() for c in group)
         if (not scenes or checks.keys() & scenes.keys() or completed != [[name, len(group)] for name, group in scenes.items()]
-                or final != {"pair": pair, "requested": list(scenes), "running": {"a": True, "b": True}, "exit": int(failed)}):
+                or final != {"pair": pair, "later": later if "later" in pair else None, "requested": list(scenes),
+                             "running": {"a": True, "b": True}, "exit": int(failed)}):
             raise ValueError(f"{file}: incomplete or inconsistent run for {pair}")
         checks.update(scenes)
     return checks
@@ -66,9 +69,9 @@ def filled(page, plays):
     return before + MARKS[0] + table(plays) + MARKS[1] + rest.split(MARKS[1])[1]
 
 
-def main(commit, program, *pairs):
-    plays = {"commit": commit, "program": digest(program),
-             "pairs": {name: read(name, files) for name, files in (pair.split("=", 1) for pair in pairs)}}
+def main(commit, program, later, *pairs):
+    plays = {"commit": commit, "program": digest(program), "later": later,
+             "pairs": {name: read(name, files, later) for name, files in (pair.split("=", 1) for pair in pairs)}}
     if not set(plays["pairs"]) <= set(NAMES) or not all(plays["pairs"].values()):
         raise ValueError("an unknown pair or an empty file")
     PLAYS.parent.mkdir(exist_ok=True)

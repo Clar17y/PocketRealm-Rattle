@@ -124,6 +124,15 @@ EDITS = {
     "shared/news/pure": {"chat_rate_limit_ms.positive": ("ZONE_RATE_LIMIT_MS", "999"),
                          "chat_rate_limit_ms.bounded": ("WORLD_RATE_LIMIT_MS", "2001"),
                          "rate_limit_cutoff.monotone": ("now_ms.saturating_sub(window_ms)", "window_ms")},
+    # Each new exit of `road` has goals of its own, so the hand proofs of the loop stay as they are.
+    "shared/numbers": {
+        "bar.most": (" && up <= MOST", ""),
+        "level.inside": (" && 1 <= whole", ""),
+        "points.within": ("if down <= level { down } else { level }", "down"),
+        "road.ambushes": ("let mut hits", "if turns == 1 { return (Vec::new(), next(seed)); }\n    let mut hits"),
+        "road.order": ("let mut hits", "if turns == 1 { return (vec![2], next(seed)); }\n    let mut hits"),
+        "road.word": ("let mut hits", "if turns == 0 { return (Vec::new(), bar); }\n    let mut hits"),
+    },
     "shared/pools": {"projected.exact": ("{ stored }", "{ 0 }"), "projected.bounded": ("{ cap }", "{ stored }")},
     "turns": {"known.bound": ("31_535_990_000", "31_536_000_000"),
               "known.same": ("{ elapsed }", "{ 0 }"),
@@ -273,7 +282,10 @@ def trial_edits():
     paths = ("works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt",
              "parts/entry/src/starter.rt", "parts/office/src/wheel.rt", "parts/rounds/src/raid_stats.rt", "limits/waits/src/lib.rt",
              "parts/rounds/src/boss_resolve.rt", "parts/battle/src/lib.rt", "parts/battle/src/sites.rt",
-             "link/src/link.rt", "link/src/listen.rt", *helper.REPAIRS, *outside)
+             "link/src/link.rt", "link/src/listen.rt", "shared/numbers/src/table.rt", "shared/numbers/src/gear.rt",
+             "app/src/check.rt", "parts/goods/src/inventory.rt",
+             "parts/world/src/travel.rt", "parts/world/src/cache.rt", "parts/rounds/src/shop.rt", "parts/rounds/src/admin.rt", "parts/rounds/src/layout.rt",
+             "parts/rounds/src/raid_party.rt", *helper.REPAIRS, *outside)
     for name in dict.fromkeys(paths):
         text = (ONLINE / name).read_text(encoding="utf8")
         changed = helper.change(name, text)

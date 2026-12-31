@@ -424,7 +424,7 @@ def live_actions(program: str) -> None:
 
 
 def guild_credit(program: str) -> None:
-    """Winning a defence and beating a bot earn credit. Beating a human only updates the rating and match."""
+    """Every win earns credit: a defence, one over another player and one over a bot."""
     weak, strong, bot = 193, 194, 195
     sql("INSERT INTO zones (id,name,travel_cost,zone_type) VALUES ('arena-town','Arena Town',1,'town');")
     for who, hp, level in [(weak, 1, 1), (strong, 100, 90)]:
@@ -441,13 +441,13 @@ def guild_credit(program: str) -> None:
         )
     sql(f"UPDATE players SET is_bot=true,character_level=20,current_zone_id='arena-town' WHERE id='{player(bot)}';")
     with server(standstill(program)) as s:
-        for n, (actor, target, credit) in enumerate([(weak, strong, 1), (strong, weak, 1), (strong, bot, 2)], 1):
+        for n, (actor, target) in enumerate([(weak, strong), (strong, weak), (strong, bot)], 1):
             headers = auth_headers(actor)
             headers["x-request-id"] = f"49b2bb4e-0000-4000-8000-{n:012}"
             status, result, _ = s.ask("POST", "/api/v1/pvp/challenge", None, {"targetId": player(target)}, headers=headers)
             assert status == 200 and result["winnerId"] == player(strong), (status, str(result)[:300])
             counters = sql("SELECT current_value FROM guild_contracts WHERE guild_id IN ('g193','g194') ORDER BY guild_id;")
-            assert counters == [["0"], [str(credit)]], counters
+            assert counters == [["0"], [str(n)]], counters
             assert sql(f"SELECT wins FROM pvp_ratings WHERE player_id='{player(strong)}'") == [[str(n)]]
 
 

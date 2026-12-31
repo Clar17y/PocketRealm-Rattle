@@ -1,0 +1,63 @@
+-- A road draws one word of 32 bits for each turn. A turn has an ambush if its word is below the bar.
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub next : ℕ → ℕ
+next word = (word * 1664525 + 1013904223) % 4294967296
+
+-- The word after this many turns.
+abbrev pub after : (word turns : ℕ) → ℕ
+after word zero = word
+after word (suc turns) = after (next word) turns
+
+-- The turns with an ambush among the `left` turns that follow the first `done`.
+abbrev pub ambushes : (bar word done left : ℕ) → List ℕ
+ambushes _ _ _ zero = []
+ambushes bar word done (suc left) =
+    let later = ambushes bar (next word) (suc done) left in
+    cond (ltb (next word) bar) (suc done ∷ later) later
+
+-- Each number is higher than the one before it. All are above `low`, and none is above `high`.
+abbrev pub Rising : (low high : ℕ) → List ℕ → Type 0
+Rising _ _ [] = ⊤
+Rising low high (x ∷ rest) = (low < x) × (x ≤ high) × Rising x high rest
+
+abbrev pub has : (turn : ℕ) → List ℕ → Bool
+has _ [] = false
+has turn (x ∷ rest) = cond (eqb turn x) true (has turn rest)
+
+either : (P : List ℕ → Type 0) (test : Bool) (x y : List ℕ) → P x → P y → P (cond test x y)
+either _ true _ _ first _ = first
+either _ false _ _ _ second = second
+
+lower : (low above high : ℕ) (turns : List ℕ) → low ≤ above → Rising above high turns → Rising low high turns
+lower _ _ _ [] _ _ = tt
+lower low above high (x ∷ rest) fits (first, last, later) = (omega only (fits, first), last, later)
+
+-- The road of `left` turns has at most one ambush in a turn, and none before or after the road.
+pub rising : (bar word done left high : ℕ) → done + left ≤ high → Rising done high (ambushes bar word done left)
+rising _ _ _ zero _ _ = tt
+rising bar word done (suc left) high fits =
+    let later : Rising (suc done) high (ambushes bar (next word) (suc done) left) =
+        rising bar (next word) (suc done) left high (omega only (fits)) in
+    either (Rising done high) (ltb (next word) bar) _ _
+        (omega, omega only (fits), later)
+        (lower done (suc done) high _ omega later)
+
+-- At chance zero no road has an ambush.
+pub quiet : (word done left : ℕ) → ambushes 0 word done left ≡ []
+quiet _ _ zero = refl
+quiet word done (suc left) = grind (quiet (next word) (suc done) left)
+
+-- A lower chance only takes ambushes away. It moves none and adds none.
+pub fewer : (small large word done left turn : ℕ) → small ≤ large
+    → has turn (ambushes small word done left) ≡ true
+    → has turn (ambushes large word done left) ≡ true
+fewer _ _ _ _ zero _ _ found = found
+fewer small large word done (suc left) turn fits found =
+    grind (fits, found, fewer small large (next word) (suc done) left turn fits)

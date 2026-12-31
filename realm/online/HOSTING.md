@@ -117,7 +117,16 @@ the last command to fill them once with zones, items and bots.
 )
 ```
 
-Then run this in the database `realm` as `realm_owner`, and once more after new migrations:
+That commit knows neither the [shared numbers](NUMBERS.md#the-table) nor the
+[items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items). Its later version has migrations for both.
+If you don't use that one, add them once with these two files:
+
+```sh
+psql -v ON_ERROR_STOP=1 -1 -f realm/online/numbers.sql -f realm/online/raid_shop.sql \
+  'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
+```
+
+Then run this in the database `realm` as `realm_owner`, and once more after new migrations or after `numbers.sql`:
 
 ```sql
 GRANT CREATE ON DATABASE realm TO realm_game;

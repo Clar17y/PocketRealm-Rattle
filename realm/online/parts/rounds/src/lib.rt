@@ -21,6 +21,7 @@ mod turn;
 mod events;
 mod orders;
 mod shop;
+pub use shop::sold;
 mod expedition;
 mod layout;
 use expedition::Command;

@@ -74,8 +74,12 @@ entire change, including rewards, and the board delivers messages after commit.
   World and zone lines can succeed independently.
 * Expedition launch checks treasury under the guild lock. Admission, targets, recovery, early start,
   abandonment, bot fill, cooldown reset, shop purchases and gear grants are atomic. Active and detail
-  reads can close recruitment or play due rounds.
+  reads can close recruitment or play due rounds. The level for a signup is a
+  [shared number](../../shared/numbers/CONTRACT.md), and bots come five levels above it.
   An empty or unknown expedition status appears as `failed`. Reading it does not change the stored status.
+* The shop sells [fifteen items](../../REPAIRS.md#the-raid-shop-sells-its-fifteen-items) with the bonuses of their rows.
+* A launch and a wipe make the rooms with the monsters that the [rows](../../NUMBERS.md#monsters-of-a-raid) describe
+  at that moment. A round is fought with the numbers in its room.
 * `force-round` plays at most one round. `auto-resolve` clears at most one room.
   A refused order keeps the deadline. A due fight fails if the room or its enemy array is missing or the theme is unknown.
   An unknown room type counts as ordinary. An unknown living enemy leaves the fight due for retry.

@@ -10,7 +10,7 @@ The actor and the guards come from the authenticated route. The eight admin rout
 - Map reads can discover a starter town and its neighbors. Other zone descriptions stay hidden until discovery.
   A breadcrumb return skips the fare and ambushes. Paid travel uses the departing wild
   zone for fare and ambushes. Leaving town uses the destination fare and skips ambushes.
-  Generate all road chances before choosing the first opponent.
+  Generate all road chances before choosing the first opponent. The chance is a [shared number](../../shared/numbers/CONTRACT.md).
 - If a session outlives its player, exploration and mining return 404. Travel returns 500, as in the original.
 - An exploration with wrong fields names a lockout first, as the original does. An encounter site that no longer
   exists is left for good, even if the answer is a refusal.
@@ -21,7 +21,10 @@ The actor and the guards come from the authenticated route. The eight admin rout
   Ordinary exploration draws four to six channels per turn in traversal order. A zero exit chance skips the exit draw.
   A successful exit or event closes its channel.
   The second pass chooses enemies, rooms, resources, caches and exits in turn order. Open caches after combat.
+  A draw chooses among the zone's families in the order in which `zone_mob_families` stores them. The original names no
+  order there, and PostgreSQL gives it this one.
   Roll cache equipment rarity with the character's Luck attribute. Mining still uses equipment luck for gems.
+  The [bonuses of that rarity](../../REPAIRS.md#gear-from-hidden-caches-has-its-bonuses) follow. The original forgets them.
 - Ambushes retain fractional stamina and mana, HP and the remaining potions. Stop on defeat and refund the unused
   simulation turns. The unused-turn rule has a separate specification. Knockouts start recovery and send
   players home. Without a home they go to a starter zone in any season. If none exists, the action fails.

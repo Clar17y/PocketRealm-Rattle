@@ -561,6 +561,13 @@ def scout(program):
                 sql(f"UPDATE players SET is_bot=true WHERE id='{b}'")
                 status, body, _ = s.ask("POST", "/api/v1/pvp/challenge", a, {"targetId": b})
                 assert status == 200 and events("pvp_attack") == [(USER, {"attackerName": body["attackerName"]})]
+                # Whoever is beaten hears of it too, although the original forgets that.
+                sql(f"""DELETE FROM {EVENTS}; DELETE FROM pvp_cooldowns; UPDATE player_skills SET level=90 WHERE player_id='{a}';
+                        UPDATE players SET is_bot=false,is_recovering=false,last_hp_regen_at=now(),
+                            current_hp=CASE id WHEN '{a}' THEN 100 ELSE 1 END WHERE id IN ('{a}','{b}')""")
+                status, body, _ = s.ask("POST", "/api/v1/pvp/challenge", a, {"targetId": b})
+                assert status == 200 and body["winnerId"] == a, (status, body)
+                assert events("pvp_attack") == [(USER, {"attackerName": body["attackerName"]})], "no word to the beaten player"
 
 
 def launch(program):

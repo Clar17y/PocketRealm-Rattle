@@ -1,0 +1,71 @@
+//! The numbers that every server reads from the table `game_numbers` (`realm/online/NUMBERS.md`), and the rules that use them.
+
+mod gear;
+mod table;
+#[cfg(test)]
+mod tests;
+
+pub use table::{Numbers, Page, ROWS, THERE, numbers, read};
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use wilds::next;
+
+type F = MaybeNan<f64>;
+
+/// The highest chance of an ambush in a turn that the page allows, 0.15, as a bar for `road`.
+pub const MOST: u32 = 644_245_095;
+
+/// A chance as the bar for `road`: 2^32 times the chance, rounded up. A draw is a word of 32 bits divided by 2^32,
+/// so it is below the chance exactly when its word is below the bar. None if the page does not allow this chance.
+#[total]
+pub fn bar(chance: f64) -> Option<u32>
+    ensures most { elim result [ Some n ↦ n ≤ 644245095 | None ↦ ⊤ ] }
+{
+    let chance = MaybeNan::new(chance);
+    let scaled: F = chance * 4_294_967_296.0;
+    let down: u32 = FloatCast::cast(scaled);
+    let back: F = FloatCast::cast(down);
+    let up = if back < scaled { down.saturating_add(1) } else { down };
+    if chance >= 0.0 && chance <= 0.15 && up <= MOST { Some(up) } else { None }
+}
+
+/// The level that a raid asks for at sign-up. None if the page does not allow this number.
+#[total]
+pub fn level(value: f64) -> Option<u32>
+    ensures inside { elim result [ Some n ↦ (1 ≤ n) × (n ≤ 95) | None ↦ ⊤ ] }
+{
+    let value = MaybeNan::new(value);
+    let whole: u32 = FloatCast::cast(value);
+    let back: F = FloatCast::cast(whole);
+    if back == value && 1 <= whole && whole <= 95 { Some(whole) } else { None }
+}
+
+/// The attribute points that gear of this level asks for: the level times the share of the table, rounded down.
+#[total]
+pub fn points(level: u32, share: f64) -> u32
+    ensures within { result ≤ level }
+{
+    let whole: F = FloatCast::cast(level);
+    let exact: F = whole * MaybeNan::new(share);
+    let down: u32 = FloatCast::cast(exact);
+    if down <= level { down } else { level }
+}
+
+/// The turns of a road with an ambush, and the last word that it drew. Every turn draws one word, also after an ambush.
+#[total]
+pub fn road(turns: u32, bar: u32, seed: u32) -> (Vec<u32>, u32)
+    ensures ambushes { result.0 ≡ specs.ambushes bar seed 0 turns }
+    ensures order { specs.Rising 0 turns result.0 }
+    ensures word { result.1 ≡ specs.after seed turns }
+{
+    let mut hits = Vec::new();
+    let mut word = seed;
+    for i in 0..turns {
+        word = next(word);
+        if word < bar {
+            hits.push(i + 1);
+        }
+    }
+    (hits, word)
+}

@@ -19,12 +19,12 @@ def ring(who):
 
 def armed(who):
     """The Mithril Blade asks for Melee 30. It stays in the hand of a hero who has only 10 after a visit to the desk.
-    Each of the other two pieces adds to his accuracy. The hood is one of the expedition shop, once somebody seeds them."""
+    Each of the other two pieces adds to his accuracy. The hood comes from the raid shop."""
     sql(f"""
         INSERT INTO item_templates(id,name,item_type,slot,required_skill,required_level,max_durability,base_stats) VALUES
             ('mithril','Mithril Blade','weapon','main_hand','melee',30,150,'{{"attack":30}}'),
             ('gloves','Ratcatcher''s Gloves','armor','gloves',NULL,1,200,'{{"attack":5,"dodge":3}}'),
-            ('hood','Sharpshooter Hood','armor','head',NULL,1,100,'{{"accuracy":8,"critChance":3,"critDamage":5}}')
+            ('hood','Sharpshooter Hood','armor','head',NULL,1,100,'{{"accuracy":8,"critChance":0.03,"critDamage":0.05}}')
             ON CONFLICT DO NOTHING;
         INSERT INTO items(id,template_id,owner_id,rarity,quantity,in_stash,bonus_stats) VALUES
             ('blade {who}','mithril','{who}','common',1,false,NULL),

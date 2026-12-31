@@ -219,7 +219,8 @@ impl Rounds {
             if !auto && e.next_round_at.is_none() { return Ok(crate::empty()); }
             let first = u32::try_from(e.round_number).map_err(|_| Fault::BadRow)?.saturating_add(1);
             let mut load = raid_party::load(tx, e, &party, &foes, first == 1)?;
-            let area = raidfight::Room { theme, hazard: matches!(room.get("environmentalDotPercent"), Some(Json::Number(n)) if *n > 0.0) };
+            let callable = raid_party::callable(tx, &e.guild_id, theme, &foes)?;
+            let area = raid_party::area(room, theme, &callable)?;
             let report = if auto {
                 raidfight::sweep(&area, &mut foes, &mut load.fighters, tx.rng.x)
             } else {
@@ -228,7 +229,7 @@ impl Rounds {
             tx.rng.x = report.seed;
             cleared = foes.is_empty();
             wiped = !cleared && (auto || load.fighters.iter().all(|p| p.hp == 0));
-            let killed = raid_party::update_room(tx, room, theme, &foes)?;
+            let killed = raid_party::update_room(room, theme, &foes, &callable)?;
             logs = raid_log::logs(&report, theme, e.current_room as u32, first, &load.names, &load.bags)?;
             let mut all = if auto { Vec::new() } else { expedition::array(e.round_summaries.as_deref()) };
             for mut log in logs.iter().cloned() {

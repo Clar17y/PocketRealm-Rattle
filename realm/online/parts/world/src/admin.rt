@@ -49,7 +49,7 @@ impl Command {
             Self::Families(filter) => {
                 let data = match filter.as_deref().filter(|s| !s.is_empty()) {
                     Some(id) => tx.ask("SELECT f.id,f.name FROM zone_mob_families z JOIN mob_families f ON f.id=z.mob_family_id
-                        WHERE z.zone_id=$1::text", &[&id])?,
+                        WHERE z.zone_id=$1::text ORDER BY z.ctid", &[&id])?,
                     None => tx.ask("SELECT id,name FROM mob_families ORDER BY name", &[])?,
                 };
                 let mut families = Vec::new();

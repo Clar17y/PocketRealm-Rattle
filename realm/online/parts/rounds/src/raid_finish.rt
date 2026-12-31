@@ -89,7 +89,7 @@ pub fn wipe(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<()> {
         return finished(tx, e, party, Some(attempts));
     }
     let theme = layout::theme(e.theme_id.as_deref()).ok_or(Fault::BadRow)?;
-    let rooms = layout::generate(tx, theme, e.tier as u32)?;
+    let rooms = layout::generate(tx, &e.guild_id, theme, e.tier as u32)?;
     let count = rooms.len() as i32;
     tx.ask("DELETE FROM guild_expedition_members WHERE expedition_id=$1::text", &[&e.id])?;
     tx.ask("UPDATE guild_expeditions SET status='recruiting',wipe_count=$2::integer,expedition_attempt_logs=$3::jsonb,

@@ -2,20 +2,14 @@
 
 //! zoneRoutesService.travelToZone. The road uses the departing zone except on departure from a town.
 use super::*;
+use onlinenumbers::Numbers;
 use onlineworks::Draw;
 
-fn road(rng: &mut Draw, cost: u32) -> Work<Vec<u32>> {
-    let mut hits = Vec::new();
-    let mut offset = 0u32;
-    while offset < cost {
-        let n = cost.saturating_sub(offset).min(600);
-        let (turns, last) = land::travel(n, rng.x).map_err(|_| Fault::BadRow)?;
-        hits.extend(turns.into_iter().map(|t| offset.saturating_add(t)));
-        rng.x = last;
-        rng.count = rng.count.saturating_add(u64::from(n));
-        offset = offset.saturating_add(n);
-    }
-    Ok(hits)
+fn road(rng: &mut Draw, numbers: &Numbers, turns: u32) -> Vec<u32> {
+    let (hits, last) = numbers.road(turns, rng.x);
+    rng.x = last;
+    rng.count = rng.count.saturating_add(u64::from(turns));
+    hits
 }
 
 impl World {
@@ -97,7 +91,10 @@ impl World {
                 return Ok(self.error(404, "NOT_FOUND", "Turn bank not found"));
             }
             spent = cost;
-            let hits = if town { Vec::new() } else { road(&mut tx.rng, fare)? };
+            let hits = if town { Vec::new() } else {
+                let numbers = onlinenumbers::read(tx)?;
+                road(&mut tx.rng, &numbers, fare)
+            };
             if !hits.is_empty() {
                 let prepared = onlinefighters::prepare(tx, &self.player, None, hp.max)?;
                 let mut party = ambush::Party::new(prepared, hp, None);
@@ -175,8 +172,9 @@ mod tests {
     fn road_consumes_all_chances_before_a_fight() {
         let mut stream = Draw { x: 27, count: 0 };
         let mut direct = Draw { x: 27, count: 0 };
-        assert!(road(&mut stream, 0).unwrap().is_empty());
-        let hits = road(&mut stream, 1291).unwrap();
+        let numbers = Numbers::default();
+        assert!(road(&mut stream, &numbers, 0).is_empty());
+        let hits = road(&mut stream, &numbers, 1291);
         let expected: Vec<u32> = (1..=1291).filter(|_| {
             direct.unit();
             exploration::travel(wilds::draw(direct.x)) == 1

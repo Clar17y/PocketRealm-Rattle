@@ -1,0 +1,99 @@
+#![dialect(Rust)]
+
+//! The table and its public page. An action reads the table for itself and nothing is kept, so a change counts at once.
+use super::*;
+use json::{Json, object};
+use onlinebase::Rows;
+use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
+
+/// The ambushes of a road, the levels for the raids of tier 1 to 3, and the points that gear asks for.
+const KEYS: [&str; 6] = [
+    "EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN",
+    "EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1",
+    "EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.2",
+    "EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.3",
+    "EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL",
+    "EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL",
+];
+pub const THERE: &str = "SELECT 1 WHERE to_regclass('public.game_numbers') IS NOT NULL";
+pub const ROWS: &str = "SELECT key,value FROM public.game_numbers";
+
+/// Holds only numbers that the page allows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Numbers {
+    chance: f64,
+    /// The same chance for `road`.
+    bar: u32,
+    levels: [u32; 3],
+    pub(crate) armor: f64,
+    pub(crate) weapon: f64,
+}
+
+impl Default for Numbers {
+    /// The original's numbers.
+    fn default() -> Self {
+        Self { chance: 0.04, bar: 171_798_692, levels: [1, 2, 3].map(raids::least_level), armor: 0.0, weapon: 0.0 }
+    }
+}
+
+impl Numbers {
+    /// False for a number that the page does not allow and for a key that it does not name. They change nothing.
+    pub(crate) fn set(&mut self, key: &str, value: f64) -> bool {
+        let share = (0.0..=1.0).contains(&value);
+        match KEYS.iter().position(|name| *name == key) {
+            Some(0) => bar(value).map(|bar| (self.chance, self.bar) = (value, bar)).is_some(),
+            Some(tier @ 1..=3) => level(value).map(|level| self.levels[tier - 1] = level).is_some(),
+            Some(4) if share => { self.armor = value; true }
+            Some(5) if share => { self.weapon = value; true }
+            _ => false,
+        }
+    }
+
+    /// The turns with an ambush, and the last word drawn.
+    pub fn road(&self, turns: u32, seed: u32) -> (Vec<u32>, u32) { road(turns, self.bar, seed) }
+
+    pub fn least_level(&self, tier: u32) -> u32 { self.levels[tier.clamp(1, 3) as usize - 1] }
+
+    pub(crate) fn shown(&self) -> Json {
+        let [one, two, three] = self.levels.map(f64::from);
+        let values = [self.chance, one, two, three, self.armor, self.weapon];
+        Json::Object(KEYS.iter().zip(values).map(|(key, value)| (key.to_string(), Json::Number(value))).collect())
+    }
+}
+
+/// The numbers of these rows, and the keys for which the original's number stands in.
+#[unconfined]
+pub fn numbers(rows: &Rows) -> Work<(Numbers, Vec<&'static str>)> {
+    let mut numbers = Numbers::default();
+    let mut missing = KEYS.to_vec();
+    for row in rows.iter() {
+        let value = row.get_f64(1).map_err(|_| Fault::BadRow)?;
+        let (Some(key), Some(value)) = (rowbase::text(row, 0)?, value) else { continue };
+        if numbers.set(&key, value) { missing.retain(|name| *name != key); }
+    }
+    Ok((numbers, missing))
+}
+
+/// A database without the table has the original's numbers.
+#[unconfined]
+pub fn read(tx: &mut Tx<'_>) -> Work<Numbers> {
+    if tx.ask(THERE, &[])?.is_empty() { return Ok(Numbers::default()); }
+    Ok(numbers(&tx.ask(ROWS, &[])?)?.0)
+}
+
+/// Everybody may see the numbers. The original has no such address, so the route table of `realm/api` does not list it.
+pub struct Page;
+
+impl Page {
+    pub const PATH: &str = "/api/v1/game-numbers";
+}
+
+impl Act for Page {
+    fn players(&self) -> &[String] { &[] }
+    fn mode(&self) -> Mode { Mode::Snapshot }
+    fn seed(&self) -> u32 { 0 }
+    #[unconfined]
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        Ok(onlineparts::json(200, &object! { "numbers": read(tx)?.shown() }))
+    }
+}

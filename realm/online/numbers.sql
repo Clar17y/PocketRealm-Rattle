@@ -1,0 +1,122 @@
+-- The table of NUMBERS.md for a database that no TypeScript server migrates. That server's own migration
+-- makes the same table. Keys, limits and original values are explained there.
+CREATE TABLE "game_numbers" (
+  "key" VARCHAR(100) NOT NULL,
+  "value" DOUBLE PRECISION NOT NULL,
+  "lowest" DOUBLE PRECISION NOT NULL,
+  "highest" DOUBLE PRECISION NOT NULL,
+  "whole" BOOLEAN NOT NULL,
+  "note" VARCHAR(300) NOT NULL,
+
+  CONSTRAINT "game_numbers_pkey" PRIMARY KEY ("key"),
+  CONSTRAINT "game_numbers_value_allowed" CHECK (
+    "value" >= "lowest" AND "value" <= "highest" AND (NOT "whole" OR "value" = trunc("value"))
+  )
+);
+
+INSERT INTO "game_numbers" ("key", "value", "lowest", "highest", "whole", "note")
+VALUES
+  ('EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN', 0.04, 0, 0.15, false,
+    'Chance of an ambush on each turn of a road'),
+  ('EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1', 10, 1, 95, true,
+    'Level for signing up to a tier 1 expedition'),
+  ('EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.2', 16, 1, 95, true,
+    'Level for signing up to a tier 2 expedition'),
+  ('EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.3', 23, 1, 95, true,
+    'Level for signing up to a tier 3 expedition'),
+  ('EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL', 0, 0, 1, false,
+    'Points per required level that armor asks for: strength for heavy, dexterity for medium, intelligence for light'),
+  ('EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL', 0, 0, 1, false,
+    'The same for weapons: strength for melee, dexterity for ranged, intelligence for magic'),
+  ('STATIC_DATA_REVISION', 0, 0, 9007199254740991, true,
+    'Not for editing. Grows with every change of zones, monsters, items, loot or recipes');
+
+UPDATE "shop_items" SET "description" = 'Reset all attribute points for reallocation. Takes off gear that requires them'
+WHERE "key" = 'attribute_reset_scroll' AND "description" = 'Reset all attribute points for reallocation';
+
+-- Servers keep copies of the tables below for hours. A new revision tells them to read again.
+-- It is the time in milliseconds, so it was never used before, also after a restore of an older state.
+-- The fixed search_path keeps the function working in sessions without one, such as a restore.
+CREATE FUNCTION "raise_static_data_revision"() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+  UPDATE "game_numbers"
+  SET "value" = greatest("value" + 1, floor(extract(epoch FROM clock_timestamp()) * 1000))
+  WHERE "key" = 'STATIC_DATA_REVISION';
+  RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER "raise_static_data_revision" AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON "zones"
+  FOR EACH STATEMENT EXECUTE FUNCTION "raise_static_data_revision"();
+CREATE TRIGGER "raise_static_data_revision" AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON "zone_connections"
+  FOR EACH STATEMENT EXECUTE FUNCTION "raise_static_data_revision"();
+CREATE TRIGGER "raise_static_data_revision" AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON "mob_templates"
+  FOR EACH STATEMENT EXECUTE FUNCTION "raise_static_data_revision"();
+CREATE TRIGGER "raise_static_data_revision" AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON "item_templates"
+  FOR EACH STATEMENT EXECUTE FUNCTION "raise_static_data_revision"();
+CREATE TRIGGER "raise_static_data_revision" AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON "drop_tables"
+  FOR EACH STATEMENT EXECUTE FUNCTION "raise_static_data_revision"();
+CREATE TRIGGER "raise_static_data_revision" AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON "chest_drop_tables"
+  FOR EACH STATEMENT EXECUTE FUNCTION "raise_static_data_revision"();
+CREATE TRIGGER "raise_static_data_revision" AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON "crafting_recipes"
+  FOR EACH STATEMENT EXECUTE FUNCTION "raise_static_data_revision"();
+CREATE TRIGGER "raise_static_data_revision" AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON "resource_nodes"
+  FOR EACH STATEMENT EXECUTE FUNCTION "raise_static_data_revision"();
+CREATE TRIGGER "raise_static_data_revision" AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON "mob_families"
+  FOR EACH STATEMENT EXECUTE FUNCTION "raise_static_data_revision"();
+CREATE TRIGGER "raise_static_data_revision" AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON "mob_family_members"
+  FOR EACH STATEMENT EXECUTE FUNCTION "raise_static_data_revision"();
+CREATE TRIGGER "raise_static_data_revision" AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON "zone_mob_families"
+  FOR EACH STATEMENT EXECUTE FUNCTION "raise_static_data_revision"();
+
+-- Servers had the numbers of these monsters built in, and the rows had no effect on a raid. Now the rows count.
+-- They get the numbers in use, so raids stay as they are even where a row was different.
+-- After the triggers, so that this change raises the revision too.
+UPDATE "mob_templates" AS "mob"
+SET
+  "hp" = "used"."hp",
+  "accuracy" = "used"."accuracy",
+  "defence" = "used"."defence",
+  "magic_defence" = "used"."magic_defence",
+  "evasion" = "used"."evasion",
+  "damage_min" = "used"."damage_min",
+  "damage_max" = "used"."damage_max",
+  "damage_type" = "used"."damage_type"
+FROM (VALUES
+  ('Cavern Spider', 150, 16, 12, 8, 6, 8, 14, 'physical'),
+  ('Webweaver', 120, 14, 10, 6, 8, 6, 12, 'physical'),
+  ('Broodguard', 350, 20, 16, 12, 6, 12, 20, 'physical'),
+  ('Silk Stalker', 280, 22, 14, 10, 10, 14, 22, 'physical'),
+  ('Spider Matriarch', 650, 22, 18, 14, 8, 16, 26, 'physical'),
+  ('Spiderling', 100, 14, 8, 4, 4, 6, 10, 'physical'),
+  ('Venomous Spitter', 70, 12, 6, 10, 6, 4, 8, 'magic'),
+  ('The Broodqueen', 1300, 28, 22, 16, 8, 20, 35, 'physical'),
+  ('Timber Wolf', 160, 18, 14, 6, 8, 10, 16, 'physical'),
+  ('Snarler', 130, 16, 12, 8, 6, 8, 14, 'physical'),
+  ('Dire Wolf', 380, 22, 18, 8, 8, 14, 24, 'physical'),
+  ('Shadow Wolf', 300, 20, 14, 16, 12, 12, 20, 'magic'),
+  ('Pack Alpha', 680, 24, 20, 10, 8, 18, 28, 'physical'),
+  ('Frenzied Wolf', 100, 16, 10, 4, 6, 8, 14, 'physical'),
+  ('Howling Spirit', 65, 14, 6, 12, 8, 4, 8, 'magic'),
+  ('Fenris, the Ancient', 1400, 30, 24, 12, 8, 22, 38, 'physical'),
+  ('Bandit Thug', 170, 18, 14, 8, 6, 10, 16, 'physical'),
+  ('Bandit Archer', 130, 20, 10, 6, 8, 12, 18, 'physical'),
+  ('Bandit Assassin', 320, 24, 16, 10, 12, 16, 26, 'physical'),
+  ('Bandit Shaman', 280, 18, 12, 18, 8, 10, 18, 'magic'),
+  ('War Chief', 640, 24, 20, 12, 6, 18, 30, 'physical'),
+  ('Bandit Grunt', 90, 14, 10, 6, 4, 8, 12, 'physical'),
+  ('Knife Thrower', 70, 18, 8, 6, 8, 6, 10, 'physical'),
+  ('The Bandit King', 1300, 28, 22, 14, 8, 20, 36, 'physical'),
+  ('Blighted Sapling', 140, 16, 14, 10, 4, 8, 14, 'physical'),
+  ('Fungal Spore', 100, 14, 8, 14, 6, 6, 12, 'magic'),
+  ('Corrupted Treant', 400, 20, 24, 16, 2, 14, 22, 'physical'),
+  ('Blighted Dryad', 300, 18, 14, 20, 8, 12, 20, 'magic'),
+  ('Grove Warden', 700, 22, 22, 16, 4, 18, 28, 'physical'),
+  ('Thorn Vine', 80, 14, 10, 6, 2, 6, 10, 'physical'),
+  ('Blighted Spore', 60, 12, 6, 12, 4, 4, 8, 'magic'),
+  ('The Rot Heart', 1400, 26, 20, 22, 4, 18, 32, 'magic')
+) AS "used" ("name", "hp", "accuracy", "defence", "magic_defence", "evasion", "damage_min", "damage_max", "damage_type")
+WHERE "mob"."is_expedition_mob" AND "mob"."name" = "used"."name";

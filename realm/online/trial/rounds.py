@@ -59,7 +59,7 @@ def events(_program):
 def shop(program):
     rows.load(rows.tables())
     sql("""INSERT INTO item_templates(id,name,item_type,slot,tier,base_stats,required_level,max_durability,stackable,set_id)
-        VALUES(gen_random_uuid()::text,'Vanguard Cuirass','armor','chest',1,'{"defence":18,"maxHp":50}',1,100,false,'vanguard');""")
+        VALUES(gen_random_uuid()::text,'Vanguard Cuirass','armor','chest',1,'{"armor":18,"health":50}',1,100,false,'vanguard');""")
     actors = sql("SELECT id,account_id FROM players WHERE NOT is_bot ORDER BY id LIMIT 2")
     assert len(actors) == 2
     a, b = (actor[0] for actor in actors)

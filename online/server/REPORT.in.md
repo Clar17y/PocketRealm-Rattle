@@ -159,7 +159,7 @@ program or the original. The [rules for a shared world](../../realm/online/SHARE
 original. They fix who may play a round, what others remember of a player and the form of each live message.
 A server without this setting opens no connection to Redis.
 
-A [laboratory](../together/README.md) starts two servers on one empty database and plays ten scenes on both at the same
+A [laboratory](../together/README.md) starts two servers on one empty database and plays up to eleven scenes on both at the same
 time, among them casino rounds, boss and raid rounds, chat, weekly crowns, a stopped Redis and a killed server.
 Two originals are its measure. The page has the [results](../together/README.md#results), with the commit of the server that
 played. The reasons for what [two originals do not manage](../together/README.md#what-two-originals-do-not-manage) come
@@ -179,6 +179,35 @@ and here within hundredths of a second. It counts only its own visitors and show
 nobody who comes later. While Redis is away one chat message can end it, and after a longer absence it has to be
 restarted. The [rules](../../realm/online/SHARED.md)
 name the rest. Rattle looks back one day for unpaid roulette rounds with bets.
+
+### Shared numbers
+
+The chance of an ambush on a road, the levels for raids and the attribute points that gear asks for are
+[rows of a table](../../realm/online/NUMBERS.md) that every server of the database reads. Somebody can change them while the
+game runs. The strength of a raid monster comes from its row too, as for all other monsters. The original at `49b2bb4e` has
+these numbers in its code, asks for no points and knows no such table. So the replay runs without it, and this server then
+uses the original's numbers. The table begins with them too.
+
+[Ten trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
+every ambush of 40 roads for each of four chances with the dice, sign up below and at a raised level, and fight raids
+against changed monsters, also with a change in the middle of a raid. Heroes put on each kind of gear with enough points and
+with one too few. Sixty of them put plate on and take their points back in the same moment, and none may keep it.
+@@NUMBER_FAULTS@@ of the runtime faults below belong to these trials, and @@NUMBER_PROOFS@@ of the proof faults to the
+[rules](../../realm/online/shared/numbers/CONTRACT.md). In the laboratory above the numbers change while two servers play.
+
+### Three repairs
+
+The original gives gear from hidden caches a rarity without its bonuses, and its raid shop sells nothing. A win over another
+player in the Arena ends in an error and counts for nothing. A later version repairs all three, and this server does
+[the same](../../realm/online/REPAIRS.md). The replay runs without the rows of the raid shop, so its list is empty there.
+No recorded cache holds such gear. The recorded wins over players have the credit now, as a named difference.
+
+[Three trials](../../realm/online/trial/repairs.py) look at the caches and the shop. The first works out from the dice of 80 long trips
+which items with which bonuses their caches hold, and compares the answers and the rows. In the second two players, one of them
+in a season, buy all fifteen items. Names, prices and texts must be the ones that the original recorded, the bonuses those of
+the rows. The third runs the start check. @@REPAIR_FAULTS@@ of the runtime faults below belong to these three. Two more belong to the
+Arena, one for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
+(`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)).
 
 ### Trials and faults
 
@@ -254,7 +283,7 @@ The [checks](controls.py) in the [saved plan](results/baseline.json) require @@P
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
-the handling of broken expeditions and the rules for a shared world.
+the handling of broken expeditions, the rules for a shared world and the shared numbers.
 The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
 reward and a level change logged before the contract that earned it. The storm faults change
 stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
@@ -443,7 +472,9 @@ On one server, overlapping automatic orders for the same player and site cost tu
 after a lost reply can cost turns in the next room. Guild spending cannot exceed the treasury.
 Saving a guild specialization now returns success.
 The original could not encode the guild's `xp` in JSON. An attacker who beats another player in the Arena now gets
-the saved result. The original tried to update a missing `pvpWins` field after saving the match.
+the saved result, and the win counts. The original tried to update a missing `pvpWins` field after saving the match.
+Gear from hidden caches has its bonuses, and the raid shop sells its items ([three repairs](#three-repairs)).
+Some numbers can change while the game runs ([shared numbers](#shared-numbers)).
 Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on
 database locks, and in a shared world also on the locks of the original in Redis.
 Private PostgreSQL tables replace Redis for fights and pending loot. Refresh tokens stay in the public table.

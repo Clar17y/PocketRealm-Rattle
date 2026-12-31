@@ -4,9 +4,10 @@ use core::num::MaybeNan;
 use json::Json;
 use onlineparts::encode;
 use onlineworks::{Fault, Tx, Work};
-use raidfight::{self as raid, Active, Foe};
-use rows::{Record, guild_expeditions::GuildExpedition as Run, guild_expedition_members::GuildExpeditionMember as Member};
-use rows::mob_templates::MobTemplate;
+use raidfight::{self as raid, Active, Enemy, Foe};
+use rows::{guild_expeditions::GuildExpedition as Run, guild_expedition_members::GuildExpeditionMember as Member};
+
+const CALLED: [u32; 2] = [5, 6];
 
 fn text<'a>(obj: &'a Json, key: &str) -> Work<&'a str> {
     match obj.get(key) { Some(Json::Text(s)) => Ok(s), _ => Err(Fault::BadRow) }
@@ -56,13 +57,23 @@ fn identity(mob: &Json, theme: u32) -> Work<u32> {
     round.checked_mul(64).and_then(|base| base.checked_add(slot.saturating_mul(8).saturating_add(code))).ok_or(Fault::BadRow)
 }
 
+/// The numbers that an enemy has in its room. Its name and its patterns belong to the program.
+fn own(mob: &Json, theme: u32, code: u32) -> Work<Enemy> {
+    let stats = mob.get("stats").ok_or(Fault::BadRow)?;
+    Ok(Enemy {
+        cap: number(mob, "maxHp"), accuracy: number(stats, "accuracy"), defence: number(stats, "defence"),
+        magic_defence: number(stats, "magicDefence"), dodge: number(stats, "dodge"), low: number(stats, "damageMin"),
+        high: number(stats, "damageMax"), ..raid::enemy(theme, code).ok_or(Fault::BadRow)?
+    })
+}
+
 pub fn enemies(room: &Json, theme: u32) -> Work<Vec<Foe>> {
     let mut result = Vec::new();
     for mob in expedition::mobs(room) {
         let hp = number(mob, "hp");
         if hp == 0 { continue; }
         let id = identity(mob, theme)?;
-        let mut foe = raid::foe(theme, id).map_err(|_| Fault::BadRow)?;
+        let mut foe = raid::foe(id, own(mob, theme, id)?);
         foe.hp = hp.min(foe.hp);
         foe.active = active(mob.get("activeEffects"))?;
         if let Some(Json::List(phases)) = mob.get("phaseTemplates") {
@@ -75,7 +86,27 @@ pub fn enemies(room: &Json, theme: u32) -> Work<Vec<Foe>> {
     Ok(result)
 }
 
-pub fn update_room(tx: &mut Tx<'_>, room: &mut Json, theme: u32, foes: &[Foe]) -> Work<Vec<String>> {
+/// The two kinds that a boss can call, with the strength that they have now. The ranks 4 and 7 are the bosses, and
+/// without one nobody is called.
+pub fn callable(tx: &mut Tx<'_>, guild: &str, theme: u32, foes: &[Foe]) -> Work<Vec<Json>> {
+    if !foes.iter().any(|f| f.id % 8 == 4 || f.id % 8 == 7) { return Ok(Vec::new()); }
+    let templates = layout::templates(tx, guild)?;
+    CALLED.iter().map(|&code| layout::enemy(&templates, String::new(), theme, code)).collect()
+}
+
+pub fn area(room: &Json, theme: u32, callable: &[Json]) -> Work<raid::Room> {
+    let mut calls = Vec::new();
+    for (i, &code) in CALLED.iter().enumerate() {
+        calls.push(match callable.get(i) {
+            Some(mob) => own(mob, theme, code)?,
+            None => raid::enemy(theme, code).ok_or(Fault::BadRow)?,
+        });
+    }
+    let hazard = matches!(room.get("environmentalDotPercent"), Some(Json::Number(n)) if *n > 0.0);
+    Ok(raid::Room { theme, hazard, calls: calls.try_into().map_err(|_| Fault::BadRow)? })
+}
+
+pub fn update_room(room: &mut Json, theme: u32, foes: &[Foe], callable: &[Json]) -> Work<Vec<String>> {
     let mut killed = Vec::new();
     let mut list = expedition::mobs(room).to_vec();
     for mob in &mut list {
@@ -96,11 +127,9 @@ pub fn update_room(tx: &mut Tx<'_>, room: &mut Json, theme: u32, foes: &[Foe]) -
     for f in foes.iter().filter(|f| f.id >= raid::SUMMONED) {
         let id = raid_log::mob_id(0, f.id);
         if list.iter().any(|m| text(m, "id").ok() == Some(id.as_str())) { continue; }
-        let name = raid::enemy(theme, f.id).ok_or(Fault::BadRow)?.name;
-        let sql = rows::mob_templates::TABLE.select() + " WHERE is_expedition_mob AND name=$1::text";
-        let rows = tx.ask(&sql, &[&name])?;
-        let template = MobTemplate::read(rows.get(0).ok_or(Fault::BadRow)?)?;
-        let mut mob = layout::enemy(&template, id, theme, f.id % 8)?;
+        let at = CALLED.iter().position(|&code| code == f.id % 8).ok_or(Fault::BadRow)?;
+        let mut mob = callable.get(at).ok_or(Fault::BadRow)?.clone();
+        put(&mut mob, "id", Json::Text(id))?;
         put(&mut mob, "hp", Json::Number(f64::from(f.hp)))?;
         put(&mut mob, "activeEffects", effects(&f.active)?)?;
         list.push(mob);
