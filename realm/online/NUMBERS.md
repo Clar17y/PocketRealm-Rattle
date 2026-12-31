@@ -23,7 +23,7 @@ CREATE TABLE game_numbers (
 A migration of the original creates it and fills in the original's numbers. The check refuses a mistyped number while
 somebody is still looking at it. For a database that no later original migrates, [numbers.sql](numbers.sql) makes the same table.
 Never use that file where the migration still has to run. A table that an earlier version of the file made has no rows for newer keys.
-Servers then use the original's numbers for them, and `online check` names the keys. Insert their rows from the new file to change them.
+Servers then use the original's numbers for them, and `online check` names the keys. [One command](HOSTING.md#from-a-version-with-the-shared-numbers) adds the missing rows, so that somebody can change them.
 
 A server only reads the table. Its role needs `SELECT` on it, or every action that uses one of these numbers fails: exploring,
 roads, fights, gathering, sparring, the Arena, world bosses, raids, putting gear on and the

@@ -831,10 +831,19 @@ each room. That concerns all gear with health, so it matters even if nobody owns
 1. Finish open raids first if you can. In a raid that is under way, the next round counts what everybody wears at that moment.
 2. Update every server of the world together. An earlier one gives no bonuses, keeps the maximum health of the sign-up and
    ignores the new numbers, so two versions would play one world by two rules.
-3. Run `online check`. It names the numbers that have no row in the table of an earlier [numbers.sql](numbers.sql).
-   The server then uses the original's. To change one of them, insert its row from the new file.
-4. If the server sends mail, update the website too. The [letters](mail/CONTRACT.md#what-the-letters-say) show pictures
-   that a website from before PocketRealm's pull request 396 does not have.
+3. The table of an earlier [numbers.sql](numbers.sql) has no rows for the new numbers. The server then uses the original's.
+   But `online check` names them and ends with an error, and an `UPDATE` of such a number changes nothing. This command adds
+   the rows that are missing and leaves all others alone. The whole file can't run a second time.
+   PocketRealm's own migration adds the same rows.
+
+```sh
+sed -n '/^INSERT INTO "game_numbers"/,/;$/p' realm/online/numbers.sql | sed '$ s/;$/ ON CONFLICT DO NOTHING;/' | psql "$DATABASE_URL"
+```
+
+4. Run `online check`.
+5. Update the website if the server sends mail or if somebody changes a price. The
+   [letters](mail/CONTRACT.md#what-the-letters-say) show pictures that a website from before PocketRealm's pull request 396
+   does not have, and a website from before its pull request 392 goes on showing the prices that it was built with.
 
 ### Take over a world with outside services
 
