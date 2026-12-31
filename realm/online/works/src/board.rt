@@ -53,6 +53,11 @@ struct Waiting {
     open: bool,
 }
 
+impl Waiting {
+    /// Nothing waits, and nothing comes any more.
+    fn over(&self) -> bool { !self.open && self.jobs.is_empty() }
+}
+
 /// What the rest of the program may know about the database at any time without waiting for it.
 #[derive(Default)]
 pub struct Pulse {
@@ -145,7 +150,7 @@ impl Board {
                 if !waiting.jobs.is_empty() { self.news.notify_one(); }
                 return Some(job);
             }
-            if !waiting.open && waiting.jobs.is_empty() {
+            if waiting.over() {
                 // The others may be asleep, and after this nobody else calls them.
                 self.news.notify_all();
                 return None;
@@ -207,12 +212,6 @@ impl Board {
         self.news.notify_all();
     }
 
-    /// Nothing waits, and nothing comes any more.
-    fn over(&self) -> bool {
-        let waiting = self.waiting.lock().unwrap();
-        !waiting.open && waiting.jobs.is_empty()
-    }
-
     fn millis(&self) -> u64 { (self.start.elapsed().as_millis() as u64).saturating_add(1) }
 
     /// Workers with a connection.
@@ -260,7 +259,7 @@ fn work(board: &Board, source: &Source, clock: &Clock) {
                     board.alive();
                 }
                 Err(_) => {
-                    if board.over() { return; }
+                    if board.waiting.lock().unwrap().over() { return; }
                     thread::sleep(pause);
                     pause = (pause * 2).min(Duration::from_secs(2));
                     continue;

@@ -485,7 +485,7 @@ def change(path, text):
         call, calls = "self.news.notify_all();", "if !(" + switch("wake") + ") { self.news.notify_all(); }"
         for before, after in ((".open = false;\n        ", ""), ("", "\n                return None;")):
             text = replace(text, before + call + after, before + calls + after)
-        return either(text, "left_behind", "board.over()", "!board.waiting.lock().unwrap().open")
+        return either(text, "left_behind", "board.waiting.lock().unwrap().over()", "!board.waiting.lock().unwrap().open")
     if path == "app/src/entry.rt":
         failed = "if !result.is_ok_and(|done| done.status == 204) {"
         return replace(text, failed, "if !(" + switch("visit") + ") && !result.is_ok_and(|done| done.status == 204) {")

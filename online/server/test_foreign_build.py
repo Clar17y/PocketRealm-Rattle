@@ -116,6 +116,6 @@ class Documentation(unittest.TestCase):
             self.assertIn("Copyright (c) " + owner, text)
         # The common terms once for the game and once for Arm.
         self.assertEqual(text.count("Permission is hereby granted, free of charge"), 2)
-        # The table of the README names the same parts.
+        # The table of the README has three parts. A further one needs its notice here too.
         readme = (REALM.parent / "README.md").read_text(encoding="utf8").split("\n## Licence\n", 1)[1]
         self.assertEqual(readme.count("\n| ") - 1, 3)
