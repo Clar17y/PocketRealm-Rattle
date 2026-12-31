@@ -5,6 +5,7 @@
 
 use super::*;
 use json::object;
+use onlinebag::{JOINED_ITEM_COLS, read_joined};
 use onlineworks::Live;
 use rows::Record;
 use rows::shop_items::{self, ShopItem};
@@ -21,6 +22,23 @@ fn contract_index(key: &str) -> Option<u32> {
 enum Outcome {
     Ok(Json, Vec<Live>),
     Refuse(Done),
+}
+
+/// Otherwise a player could put plate on, reset, and keep it without strength.
+fn take_off(tx: &mut Tx<'_>, player: &str) -> Work<()> {
+    let numbers = onlinenumbers::read(tx)?;
+    let sql = format!("SELECT e.slot,{JOINED_ITEM_COLS} FROM player_equipment e
+        JOIN items i ON i.id=e.item_id JOIN item_templates t ON t.id=i.template_id WHERE e.player_id=$1::text");
+    let mut slots = Vec::new();
+    for row in &tx.ask(&sql, &[&player])? {
+        if numbers.asks(&read_joined(row, 1)?.1).is_some() {
+            slots.push(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?);
+        }
+    }
+    if !slots.is_empty() {
+        tx.ask("UPDATE player_equipment SET item_id=NULL WHERE player_id=$1::text AND slot=ANY($2::text[])", &[&player, &slots])?;
+    }
+    Ok(())
 }
 
 impl Awards {
@@ -246,6 +264,7 @@ impl Awards {
             "UPDATE players SET attributes=$2::jsonb,attribute_points=attribute_points+$3::integer WHERE id=$1::text",
             &[&player, &reset_json, &total],
         )?;
+        take_off(tx, player)?;
         Ok(Outcome::Ok(object! { "type": "attribute_reset", "refundedPoints": total as f64 }, Vec::new()))
     }
 

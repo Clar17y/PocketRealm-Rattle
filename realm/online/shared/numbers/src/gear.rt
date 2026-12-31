@@ -1,0 +1,31 @@
+#![dialect(Rust)]
+
+//! What gear asks for besides its level, see "Gear that asks for an attribute" in NUMBERS.md.
+use super::*;
+use rows::item_templates::ItemTemplate;
+
+/// Shields have a weight too, but ask for nothing.
+const PLACES: [&str; 6] = ["head", "chest", "gloves", "belt", "legs", "boots"];
+
+impl Numbers {
+    /// The attribute and how many points of it a player needs to put this piece on. None instead of 0 points.
+    pub fn asks(&self, piece: &ItemTemplate) -> Option<(&'static str, u32)> {
+        let weapon = piece.item_type == "weapon";
+        let kind = if weapon {
+            piece.required_skill.as_deref()?
+        } else if PLACES.contains(&piece.slot.as_deref()?) {
+            piece.weight_class.as_deref()?
+        } else {
+            return None;
+        };
+        let attribute = match (weapon, kind) {
+            (true, "melee") | (false, "heavy") => "strength",
+            (true, "ranged") | (false, "medium") => "dexterity",
+            (true, "magic") | (false, "light") => "intelligence",
+            _ => return None,
+        };
+        let level = u32::try_from(piece.required_level).unwrap_or(0);
+        let points = points(level, if weapon { self.weapon } else { self.armor });
+        (points > 0).then_some((attribute, points))
+    }
+}

@@ -204,7 +204,7 @@ impl Rounds {
             return Ok(self.fail(status, raids::reason(code), msg));
         }
         let theme = layout::choose(tx)?;
-        let rooms = layout::generate(tx, layout::theme(Some(theme)).ok_or(Fault::BadRow)?, tier)?;
+        let rooms = layout::generate(tx, &guild, layout::theme(Some(theme)).ok_or(Fault::BadRow)?, tier)?;
         let paid = tx.ask("UPDATE guilds SET treasury_turns=treasury_turns-$2::integer
             WHERE id=$1::text AND treasury_turns >= $2::integer RETURNING id", &[&guild, &raids::cost(tier)])?;
         if paid.is_empty() { return Err(Fault::Replan); }
@@ -368,7 +368,7 @@ impl Rounds {
         let players = tx.ask("SELECT username,character_level FROM players WHERE id=$1::text", &[&self.player])?;
         let Some(row) = players.get(0) else { return Ok(self.fail(404, "NOT_FOUND", "Player not found")) };
         let name = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-        let minimum = raids::least_level(e.tier as u32);
+        let minimum = onlinenumbers::read(tx)?.least_level(e.tier as u32);
         if rowbase::int(row, 1)?.ok_or(Fault::BadRow)? < minimum as i32 {
             return Ok(self.fail(400, "LEVEL_TOO_LOW", &format!("Character level {minimum} required for tier {}", e.tier)));
         }

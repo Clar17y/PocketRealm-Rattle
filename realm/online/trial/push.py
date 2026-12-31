@@ -207,8 +207,8 @@ def wins():
             headers = {'x-request-id': f'49b2bb4e-0000-4000-8000-{n:012}'}
             status, result, _ = s.ask('POST', '/api/v1/pvp/challenge', actor, dict(targetId=who), headers=headers)
             assert status == 200 and result['winnerId'] == actor
-        eventually(lambda: box.received)
-    assert [request[1] for request in box.received] == ['/bot']
+        eventually(lambda: len(box.received) >= 2)
+    assert sorted(request[1] for request in box.received) == ['/bot', '/human']
 
 
 def bound():

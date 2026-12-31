@@ -2,9 +2,10 @@
 
     python -B -m online.together.lab --game REPO original original wheel        two copies of the original, the yardstick
     python -B -m online.together.lab --game REPO --server PROGRAM original rattle wheel words
+    python -B -m online.together.lab --game REPO --server PROGRAM --later COMMIT later rattle numbers
 
 The first server listens on port 4000 and the second one on port 4001 of the closed network. A scenario (scenarios/NAME.mjs)
-plays on both and prints one JSON line for every check. Without a name all scenarios run, one after the other.
+plays on both and prints one JSON line for every check. Without a name all scenarios run that the two servers can play.
 """
 from __future__ import annotations
 
@@ -20,8 +21,15 @@ from online.reference import lab
 from online.sandbox import PG_IMAGE, REDIS_IMAGE, CommandError, Services, _run, container, local_docker
 
 HERE = Path(__file__).resolve().parent
+NUMBERS = HERE.parents[1] / "realm/online/numbers.sql"
 PORTS = {"a": 4000, "b": 4001}
-KINDS = ("original", "rattle")
+KINDS = ("original", "later", "rattle")
+# A later version has the original's packages, so its image needs no network.
+RECIPE = f"""FROM {lab.IMAGE}
+RUN rm -rf apps/api/dist apps/api/src packages/*/dist packages/*/src packages/database/prisma && find apps packages -name '*.tsbuildinfo' -delete
+ADD game.tar /game/
+RUN npm run build:api
+"""
 VERBS = ("pause", "unpause", "kill", "start", "restart")
 ADDRESS = {"HOST": "127.0.0.1", "TRUST_PROXY": "1", "ALLOW_INSECURE_DATABASE": "1", "NODE_ENV": "production", "LOG_LEVEL": "info",
            "REDIS_URL": "redis://localhost:6379", "CORS_ORIGINS": "http://127.0.0.1:3002"}
@@ -31,9 +39,29 @@ def scenarios():
     return sorted(path.stem for path in (HERE / "scenarios").glob("*.mjs"))
 
 
-def server(docker, kind, port, network, opt):
+def playable(kinds):
+    """The original does not know the table that `numbers` changes."""
+    return [name for name in scenarios() if name != "numbers" or "original" not in kinds]
+
+
+def later(docker, game, name):
+    """The full name of a later commit, the image of its server and the migrations that it adds, all from the Git objects."""
+    git = ["git", "-C", str(game)]
+    commit = _run(*git, "rev-parse", "--verify", name + "^{commit}")
+    since = [*git, "diff", "--name-only", "--diff-filter=d", schema.PINNED_COMMIT, commit, "--"]
+    if _run(*since, "package-lock.json"):
+        raise CommandError(f"{name} has other packages than the original")
+    image = f"{lab.IMAGE.split(':')[0]}:{commit[:8]}"
+    source = subprocess.check_output([*git, "archive", "--format=tar", commit, *lab.ARCHIVE])
+    _run(*docker, "build", "--quiet", "--pull=false", "--network", "none", "-t", image, "-",
+         data=lab.tar({"Dockerfile": RECIPE.encode(), "game.tar": source}), timeout=900)
+    added = _run(*since, "packages/database/prisma/migrations").splitlines()
+    return commit, image, "\n".join(_run(*git, "show", f"{commit}:{path}") for path in added).encode()
+
+
+def server(docker, kind, port, network, opt, image):
     env, files = {**lab.SERVER_ENV, "PORT": str(port)}, None
-    if kind == "original":
+    if kind != "rattle":
         env |= lab.ORIGINAL_ENV | lab.ORIGINAL_SETTINGS | {"DATABASE_URL": lab.DATABASE + lab.POOL}
         entry, command = "node", ["/game/apps/api/dist/index.js"]
     else:
@@ -41,7 +69,8 @@ def server(docker, kind, port, network, opt):
         if env.get("SHARED_WORLD") == "1":
             env["ALLOW_INSECURE_REDIS"] = "1"
         entry, command, files = "/tmp/server", [], lab.tar({"server": opt.server.read_bytes()})
-    return container(docker, lab.IMAGE, ["--init", *lab.env_args(env), "--entrypoint", entry], command, network=network, archive=files)
+    return container(docker, image if kind == "later" else lab.IMAGE, ["--init", *lab.env_args(env), "--entrypoint", entry], command,
+                     network=network, archive=files)
 
 
 def running(docker, cid):
@@ -69,17 +98,26 @@ def main(argv=None):
     parser.add_argument("--game", type=Path, default=Path("game"), help="Git repo containing 49b2bb4e")
     parser.add_argument("--server", type=Path, help="Linux x86-64 program for every `rattle`")
     parser.add_argument("--server-env", action="append", default=[], metavar="NAME=VALUE")
+    parser.add_argument("--later", metavar="COMMIT", help="version of the TypeScript server for every `later`")
     parser.add_argument("--logs", type=Path, help="folder for what both servers have written")
     parser.add_argument("first", choices=KINDS)
     parser.add_argument("second", choices=KINDS)
     parser.add_argument("scenario", nargs="*", help="one or more of: " + ", ".join(scenarios()))
     opt = parser.parse_args(argv)
-    kinds, names = {"a": opt.first, "b": opt.second}, opt.scenario or scenarios()
+    kinds = {"a": opt.first, "b": opt.second}
+    names = opt.scenario or playable(kinds.values())
     if unknown := set(names) - set(scenarios()):
         parser.error("unknown scenario " + ", ".join(sorted(unknown)))
+    if not set(names) <= set(playable(kinds.values())):
+        parser.error("the original cannot play `numbers`, `later` can")
     if "rattle" in kinds.values() and not opt.server:
         parser.error("`rattle` needs --server PROGRAM")
+    if "later" in kinds.values() and not opt.later:
+        parser.error("`later` needs --later COMMIT")
     docker = local_docker()
+    commit, image, tables = None, None, NUMBERS.read_bytes()
+    if "later" in kinds.values():
+        commit, image, tables = later(docker, opt.game, opt.later)
     with ExitStack() as stack:
         home = stack.enter_context(container(docker, PG_IMAGE, [
             "--tmpfs", lab.PG_DATA + ":rw,nosuid,nodev,size=2g", "-e", f"POSTGRES_DB={schema.TARGET_DATABASE}", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
@@ -91,14 +129,17 @@ def main(argv=None):
         service.wait()
         service.sql(schema.bootstrap(opt.game), timeout=120)
         service.sql(schema.validation(), timeout=60)
+        service.sql(tables, timeout=60)
         player = stack.enter_context(container(docker, lab.IMAGE, [*lab.env_args(lab.SERVER_ENV | lab.ORIGINAL_ENV), "--entrypoint", "sleep"],
                                                ["infinity"], network=network))
         inside = [*docker, "exec", "-i", player]
         files = {"together/" + path.relative_to(HERE).as_posix(): path.read_bytes() for path in HERE.rglob("*.mjs")}
         _run(*inside, "tar", "-xf", "-", "-C", "/game", data=lab.tar(files), timeout=60)
         _run(*inside, "node", "-r", "tsx/cjs", "packages/database/prisma/seed.ts", timeout=300)
-        servers = {name: stack.enter_context(server(docker, kind, PORTS[name], network, opt)) for name, kind in kinds.items()}
-        code = play([*inside, "env", "KINDS=" + " ".join(kinds.values()), "node", "together/run.mjs", *names], docker, {"redis": redis, **servers})
+        servers = {name: stack.enter_context(server(docker, kind, PORTS[name], network, opt, image)) for name, kind in kinds.items()}
+        # The older scenarios expect the same of a later version as of the original.
+        code = play([*inside, "env", "KINDS=" + " ".join(kinds.values()).replace("later", "original"), "node", "together/run.mjs", *names],
+                    docker, {"redis": redis, **servers})
         alive = {}
         for name, cid in servers.items():
             said = subprocess.run([*docker, "logs", cid], capture_output=True, timeout=60)
@@ -108,7 +149,7 @@ def main(argv=None):
             if not alive[name]:
                 print(f"Server {name} has ended by itself.", said.stderr.decode("utf-8", "replace")[-2000:], file=sys.stderr)
                 code = code or 1
-    print(json.dumps({"pair": "-".join(kinds.values()), "requested": names, "running": alive, "exit": code}))
+    print(json.dumps({"pair": "-".join(kinds.values()), "later": commit, "requested": names, "running": alive, "exit": code}))
     return code
 
 

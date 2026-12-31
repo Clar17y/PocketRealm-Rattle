@@ -1,0 +1,68 @@
+
+fn foe(theme: u32, id: u32) -> Result<Foe, &'static str> {
+    Ok(super::foe(id, enemy(theme, id).ok_or("unknown enemy")?))
+}
+
+fn calls(theme: u32) -> [Enemy; 2] { [5, 6].map(|kind| enemy(theme, kind).unwrap()) }
+
+/// One round of a member and one enemy, with the health that each has left. The first draws of neighbouring
+/// seeds are nearly equal, so trials take seeds that lie far apart.
+fn duel(own: Enemy, trial: u32) -> (u32, u32) {
+    let seed = trial * 21_000_000;
+    let mut foes = vec![super::foe(0, own)];
+    let mut party = [member(125)];
+    party[0].slots = vec![rotations::plain(0)];
+    party[0].fighter.stats.accuracy = 20;
+    advance(&Room { theme: 0, hazard: false, calls: calls(0) }, 1, &mut foes, &mut party, seed).unwrap();
+    (party[0].hp, foes.first().map_or(0, |f| f.hp))
+}
+
+#[test]
+fn armour_and_blows_of_one_point_come_from_the_room() {
+    let own = Enemy { cap: 5000, defence: 1_000_000, magic_defence: 1_000_000, low: 1, high: 1, ..enemy(0, 0).unwrap() };
+    let (mut hurt, mut struck) = (0, 0);
+    for trial in 0..60 {
+        let (hp, left) = duel(own, trial);
+        assert!(hp == 124 || hp == 125);
+        assert!(left == 4999 || left == 5000);
+        hurt += 125 - hp;
+        struck += 5000 - left;
+    }
+    assert!(hurt > 0 && struck > 0);
+}
+
+#[test]
+fn a_mighty_enemy_fells_with_one_blow() {
+    let own = Enemy { low: 100_000, high: 100_000, accuracy: 1_000_000, ..enemy(0, 0).unwrap() };
+    let fallen = (0..60).filter(|&trial| duel(own, trial).0 == 0).count();
+    assert!(fallen > 30);
+}
+
+#[test]
+fn a_nimble_enemy_is_hit_less_often() {
+    let spider = enemy(0, 0).unwrap();
+    let hits = |dodge: u32| (0..200).filter(|&trial| duel(Enemy { dodge, ..spider }, trial).1 < spider.cap).count();
+    assert!(hits(1_000_000) < hits(0));
+}
+
+#[test]
+fn a_boss_turns_at_half_of_its_own_health() {
+    let queen = Enemy { cap: 10_000, ..enemy(0, FINAL).unwrap() };
+    for (hp, phase) in [(5001, 1), (5000, 2), (2501, 2), (2500, 3)] {
+        let mut boss = super::foe(FINAL, queen);
+        boss.hp = hp;
+        turn_boss(&mut boss).unwrap();
+        assert_eq!((boss.hp, boss.phase), (hp, phase));
+    }
+}
+
+#[test]
+fn a_called_enemy_has_the_numbers_of_the_call() {
+    let [first, second] = calls(2);
+    let pool = [Enemy { cap: 11, low: 3, ..first }, Enemy { cap: 22, low: 4, ..second }];
+    let mut called: Vec<Foe> = Vec::new();
+    summon(&pool, 1, 0, &mut called, 9).unwrap();
+    let mut seen: Vec<_> = called.iter().map(|f| (f.id % 8, f.hp, f.own.cap, f.own.low)).collect();
+    seen.sort();
+    assert_eq!(seen, [(5, 11, 11, 3), (6, 22, 22, 4)]);
+}

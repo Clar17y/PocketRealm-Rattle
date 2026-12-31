@@ -51,7 +51,7 @@ It submits the write once for `chat:send`. Other event names return `None`.
   event appears in the friends recording. The server stores push subscriptions and reads Discord links.
   With push enabled a scout names the signed-in player and notifies the target, even on a self-scout.
   A challenge notifies the defender with the match ID. With the bot key set, both actions can also
-  queue a Discord notice. If the attacker beats a human defender, neither server sends either notice.
+  queue a Discord notice. If the attacker beats another player, the original sends neither. This server does.
   Friendly spars send the defender a system letter only.
   An unread match or scout dated before 1970 can fail its page while still counting as unread.
   Acknowledgements write only unread rows, so repeating one skips rows already marked read.
@@ -71,11 +71,10 @@ streaks and the match. Account roles from the database govern cooldown and ratin
 For an unarmed Arena attacker, the reply and saved match group weapon damage and costs
 under the strongest combat skill. The displayed style stays melee.
 Combat uses `onlinefighters` preparation and log mapping and the `pvp` kernel. The adapter
-requires equipment and plans representable by the kernel. After a win against a human, the
-attacker gets the saved result with status 200. Neither side receives quest, badge or guild
-credit, matching the writes before the original failed. For a draw, a successful defence or
-a fight against a bot, damage advances quests. Only wins count for guild contracts and
-settlement comes last. The live result retains full precision.
+requires equipment and plans representable by the kernel. After every fight the damage of each
+side advances its quests. A win also counts for achievements, quests and the contract of the winner's guild,
+even [against another player](../../REPAIRS.md#beating-another-player-counts). Settlement comes last.
+The live result retains full precision.
 The attacker's damage by skill contains the wounds that go on, each under the skill of the action that dealt it last.
 The stored match and subsequent history responses use 16 significant digits for fractions.
 
@@ -95,6 +94,8 @@ and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
   skills and 200 fewer turns.
 - In `challenge-revenge-b-vs-a` a saved victory returns 200. The original returned 500.
   A saved human victory in `push-matches` also returns 200 where the original returned 500.
+  Both have the [credit and the notices](../../REPAIRS.md#beating-another-player-counts) of every other fight.
+  So the achievement Gladiator comes with the victory in `winner` and no longer with the later one in `beat-bot`.
   In `race-challenge-c` both wins count toward rating and streak. The second match starts
   at the updated rating, which also appears when `notif-read-all-c` acknowledges the match.
   The bridge checks current zone membership. The original sent Gladiator announcements to former listeners

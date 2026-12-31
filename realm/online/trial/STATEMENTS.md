@@ -8,6 +8,7 @@ measures again and changes both. Each case restores its own public rows for play
 The clock is fixed. The measured HTTP requests reuse their recorded IDs. The defeat uses
 one HP in the recorded danger zone. The rounds add seeded bots in ID order.
 The boss survives the first round. Chat measures a send through receipt of the live message.
+The database also has the [shared numbers](../numbers.sql). A journey and putting gear on read them with two statements.
 
 The server connection requests PostgreSQL's statement log with parameter values disabled.
 Count executions, including transaction control, and check against completions. A rejected
@@ -33,10 +34,10 @@ to find the viewer's place and reads the viewer's crown counts separately.
 | gather | 58 | 56 | 176 |
 | craft | 60 | 58 | 58 |
 | repair | 12 | 10 | 6 |
-| equip | 15 | 13 | 31 |
+| equip | 17 | 15 | 39 |
 | buy | 11 | 9 | 9 |
 | quest board | 4 | 0 | 5 |
-| travel | 75 | 73 | 164 |
+| travel | 77 | 75 | 172 |
 | guild | 5 | 0 | 3 |
 | contribute | 14 | 12 | 23 |
 | boss signup | 20 | 18 | 12 |

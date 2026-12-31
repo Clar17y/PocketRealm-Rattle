@@ -1,0 +1,58 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+use Rattle.onlinenumbers.crate.needs as needs
+from Rattle.onlinenumbers.specs use Rising, after, ambushes, next, rising
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌-◌, ◌%◌, ◌<◌
+from native.Bool use ltb
+from std.Bool use cond
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+
+gap : (done turns : ℕ) → done < turns → turns - done ≡ suc (turns - suc done)
+gap done turns fits = omega only (fits)
+
+-- The ambushes ahead are those of the next turn and of the turns behind it.
+ahead : (bar word done turns : ℕ) → done < turns
+    → ambushes bar word done (turns - done)
+      ≡ cond (ltb (next word) bar) (suc done ∷ ambushes bar (next word) (suc done) (turns - suc done))
+          (ambushes bar (next word) (suc done) (turns - suc done))
+ahead bar word done turns fits = ap (ambushes bar word done) (gap done turns fits)
+
+words : (word done turns : ℕ) → done < turns → after word (turns - done) ≡ after (next word) (turns - suc done)
+words word done turns fits = ap (after word) (gap done turns fits)
+
+pub road-loop-i-preserved {𝓁} : needs.road-loop-i-preserved-goal {𝓁}
+road-loop-i-preserved known =
+    let turns = known.args.turns in
+    let bar = known.args.bar in
+    let done = known.loop-i.i in
+    let word = known.loop-i.word in
+    let under : done < turns = known.loop-i-test.is in
+    let more : (done + 1) % 4294967296 ≡ suc done = omega only (under, known.ranges.turns) in
+    let drawn : known.next-word.result ≡ next word = known.next-word.ensures.step in
+    let later = ambushes bar (next word) (suc done) (turns - suc done) in
+    let same : ambushes bar known.next-word.result ((done + 1) % 4294967296) (turns - (done + 1) % 4294967296) ≡ later =
+      ap₂ (λ w i. ambushes bar w i (turns - i)) drawn more in
+    let split = ahead bar word done turns under in
+    let written = known.loop-i.invariant.2 in
+    ( grind,
+      omega only (under, more),
+      (elim known.if-word-bar.branch [
+          | inl way ↦ grind (append_assoc, way, same, split, written, drawn, more)
+          | inr way ↦ grind (way, same, split, written, drawn)
+        ]),
+      ap₂ (λ w i. after w (turns - i)) drawn more ∙ sym (words word done turns under) ∙ known.loop-i.invariant.3 )
+
+pub road-returns-clause-ambushes {𝓁} : needs.road-returns-clause-ambushes-goal {𝓁}
+road-returns-clause-ambushes known =
+    let none : known.args.turns - known.loop-i.i ≡ 0 = omega only (known.loop-i-test.is) in
+    let nothing : ambushes known.args.bar known.loop-i.word known.loop-i.i (known.args.turns - known.loop-i.i) ≡ [] =
+      ap (ambushes known.args.bar known.loop-i.word known.loop-i.i) none in
+    sym (append-nil known.loop-i.hits) ∙ ap (λ rest. known.loop-i.hits ++ rest) (sym nothing) ∙ known.loop-i.invariant.2
+
+pub road-returns-clause-order {𝓁} : needs.road-returns-clause-order-goal {𝓁}
+road-returns-clause-order known =
+    subst (Rising 0 known.args.turns) (sym (road-returns-clause-ambushes known))
+      (rising known.args.bar known.args.seed 0 known.args.turns known.args.turns omega)

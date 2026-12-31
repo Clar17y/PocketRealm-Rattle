@@ -1,99 +1,100 @@
-//! The catalogue is defined in expeditionDefinitions.ts. Item identity and durability come from the seed tables.
+//! expeditionShopService.ts. Names and prices are fixed. The item template with the name holds the bonuses. REPAIRS.md
 use json::{Json, object};
-use onlineparts::{encode, json, refused};
+use onlineparts::{json, refused};
 use onlineworks::{Done, Fault, Tx, Work};
 use rows::{Record, items::Item};
+use std::collections::HashMap;
 
-struct Piece {
-    index: u32,
-    name: &'static str,
-    slot: &'static str,
-    stats: Json,
+const SLOTS: [&str; 5] = ["head", "chest", "gloves", "legs", "boots"];
+
+/// Three sets with a piece for each of `SLOTS`. The bonuses for two and four pieces are only a text.
+struct Set { id: &'static str, names: [&'static str; 5], two: &'static str, four: &'static str }
+
+const SETS: [Set; 3] = [
+    Set { id: "vanguard", two: "+10% max HP", four: "Counter triggers AoE taunt",
+        names: ["Vanguard Helm", "Vanguard Cuirass", "Vanguard Gauntlets", "Vanguard Greaves", "Vanguard Sabatons"] },
+    Set { id: "sharpshooter", two: "+10% crit chance", four: "15% double-hit",
+        names: ["Sharpshooter Hood", "Sharpshooter Vest", "Sharpshooter Bracers", "Sharpshooter Leggings", "Sharpshooter Treads"] },
+    Set { id: "arcanist", two: "+15% mana regen", four: "Heal splash 30% to lowest HP",
+        names: ["Arcanist Circlet", "Arcanist Robes", "Arcanist Wraps", "Arcanist Trousers", "Arcanist Slippers"] },
+];
+
+struct Piece { set: &'static Set, name: &'static str, slot: &'static str, price: u32 }
+
+impl Piece {
+    fn id(&self) -> String { format!("{}_{}", self.set.id, self.slot) }
 }
 
-fn piece(id: &str) -> Option<Piece> {
-    let (index, name, slot, stats) = match id {
-        "vanguard_head" => (0u32, "Vanguard Helm", "head", object! { "defence": 12u32, "maxHp": 30u32 }),
-        "vanguard_chest" => (1u32, "Vanguard Cuirass", "chest", object! { "defence": 18u32, "maxHp": 50u32 }),
-        "vanguard_gloves" => (2u32, "Vanguard Gauntlets", "gloves", object! { "defence": 8u32, "maxHp": 20u32 }),
-        "vanguard_legs" => (3u32, "Vanguard Greaves", "legs", object! { "defence": 14u32, "maxHp": 40u32 }),
-        "vanguard_boots" => (4u32, "Vanguard Sabatons", "boots", object! { "defence": 8u32, "maxHp": 20u32 }),
-        "sharpshooter_head" => (5u32, "Sharpshooter Hood", "head", object! { "accuracy": 8u32, "critChance": 3u32, "critDamage": 5u32 }),
-        "sharpshooter_chest" => (6u32, "Sharpshooter Vest", "chest", object! { "accuracy": 12u32, "critChance": 5u32, "critDamage": 8u32 }),
-        "sharpshooter_gloves" => (7u32, "Sharpshooter Bracers", "gloves", object! { "accuracy": 5u32, "critChance": 2u32, "critDamage": 3u32 }),
-        "sharpshooter_legs" => (8u32, "Sharpshooter Leggings", "legs", object! { "accuracy": 10u32, "critChance": 4u32, "critDamage": 6u32 }),
-        "sharpshooter_boots" => (9u32, "Sharpshooter Treads", "boots", object! { "accuracy": 5u32, "critChance": 2u32, "critDamage": 3u32 }),
-        "arcanist_head" => (10u32, "Arcanist Circlet", "head", object! { "magicDefence": 10u32, "attack": 6u32 }),
-        "arcanist_chest" => (11u32, "Arcanist Robes", "chest", object! { "magicDefence": 16u32, "attack": 10u32 }),
-        "arcanist_gloves" => (12u32, "Arcanist Wraps", "gloves", object! { "magicDefence": 6u32, "attack": 4u32 }),
-        "arcanist_legs" => (13u32, "Arcanist Trousers", "legs", object! { "magicDefence": 12u32, "attack": 8u32 }),
-        "arcanist_boots" => (14u32, "Arcanist Slippers", "boots", object! { "magicDefence": 6u32, "attack": 4u32 }),
-        _ => return None,
-    };
-    Some(Piece { index, name, slot, stats })
+fn pieces() -> impl Iterator<Item = Piece> {
+    SETS.iter().flat_map(|set| set.names.iter().zip(SLOTS).zip(0u32..).map(move |((name, slot), i)| {
+        Piece { set, name, slot, price: raids::price(i) }
+    }))
 }
 
-fn catalogue() -> Work<Json> {
-    let mut items = Vec::new();
-    for (set, two, four) in [
-        ("vanguard", "+10% max HP", "Counter triggers AoE taunt"),
-        ("sharpshooter", "+10% crit chance", "15% double-hit"),
-        ("arcanist", "+15% mana regen", "Heal splash 30% to lowest HP"),
-    ] {
-        for slot in ["head", "chest", "gloves", "legs", "boots"] {
-            let id = format!("{set}_{slot}");
-            let item = piece(&id).ok_or(Fault::BadRow)?;
-            items.push(object! {
-                "id": id, "setId": set, "name": item.name, "slot": slot, "tokenCost": raids::price(item.index % 5),
-                "stats": item.stats, "setBonus2pc": two, "setBonus4pc": four
-            });
-        }
+/// Does the shop sell an item of this name for this slot?
+pub fn sold(name: &str, slot: &str) -> bool { pieces().any(|piece| piece.name == name && piece.slot == slot) }
+
+struct Template { id: String, wear: i32, stats: Json }
+
+/// The item template of each name. One of the player's season comes before the permanent one, then the smallest id counts.
+fn templates(tx: &mut Tx<'_>, season: Option<&str>) -> Work<HashMap<String, Template>> {
+    let names: Vec<String> = pieces().map(|piece| piece.name.to_string()).collect();
+    let mut found = HashMap::new();
+    for row in &tx.ask("SELECT DISTINCT ON (name) name,id,max_durability,base_stats::text FROM item_templates
+        WHERE name=ANY($1::text[]) AND (season_id IS NULL OR season_id=$2::text) ORDER BY name,season_id,id", &[&names, &season])? {
+        found.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, Template {
+            id: rowbase::text(row, 1)?.ok_or(Fault::BadRow)?, wear: rowbase::int(row, 2)?.ok_or(Fault::BadRow)?,
+            stats: rowbase::text(row, 3)?.and_then(|raw| json::read(raw.as_bytes())).ok_or(Fault::BadRow)?,
+        });
     }
-    Ok(Json::List(items))
+    Ok(found)
 }
 
 pub fn visit(tx: &mut Tx<'_>, player: &str, buy: Option<&str>, request: &str) -> Work<Done> {
     let fail = |status, code, message: &str| refused(&api::refusal(status, code, message), request);
-    let rows = tx.ask("SELECT p.expedition_tokens, z.zone_type FROM players p LEFT JOIN zones z ON z.id=p.current_zone_id
+    let rows = tx.ask("SELECT p.expedition_tokens, z.zone_type, p.season_id FROM players p LEFT JOIN zones z ON z.id=p.current_zone_id
         WHERE p.id=$1::text", &[&player])?;
     let Some(row) = rows.get(0) else { return Ok(fail(404, "NOT_FOUND", "Player not found")) };
     let balance = rowbase::int(row, 0)?.ok_or(Fault::BadRow)?;
+    let season = rowbase::text(row, 2)?;
     let Some(id) = buy else {
-        return Ok(json(200, &object! { "items": catalogue()?, "tokens": f64::from(balance) }));
+        let mut found = templates(tx, season.as_deref())?;
+        // Nobody can buy an item without a template.
+        let items = pieces().filter_map(|piece| found.remove(piece.name).map(|template| object! {
+            "id": piece.id(), "setId": piece.set.id, "name": piece.name, "slot": piece.slot, "tokenCost": piece.price,
+            "setBonus2pc": piece.set.two, "setBonus4pc": piece.set.four, "stats": template.stats
+        })).collect();
+        return Ok(json(200, &object! { "items": Json::List(items), "tokens": f64::from(balance) }));
     };
-    let Some(item) = piece(id) else { return Ok(fail(400, "INVALID_ITEM", "Invalid shop item")) };
-    let price = raids::price(item.index % 5);
-    if balance < price as i32 { return Ok(fail(400, "INSUFFICIENT_TOKENS", "Insufficient expedition tokens")); }
+    let Some(piece) = pieces().find(|piece| piece.id() == id) else { return Ok(fail(400, "INVALID_ITEM", "Invalid shop item")) };
+    if balance < piece.price as i32 { return Ok(fail(400, "INSUFFICIENT_TOKENS", "Insufficient expedition tokens")); }
     if rowbase::text(row, 1)?.as_deref() != Some("town") {
         return Ok(fail(400, "NOT_IN_TOWN", "Must be in a town to use the expedition shop"));
     }
     let bag = onlinebag::state(tx, player)?;
     if bag.used_slots >= bag.capacity { return Ok(fail(400, "INVENTORY_FULL", "Inventory is full")); }
-    let templates = tx.ask("SELECT id, max_durability FROM item_templates WHERE name=$1::text LIMIT 1", &[&item.name])?;
-    let Some(template) = templates.get(0) else {
+    let Some(template) = templates(tx, season.as_deref())?.remove(piece.name) else {
         return Ok(fail(500, "TEMPLATE_NOT_FOUND", "Item template not found — expedition shop items must be seeded"));
     };
-    let durability = rowbase::int(template, 1)?.and_then(|n| n.checked_mul(2)).ok_or(Fault::BadRow)?;
+    let durability = template.wear.checked_mul(2).ok_or(Fault::BadRow)?;
     let changed = tx.ask("UPDATE players SET expedition_tokens=expedition_tokens-$2::integer
-        WHERE id=$1::text AND expedition_tokens >= $2::integer RETURNING expedition_tokens", &[&player, &price])?;
+        WHERE id=$1::text AND expedition_tokens >= $2::integer RETURNING expedition_tokens", &[&player, &piece.price])?;
     let Some(after) = changed.get(0) else { return Ok(fail(400, "INSUFFICIENT_TOKENS", "Insufficient expedition tokens")) };
     let created = Item {
-        owner_id: player.into(), template_id: rowbase::text(template, 0)?.ok_or(Fault::BadRow)?,
-        rarity: "epic".into(), current_durability: Some(f64::from(durability)), max_durability: Some(durability),
-        bonus_stats: Some(encode(&item.stats)), is_soulbound: true, ..Default::default()
+        owner_id: player.into(), template_id: template.id, rarity: "epic".into(), current_durability: Some(f64::from(durability)),
+        max_durability: Some(durability), is_soulbound: true, ..Default::default()
     }.create(tx, &["rarity", "is_soulbound"])?;
     Ok(json(200, &object! {
-        "item": object! { "id": created.id, "name": item.name, "slot": item.slot, "rarity": "epic", "isSoulbound": true },
+        "item": object! { "id": created.id, "name": piece.name, "slot": piece.slot, "rarity": "epic", "isSoulbound": true },
         "tokensRemaining": f64::from(rowbase::int(after, 0)?.ok_or(Fault::BadRow)?)
     }))
 }
 
 #[test]
 fn sets_and_prices() {
-    let Json::List(items) = catalogue().unwrap() else { panic!() };
-    assert_eq!(items.len(), raids::PIECES as usize);
-    for (i, item) in items.iter().enumerate() {
-        let Some(Json::Text(id)) = item.get("id") else { panic!() };
-        assert_eq!(piece(id).unwrap().index, i as u32);
-    }
+    let all: Vec<_> = pieces().map(|piece| (piece.id(), piece.price)).collect();
+    assert_eq!(all.len(), raids::PIECES as usize);
+    assert_eq!(all.first().map(|(id, price)| (id.as_str(), *price)), Some(("vanguard_head", 80)));
+    assert_eq!(all.get(8).map(|(id, price)| (id.as_str(), *price)), Some(("sharpshooter_legs", 100)));
+    assert!(sold("Arcanist Slippers", "boots") && !sold("Arcanist Slippers", "head") && !sold("Iron Boots", "boots"));
 }

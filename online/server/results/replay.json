@@ -1,14 +1,14 @@
 {
-  "checksum": "43a4e73dc4d87a386545fabf6f2c0e7d8c0b58bd0be60b22a05f0b03060d9453",
+  "checksum": "a5a71d05b4740f7bbf23fe32a1c231fb4a0f1b7794c826546b41a5104c2d178e",
   "failed": [],
   "image": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
-  "input": "f039c2b2fe13c32c2d3835275f3750ec471092a917fa71f70c4b016db213ebea",
-  "log": "d18abd15b780c907b6e875f33b0111d84378d29c57a1a098c6e68245c985eb96",
+  "input": "a0afe51528e33dab429a3137101382b91773657119697154846cdd38ba1dab4b",
+  "log": "d5659ec20dc2543dab6872cd6d5d40abd93112702b03b4d1a69f9bd45a374253",
   "programs": {
     "botstandstill": "a781df8fb0be64171f7c87ab729c8b451e10dcf85957c44951f322d012989ad9",
     "discordbot": "d93361cb1017c4f238e2af067e1baf9ca1f34d42d5caaca497cf1b37fe598d32",
-    "online": "d506a6af0acc1a65f0e212a114d8370f970d7c0bd293e4c7c52058ed288917c2",
-    "standstill": "063a9bc5653915150886212997bd045e542d763f0f408e4f7f90068525181e53"
+    "online": "abdb839a8a26b94104e17799cc58303724971f99b2f3b81cf8fa145448c84c23",
+    "standstill": "db84e17d31d23e925495cd042908700d57a1b701eabc4c8abc0054cf7591bebd"
   },
   "result": {
     "admin": {
@@ -67,8 +67,8 @@
       "steps": 55
     },
     "conquest": {
-      "changed": 0,
-      "fields": 0,
+      "changed": 2,
+      "fields": 30,
       "steps": 17
     },
     "contention": {
@@ -232,8 +232,8 @@
       "steps": 5
     },
     "expedition": {
-      "changed": 1,
-      "fields": 1,
+      "changed": 3,
+      "fields": 17,
       "steps": 84
     },
     "finale": {
@@ -497,8 +497,8 @@
       "steps": 3
     },
     "push-matches": {
-      "changed": 1,
-      "fields": 25,
+      "changed": 2,
+      "fields": 36,
       "steps": 10
     },
     "push-noboss": {
@@ -624,9 +624,6 @@
     "seasons": {
       "changed": 2,
       "fields": 51,
-      "other_order": [
-        "season tie"
-      ],
       "steps": 39
     },
     "shop": {
@@ -715,8 +712,8 @@
       "steps": 150
     },
     "walk-odd-6": {
-      "changed": 0,
-      "fields": 0,
+      "changed": 1,
+      "fields": 15,
       "steps": 400
     },
     "walk-odd-limits": {
@@ -735,8 +732,8 @@
       "steps": 300
     },
     "walk-trade-2": {
-      "changed": 0,
-      "fields": 0,
+      "changed": 3,
+      "fields": 45,
       "steps": 301
     }
   },

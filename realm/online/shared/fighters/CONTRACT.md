@@ -43,7 +43,7 @@ It accepts zero and allows fractions only for `critChance` and `critDamage`. It 
 `magicPower` and `accuracy` value to 1,000 and every other value, including `critDamage`, to 65,535. It also adds up
 what a hero wears, broken pieces included, and reports over 1,000 of any of these four or over 65,535 health.
 A challenge returns 500 if quest tracking receives over 2,147,483,647 damage from one fighter.
-Spars skip this step, as do challenges where the attacker beats a human.
+Spars skip this step.
 A break leaves prepared combat bonuses intact. Room defeat uses maximum HP recalculated
 after wear. A broken main hand supplies only the weapon type.
 A weapon uses the hero's actual skill even below its requirement.

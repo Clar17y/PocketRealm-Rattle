@@ -24,7 +24,7 @@ It queues the letter only after commit.
 
 ## What the checks establish
 
-The build requires 60 passing test targets, each server and bot program byte-for-byte equal to its verdict,
+The build requires 61 passing test targets, each server and bot program byte-for-byte equal to its verdict,
 and no verdict axiom files. The [queue rules](../../realm/online/desk/src/lib.rt) specify which job
 may run and when a write may be retried. Other proofs cover selected calculations such as turn
 bounds, bag space and email limits. Proofs apply to those functions under their stated assumptions.
@@ -41,7 +41,7 @@ The API and live probes check early refusals, routing and live messages against 
 and generated cases. Other probes run the original's code for emails, game mail, friendships and player combat.
 
 A complete match covers the selected values after mapping IDs, sorting two inventory lists and comparing
-ETags by kind. In the replay 7020 steps match completely.
+ETags by kind. In the replay 7011 steps match completely.
 The API probe checks 2103 early refusals, 4927 routing decisions and 2265 generated cases.
 Of 163 requests needing state, the probe checks 4 for deferred field errors and skips the rest. It also
 skips 43 handled before field validation. A complete comparison requires 2503 live cases,
@@ -52,8 +52,8 @@ The server replay checks those separately.
 
 For these inputs the run counts were `sources` 1, `prove` 1, `compare` 1, `trials` 1, `replay` 1, `bot` 1, `faults` 1.
 The folder label tells whether the build cache folder already existed. After preparation, the latest `prove`
-run, including the build, proofs, tests and program checks, took 31 seconds in a folder with results of earlier builds, so a clean build can take longer.
-Its programs `online` with 12,156,624 bytes and `standstill` with 12,054,048 bytes ran in the trials.
+run, including the build, proofs, tests and program checks, took 33 seconds in a folder with results of earlier builds, so a clean build can take longer.
+Its programs `online` with 12,189,952 bytes and `standstill` with 12,083,104 bytes ran in the trials.
 Replay used `standstill`. The fault checks also used modified copies of both server programs.
 The trials, replay, paired bot and fault checks used PostgreSQL image `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d`.
 The two Alpine [speed tests](../reference/measurements/README.md) ran only the original. The eight that tested Rattle used
@@ -159,7 +159,7 @@ program or the original. The [rules for a shared world](../../realm/online/SHARE
 original. They fix who may play a round, what others remember of a player and the form of each live message.
 A server without this setting opens no connection to Redis.
 
-A [laboratory](../together/README.md) starts two servers on one empty database and plays ten scenes on both at the same
+A [laboratory](../together/README.md) starts two servers on one empty database and plays up to eleven scenes on both at the same
 time, among them casino rounds, boss and raid rounds, chat, weekly crowns, a stopped Redis and a killed server.
 Two originals are its measure. The page has the [results](../together/README.md#results), with the commit of the server that
 played. The reasons for what [two originals do not manage](../together/README.md#what-two-originals-do-not-manage) come
@@ -180,9 +180,40 @@ nobody who comes later. While Redis is away one chat message can end it, and aft
 restarted. The [rules](../../realm/online/SHARED.md)
 name the rest. Rattle looks back one day for unpaid roulette rounds with bets.
 
+### Shared numbers
+
+The chance of an ambush on a road, the levels for raids and the attribute points that gear asks for are
+[rows of a table](../../realm/online/NUMBERS.md) that every server of the database reads. Somebody can change them while the
+game runs. The strength of a raid monster comes from its row too, as for all other monsters. The original at `49b2bb4e` has
+these numbers in its code, asks for no points and knows no such table. So the replay runs without it, and this server then
+uses the original's numbers. The table begins with them too.
+
+[Ten trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
+every ambush of 40 roads for each of four chances with the dice, sign up below and at a raised level, and fight raids
+against changed monsters, also with a change in the middle of a raid. Heroes put on each kind of gear with enough points and
+with one too few. Sixty of them put plate on and take their points back in the same moment, and none may keep it.
+13 of the runtime faults below belong to these trials, and 6 of the proof faults to the
+[rules](../../realm/online/shared/numbers/CONTRACT.md). In the laboratory above the numbers change while two servers play.
+
+### Three repairs
+
+The original gives gear from hidden caches a rarity without its bonuses, and its raid shop sells nothing. A win over another
+player in the Arena ends in an error and counts for nothing. A later version repairs all three, and this server does
+[the same](../../realm/online/REPAIRS.md). The replay runs without the rows of the raid shop, so its list is empty there.
+No recorded cache holds such gear. Two recordings have a win over another player. In `push-matches` the replay shows the
+achievement and the notice, and `challenge-revenge-b-vs-a` shows only the saved answer. All are named differences.
+
+[Three trials](../../realm/online/trial/repairs.py) look at the caches and the shop. The first reads in the answers of 82 long trips
+what they found and when. From the dice it works out which items with which bonuses their caches hold, and compares that with
+the answers and the rows. In the second two players, one of them
+in a season, buy all fifteen items. Names, prices and texts must be the ones that the original recorded, the bonuses those of
+the rows. The third runs the start check. 13 of the runtime faults below belong to these three. Three more belong to the
+Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
+(`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)).
+
 ### Trials and faults
 
-41 [trial scripts](steps.py) run in 69 fresh databases.
+43 [trial scripts](steps.py) run in 72 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
@@ -190,14 +221,14 @@ monster families appear in order across 9 wild zones.
 The 52 [core checks](../../realm/online/trial/check.py) race requests for the same player,
 cut connections before, during and after commit and verify receipts and balances.
 
-While one player waited for a lock, another completed 50 actions. The slowest took about 9 ms.
+While one player waited for a lock, another completed 50 actions. The slowest took about 12 ms.
 The trial counts each request to end a connection as a success without checking the result.
-During 1,237 actions it reported that it ended 22 connections in five cuts. 1,237 of the actions
+During 1,089 actions it reported that it ended 22 connections in five cuts. 1,089 of the actions
 returned `200`, and the receipt count rose by the same number. 0 returned `503 BUSY`.
 Each player finished with 1,000 turns minus one per success, plus zero to 30 turns.
 When the database stayed unreachable, the server reported an unknown result after about 15 seconds.
 The mixed game runs recorded 4 receipt probes after lost replies.
-The totals include requests the clients abandoned. In those runs 40 players made 3100 requests (slowest 1.485 s), 200 players made 9848 requests (slowest 1.997 s).
+The totals include requests the clients abandoned. In those runs 40 players made 2980 requests (slowest 1.286 s), 200 players made 9448 requests (slowest 2.083 s).
 
 The logs must contain 14 specific [recovery results](steps.py) across registration,
 exploration, battle, guild settlement, mail and season transfers. The checks include a failed
@@ -214,10 +245,10 @@ Warm-up also counts against the request limit, so its timings cannot establish t
 The trial-only spend route is exempt. The trials do not establish capacity limits.
 Long lock waits, a costly character or a large ranking scan can still miss a deadline.
 
-Of 39300 timed reads, 39300 hit the request limit.
-All 8941 writes that began and ended in the timed phase returned 200. Their 95th percentile was 2.6 ms.
-In the [scale trial](../../realm/online/trial/awards_scale.py) the first public ranking summary took 18.5 ms at 1,000, 65.1 ms at 5,000, 264.4 ms at 20,000
-characters. With 20,000 permanent characters the slower of its two weekly jobs took 4.808 seconds. The
+Of 38139 timed reads, 38139 hit the request limit.
+All 8152 writes that began and ended in the timed phase returned 200. Their 95th percentile was 2.94 ms.
+In the [scale trial](../../realm/online/trial/awards_scale.py) the first public ranking summary took 26.5 ms at 1,000, 77.1 ms at 5,000, 382.5 ms at 20,000
+characters. With 20,000 permanent characters the slower of its two weekly jobs took 6.187 seconds. The
 [flood trial](../../realm/online/trial/awards_flood.py) compares a weekly job running alone with one running
 while one address keeps asking for rankings.
 Closing a separate season of the size of the scale trial took 2 requests.
@@ -225,10 +256,10 @@ The trial delayed ranking inserts during the first request and restarted the ser
 Merging a season of 1,000 characters took 2 requests. The slowest took 6.01 seconds.
 The trial held a lock on one player during the first request.
 With 3,000 characters blocked by existing bets, the server transferred the remaining
-50 in 0.584 seconds of merge requests. With only blocked characters left, the next
+50 in 0.685 seconds of merge requests. With only blocked characters left, the next
 request waited for the expedition lock and ran 14 statements without transferring anyone.
 In a separate [roulette trial](../../realm/online/trial/office.py), paying 3,000 winners
-took 26 statements and 0.382 seconds. The trial checked balances, payouts and new achievements.
+took 26 statements and 0.482 seconds. The trial checked balances, payouts and new achievements.
 
 On `2e673563` the [earlier run](results/scale-sample.json) measured the public summary after a full weekly job.
 It took 64.8 ms at 1,000, 657.6 ms at 5,000, 2,423.5 ms at 20,000 characters. Each time covers one read. The new page trial seeds five baselines instead, so
@@ -251,12 +282,12 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 201 | 9,248 | 5.576 |
 | 200 | 202 | 9,048 | 5.914 |
 
-The [checks](controls.py) in the [saved plan](results/baseline.json) require 127 edits to fail at the intended proof clause,
-91 harmless edits to build and 122 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 6 by `discord_desk.py`, 4 by `discord_links.py`, 6 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 8 by `rounds.py`, 2 by `settle.py`, 19 by `shared_world.py`, 10 by `storm.py`).
+The [checks](controls.py) in the [saved plan](results/baseline.json) require 133 edits to fail at the intended proof clause,
+92 harmless edits to build and 151 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 13 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 13 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
-the handling of broken expeditions and the rules for a shared world.
+the handling of broken expeditions, the rules for a shared world and the shared numbers.
 The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
 reward and a level change logged before the contract that earned it. The storm faults change
 stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
@@ -445,7 +476,9 @@ On one server, overlapping automatic orders for the same player and site cost tu
 after a lost reply can cost turns in the next room. Guild spending cannot exceed the treasury.
 Saving a guild specialization now returns success.
 The original could not encode the guild's `xp` in JSON. An attacker who beats another player in the Arena now gets
-the saved result. The original tried to update a missing `pvpWins` field after saving the match.
+the saved result, and the win counts. The original tried to update a missing `pvpWins` field after saving the match.
+Gear from hidden caches has its bonuses, and the raid shop sells its items ([three repairs](#three-repairs)).
+Some numbers can change while the game runs ([shared numbers](#shared-numbers)).
 Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on
 database locks, and in a shared world also on the locks of the original in Redis.
 Private PostgreSQL tables replace Redis for fights and pending loot. Refresh tokens stay in the public table.
@@ -457,7 +490,7 @@ recruitment gives `NO_THEMES`.
 ### Named replay differences
 
 An [earlier run](results/observations.json) of 71 suites on `a04b8f78` had only differences listed
-at the time, before the service suites. In the default order the [current](differences.json) list has 1323 fields at 98
+at the time, before the service suites. In the default order the [current](differences.json) list has 1440 fields at 107
 steps. The earlier run had 1027 at 82, with `casino` (stored bets) and `seasons` (season tie) in the other order.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
@@ -497,6 +530,7 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `closed` | `bet-busy` | The late bet sees betting closed after settlement. |
 | `closed` | `bad-loot` | The malformed Redis session has no corresponding stored loot. |
 | `closed` | `bad-loot-restored` | The repeated claim still sees no session. |
+| `conquest` | `tokens-a`, `tokens-b` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
 | `contention` | `competing-turns` | Three serialized exchanges spend 10, 11 and 12 turns in that order. Only the two intermediate replies change. Final gold and turns agree. |
 | `craftlimits` | `salvage-batch-race` | The first caller salvages the batch. The other finds no eligible items. |
 | `craftlimits` | `salvage-race` | The first caller salvages the item. The other sees a missing item. |
@@ -504,6 +538,8 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `craftlimits` | `forge-upgrade-sacrifice-race` | The second upgrade sees the consumed sacrifice missing. |
 | `discord-report-fields` | `min`, `repeat` | The reported screen contains only a space. After trimming it, the webhook uses `unknown` to keep the Screen field nonempty. |
 | `expedition` | `expedition-no-room-auto` | A refused auto-resolve keeps the deadline so the clock can end a broken run. The original clears it before reporting NO_ROOM. |
+| `expedition` | `expedition-shop-list` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
+| `expedition` | `expedition-shop-purchase-success` | The recording makes a row for this one item. The bonuses are in the row, and the bought item has none of its own. This row names two that no worn item counts. |
 | `found-odd` | `too-large` | A fight plan with a place above 2147483647 is refused before anything is written. The original fails at the database. |
 | `found-odd` | `change` | The same place in a change of the plan. |
 | `friends` | `friends-block-c-blocks-a` | Blocking removes the single pending request, leaving no reverse row to delete. |
@@ -529,7 +565,8 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `push-expired` | `defeat` | Player d has left the zone and receives only the world announcement. Two zone lines are missing. For current listeners the zone check changes delivery order and the matching of chat IDs. |
 | `push-expired` | `attack` | The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees. |
 | `push-launch` | `no-room` | The refused order leaves next_round_at intact. The original clears it before answering NO_ROOM. |
-| `push-matches` | `winner` | The original saved the win and then failed. The server returns the saved match. The cooldown and later bot match agree. |
+| `push-matches` | `beat-bot` | The achievement has come with the victory before. |
+| `push-matches` | `winner` | The original saved the win and then failed. The server returns the saved match, counts the win and sends the defender's notice. The cooldown agrees. |
 | `push-pvp` | `challenge-exact` | The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees. |
 | `push-rounds` | `auto` | With no enemies left alive the last room ends without playing a round, adding a summary or allocating skill points. |
 | `push-spawn` | `ordinary-mob` | The server rejects a Field Mouse as a boss. It creates no event, encounter or audit row and sends no push. |
@@ -553,6 +590,8 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `versions` | `admin-admin-turns-grant`, `boss-boss-signup-concurrent-ab`, `casino-exchange-success-a`, `combat-auto-resolve-room-1`, `combat-start-melee-victory`, `crafting-craft-no-turns`, `crafting-forge-reroll-no-turns-retry-3`, `crafting-salvage-batch-no-turns`, `crafting-salvage-no-turns-retry-2`, `expedition-expedition-recover-ko-success-retry-2`, `expedition-expedition-signup-2-b-retry-3`, `forage-hp-recover-success-retry-3`, `forage-hp-rest-success`, `forage-mine-partial`, `forage-resources-rest-stamina-retry-2`, `guild-guild-create-a`, `guild-guild-project-turns-player-a`, `inventory-repair-damaged-retry-2`, `inventory-repair-equipped-damaged`, `player-skillpoints-respec-success-retry-2`, `pvp-challenge-a-vs-b-retry-2`, `pvp-scout-b`, `quests-ach-claim-turns-retry-2`, `travel-explore` | The bank lock lets the action finish while other clients write. The original ran out of retries. |
 | `versions` | `travel-wild-travel` | The bank lock lets the action finish while other clients write. The original ran out of retries. Since `109f2681` the ambush log in `events` and `activity_logs` names the monster without its role. Since `29edbda6` the comparison sorts the new items in `stateUpdates`. |
 | `versions` | `crafting-forge-upgrade-no-turns-retry-3` | The bank lock lets the action finish while other clients write. The original ran out of retries. The two unchanged sacrifice identities appear in reversed deletion order in this run. |
+| `walk-odd-6` | `151-sensible` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
+| `walk-trade-2` | `6-outfits`, `230-expedition-shop`, `278-expedition-shop` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
 
 ### Limits outside those observations
 

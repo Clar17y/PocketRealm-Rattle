@@ -23,7 +23,8 @@ The latter changes the bank and inserts the audit row together. Both use the sam
    takes players and banks, asks `guilds` and locks those guilds. Recheck tentative targets. Return `Fault::Replan`
    if one moved outside the set. Never acquire an extra player late.
 5. In `run`, read through `Tx::ask` with fixed SQL and typed parameters. Calculate from fresh rows, `tx.now` and
-   `tx.rng` before writing. Call other rules with this transaction. Never submit a nested job.
+   `tx.rng` before writing. Read the [shared numbers](NUMBERS.md) once with `onlinenumbers::read` and use that value until
+   the end. Call other rules with this transaction. Never submit a nested job.
    Collect tax, experience and contracts in `onlinesettle::Dues`. Call `settle` (`settle_all` for several
    players) after the bank, pools, activity log and personal achievements. Expeditions use `settle_expeditions`.
    Guild projects log completion after settlement. See [the settlement trial](trial/settle.py).
@@ -50,6 +51,7 @@ the rule packages reached through BUILD labels including test dependencies, and 
 | [rows/outside](rows/outside) | Row types for push subscriptions and nine Discord tables. The other 77 tables use [rows](rows). |
 | [https](https/CONTRACT.md) | Shared trust roots, HTTPS deadlines, destination checks and bounded queues for the API process |
 | [link](link/CONTRACT.md) | The Redis of a [shared world](SHARED.md): questions, notices and what the other servers say |
+| [shared/numbers](shared/numbers/CONTRACT.md) | The [numbers](NUMBERS.md) that all servers of one database read from a table, the road that uses them, and what gear asks for |
 | [app payments](app/src/payments.rt) and [shared/champion](shared/champion/CONTRACT.md) | Checkout, confirmation and the grant shared with webhooks and administrator actions |
 | [push](push/CONTRACT.md) | Select opted-in devices, encrypt each browser message, send it and remove expired subscriptions |
 | [parts/discord](parts/discord/CONTRACT.md) | Player links, bot requests, community XP, support tickets and notification receipts |

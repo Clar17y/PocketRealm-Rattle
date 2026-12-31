@@ -7,7 +7,8 @@ one audit entry, including when the grant adds to an existing stack.
 ## Inventory and trade
 
 - A page reads carried items, slots, capacity and material totals from a single snapshot. Equipment initialization
-  creates missing slots. Equipping checks recovery, ownership, type, slot, quantity and the relevant level in that order.
+  creates missing slots. Equipping checks recovery, ownership, type, slot, quantity and the relevant level in that order,
+  and then the points of [gear that asks for an attribute](../../NUMBERS.md#gear-that-asks-for-an-attribute).
   A refused equip leaves missing slots absent. The original initializes them before checking the piece.
   When a piece replaces another, the update includes both pieces.
 - With all twelve slots present, the equipment page reads a snapshot without locking the player or writing a receipt.

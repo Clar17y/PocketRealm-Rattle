@@ -77,6 +77,13 @@ def player(i: int) -> str:
     return f"49b2bb4e-beef-4000-8000-{i:012}"
 
 
+def dice(seed: int):
+    """The draws of a request whose number ends with this seed. `standstill` and the yardstick deal them."""
+    while True:
+        seed = (seed * 1664525 + 1013904223) % 2**32
+        yield seed / 2**32
+
+
 def token(who: str, secret: str = SECRET, **more) -> str:
     def part(value) -> str:
         raw = value if isinstance(value, bytes) else json.dumps(value, separators=(",", ":")).encode()
@@ -393,6 +400,13 @@ def health(program):
         for route in json.loads((RECORDINGS / "routes.json").read_text())["excluded"]:
             method, path = route.split(" ")
             assert s.ask(method, path, player(1))[:2] == (404, page.replace("GET /nothing", route)), route
+
+
+def database_check(program):
+    """What `online check` says about the rows, line by line, and how it ends."""
+    run = subprocess.run([program, "check"], env=dict(os.environ, DATABASE_URL=DATABASE, ALLOW_INSECURE_DATABASE="1"),
+                         capture_output=True, text=True, timeout=60)
+    return run.returncode, run.stdout.splitlines()
 
 
 def rules(program):

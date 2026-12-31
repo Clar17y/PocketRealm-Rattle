@@ -1,0 +1,26 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinenumbers",
+    test_deps = [
+        "//exploration:exploration",
+        "//realm/land:land",
+    ],
+    deps = [
+        "//realm/json:json",
+        "//realm/online/base:onlinebase",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows:rows",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/works:onlineworks",
+        "//realm/raids:raids",
+        "//realm/wilds:wilds",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinenumbers_test",
+    size = "small",
+    crate = ":onlinenumbers",
+)

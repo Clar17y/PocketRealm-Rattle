@@ -134,6 +134,18 @@ impl Goods {
                 return Ok(self.error(400, "INSUFFICIENT_LEVEL", "Insufficient skill level to equip item"));
             }
         }
+        if let Some((attribute, points)) = onlinenumbers::read(tx)?.asks(&tpl) {
+            let stats = growth::progression(tx, p)?.ok_or(Fault::BadRow)?.attributes;
+            let spent = match attribute {
+                "strength" => stats.strength,
+                "dexterity" => stats.dexterity,
+                _ => stats.intelligence,
+            };
+            if spent < points {
+                let msg = format!("Insufficient {attribute} to equip item (requires {points})");
+                return Ok(self.error(400, "INSUFFICIENT_ATTRIBUTE", &msg));
+            }
+        }
 
         gear::ensure_slots(tx, p)?;
 

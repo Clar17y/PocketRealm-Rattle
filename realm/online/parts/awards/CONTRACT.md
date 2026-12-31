@@ -38,6 +38,9 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
 - The shop checks the enabled item, balance, weekly and lifetime limits, and active buffs before
   applying an effect. Travel checks recovery, expedition and bag load. Rerolling a guild contract
   requires the locked guild and an officer or leader. Prestige purchases use achievement notifications.
+  An Attribute Reset Scroll also takes off all worn gear that asks for points, see
+  [Gear that asks for an attribute](../../NUMBERS.md#gear-that-asks-for-an-attribute). It asks for none unless
+  somebody raises its two numbers in the shared table.
 - The app checks the administrator's role. A grant increments the token balance and writes an audit
   entry in the same transaction.
 

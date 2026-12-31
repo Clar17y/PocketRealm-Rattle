@@ -95,6 +95,12 @@ fn inspect(base: &mut Base) -> Work<bool> {
         let slot = onlinefighters::Slot::read(row)?;
         Ok(onlinefighters::slot(&slot).is_err().then_some("combat_template_slots.action"))
     })?;
+    if !base.ask(onlinenumbers::THERE, &[])?.is_empty() {
+        for key in onlinenumbers::numbers(&base.ask(onlinenumbers::ROWS, &[])?)?.1 {
+            println!("game_numbers.value {key:?}");
+            clean = false;
+        }
+    }
     base.ask(onlinebase::ROLLBACK, &[])?;
     Ok(clean)
 }
@@ -128,6 +134,7 @@ fn item(row: &Row) -> Work<Option<&'static str>> {
         let slot = rowbase::text(row, 3)?;
         (1..=wardrobe::COUNT).filter_map(wardrobe::piece)
             .any(|p| p.name == name && Some(p.required) == required && slot.as_deref() == Some(p.slot))
+            || slot.is_some_and(|slot| onlinerounds::sold(name, &slot))
     };
     Ok((!known).then_some("item_templates.name/level/slot"))
 }

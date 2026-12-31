@@ -1,14 +1,14 @@
 {
-  "checksum": "27002799d973c2bd6069f622f6c00014cf31488d9377e6e930da14b2cc8769ad",
+  "checksum": "40b6e2ae240d89e0296fe41fc3d4de1a591319e04c873742ae306b52b79b11fa",
   "failed": [],
   "image": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
-  "input": "f039c2b2fe13c32c2d3835275f3750ec471092a917fa71f70c4b016db213ebea",
-  "log": "47cfec89ef20d75fd6a91cede1566d2f70acdbd5dd1277510a8d10417f3a3c6c",
+  "input": "a0afe51528e33dab429a3137101382b91773657119697154846cdd38ba1dab4b",
+  "log": "90d8571423322f6fb3927951028f44a20f7ace739859eb2d2fd5eb7157add196",
   "programs": {
     "botstandstill": "a781df8fb0be64171f7c87ab729c8b451e10dcf85957c44951f322d012989ad9",
     "discordbot": "d93361cb1017c4f238e2af067e1baf9ca1f34d42d5caaca497cf1b37fe598d32",
-    "online": "d506a6af0acc1a65f0e212a114d8370f970d7c0bd293e4c7c52058ed288917c2",
-    "standstill": "063a9bc5653915150886212997bd045e542d763f0f408e4f7f90068525181e53"
+    "online": "abdb839a8a26b94104e17799cc58303724971f99b2f3b81cf8fa145448c84c23",
+    "standstill": "db84e17d31d23e925495cd042908700d57a1b701eabc4c8abc0054cf7591bebd"
   },
   "result": {
     "beside.py": {
@@ -57,6 +57,7 @@
       "pending": "clocks",
       "twice_scout": "scout",
       "twice_ticket": "delivery",
+      "unheard_loser": "scout",
       "unlinked": "notices"
     },
     "discord_links.py": {
@@ -68,10 +69,12 @@
     "faults.py": {
       "balance": "saved_balance",
       "expired": "fallback",
+      "idle_quests": "guild_credit",
       "link": "registration",
       "reward": "negative_xp",
       "tick": "tick_sources",
-      "unarmed": "unarmed"
+      "unarmed": "unarmed",
+      "unpaid_win": "guild_credit"
     },
     "harmless": [
       "app/src/lib.rt",
@@ -152,6 +155,7 @@
       "shared/hand/src/lib.rt",
       "shared/news/pure/src/lib.rt",
       "shared/news/src/lib.rt",
+      "shared/numbers/src/lib.rt",
       "shared/pools/src/lib.rt",
       "shared/progress/src/lib.rt",
       "shared/progress/trials/src/main.rt",
@@ -314,6 +318,12 @@
       "shared/news/pure/chat_rate_limit_ms.positive",
       "shared/news/pure/chat_rate_limit_ms.bounded",
       "shared/news/pure/rate_limit_cutoff.monotone",
+      "shared/numbers/bar.most",
+      "shared/numbers/level.inside",
+      "shared/numbers/points.within",
+      "shared/numbers/road.ambushes",
+      "shared/numbers/road.order",
+      "shared/numbers/road.word",
       "shared/pools/projected.exact",
       "shared/pools/projected.bounded",
       "turns/known.bound",
@@ -334,6 +344,21 @@
       "push_rest": "rest",
       "push_service": "services"
     },
+    "repairs.py": {
+      "bare_waiting": "caches",
+      "epic_rolls": "caches",
+      "first_recipe": "caches",
+      "foreign_row": "shop",
+      "last_recipe": "caches",
+      "no_slot": "caches",
+      "other_twin": "shop",
+      "permanent_first": "shop",
+      "plain_gear": "caches",
+      "twice_counted": "shop",
+      "unknown_gear": "known",
+      "unlisted": "shop",
+      "untold_spare": "caches"
+    },
     "rounds.py": {
       "deadline": "broken_run",
       "optional": "refused_event",
@@ -348,6 +373,21 @@
       "twice",
       "reverse"
     ],
+    "shared_numbers.py": {
+      "any_season": "monsters",
+      "bare_reset": "scroll",
+      "first_bots": "levels",
+      "first_level": "levels",
+      "fixed_road": "journeys",
+      "free_gear": "gear",
+      "kept_gear": "scroll",
+      "no_season": "monsters",
+      "other_share": "gear",
+      "program_foes": "blows",
+      "program_guards": "called",
+      "silent_check": "checked",
+      "wide_numbers": "page"
+    },
     "shared_world.py": {
       "any_draw": "stuck",
       "double_credit": "absent",

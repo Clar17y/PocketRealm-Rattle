@@ -1,9 +1,9 @@
 # Two servers, one world
 
 This laboratory starts two game servers on one empty PostgreSQL database with one Redis, and plays on both at the same time.
-It shows whether they keep the [rules for a shared world](../../realm/online/SHARED.md).
+It shows whether they keep the [rules for a shared world](../../realm/online/SHARED.md) and for the [shared numbers](../../realm/online/NUMBERS.md).
 
-Each server can be the original at `49b2bb4e` or the Rattle server. Two originals are the measure: they were written to run side by side.
+Each server can be the original at `49b2bb4e`, a later version of it or the Rattle server. Two originals are the measure: they were written to run side by side.
 Everything stays on this computer, in containers without a network.
 
 ## Run
@@ -15,9 +15,11 @@ Then, from the root of this repository, with `GAME` as a repository that contain
 python -B -m online.together.lab --game GAME original original
 python -B -m online.together.lab --game GAME --server PROGRAM original rattle
 python -B -m online.together.lab --game GAME --server PROGRAM rattle original wheel boss
+python -B -m online.together.lab --game GAME --server PROGRAM --later COMMIT later rattle
 ```
 
-The first server is site `a` on port 4000, the second one is site `b` on port 4001. Without names all scenarios are played.
+The first server is site `a` on port 4000, the second one is site `b` on port 4001. Without names all scenarios are played that the two know.
+`later` is the TypeScript server of the commit after `--later`. The laboratory builds its image from the image of the original, without a network.
 Each check prints one JSON line with `good` and what was seen. The program ends with 1 if a check fails.
 `--logs FOLDER` keeps what both servers have written.
 
@@ -36,6 +38,7 @@ The clock is the real one, because the casino, boss rounds and sessions of both 
 | [week](scenarios/week.mjs) | Weekly crowns on five Mondays in a row: the original first, the Rattle server first, the Rattle server alone, the original without its marks, and with new ones. In between somebody else holds the lock. With two originals, two jobs in the same moment |
 | [events](scenarios/events.mjs) | Both sites begin world events in the same moment, 25 times for each of three limits |
 | [rooms](scenarios/rooms.mjs) | A room fight by hand that begins on one site and goes on at the other, and a round that is sent to the wrong site |
+| [numbers](scenarios/numbers.mjs) | Somebody changes shared numbers and rows of monsters, places and recipes while both sites play. Ten seconds later every road, sign-up and raid on both must follow, and what has already begun must stay. Gear begins to ask for attribute points. Heroes put plate on at one site and take their points back at the other in the same moment, and nobody may keep plate without strength. The original does not know that table, so it sits this one out |
 | [faults](scenarios/faults.mjs) | Redis stands still for 15 seconds, Redis loses everything, a server dies while bets are open, a lock is left behind, a count of sign-ins has no end. Before each of the first three faults both sites accept bets. After each, match all accepted bets to their rows and check payouts and gold since the start for each player separately |
 
 [formats.json](formats.json) holds what two originals say to each other through Redis, byte for byte. [formats.mjs](formats.mjs) recorded it with the original's own libraries.
@@ -48,7 +51,7 @@ Some checks depend on the pair, so the numbers of checks can differ.
 
 ## Results
 
-[`plays.json`](results/plays.json) names every check, the commit of the Rattle server and the SHA-256 of its program.
+[`plays.json`](results/plays.json) names every check, the commits of the Rattle server and of the later version, and the SHA-256 of our program.
 In a pair the first server is site `a`, the second is site `b`.
 The table counts the checks recorded at that commit. For new runs [results.py](results.py) checks the pair,
 the requested and completed scenes, the number of checks, the exit status and whether both servers
@@ -56,18 +59,19 @@ were running at the final inspection. A failed check still appears in the table.
 or a missing final record prevents publication.
 
 <!-- plays -->
-| Scenario | Two originals | Original, then Rattle server | Rattle server, then original | Two Rattle servers |
-| --- | --- | --- | --- | --- |
-| `boss` | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 |
-| `caches` | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 |
-| `crowd` | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
-| `events` | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
-| `faults` | 8 of 11 | 13 of 13 | 12 of 12 | 14 of 14 |
-| `raid` | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 |
-| `rooms` | 4 of 4 | 6 of 6 | 6 of 6 | 6 of 6 |
-| `week` | 1 of 1 | 6 of 6 | 6 of 6 | 6 of 6 |
-| `wheel` | 5 of 8 | 8 of 8 | 8 of 8 | 8 of 8 |
-| `words` | 11 of 14 | 14 of 14 | 13 of 14 | 14 of 14 |
+| Scenario | Two originals | Original, then Rattle server | Rattle server, then original | Two Rattle servers | Two later TypeScript servers | Later TypeScript server, then Rattle server | Rattle server, then later TypeScript server |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `boss` | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 |
+| `caches` | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 |
+| `crowd` | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
+| `events` | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| `faults` | 8 of 11 | 13 of 13 | 12 of 12 | 14 of 14 | 8 of 11 | 13 of 13 | 12 of 12 |
+| `raid` | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 |
+| `rooms` | 4 of 4 | 6 of 6 | 6 of 6 | 6 of 6 | 4 of 4 | 6 of 6 | 6 of 6 |
+| `week` | 1 of 1 | 6 of 6 | 6 of 6 | 6 of 6 | 1 of 1 | 6 of 6 | 6 of 6 |
+| `wheel` | 5 of 8 | 8 of 8 | 8 of 8 | 8 of 8 | 6 of 8 | 8 of 8 | 8 of 8 |
+| `words` | 11 of 14 | 14 of 14 | 13 of 14 | 14 of 14 | 11 of 14 | 14 of 14 | 13 of 14 |
+| `numbers` | not played | not played | not played | 20 of 20 | 20 of 20 | 20 of 20 | 20 of 20 |
 
 Checks that failed:
 
@@ -81,16 +85,30 @@ Checks that failed:
 - Two originals, `words`: and all people of a place
 - Two originals, `words`: and everybody who comes there later
 - Rattle server, then original, `words`: and everybody who comes there later
+- Two later TypeScript servers, `faults`: bets from before the loss are paid once
+- Two later TypeScript servers, `faults`: bets at a dead server are paid once
+- Two later TypeScript servers, `faults`: nobody has paid a round again until the end
+- Two later TypeScript servers, `wheel`: bets that open a round in the same moment are all drawn
+- Two later TypeScript servers, `wheel`: no bet is left in a forgotten round
+- Two later TypeScript servers, `words`: everybody sees all people of both sites online
+- Two later TypeScript servers, `words`: and all people of a place
+- Two later TypeScript servers, `words`: and everybody who comes there later
+- Rattle server, then later TypeScript server, `words`: and everybody who comes there later
 <!-- end of plays -->
 
-`words` pins its note on site `a` and looks for it on site `b`. So this weakness of the original shows only when an original is site `b`.
+`words` pins its note on site `a` and looks for it on site `b`. So this weakness of the original shows only when an original or its later version is site `b`.
 Two of the checks that two originals pass look only at the answers of a Rattle server, so they cannot fail there.
 
 ## What two originals do not manage
 
 These reasons come from reading the source of the original. Its gaps can make a check fail for two copies of it, and some also if one
 original plays beside a Rattle server. The results above show which checks failed. Whether two copies open two rounds at the wheel
-depends on the moment.
+depends on the moment. The later version has the same gaps.
+
+Three of the failed checks have no gap of their own. In `faults` the two later checks of the bets count all bets since the beginning.
+In the runs that failed only the round lost with Redis had no result, and every other bet was paid once. In `wheel` everybody heard
+one result too many. It belonged to a round that was open before the scene began, so there the scene asks for too much.
+We read this in the output of the runs, which is not published.
 
 | Check | Reason |
 | --- | --- |

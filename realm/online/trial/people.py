@@ -424,7 +424,7 @@ def live_actions(program: str) -> None:
 
 
 def guild_credit(program: str) -> None:
-    """Winning a defence and beating a bot earn credit. Beating a human only updates the rating and match."""
+    """Every win earns credit: a defence, one over another player and one over a bot. The damage of each side counts for its quests."""
     weak, strong, bot = 193, 194, 195
     sql("INSERT INTO zones (id,name,travel_cost,zone_type) VALUES ('arena-town','Arena Town',1,'town');")
     for who, hp, level in [(weak, 1, 1), (strong, 100, 90)]:
@@ -438,17 +438,27 @@ def guild_credit(program: str) -> None:
             f"INSERT INTO guild_members (guild_id,player_id,role) VALUES ('g{who}','{pid}','leader');"
             "INSERT INTO guild_contracts (id,guild_id,contract_key,target_value,week_started_at,expires_at) "
             f"VALUES (gen_random_uuid()::text,'g{who}','pvp_wins',10,'2026-06-15','2026-06-22');"
+            "INSERT INTO player_quests (id,player_id,quest_key,cadence,target_value,reward_amount,status,assigned_at,expires_at) "
+            f"SELECT gen_random_uuid()::text,'{pid}',quest,'daily',100000,1,'active','2026-06-17','2026-06-18' FROM unnest(ARRAY['pvp_damage','pvp_wins']) quest;"
         )
+    quests = {who: [0, 0] for who in (weak, strong)}
     sql(f"UPDATE players SET is_bot=true,character_level=20,current_zone_id='arena-town' WHERE id='{player(bot)}';")
     with server(standstill(program)) as s:
-        for n, (actor, target, credit) in enumerate([(weak, strong, 1), (strong, weak, 1), (strong, bot, 2)], 1):
+        for n, (actor, target) in enumerate([(weak, strong), (strong, weak), (strong, bot)], 1):
             headers = auth_headers(actor)
             headers["x-request-id"] = f"49b2bb4e-0000-4000-8000-{n:012}"
             status, result, _ = s.ask("POST", "/api/v1/pvp/challenge", None, {"targetId": player(target)}, headers=headers)
             assert status == 200 and result["winnerId"] == player(strong), (status, str(result)[:300])
             counters = sql("SELECT current_value FROM guild_contracts WHERE guild_id IN ('g193','g194') ORDER BY guild_id;")
-            assert counters == [["0"], [str(credit)]], counters
+            assert counters == [["0"], [str(n)]], counters
             assert sql(f"SELECT wins FROM pvp_ratings WHERE player_id='{player(strong)}'") == [[str(n)]]
+            for who, side in ((actor, "combatantA"), (target, "combatantB")):
+                if who != bot:
+                    quests[who][0] += sum(blow.get("damage", 0) for blow in result["combat"]["log"] if blow["actor"] == side)
+                    quests[who][1] += who == strong
+            stored = {who: [int(value) for value, in sql(f"SELECT current_value FROM player_quests WHERE player_id='{player(who)}' ORDER BY quest_key")]
+                      for who in quests}
+            assert stored == quests, ("quests", n, stored, quests)
 
 
 def unarmed(program: str) -> None:

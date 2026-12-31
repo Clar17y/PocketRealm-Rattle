@@ -117,7 +117,17 @@ the last command to fill them once with zones, items and bots.
 )
 ```
 
-Then run this in the database `realm` as `realm_owner`, and once more after new migrations:
+That commit knows neither the [shared numbers](NUMBERS.md#the-table) nor the
+[items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items). Its later version has migrations for both.
+If you don't use that one, add them once with these two files. A world that is already open needs
+[another order](#from-a-version-without-the-shared-numbers).
+
+```sh
+psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sql \
+  'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
+```
+
+Then run this in the database `realm` as `realm_owner`, and once more after new migrations or after `numbers.sql`:
 
 ```sql
 GRANT CREATE ON DATABASE realm TO realm_game;
@@ -787,6 +797,25 @@ When a round falls due in an active expedition, the run fails if the room or its
 The original can finish with an unknown theme. If a defeat would reopen recruitment, it gives `NO_THEMES` instead.
 Ask a leader or officer of the guild to abandon affected expeditions still recruiting or in progress.
 Correct the reported rows and rerun the check.
+
+### From a version without the shared numbers
+
+Earlier servers ignore the table of the [shared numbers](NUMBERS.md) and the strength of
+[raid monsters](NUMBERS.md#monsters-of-a-raid) in `mob_templates`. This version reads those rows, also without the table.
+In a world that is already open:
+
+1. Run [numbers.sql](numbers.sql) and repeat the `GRANT` commands of [Roles and tables](#roles-and-tables).
+   The file gives all raid monsters the original's strength, once, also where somebody had changed it.
+2. If somebody had changed it, finish every raid that began before.
+3. Update every server of the world.
+4. Run [raid_shop.sql](raid_shop.sql). An earlier server would save [other bonuses](REPAIRS.md#the-raid-shop-sells-its-fifteen-items)
+   with each item that it sells.
+5. Run `online check`. It names impossible values, but no missing raid monster. A raid that needs a missing one cannot
+   be launched. This query has to find 32:
+
+```sql
+SELECT count(DISTINCT name) FROM mob_templates WHERE is_expedition_mob AND season_id IS NULL;
+```
 
 ### Take over a world with outside services
 
