@@ -391,7 +391,7 @@ def dated(args):
 
 
 def observe(runs):
-    """Keep an earlier run of all suites, which can take several logs, as historical evidence only."""
+    """Keep an earlier run of all suites of the original, which can take several logs, as historical evidence only."""
     groups = expected()
     totals = replay([line for _, path in runs for line in named.records(path)], groups, catalogue(groups))
     commits = {commit for commit, _ in runs}

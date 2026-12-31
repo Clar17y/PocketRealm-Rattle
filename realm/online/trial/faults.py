@@ -125,6 +125,7 @@ CASES = {
         "old_health": ("health", r"AssertionError\(\('a round', \{.*: \(7\d\d, 725\).*\}\)\)"),
         "full_return": ("health", r"AssertionError\(\('the return', \(174, 580\)\)\)"),
         "new_sets": ("kept", r"AssertionError\(\('the same room', \d+, 0\)\)"),
+        "carried_sets": ("kept", r"AssertionError\(\('the next room', (\d+), \1\)\)"),
         "program_sets": ("fights", r"AssertionError\(\('heals', 100, \[.*, 45\)\]\)\)"),
         "no_mana": ("fights", r"AssertionError\(\('mana', 100, 33\)\)"),
         "no_crit": ("fights", r"AssertionError\(\('critical', \d+, \d+, \d+\)\)"),
@@ -352,7 +353,12 @@ def change(path, text):
     if path == "parts/rounds/src/raid_stats.rt":
         attempt = 'data.get("attempt") != attempt'
         text = replace(text, attempt, f'!({switch("old_clothes")}) && {attempt}')
-        text = either(text, "new_sets", "!first", "false")
+        # The stats of the first room stay and count for all others.
+        carried, state = switch("carried_sets"), literal(text, "SELECT state::text")
+        text = replace(text, "if !first {", f'if ({carried}) || !({switch("new_sets")}) && !first {{')
+        text = replace(text, state, f'(if {carried} {{ {replace(state, "room=$3::integer", "$3::integer>=0")} }} else {{ {state} }})')
+        end = 'tx.ask("DELETE FROM rattle.expedition_fights WHERE expedition_id=$1::text", &[&e.id])?;'
+        text = replace(text, end, f'if !({carried}) {{ {end} }}')
         text = either(text, "no_crit", "f64::from(sets.critical) / 100.0", "0.0")
         text = either(text, "no_mana", "mana * f64::from(sets.mana) / 100.0", "0.0")
         text = either(text, "idle_counter", "sets.taunts", "false")

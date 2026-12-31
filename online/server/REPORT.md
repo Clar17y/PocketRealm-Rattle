@@ -187,11 +187,11 @@ This server gives them in guild raids, and since a later version the TypeScript 
 The rules also change raids for everybody whose gear has health: the maximum health follows the gear of each room,
 while in the original the one of the sign-up stays. One recorded walk shows this, as a named difference.
 
-That later version played [a whole raid](../reference/later/README.md) with four heroes in raid sets. This server plays it again, and all
-53 steps match completely: every hit and heal in the log, every answer, message and changed row.
+Follows with the release.
+
 [Five trials](../../realm/online/trial/raid_sets.py) read what the shop promises and fight with other percentages, with half a set, with
-broken gear and with gear that goes on or off during a raid. Health, mana, heals and the number of hits must be the ones that the rules give.
-10 of the runtime faults below belong to these trials, and 3 of the proof faults to the [counting rules](../../realm/online/shared/sets/CONTRACT.md).
+broken gear and with gear that comes off or goes on during a raid. Health, mana, heals and the number of hits must be the ones that the rules give.
+11 of the runtime faults below belong to these trials, and 3 of the proof faults to the [counting rules](../../realm/online/shared/sets/CONTRACT.md).
 In the laboratory above two servers fight one raid in turns while the percentages change.
 
 ### Three repairs
@@ -260,7 +260,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 136 edits to fail at the intended proof clause,
-93 harmless edits to build and 161 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 10 by `raid_sets.py`, 13 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 13 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
+93 harmless edits to build and 162 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 13 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 13 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,

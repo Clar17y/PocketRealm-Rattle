@@ -22,9 +22,11 @@ CREATE TABLE game_numbers (
 
 A migration of the original creates it and fills in the original's numbers. The check refuses a mistyped number while
 somebody is still looking at it. For a database that no later original migrates, [numbers.sql](numbers.sql) makes the same table.
-Never use that file where the migration still has to run.
+Never use that file where the migration still has to run. A table that an earlier version of the file made has no rows for newer keys.
+Servers then use the original's numbers for them, and `online check` names the keys. Insert their rows from the new file to change them.
 
-A server only reads the table. Its role needs `SELECT` on it, or roads, raid sign-ups and putting gear on fail. Whoever changes the
+A server only reads the table. Its role needs `SELECT` on it, or roads, raids, the raid shop, putting gear on and the
+[Attribute Reset Scroll](#gear-that-asks-for-an-attribute) fail. Whoever changes the
 [rows that servers keep](#rows-that-servers-keep) also needs `UPDATE` for the triggers. That is a person with SQL,
 but also a server when an administrator creates a season.
 
@@ -56,8 +58,9 @@ Bots for testing a raid are five levels above the required level, and nobody is 
 4. Read before the first action. After that no action may begin with a reading that is older than ten seconds. If a reading fails, keep the last one and try again within ten seconds. A server with several threads or processes may do this in each of them. Its [answer for the website](#the-answer-for-the-website) can then show a new number up to ten seconds before all its actions use it.
 5. An action uses one reading from its beginning to its end.
 
-With the numbers of the original in the table the game is exactly the original's, apart from the [raid sets](#bonuses-of-a-raid-set): the original only
-promises their bonuses.
+With the numbers of the original in the table the game is exactly the original's, apart from raids. There the
+[raid sets](#bonuses-of-a-raid-set) give the bonuses that the original only promises, and a member's maximum health follows
+the gear of each room.
 
 ## What has already begun
 
@@ -65,7 +68,9 @@ promises their bonuses.
 - The level counts when a player signs up. Whoever is on the list stays there.
 - An attribute counts when a player puts a piece on. What somebody wears stays on, except after an
   [Attribute Reset Scroll](#gear-that-asks-for-an-attribute).
-- A room of a raid keeps the pieces and the bonuses that every member had when its first round began.
+- A room of a raid keeps the pieces and the bonuses that every member had when its first round began. The server that played this round
+  remembers them for two hours. A round after that time counts what is worn and what the table says at that moment. So does a round at
+  a [server of another kind](SHARED.md#what-others-keep-in-redis) or after an update to a server that knows more about the fight.
 - The rooms of a raid are made when it is launched, and again after a lost attempt. The monsters in them keep their health and strength until then. A monster that is called during a fight has the strength of that moment.
 
 ## Gear that asks for an attribute
@@ -99,7 +104,7 @@ The raid shop of the original promises a bonus for two and for four pieces of a 
 1. The bonuses count in guild raids and nowhere else: not on the road, not in the Arena and not against world bosses.
 2. A piece counts while a player wears it and it is not broken. Its row in `item_templates` says with `set_id` which set it belongs to: `vanguard`, `sharpshooter` or `arcanist`. Four pieces give both bonuses. With two pieces each of two sets a player has both small ones.
 3. Health: whoever has `h` without the bonus has `h + floor(h × percent / 100)`. This counts at sign-up, when somebody comes back from a knock-out, and for every room from its first round to its last. A round and a return write the maximum they used into `guild_expedition_members.max_hp`, and the rest after a room heals up to that. Nobody begins a round with more health than this maximum. So a set that is worn at sign-up only gives nothing. In the original the maximum of the sign-up stayed for all rests, whatever a player took off or put on later. So this changes raids for all gear with health, not only for sets.
-4. Critical hits: the chance grows by `percent / 100`.
+4. Critical hits: `percent / 100` is added to the chance that the worn gear gives.
 5. Mana: whoever gets `r` back in each round without the bonus gets `r + (r × percent) / 100`. `r` can have a fraction, so every server calculates this with doubles and in this order. Then all of them get the same, and 0 percent changes nothing. After a round of the timer mana is stored in whole points, rounded down, as in the original. There the bonus is usually 1 or 2 points.
 6. Counter: somebody with four pieces of Vanguard who uses Counter gets the threat and the two rounds of a Taunt, at the same moment as Taunt. A Counter in place of a refused potion comes too late for this, and so does a Taunt in the original.
 7. Second hit: a hit of somebody with four pieces of Sharpshooter can land twice on an enemy that still stands after it. For each such enemy one more word is drawn, after the whole attack on it. If it is below `percent / 100`, damage and critical hit are drawn once more, against the same armour as before. It always lands, and it leaves no second effect. At 0 percent nobody draws this word.
@@ -170,7 +175,7 @@ If the server has no such answer, the website shows its own.
 - The scene [`numbers`](../../online/together/scenarios/numbers.mjs) changes the table and the rows while two servers play, for every pair of the Rattle server and a later original. The [laboratory](../../online/together/README.md) has the results.
 - The scene [`sets`](../../online/together/scenarios/sets.mjs) does the same with the bonuses of the raid sets.
 - The later original recorded [a whole raid](../../online/reference/later/README.md) in raid sets. The Rattle server plays it again without a difference.
-- [raid_sets.py](trial/raid_sets.py) fights raids with other percentages, half a set, broken gear and gear that is exchanged on the way.
+- [raid_sets.py](trial/raid_sets.py) fights raids with other percentages, half a set, broken gear and gear that comes off or goes on during a raid.
 - [shared_numbers.py](trial/shared_numbers.py) plays roads, sign-ups, raids and gear on the Rattle server alone: without the table, with each limit, with forbidden and missing values, and with other rows in the middle of a raid.
 - The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value on this page: a road has exactly the ambushes of its dice, and chances, levels and points stay within their limits. Tests compare the exact chances, levels and points. The parts of a number for the raid sets and the draw for a second hit have [proofs](shared/sets/CONTRACT.md) too.
 

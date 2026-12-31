@@ -9,6 +9,7 @@ recording again. Its image comes from the Git objects of REPO, which has to hold
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import shutil
 import sys
@@ -66,6 +67,8 @@ def main(argv=None):
                 return code
             for suite in opt.suite:
                 shutil.copy(Path(output) / f"{suite}.json.gz", HERE)
+            made = json.loads((Path(output) / "environment.json").read_text(encoding="utf8"))
+            (HERE / "environment.json").write_text(json.dumps({"commit": COMMIT, **made}, indent=2) + "\n", encoding="utf8", newline="\n")
     return 0
 
 

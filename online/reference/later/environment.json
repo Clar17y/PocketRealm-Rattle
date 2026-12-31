@@ -1,0 +1,13 @@
+{
+  "commit": "6f1f06a31dbf1476d23539ad28f830222d954085",
+  "images": {
+    "postgres:16-alpine": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
+    "redis:7-alpine": "sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
+    "pocketrealm-reference:6f1f06a3": "sha256:4cd498032bac29f4df4459c5be713d23a7a42b586919f3c4e3f4e62f2e4e5f3c",
+    "swift:6.2-noble@sha256:27e5cc21c07d96c69772d5ac5051c96fbb5c0ea4732ffcc598f173d8a29e4670": "sha256:27e5cc21c07d96c69772d5ac5051c96fbb5c0ea4732ffcc598f173d8a29e4670",
+    "node:24-alpine": "sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5"
+  },
+  "postgresql": "16.16",
+  "redis": "7.4.12",
+  "node": "v24.22.3"
+}

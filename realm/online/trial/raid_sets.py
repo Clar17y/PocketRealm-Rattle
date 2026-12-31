@@ -2,7 +2,7 @@
 
     raid_sets.py SERVER [NAME...]
 
-Only for the closed box. With 0 and 100 percent nothing in these fights is left to chance. A whole raid with the usual
+Only for the closed box. With 0 and 100 percent no second hit, no splash and no mana is left to chance. A whole raid with the usual
 percentages, which the later original has recorded, is in online/reference/later.
 """
 from contextlib import contextmanager
@@ -56,10 +56,11 @@ def begin(s, path, leader):
 
 
 def finish(s, path, leader):
-    """Now they fall with one blow each. Everybody goes into the rest with ten health less than the most."""
-    arm(0, maxHp=1)
+    """The monsters of this room fall with one blow each. Everybody goes into the rest with ten health less than the most."""
+    [[room]] = sql("SELECT current_room FROM guild_expeditions")
+    arm(int(room), maxHp=1)
     sql("UPDATE guild_expedition_members SET current_hp=max_hp-10")
-    while sql("SELECT current_room FROM guild_expeditions") == [["0"]]:
+    while sql("SELECT current_room FROM guild_expeditions") == [[room]]:
         phases(s, path, leader)
 
 
@@ -88,8 +89,8 @@ def texts(program):
 
 
 def health(program):
-    """Two whole pieces of Vanguard raise the maximum at sign-up, for each room with its rest and at the return. A broken
-    one counts for nothing."""
+    """Two whole pieces of Vanguard raise the maximum at sign-up, for each room with its rest and at the return, but not
+    outside a raid. A broken one counts for nothing."""
     with heroes(program) as (s, leader, other):
         wear(leader, "vanguard", "head", "chest")
         wear(other, "vanguard", "legs")
@@ -97,6 +98,7 @@ def health(program):
         change(HEALTH, 25)
         path = enter(s, leader, other)
         assert pools() == {leader: (725, 725), other: (540, 540)}, ("sign-up", pools())
+        assert s.ask("GET", "/api/v1/hp", leader)[1]["maxHp"] == 580, "outside a raid"
         change(HEALTH, 50)
         begin(s, path, leader)
         phases(s, path, leader)
@@ -115,25 +117,34 @@ def health(program):
 def kept(program):
     """A room keeps the pieces and the percentages of its first round. The next one looks again."""
     with heroes(program) as (s, leader, other):
-        wear(leader, "sharpshooter", "head", "chest", "gloves", "legs")
+        pieces = "head", "chest", "gloves", "legs"
+        wear(leader, "sharpshooter", *pieces)
         change(DOUBLE, 100)
         path = enter(s, leader, other)
         begin(s, path, leader)
-        first, second, _ = hits(s, path, leader)
-        assert 0 < first == second, ("four pieces", first, second)
+
+        def land(times, where):
+            first, second, _ = hits(s, path, leader)
+            assert first and second == first * (times - 1), (where, first, second)
+
+        land(2, "four pieces")
         change(DOUBLE, 0)
         sql("UPDATE player_equipment SET item_id=NULL")
-        first, second, _ = hits(s, path, leader)
-        assert 0 < first == second, ("the same room", first, second)
+        land(2, "the same room")
+        change(DOUBLE, 100)
         finish(s, path, leader)
         arm(1, **HARMLESS)
-        first, second, _ = hits(s, path, leader)
-        assert 0 == second < first, ("the next room", first, second)
+        land(1, "the next room")
+        wear(leader, "sharpshooter", *pieces)
+        land(1, "put on too late")
+        finish(s, path, leader)
+        arm(2, **HARMLESS)
+        land(2, "the last room")
 
 
 def fights(program):
     """At 100 percent every hit is critical and lands twice, twice the mana comes back, and a second hero gets the whole
-    heal too. At 0 percent none of this happens."""
+    heal too. At 0 percent every hit lands once, and nobody gets more mana or a second heal."""
     with heroes(program) as (s, leader, other):
         wear(leader, "sharpshooter", "head", "chest", "gloves", "legs")
         wear(other, "arcanist", "head", "chest", "gloves", "legs")

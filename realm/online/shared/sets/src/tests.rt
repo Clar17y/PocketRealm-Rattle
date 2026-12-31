@@ -32,6 +32,22 @@ fn only_pieces_of_one_set_count_together() {
 }
 
 #[test]
+fn each_of_two_sets_gives_what_it_gives_alone() {
+    let sets = ["vanguard", "sharpshooter", "arcanist"];
+    for (one, other) in [(0, 1), (0, 2), (1, 2)] {
+        for few in 0..=5 {
+            for more in 0..=5 - few {
+                let (a, b) = (wearing(&[(sets[one], few)]), wearing(&[(sets[other], more)]));
+                assert_eq!(wearing(&[(sets[other], more), (sets[one], few)]), Bonuses {
+                    health: a.health + b.health, critical: a.critical + b.critical, double: a.double + b.double,
+                    mana: a.mana + b.mana, splash: a.splash + b.splash, taunts: a.taunts || b.taunts,
+                }, "{few} {more}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_part_is_rounded_down() {
     for (whole, percent, expected) in [(0, 10, 0), (9, 10, 0), (10, 10, 1), (119, 10, 11), (175, 10, 17), (175, 0, 0),
         (175, 100, 175), (175, 101, 175), (u32::MAX, 99, 4_252_017_622), (u32::MAX, u32::MAX, u32::MAX)]

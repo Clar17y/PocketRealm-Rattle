@@ -265,14 +265,13 @@ def monsters(program):
 
 
 def arm(room, **numbers):
-    """Gives every monster of one room these numbers and full health, and the party too."""
+    """Gives every monster of one room these numbers and full health, and the party too. The server keeps what it knows about the room."""
     rooms = json.loads(sql("SELECT room_definitions FROM guild_expeditions")[0][0])
     for mob in rooms[room]["mobs"]:
         mob["maxHp"] = numbers.get("maxHp", mob["maxHp"])
         mob["hp"] = mob["maxHp"]
         mob["stats"] |= {name: numbers[name] for name in STATS if name in numbers}
-    sql(f"""TRUNCATE rattle.expedition_fights;
-            UPDATE guild_expeditions SET room_definitions=$rooms${json.dumps(rooms)}$rooms$,next_round_at=TIMESTAMP '2099-01-01';
+    sql(f"""UPDATE guild_expeditions SET room_definitions=$rooms${json.dumps(rooms)}$rooms$,next_round_at=TIMESTAMP '2099-01-01';
             UPDATE guild_expedition_members SET current_hp=max_hp,current_stamina=max_stamina,is_knocked_out=false,active_effects='[]'""")
 
 

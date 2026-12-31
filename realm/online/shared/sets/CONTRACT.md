@@ -20,4 +20,4 @@ What a hero gets in a guild raid for wearing two or four pieces of one set. The 
   100 percent.
 - `again` draws exactly one word above 0 percent and none at 0, and compares it in binary64 with the hundredth part.
 
-Counting the pieces is tested for every number of pieces of two sets.
+Counting the pieces is tested for every number of pieces of one set and of any two sets together, up to the five that a hero can wear.

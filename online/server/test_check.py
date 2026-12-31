@@ -553,6 +553,7 @@ class Records(unittest.TestCase):
             "old_health": "AssertionError(('a round', {'57a944dd': (723, 725), 'b24582f5': (538, 540)}))",
             "full_return": "AssertionError(('the return', (174, 580)))",
             "new_sets": "AssertionError(('the same room', 4, 0))",
+            "carried_sets": "AssertionError(('the next room', 4, 4))",
             "idle_counter": "AssertionError(('threat', 140, 0.0))",
             "program_sets": "AssertionError(('heals', 100, [('Heal Ally', '57a944dd', 150), ('Heal Ally (splash)', 'b24582f5', 45)]))",
             "no_mana": "AssertionError(('mana', 100, 33))",

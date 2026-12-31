@@ -6,11 +6,11 @@ So here that later version is the yardstick. It played one raid, and other serve
 
 | Recording | Steps | Play |
 | --- | --- | --- |
-| [later-raid-sets](later-raid-sets.mjs) | 53 | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 timed rounds, the others with Auto-Resolve |
+| [later-raid-sets](later-raid-sets.mjs) | 53 | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 single rounds, the others with Auto-Resolve |
 
 The later version is the commit [`6f1f06a3`](https://github.com/Clar17y/PocketRealm/commit/6f1f06a31dbf1476d23539ad28f830222d954085).
 [lab.py](lab.py) is the [reference laboratory](../README.md) with the case and the recording of this folder, so it compares the same things:
-answers, live messages and all changed rows.
+answers, live messages and all changed rows. [environment.json](environment.json) names the commit and the images that made the recording.
 
 ## Run
 
@@ -42,5 +42,6 @@ The [complete check of our server](../../server/REPORT.md) plays this recording 
 The log takes the names of all actions of a round from the plan of the first member. So that hero's plan names the actions of the whole party.
 The monsters of the last three rooms begin with a third of their usual health, because four heroes are too few for them.
 
-One raid with one set of dice cannot show every case. Other percentages, half a set, broken gear and exchanged gear are tried in
-[raid_sets.py](../../../realm/online/trial/raid_sets.py), and the tests of the fight try each rule by itself.
+One raid with one set of dice cannot show every case. [raid_sets.py](../../../realm/online/trial/raid_sets.py) tries other percentages, half a set,
+broken gear and gear that comes off or goes on during a raid. The [tests of the fight](../../../realm/online/shared/hand/raidfight/sets_tests.rt) try
+Counter, the second hit and the splash each by itself.

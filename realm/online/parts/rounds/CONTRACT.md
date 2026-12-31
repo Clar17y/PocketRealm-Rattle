@@ -203,7 +203,7 @@ An intermediate wipe, failed recruitment and abandonment send no Discord notice.
 * A boss round with a number above 2,147,483,647 is missing like any other, with 404 `NOT_FOUND`.
   Commit 73026c2c reports a failure in the original above that limit. Unhandled query errors give 500.
 * The rules of a boss fight accept at most 1,037 current HP on entry, so the server caps the loaded value even
-  when gear raises maximum HP further. The original loads stored HP directly. Expeditions have no such limit.
+  when gear raises maximum HP further. The original loads stored HP directly. The rules of a raid accept a million, more than gear and sets can give.
 * An enemy that dies from its own wound keeps the former number of rounds of that wound in the saved
   room. The original subtracts one round per tick from existing wounds. In automatic play it can
   subtract several rounds or omit a new wound on a dead enemy. Nobody reads the effects of a dead enemy.

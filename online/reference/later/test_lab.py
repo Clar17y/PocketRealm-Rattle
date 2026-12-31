@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import tarfile
+import tempfile
 import unittest
 from unittest import mock
 
@@ -36,7 +37,9 @@ class Later(unittest.TestCase):
             calls.append((argv, usual.IMAGE))
             usual.copy_code(["docker"], "node", True)
             if "--output" in argv:
-                (Path(argv[argv.index("--output") + 1]) / f"{SUITE}.json.gz").write_bytes(b"new")
+                output = Path(argv[argv.index("--output") + 1])
+                (output / f"{SUITE}.json.gz").write_bytes(b"new")
+                (output / "environment.json").write_text('{"node": "v0"}')
             return code
 
         with mock.patch.object(usual, "main", main), mock.patch.object(usual, "copy_code") as copy, \
@@ -61,11 +64,20 @@ class Later(unittest.TestCase):
 
     def test_only_a_complete_recording_takes_the_place_of_the_old_one(self):
         for code in (1, 0):
-            with mock.patch.object(lab.shutil, "copy") as copy:
+            with tempfile.TemporaryDirectory() as folder, mock.patch.object(lab, "files", return_value={"case": b"play"}), \
+                    mock.patch.object(lab, "suites", return_value=[SUITE]), mock.patch.object(lab, "HERE", Path(folder)):
                 _, image = self.run_lab("--game", "repo", "record", SUITE, code=code)
+                made = {path.name: path.read_bytes() for path in Path(folder).iterdir()}
             self.assertEqual(image, "later:1")
-            self.assertEqual([(Path(old).name, new) for old, new in (call.args for call in copy.mock_calls)],
-                             [] if code else [(f"{SUITE}.json.gz", HERE)])
+            self.assertEqual(made.keys(), set() if code else {f"{SUITE}.json.gz", "environment.json"})
+            if made:
+                self.assertEqual(made[f"{SUITE}.json.gz"], b"new")
+                self.assertEqual(json.loads(made["environment.json"]), {"commit": lab.COMMIT, "node": "v0"})
+
+    def test_the_recording_names_the_later_version(self):
+        made = json.loads((HERE / "environment.json").read_text(encoding="utf8"))
+        self.assertEqual(made["commit"], lab.COMMIT)
+        self.assertIn(f"pocketrealm-reference:{lab.COMMIT[:8]}", made["images"])
 
     def test_the_page_tells_what_is_recorded(self):
         page = (HERE / "README.md").read_text(encoding="utf8")
