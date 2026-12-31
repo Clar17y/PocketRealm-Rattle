@@ -98,7 +98,7 @@ can read the roster before the signup commits. The player can pay for the seat a
 
 `MONDAY` is the first day of the week in UTC as `YYYY-MM-DD`.
 
-Rattle also locks rows of the database, always in one order: first the season, the boss, the raid or the round of the wheel,
+Rattle also locks rows of the database, in this order: first the season, the boss, the raid or the round of the wheel,
 then the players with their turn banks, then their guilds. Rows of one kind are sorted by id, and `FOR NO KEY UPDATE` leaves
 the checks of foreign keys alone. A server that changes several of these rows in one transaction should take them in the same
 order. Otherwise two servers can wait for each other until PostgreSQL ends one of the transactions with `40P01`. Rattle plays
@@ -159,7 +159,7 @@ before it sends a message to a place or a guild, and gives up after 5 seconds.
 - **Ended sessions.** Send `session:revoked` to the room of the player or the account, then number 4 for the same room ([original][revoke]).
 - **Pinned notes** arrive as `chat:pinned`. If its `id` is `null`, the note has gone. Rattle keeps the note for people who come later. Simultaneous posts can arrive in different orders and leave different pins on two websites until replaced. Make pin changes one at a time on one website.
 - **Online numbers.** The original reports only its own connections. Rattle adds the contributions of other servers and sends the sum, with its own counts in `ownWorldOnline` and `ownZoneOnline`. It treats a message without those fields as the contribution of an original. A player's departure can leave a count out of date until the next update or recount.
-- **Recounts.** While people are online Rattle reads the list of listening servers every 30 seconds. It asks them for their people after a new connection, if other servers are there than at the last complete count, if one that was not asked has reported numbers, and at the latest after five minutes. So a lost report can leave a number wrong for five minutes. After a new connection Rattle also reports its own numbers once more. A complete count keeps server names for matching world and zone counts. After a break Rattle retries an unanswered request for the server list in two seconds. After three incomplete counts it uses the replies it has and waits five minutes before trying again.
+- **Recounts.** While people are online Rattle reads the list of listening servers every 30 seconds. It asks them for their people after a new connection, if other servers are there than at the last complete count, if one that was not asked has reported numbers, and at the latest after five minutes. So a lost report can leave a number wrong for five minutes, and longer if an answer is missing then. After a new connection Rattle also reports its own numbers once more. A complete count keeps server names for matching world and zone counts. After a break Rattle retries an unanswered request for the server list in two seconds. After three incomplete counts it uses the replies it has and waits five minutes before trying again.
 
 ## What others keep in Redis
 

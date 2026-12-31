@@ -19,7 +19,8 @@ const WAIT: u64 = 800;
 /// Between two looks at who is there.
 const LOOK: u64 = 30_000;
 /// An original with very many people gives an answer that ends the connection. Then the same question waits so long.
-/// It also does if somebody listens and never answers, and if nobody has come or gone since the last count.
+/// It also does if somebody listens and never answers. The same servers as at the last complete count are asked again
+/// after this time, if no other one has told its numbers.
 const REST: u64 = 300_000;
 /// After so many counts in a row in which an answer was missing, those that came have to be enough.
 const TRIES: u32 = 3;

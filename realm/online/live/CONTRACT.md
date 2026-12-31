@@ -84,7 +84,7 @@ goes or travels. So `Others` asks everybody for their people (number 5 for `chat
 - five minutes after the last complete count.
 
 A server that is alone and has no other counts left asks nobody. A report that is lost without a break of the connection can leave a
-number wrong for five minutes. So can a server that takes somebody out of a room before a message, because that alone is no report.
+number wrong for five minutes, and longer if an answer is missing then. So can a server that takes somebody out of a room before a message, because that alone is no report.
 An unchanged total needs no new broadcast. A server that has just started knows the people of an original
 that is quiet, and one that was killed is forgotten. If an answer is missing or Redis is too slow, the old numbers stay and the
 next look asks again. Without old numbers the answers that came count until then. If an answer is missing in three counts in a row, those
