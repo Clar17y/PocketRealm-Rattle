@@ -1,0 +1,17 @@
+# syntax=docker/dockerfile:1
+
+# For a host that makes images from Git but can't build the program, such as Render. Everything comes from a
+# release of this repository, and each file is checked against its checksum. For a new version publish a release
+# with the three files from realm/online/hosting, then change the address and the checksums here.
+FROM scratch
+ARG RELEASE=https://github.com/Clar17y/PocketRealm-Rattle/releases/download/online-2026-12-31b
+# The mode also counts for the new folders above a file, so everything gets one that opens folders.
+ADD --chmod=0555 --checksum=sha256:d6cf2a95932d769dc2159476c4c1cec628cad24716cf6187637b9c976796ba3a \
+    $RELEASE/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ADD --chmod=0555 --checksum=sha256:ba1eef085e83815c4ea9d079007aed65373f1a6f47e94829b0ae6f0f89c71437 \
+    $RELEASE/notices.txt /NOTICES
+ADD --chmod=0555 --checksum=sha256:23df655e263cfe2ab060ee30cbf45b8b3c7cb09bc4caa61421fc26af101e135a \
+    $RELEASE/online /online
+USER 65532:65532
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD ["/online", "health"]
+ENTRYPOINT ["/online"]
