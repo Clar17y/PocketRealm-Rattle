@@ -143,7 +143,7 @@ program or the original. The [rules for a shared world](../../realm/online/SHARE
 original. They fix who may play a round, what others remember of a player and the form of each live message.
 A server without this setting opens no connection to Redis.
 
-A [laboratory](../together/README.md) starts two servers on one empty database and plays up to eleven scenes on both at the same
+A [laboratory](../together/README.md) starts two servers on one empty database and plays up to thirteen scenes on both at the same
 time, among them casino rounds, boss and raid rounds, chat, weekly crowns, a stopped Redis and a killed server.
 Two originals are its measure. The page has the [results](../together/README.md#results), with the commit of the server that
 played. The reasons for what [two originals do not manage](../together/README.md#what-two-originals-do-not-manage) come

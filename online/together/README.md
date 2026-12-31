@@ -71,16 +71,17 @@ or a missing final record prevents publication.
 | `raid` | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 |
 | `rooms` | 4 of 4 | 6 of 6 | 6 of 6 | 6 of 6 | 4 of 4 | 6 of 6 | 6 of 6 |
 | `week` | 1 of 1 | 6 of 6 | 6 of 6 | 6 of 6 | 1 of 1 | 6 of 6 | 6 of 6 |
-| `wheel` | 5 of 8 | 8 of 8 | 8 of 8 | 8 of 8 | 6 of 8 | 8 of 8 | 8 of 8 |
+| `wheel` | 6 of 8 | 8 of 8 | 8 of 8 | 8 of 8 | 6 of 8 | 8 of 8 | 8 of 8 |
 | `words` | 11 of 14 | 14 of 14 | 13 of 14 | 14 of 14 | 11 of 14 | 14 of 14 | 13 of 14 |
+| `balance` | not played | not played | not played | 13 of 13 | 13 of 13 | 13 of 13 | 13 of 13 |
 | `numbers` | not played | not played | not played | 20 of 20 | 20 of 20 | 20 of 20 | 20 of 20 |
+| `sets` | not played | not played | not played | 8 of 8 | 8 of 8 | 8 of 8 | 8 of 8 |
 
 Checks that failed:
 
 - Two originals, `faults`: bets from before the loss are paid once
 - Two originals, `faults`: bets at a dead server are paid once
 - Two originals, `faults`: nobody has paid a round again until the end
-- Two originals, `wheel`: everybody hears every result once
 - Two originals, `wheel`: bets that open a round in the same moment are all drawn
 - Two originals, `wheel`: no bet is left in a forgotten round
 - Two originals, `words`: everybody sees all people of both sites online
