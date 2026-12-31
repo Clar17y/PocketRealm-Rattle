@@ -318,8 +318,10 @@ the program unprivileged from `realm/online/hosting`.
    docker run -d --name realm --network realm --restart unless-stopped --stop-timeout 30 --env-file /etc/realm.env realm-online
    ```
 
-   On Render run the image as one Web Service. Render can't build it from Git, because a checkout lacks the program and
-   the CA bundle that the `Dockerfile` copies. So push the built image to a private registry.
+   On Render run the image as one Web Service. Render can't build it from the `Dockerfile` above, because a checkout
+   lacks the three files that it copies. So push the built image to a private registry. Or let Render use
+   [the other `Dockerfile`](../../online/hosting/render/Dockerfile), which takes ours from a release of this repository
+   and checks them. Then you trust our build instead of your own.
 
    Monitor `/health/live`. Wait for `/health/ready` to return 200 before routing traffic. Count the proxies on the actual
    path. Then check how the server counts addresses. This test alone cannot tell how many proxies there are.
