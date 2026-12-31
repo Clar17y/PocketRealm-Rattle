@@ -1,5 +1,5 @@
 // The better balanced version is put in place and taken back while both sites play. Its page: online/balance/README.md
-import { OLDEST, both, check, forget, guild, one, order, page, place, player, sql, wait } from '../world.mjs'
+import { OLDEST, both, check, during, forget, guild, one, order, page, place, player, sql, until, wait } from '../world.mjs'
 
 const FIGHTS = 3
 const NEW_CHANCE = 0.0008
@@ -138,25 +138,31 @@ async function play() {
   }
   check('a value that somebody chose is not overwritten', kept.flat().every(Boolean), kept)
 
-  // Both heroes keep fighting while all values change.
+  // Both heroes keep fighting while all values change. Somebody is still changing a number when the file begins,
+  // so the file waits for a moment and keeps the locks that it has already.
   let applied = false
   const busy = both(async site => {
     const fights = []
     while (!applied) fights.push({ begun: Date.now(), status: (await fight(site)).status, done: Date.now() })
     return fights
   })
-  let begun, done
+  let file, begun, done
   try {
-    await wait(500)
-    begun = Date.now()
-    await order('balanced apply')
-    done = Date.now()
+    await during(`UPDATE game_numbers SET note=note WHERE key='STATIC_DATA_REVISION'`, async () => {
+      file = order('balanced apply')
+      const waits = () => one(`SELECT count(*)::int number FROM pg_locks WHERE relation='game_numbers'::regclass AND NOT granted`)
+      if (!await until(waits, 10, ({ number }) => number)) throw Error('the file does not wait')
+      begun = Date.now()
+      await wait(1500)
+      done = Date.now()
+    })
+    await file
     await wait(500)
   } finally {
     applied = true
   }
-  const during = await busy, meanwhile = during.map(fights => fights.filter(fight => fight.begun > begun && fight.done < done).length)
-  check('people go on playing while the values change', during.flat().every(({ status }) => status === 200) && meanwhile.every(fights => fights > 3), { took: done - begun, meanwhile })
+  const fights = await busy, meanwhile = fights.map(list => list.filter(fight => fight.begun > begun && fight.done < done).length)
+  check('people go on playing while the values change', fights.flat().every(({ status }) => status === 200) && meanwhile.every(Boolean), meanwhile)
   const changed = await state()
 
   // A season that begins later, made by the other site.

@@ -23,6 +23,11 @@ export function check(name, good, seen) {
 export const sql = async (text, ...values) => JSON.parse(JSON.stringify(await db.$queryRawUnsafe(text, ...values), plain))
 export const one = async (text, ...values) => (await sql(text, ...values))[0]
 export const both = work => Promise.all(Object.keys(SITES).map(work))
+/** What `work` gives while somebody has begun a change of the database and has not finished it. */
+export const during = (change, work) => db.$transaction(async open => {
+  await open.$executeRawUnsafe(change)
+  return work()
+}, { timeout: 20000 })
 /** What `what` gives as soon as it is enough, or nothing after so many seconds. */
 export async function until(what, seconds = 10, enough = Boolean) {
   for (const last = Date.now() + seconds * 1000; ; await wait(100)) {

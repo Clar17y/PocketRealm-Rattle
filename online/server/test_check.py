@@ -569,6 +569,7 @@ class Records(unittest.TestCase):
             "last_recipe": "AssertionError('not from these dice')",
             "first_recipe": "AssertionError('not from these dice')",
             "bare_waiting": "AssertionError(('rare', None, True))",
+            "lost_cache": "AssertionError('other finds')",
             "untold_spare": "AssertionError('a spare item without its name')",
             "unlisted": "AssertionError('an item without a row')",
             "foreign_row": "AssertionError(('another row', ['Vanguard Helm', 'Arcanist Robes']))",

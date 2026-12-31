@@ -49,10 +49,13 @@ export default async function () {
       offsets.set(me.id, all.length)
     }
   }
-  const seen = []
+  // A result names no round. An original draws an older round only when somebody asks for the wheel, so its result comes before the first bets here.
+  const seen = [], results = me => heard(me, me.home, 'casino:result').map(r => r.result)
+  let older
   for (let turn = 0; turn < 3; turn++) {
     // One site opens the round alone. Two openers at the same instant are the original's own weakness.
     await until(async () => (await round('a')).phase === 'betting', 20)
+    older ??= people.map(me => results(me).length)
     const views = await both(round)
     const before = await purses(people), bets = []
     for (const me of people) for (const stake of STAKES) bets.push(await bet(me, stake))
@@ -72,8 +75,8 @@ export default async function () {
   check('both sites show the same round', seen.every(r => r.same), seen.map(r => r.same))
   check('every bet of both sites is in this round', seen.every(r => r.bets === 18 && r.matched), seen)
   check('the round is paid once and correctly', seen.every(r => r.result !== null && r.matched && r.paid), seen)
-  const results = people.map(me => heard(me, me.home, 'casino:result').map(r => r.result))
-  check('everybody hears every result once', results.every(list => list.join() === seen.map(r => r.result).join()), results)
+  const told = people.map((me, i) => results(me).slice(older[i]))
+  check('everybody hears every result once', told.every(list => list.join() === seen.map(r => r.result).join()), told)
   // An original can announce any phase twice. Two servers of ours can do that only with "result". The first round may have begun
   // before the players came. Only a result has a number, and the original leaves out a field that it does not know.
   const ours = Object.values(KINDS).every(kind => kind === 'rattle')
