@@ -156,7 +156,7 @@ def duels(program):
 
 def ratings(program):
     """A fight moves both ratings by its share of the factor. At 0 it still counts as a victory and a defeat. No rating falls
-    below 0, but the match names the whole loss of an attacker."""
+    below 0. The match names what a defender really lost, but the whole loss of an attacker."""
     fresh_players()
     with server(standstill(program)) as s, table():
         post = ask_arena(s)
@@ -179,11 +179,12 @@ def ratings(program):
                 [str(first), "2", "0"], [str(second), "0", "2"]], k
             assert (first, second) == (1100, 1000) or k, "a rating moved at 0"
         change(FACTOR, 100)
-        sql(f"UPDATE pvp_ratings SET rating=10 WHERE player_id IN ('{strong}','{weak}'); DELETE FROM pvp_cooldowns")
-        put(weak, 1000, last=LATER)
-        _, body, _ = post("/api/v1/pvp/challenge", weak, {"targetId": strong})
-        assert (body["attackerRatingChange"], body["defenderRatingChange"]) == (-50, 50), body
-        assert sql(f"SELECT rating FROM pvp_ratings WHERE player_id IN ('{strong}','{weak}') ORDER BY 1") == [["0"], ["60"]], "below 0"
+        for who, target, moved in ((weak, strong, (-50, 50)), (strong, weak, (50, -10))):
+            sql(f"UPDATE pvp_ratings SET rating=10 WHERE player_id IN ('{strong}','{weak}'); DELETE FROM pvp_cooldowns")
+            put(who, 1000, last=LATER)
+            _, body, _ = post("/api/v1/pvp/challenge", who, {"targetId": target})
+            assert (body["attackerRatingChange"], body["defenderRatingChange"]) == moved, body
+            assert sql(f"SELECT rating FROM pvp_ratings WHERE player_id IN ('{strong}','{weak}') ORDER BY 1") == [["0"], ["60"]], "below 0"
 
 
 def bosses(program):

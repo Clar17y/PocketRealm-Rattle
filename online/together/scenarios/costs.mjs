@@ -27,13 +27,14 @@ const ids = people => people.map(me => me.id)
 // A bank gains a turn each second, so a few of them are back.
 const paid = (turns, price) => turns <= price && turns > price - 20
 
-const before = []
 /** The next scene finds the numbers as they were, whatever happens here. */
-export default () => play().finally(() => after(async () => { for (const { key, value } of before) await tune(key, value) }))
+export default async () => {
+  // Without the revision: it may only grow.
+  const before = await sql("SELECT key, value FROM game_numbers WHERE key<>'STATIC_DATA_REVISION'")
+  await play().finally(() => after(async () => { for (const { key, value } of before) await tune(key, value) }))
+}
 
 async function play() {
-  // Without the revision: it may only grow.
-  before.push(...await sql("SELECT key, value FROM game_numbers WHERE key<>'STATIC_DATA_REVISION'"))
   const forest = await place('Forest Edge')
   const { id: vermin } = await one("SELECT id FROM mob_families WHERE name='Vermin'")
   const { id: mouse } = await one("SELECT id FROM mob_templates WHERE name='Field Mouse' AND season_id IS NULL")
