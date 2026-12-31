@@ -1,7 +1,8 @@
 # A better balanced version
 
-The Rattle server plays by the original's rules, and so do the rows that it starts with. In the original a mage wins
-almost every fight in the Arena, monsters never drop gear, and a first raid at level 10 can't be won.
+The Rattle server plays by the original's rules, and so do the rows that it starts with. In the original the best mages win
+58 to 83% of their fights against the best heroes of all three styles, and monsters never drop gear. Raids open at level 10,
+but even at level 15 five heroes with a plan win only 0 to 69% of their first ones.
 The two files here change that with other values in the same tables. A server that reads the shared numbers needs no new
 code for them and no restart.
 
@@ -31,7 +32,7 @@ whatever the rows hold now. That discards chosen values too.
 
 Both files first wait until nobody else is changing these rows, at most 30 seconds, and then hold back all other changes.
 If somebody holds one of the rows without having changed it, for example with `SELECT ... FOR UPDATE`, the file waits for that row too,
-again at most 30 seconds. Should that person then change something in these tables, one of the two gets an error and can try again.
+at most 30 seconds for each such row. Should that person then change something in these tables, one of the two gets an error and can try again.
 
 Both files find the rows by name, in the permanent world and in every season. A season that begins later copies the new values.
 Only don't prepare a new season in the same moment, because it could copy the old values.

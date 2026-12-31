@@ -378,8 +378,8 @@ The number identifies a walk within its area. The case file gives the seed. For 
 A new recording can take a different path with the same seed. The database draws new IDs each time,
 and those IDs can affect which item a player picks from a list. We recorded 218
 walks, 38 of them only for the guilds, and publish these. They were chosen because the original repeats them and the
-Rattle server answers them without a difference, so they cannot show how often a walk differs. The
-[report of that server](../server/REPORT.md#random-steps) says how many did and why. Some moves avoid input on which
+Rattle server answered them without a difference, so they cannot show how often a walk differs. The
+[report of that server](../server/REPORT.md#random-steps) says how many did and why, and which of these do since a later repair. Some moves avoid input on which
 the servers are known to differ or where chance decides the original's answer. Comments in the modules name these places.
 
 `walk-odd-limits` has no dice. Its 285 steps are a list that asks which checks come before a request limit, what counts

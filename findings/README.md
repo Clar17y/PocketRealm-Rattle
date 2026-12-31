@@ -28,7 +28,7 @@ A **clause** is a named statement after a function, such as "a refused spend lea
 | Rule packages of the game (`realm/`) | 75<!--=game_crates--> | 2,417<!--=game_clauses--> | 35,185<!--=game_code_lines--> | 3,944<!--=game_spec_lines--> | 1,110<!--=game_proof_lines--> | 18,262<!--=game_test_lines--> |
 | The application (`realm/app`) | 1<!--=app_crates--> | 0<!--=app_clauses--> | 41,116<!--=app_code_lines--> | 0<!--=app_spec_lines--> | 12<!--=app_proof_lines--> | 28,852<!--=app_test_lines--> |
 | Libraries of the online server, not used by the local game | 9<!--=online_crates--> | 95<!--=online_clauses--> | 3,907<!--=online_code_lines--> | 902<!--=online_spec_lines--> | 1,749<!--=online_proof_lines--> | 920<!--=online_test_lines--> |
-| [The online server](SERVER.md) (`realm/online`) | 64<!--=server_crates--> | 109<!--=server_clauses--> | 44,967<!--=server_code_lines--> | 224<!--=server_spec_lines--> | 326<!--=server_proof_lines--> | 6,394<!--=server_test_lines--> |
+| [The online server](SERVER.md) (`realm/online`) | 65<!--=server_crates--> | 112<!--=server_clauses--> | 45,104<!--=server_code_lines--> | 245<!--=server_spec_lines--> | 338<!--=server_proof_lines--> | 6,534<!--=server_test_lines--> |
 | [The Discord bot](SERVER.md#payments-push-messages-and-discord) (`realm/online/bot`) | 5<!--=bot_crates--> | 24<!--=bot_clauses--> | 5,619<!--=bot_code_lines--> | 8<!--=bot_spec_lines--> | 3<!--=bot_proof_lines--> | 1,802<!--=bot_test_lines--> |
 | Earlier studies of single engine rules | 48<!--=engine_crates--> | 1,893<!--=engine_clauses--> | 13,916<!--=engine_code_lines--> | 4,254<!--=engine_spec_lines--> | 915<!--=engine_proof_lines--> | 18,796<!--=engine_test_lines--> |
 
@@ -76,7 +76,7 @@ Five observations follow from the cases.
 
 ## 3. Bugs and surprises in the original game
 
-[Appendix B](ORIGINAL.md) lists 73<!--=findings--> findings, each with a link to the line in the original: 42<!--=mistakes--> mistakes, 24<!--=surprises--> surprises that may be intended, and 7<!--=text_differences--> texts that say something else than the code. The [report about the wiki](../realm/wiki/results/REPORT.md#what-the-original-wiki-gets-wrong) adds 53<!--=wiki_contradictions--> places where the original's wiki contradicts its own game. The port keeps the original behaviour in most cases and says so. The column names what the local game does. The online server [keeps more](SERVER.md#where-does-it-differ-from-the-original), because its comparison needs the same answers. Examples:
+[Appendix B](ORIGINAL.md) lists 75<!--=findings--> findings, each with a link to the line in the original: 44<!--=mistakes--> mistakes, 24<!--=surprises--> surprises that may be intended, and 7<!--=text_differences--> texts that say something else than the code. The [report about the wiki](../realm/wiki/results/REPORT.md#what-the-original-wiki-gets-wrong) adds 53<!--=wiki_contradictions--> places where the original's wiki contradicts its own game. The port keeps the original behaviour in most cases and says so. The column names what the local game does. The online server [keeps more](SERVER.md#where-does-it-differ-from-the-original), because its comparison needs the same answers. Examples:
 
 | Finding in the original | Port |
 |---|---|

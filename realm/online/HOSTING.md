@@ -822,6 +822,20 @@ In a world that is already open:
 SELECT count(DISTINCT name) FROM mob_templates WHERE is_expedition_mob AND season_id IS NULL;
 ```
 
+### From a version with the shared numbers
+
+Later versions read more numbers, among them the turn costs and the chances of exploring. They give the
+[bonuses of the raid sets](NUMBERS.md#bonuses-of-a-raid-set) and let the maximum health of a raid member follow the gear of
+each room. That concerns all gear with health, so it matters even if nobody owns a set.
+
+1. Finish open raids first if you can. In a raid that is under way, the next round counts what everybody wears at that moment.
+2. Update every server of the world together. An earlier one gives no bonuses, keeps the maximum health of the sign-up and
+   ignores the new numbers, so two versions would play one world by two rules.
+3. Run `online check`. It names the numbers that have no row in the table of an earlier [numbers.sql](numbers.sql).
+   The server then uses the original's. To change one of them, insert its row from the new file.
+4. If the server sends mail, update the website too. The [letters](mail/CONTRACT.md#what-the-letters-say) show pictures
+   that a website from before PocketRealm's pull request 396 does not have.
+
 ### Take over a world with outside services
 
 1. Apply the original migrations through the pinned version and repeat the grants above. Include all 87 game
