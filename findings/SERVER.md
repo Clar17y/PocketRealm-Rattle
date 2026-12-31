@@ -169,7 +169,7 @@ In part. The chance of an ambush on a road, the levels for raids and the attribu
 
 Each number has a lowest and a highest value. The database refuses anything else, and a server plays with the original's number if it finds something else. [What is proved about roads, levels and points](../realm/online/shared/numbers/CONTRACT.md) holds for all allowed values.
 
-The points are a new rule. In the original everybody can wear every armour of their level, so a mage can put all points into intelligence and still wear plate. With the new numbers above 0 plate asks for strength, leather for dexterity and cloth for intelligence, and weapons do the same. They begin at 0, so nothing changes until somebody raises them.
+The points are a new rule. In the original everybody can wear every armour of their level, so a mage can put all points into intelligence and still wear plate. With the new numbers above zero plate asks for strength, leather for dexterity and cloth for intelligence, and weapons do the same. They begin at zero, so nothing changes until somebody raises them.
 
 Monsters, items, loot, recipes, places and roads were rows from the start. Only the strength of the monsters in raids was part of the original's program, and its rows had no effect. Both servers now take it from the rows, which hold the same numbers. The original also kept copies of all rows for up to a day, so a change needed patience or a restart. A counter in the new table tells the servers when to forget them.
 
