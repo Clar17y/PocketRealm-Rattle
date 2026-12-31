@@ -144,6 +144,8 @@ class Balance(unittest.TestCase):
         later = [win for _, level, one in new if level >= 12 for win in one["own armour"].values()]
         self.assertIn(f"One style wins up to {most:.0f}% | From level 12 on each style wins {span(later)}", self.page)
         self.assertIn(f"At level 10 they win {span(early)}", self.page)
+        mages = [one["own armour"]["magic"] for _, _, one in old]
+        self.assertIn(f"the best mages win\n{span(mages)} of their fights against the best heroes of all three styles", self.page)
         foreign, level, style, armour = max((win, level, style, armour) for _, level, one in new for style, by in one["other armour"].items() for armour, win in by.items())
         own = [one["own armour"]["magic"] for attack, height, one in new if (attack, height) == ("light attack", level)]
         self.assertEqual((level, style, armour), (60, "magic", "heavy"))

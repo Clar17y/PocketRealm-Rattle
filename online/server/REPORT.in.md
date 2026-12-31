@@ -383,7 +383,8 @@ Nine of the 180 walks are published as suites, recorded again. Eight have at lea
 One of them, `walk-odd-limits`, follows a fixed list and no
 dice. We chose walks without a difference, so they do not show how often one differs. For the guilds we made 38 more
 recordings of 150 steps each. Our separate tally shows three without a difference. The original repeats
-one of these, `walk-guild-26`, our tenth published suite. In the other 35 we counted one to 15 differing steps
+one of these, `walk-guild-26`, our tenth published suite. Later repairs gave it, `walk-odd-6` and `walk-trade-2`
+[named differences](differences.json) in one to three steps. In the other 35 we counted one to 15 differing steps
 each for reasons of the same kinds. In three we also found the Death Mark fault.
 
 Four of the `found-*` suites keep short examples of faults from the walks. We saw each of them differ at the affected

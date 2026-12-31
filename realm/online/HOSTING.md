@@ -819,6 +819,17 @@ In a world that is already open:
 SELECT count(DISTINCT name) FROM mob_templates WHERE is_expedition_mob AND season_id IS NULL;
 ```
 
+### From a version with the shared numbers
+
+This version gives the [bonuses of the raid sets](NUMBERS.md#bonuses-of-a-raid-set). It also lets the maximum health of a raid
+member follow the gear of each room. That concerns all gear with health, so it matters even if nobody owns a set.
+
+1. Finish open raids first if you can. In a raid that is under way, the next round counts what everybody wears at that moment.
+2. Update every server of the world together. An earlier one gives no bonuses and keeps the maximum health of the sign-up,
+   so two versions would play one raid by two rules.
+3. Run `online check`. It names the numbers that have no row in the table of an earlier [numbers.sql](numbers.sql).
+   The server then uses the original's. To change one of them, insert its row from the new file.
+
 ### Take over a world with outside services
 
 1. Apply the original migrations through the pinned version and repeat the grants above. Include all 87 game

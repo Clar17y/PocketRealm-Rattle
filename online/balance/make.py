@@ -182,7 +182,7 @@ def listed(name, columns, types, rows):
 
 LOCK = """-- Until the COMMIT everybody can read these rows, and nobody else can change them. As long as somebody is changing one,
 -- this waits without holding any of them, so the two cannot block each other. Somebody who only holds a row, for example with
--- SELECT ... FOR UPDATE, is not noticed here. A statement below then waits for that row, at most 30 seconds too.
+-- SELECT ... FOR UPDATE, is not noticed here. A statement below then waits for it, at most 30 seconds for each row.
 SET LOCAL lock_timeout = '30s';
 DO $$
 BEGIN
