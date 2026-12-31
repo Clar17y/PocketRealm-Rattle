@@ -143,6 +143,7 @@ The comparison sends the recorded requests to our server and compares answers, c
 - **A broken entry in Redis stops nothing**, because a server that is alone uses no Redis.
 
 - **Three gaps are closed.** Gear from hidden caches has the bonuses of its rarity, the raid shop sells its fifteen items, and a win over another player in the Arena counts for quests and the guild. A later version of the original [does the same](../realm/online/REPAIRS.md).
+- **The three sets of the raid shop give what the shop promises.** In the original no code does. The bonuses count in guild raids only, and a later version of the original gives [the same ones](../realm/online/NUMBERS.md#bonuses-of-a-raid-set). In a raid the maximum health now follows the gear of each room, so nobody keeps the health of armour that they took off after signing up.
 
 **Left to chance on both.** Where a list has no order, or two rows carry the same time, [the database decides](../realm/online/app/CONTRACT.md). This holds for a bag, for the members of a guild and for [the fighters of a boss round](../realm/online/parts/rounds/CONTRACT.md#boundaries-and-known-differences), and so also for who gets which loot.
 
@@ -159,13 +160,13 @@ The comparison sends the recorded requests to our server and compares answers, c
 
 Yes. Several servers can play in one world with one database and one Redis, and each can be the original or the Rattle server. The original was written to run as several copies. So its source already says who may play a round, who draws the number of the wheel, and how one copy tells the others about a message. We wrote these rules [on one page](../realm/online/SHARED.md), taught them to the Rattle server, and any later version can follow the same page.
 
-Before this work the two did not get on. In a trial that we made once and did not publish, [every winner at the casino was paid twice](../realm/online/SHARED.md#without-these-rules), the original wiped out damage to a boss, and messages stayed on their own website. A [laboratory](../online/together/README.md) now plays up to eleven scenes on two servers at the same moment, also with a Redis that stops and a server that dies. It publishes [which checks failed](../online/together/README.md#results). Some rules are [tested only in part](../realm/online/SHARED.md#how-it-is-checked).
+Before this work the two did not get on. In a trial that we made once and did not publish, [every winner at the casino was paid twice](../realm/online/SHARED.md#without-these-rules), the original wiped out damage to a boss, and messages stayed on their own website. A [laboratory](../online/together/README.md) now plays up to thirteen scenes on two servers at the same moment, also with a Redis that stops and a server that dies. It publishes [which checks failed](../online/together/README.md#results). Some rules are [tested only in part](../realm/online/SHARED.md#how-it-is-checked).
 
 An original beside a Rattle server keeps [its own weaknesses](../online/together/README.md#what-two-originals-do-not-manage). For example, it does not show a note that was pinned on the other website to people who come later. If Redis stays away, the original [gives up retrying after about 26 seconds](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/redis.ts#L6-L20) and needs a restart. [Overlapping requests](../realm/online/SHARED.md#when-two-requests-meet) can spend the same gold twice even on one original. We have not measured the speed of such a pair.
 
 ## Can the balance change while people play?
 
-In part. The chance of an ambush on a road, the levels for raids and the attribute points that gear asks for are now rows of a table in the database. Whoever changes a row there changes the game within ten seconds, on every website that shares the database, without a new program and without a restart. [One page](../realm/online/NUMBERS.md) has the rules for every server that reads the table. The original at `49b2bb4e` does not know it, but the TypeScript server has a later version that does.
+In part. The chance of an ambush on a road, the levels for raids, the attribute points that gear asks for and the bonuses of the raid sets are now rows of a table in the database. Whoever changes a row there changes the game within ten seconds, on every website that shares the database, without a new program and without a restart. [One page](../realm/online/NUMBERS.md) has the rules for every server that reads the table. The original at `49b2bb4e` does not know it, but the TypeScript server has a later version that does.
 
 Each number has a lowest and a highest value. The database refuses anything else, and a server plays with the original's number if it finds something else. [What is proved about roads, levels and points](../realm/online/shared/numbers/CONTRACT.md) holds for all allowed values.
 
@@ -174,6 +175,8 @@ The points are a new rule. In the original everybody can wear every armour of th
 Monsters, items, loot, recipes, places and roads were rows from the start. Only the strength of the monsters in raids was part of the original's program, and its rows had no effect. Both servers now take it from the rows, which hold the same numbers. The original also kept copies of all rows for up to a day, so a change needed patience or a restart. A counter in the new table tells the servers when to forget them.
 
 The formulas stay in the programs. A new kind of number needs a new version of every server.
+
+So there is a second set of values now. By the original's, a mage wins almost every fight in the Arena, monsters never drop gear, and the first raid opens long before five heroes can win it. [Two files](../online/balance/README.md) give a world fairer values for gear, monsters, loot, roads and raids, and take them back again. That page shows what we measured with both. Nobody has to use them, and all comparisons with the original here run on its own values.
 
 ## How many people can play at once?
 
