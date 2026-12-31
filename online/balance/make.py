@@ -196,41 +196,47 @@ def files():
     )
     head = "-- The better balanced PocketRealm: {}. README.md explains the values. Made by make.py.\n-- {}\nBEGIN;\n\n"
     apply = head.format("put it in place", "Nothing changes if a row does not have the original's values. The error then names up to ten of them.") + tables + f"""
+-- Until the COMMIT everybody can read these rows, and nobody else can change them.
+LOCK TABLE item_templates, mob_templates, drop_tables, game_numbers IN SHARE ROW EXCLUSIVE MODE;
+
 DO $$
 DECLARE
   many int;
+  gone int;
   who text;
 BEGIN
   WITH others AS (
-    SELECT listed.name, item.season_id AS season
+    SELECT listed.name, item.season_id AS season, item.id IS NULL AS missing
     FROM balanced_items AS listed LEFT JOIN item_templates AS item ON item.name = listed.name AND item.tier = listed.tier
     WHERE item.base_stats IS DISTINCT FROM listed.old
     UNION ALL
-    SELECT listed.name, mob.season_id
+    SELECT listed.name, mob.season_id, mob.id IS NULL
     FROM balanced_monsters AS listed LEFT JOIN mob_templates AS mob ON mob.name = listed.name AND mob.is_expedition_mob = listed.raid
     WHERE (mob.hp, mob.damage_min, mob.damage_max) IS DISTINCT FROM (listed.old_hp, listed.old_min, listed.old_max)
     UNION ALL
-    SELECT gear.monster || ' with ' || gear.item, mob.season_id
+    SELECT gear.monster || ' with ' || gear.item, mob.season_id, false
     FROM balanced_gear AS gear
 {pairs}
     JOIN drop_tables AS old ON old.mob_template_id = mob.id AND old.item_template_id = item.id
     UNION ALL
-    SELECT gear.monster || ' with ' || gear.item, NULL
+    SELECT gear.monster || ' with ' || gear.item, NULL, true
     FROM balanced_gear AS gear
     WHERE NOT EXISTS (SELECT FROM mob_templates AS mob WHERE mob.name = gear.monster AND mob.level = gear.level
         AND NOT mob.is_expedition_mob AND mob.season_id IS NULL)
       OR NOT EXISTS (SELECT FROM item_templates AS item WHERE item.name = gear.item AND item.season_id IS NULL)
     UNION ALL
-    SELECT number.key, NULL
+    SELECT number.key, NULL, now.key IS NULL
     FROM (VALUES {", ".join(f"('{key}', {old})" for key, (old, _) in NUMBERS.items())}) AS number (key, old)
     LEFT JOIN game_numbers AS now ON now.key = number.key
     WHERE now.value IS DISTINCT FROM number.old
   )
-  SELECT (SELECT count(*) FROM others), string_agg(name || coalesce(' in season ' || season, ''), ', ' ORDER BY name, season)
-  INTO many, who FROM (SELECT * FROM others ORDER BY name, season LIMIT 10) AS shown;
+  SELECT max(total), max(lost), string_agg(name || coalesce(' in season ' || season, '') || CASE WHEN missing THEN ' (missing)' ELSE '' END, ', ' ORDER BY missing DESC, name, season)
+  INTO many, gone, who
+  FROM (SELECT *, count(*) OVER () AS total, count(*) FILTER (WHERE missing) OVER () AS lost FROM others ORDER BY missing DESC, name, season LIMIT 10) AS shown;
   IF many > 0 THEN
     RAISE EXCEPTION 'Nothing was changed. Rows without the original values: %, among them %', many, who
-      USING HINT = 'original.sql gives them the original values.';
+      USING HINT = CASE WHEN gone > 0 THEN 'raid_shop.sql and numbers.sql in realm/online add the rows of the later original.'
+        ELSE 'original.sql gives them the original values and discards what somebody chose.' END;
   END IF;
 END
 $$;

@@ -1,10 +1,10 @@
 // The better balanced version is put in place and taken back while both sites play. Its page: online/balance/README.md
 import { OLDEST, both, check, forget, guild, one, order, page, place, player, sql, wait } from '../world.mjs'
 
-const FIGHTS = 4
+const FIGHTS = 3
 const NEW_CHANCE = 0.0008
-// Percent of the original's health and damage for the monsters of each raid.
-const RAIDS = { wolf_pack: [85, 100], spider_nest: [70, 90], bandit_camp: [75, 100], corrupted_grove: [100, 100] }
+// Percent of the original's health and damage for the monsters of each raid. Those of the Corrupted Grove stay as they are.
+const RAIDS = { wolf_pack: [85, 100], spider_nest: [70, 90], bandit_camp: [75, 100] }
 
 const text = value => JSON.stringify(value)
 const part = (value, percent) => Math.max(1, Math.floor((value * percent + 50) / 100))
@@ -28,26 +28,44 @@ const season = id => one(`SELECT
       WHERE s.season_id=$1 AND (s.hp,s.damage_min,s.damage_max)<>(p.hp,p.damage_min,p.damage_max)) monsters,
     (SELECT count(*)::int FROM drop_tables d JOIN mob_templates m ON m.id=d.mob_template_id WHERE m.season_id=$1 AND d.drop_chance=${NEW_CHANCE}) loot`, id)
 
-export default async function () {
+const opened = []
+/** The next scene finds the world as it was, whatever happens here. What belongs to the zones, monsters and items of a season goes with them. */
+export default () => play().finally(async () => {
+  await order('original apply')
+  for (const id of opened) for (const rows of ['crafting_recipes WHERE season_id=$1', 'mob_templates WHERE season_id=$1',
+    'world_events WHERE zone_id IN (SELECT id FROM zones WHERE season_id=$1)', 'zones WHERE season_id=$1', 'item_templates WHERE season_id=$1',
+    'seasons WHERE id=$1']) await sql('DELETE FROM ' + rows, id)
+})
+
+async function play() {
   const admin = await player('a', { name: 'Keeper', level: 60, role: 'admin' })
   const day = n => new Date(Date.now() + n * 86_400_000).toISOString()
   const open = async (site, name) => {
     const { season } = good(await admin.ask(site, 'POST', '/admin/seasons', { name, startsAt: day(-1), endsAt: day(30) }), 'season')
+    opened.push(season.id)
     good(await admin.ask(site, 'POST', `/admin/seasons/${season.id}/bootstrap`, {}), 'bootstrap')
     return season.id
   }
   const early = await open('a', 'Early')
 
-  // A hero for each site who owns one of the changed breastplates and fights the weakest ordinary monster of Forest Edge.
+  // A hero for each site who owns a changed breastplate, wears changed greaves and fights the weakest ordinary monster of Forest Edge.
   const forest = await place('Forest Edge')
   const prey = await one(`SELECT id, name FROM mob_templates WHERE zone_id=$1 AND season_id IS NULL AND NOT is_boss AND NOT is_expedition_mob ORDER BY level, name LIMIT 1`, forest)
   const heroes = { a: await player('a', { name: 'Hunter', level: 60, turns: 60000 }), b: await player('b', { name: 'Hunter', level: 60, turns: 60000 }) }
   for (const { id } of Object.values(heroes)) {
     await sql('UPDATE players SET current_zone_id=$2 WHERE id=$1', id, forest)
     await sql(`INSERT INTO items (id, owner_id, template_id, rarity, current_durability, max_durability)
-      SELECT gen_random_uuid(), $1, id, 'common', max_durability, max_durability FROM item_templates WHERE name='Iron Breastplate' AND season_id IS NULL`, id)
+      SELECT gen_random_uuid(), $1, id, 'common', max_durability, max_durability FROM item_templates
+      WHERE name IN ('Iron Breastplate', 'Iron Greaves') AND season_id IS NULL`, id)
     await forget(id)
   }
+  // The heroes have no strength. In the balanced version these pieces of level 12 ask for nine points.
+  const dress = (name, slot) => both(async site => {
+    const { id } = await one('SELECT i.id FROM items i JOIN item_templates t ON t.id=i.template_id WHERE i.owner_id=$1 AND t.name=$2', heroes[site].id, name)
+    const { status, json } = await heroes[site].ask(site, 'POST', '/equipment/equip', { itemId: id, slot })
+    return status < 300 ? 'on' : `${status} ${json?.error?.code} ${json?.error?.message}`
+  })
+  if (text(await dress('Iron Greaves', 'legs')) !== text(['on', 'on'])) throw Error('greaves')
   const fight = async site => {
     const me = heroes[site]
     await sql('UPDATE players SET current_hp=100, is_recovering=false, last_hp_regen_at=now() WHERE id=$1', me.id)
@@ -65,31 +83,36 @@ export default async function () {
     const { theme, rooms } = await one('SELECT theme_id theme, room_definitions rooms FROM guild_expeditions WHERE id=$1', id)
     return { id, theme, mobs: rooms.flatMap(room => room.mobs) }
   }
+  // The server picks the theme of a raid by chance.
+  const changedRaid = async site => {
+    for (let i = 0; i < 40; i++) {
+      const found = await raid(site)
+      if (RAIDS[found.theme]) return found
+    }
+    throw Error('only raids whose monsters stay as they are')
+  }
   const signup = async (site, id, me) => {
     const { status, json } = await me.ask(site, 'POST', `/expedition/${id}/signup`, {})
     return status < 300 ? 'in' : `${status} ${json?.error?.code} ${json?.error?.message}`
   }
 
-  // What both sites show: the numbers, the breastplate in the hero's backpack and one item of each set.
+  // What both sites show: the numbers, the breastplate in the hero's backpack, the health in greaves and one item of each set.
+  // A TypeScript server remembers the sum of worn gear for up to ten minutes. Here it has to read it again.
   const look = () => both(async site => {
     const { numbers } = await page(site)
     const { items } = good(await heroes[site].ask(site, 'GET', '/inventory'), 'inventory')
+    await forget(heroes[site].id)
+    const { maxHp: health } = good(await heroes[site].ask(site, 'GET', '/hp'), 'health')
     const shop = good(await leader.ask(site, 'GET', '/expedition/shop'), 'shop').items
     const stats = Object.entries(items.find(item => item.template.name === 'Iron Breastplate').template.baseStats).sort()
     return { road: numbers['EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN'], level: numbers['EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1'],
       asks: [numbers['EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL'], numbers['EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL']],
-      plate: Object.fromEntries(stats), pieces: shop.length, chests: shop.filter(item => item.slot === 'chest').map(item => Object.entries(item.stats).sort()) }
-  })
-  // The heroes have no strength, and the breastplate of level 12 asks for nine points.
-  const dress = () => both(async site => {
-    const { id } = await one("SELECT i.id FROM items i JOIN item_templates t ON t.id=i.template_id WHERE i.owner_id=$1 AND t.name='Iron Breastplate'", heroes[site].id)
-    const { status, json } = await heroes[site].ask(site, 'POST', '/equipment/equip', { itemId: id, slot: 'chest' })
-    return status < 300 ? 'on' : `${status} ${json?.error?.code} ${json?.error?.message}`
+      plate: Object.fromEntries(stats), health, pieces: shop.length, chests: shop.filter(item => item.slot === 'chest').map(item => Object.entries(item.stats).sort()) }
   })
   const same = (seen, expected) => seen.every(one => text(one) === text(expected))
-  const ORIGINAL = { road: 0.04, level: 10, asks: [0, 0], plate: { armor: 13 }, pieces: 15, chests: [
+  const ORIGINAL = { road: 0.04, level: 10, asks: [0, 0], plate: { armor: 13 }, health: 104, pieces: 15, chests: [
     [['armor', 18], ['health', 50]], [['accuracy', 12], ['critChance', 0.05], ['critDamage', 0.08]], [['magicDefence', 16], ['magicPower', 10]]] }
-  const BALANCED = { road: 0.03, level: 15, asks: [0.75, 0.5], plate: { armor: 13, health: 3, magicDefence: 6 }, pieces: 15, chests: [
+  const BALANCED = { road: 0.03, level: 15, asks: [0.75, 0.5], plate: { armor: 13, health: 3, magicDefence: 6 }, health: 107, pieces: 15, chests: [
     [['armor', 23], ['health', 8], ['magicDefence', 7]],
     [['accuracy', 3], ['armor', 18], ['critChance', 0.04], ['dodge', 5], ['magicDefence', 4]],
     [['armor', 7], ['dodge', 3], ['magicDefence', 16], ['magicPower', 5]]] }
@@ -147,6 +170,10 @@ export default async function () {
   const after = await look()
   check('both sites show the new values within ten seconds', changed !== start && same(after, BALANCED), after)
 
+  // Room for all pieces, and none that the heroes found before.
+  const ids = Object.values(heroes).map(me => me.id)
+  await sql(`DELETE FROM items WHERE owner_id = ANY($1) AND id NOT IN (SELECT item_id FROM player_equipment WHERE item_id IS NOT NULL)
+    AND template_id NOT IN (SELECT id FROM item_templates WHERE name='Iron Breastplate')`, ids)
   const found = await both(async site => {
     const list = []
     for (let i = 0; i < FIGHTS; i++) {
@@ -156,12 +183,12 @@ export default async function () {
     return list
   })
   const owned = await sql(`SELECT rarity, bonus_stats IS NOT NULL AND bonus_stats<>'{}' bonus FROM items
-    WHERE owner_id = ANY($1) AND template_id = ANY($2)`, Object.values(heroes).map(me => me.id), gear.map(({ id }) => id))
+    WHERE owner_id = ANY($1) AND template_id = ANY($2)`, ids, gear.map(({ id }) => id))
   check('an ordinary monster drops gear on both sites, and rare gear has bonuses', gear.length === 5 &&
     found.flat().every(loot => new Set(loot.map(item => item.itemTemplateId)).size === 5) && owned.length === 2 * FIGHTS * 5 &&
     owned.every(({ rarity, bonus }) => bonus === (rarity !== 'common')) && owned.some(({ bonus }) => bonus), found.map(list => list.map(loot => loot.map(item => item.rarity + ' ' + item.itemName))))
 
-  const raids = [await raid('a'), await raid('b')]
+  const raids = [await changedRaid('a'), await changedRaid('b')]
   check('raids have the weaker monsters on both sites', raids.every(({ theme, mobs }) => mobs.length > 4 && mobs.every(mob => {
     const { hp, low, high } = monsters[mob.name], [health, damage] = RAIDS[theme]
     return mob.maxHp === part(hp, health) && mob.stats.damageMin === part(low, damage) && mob.stats.damageMax === part(high, damage)
@@ -170,7 +197,7 @@ export default async function () {
   for (const [i, me] of members.entries()) answers.push(await signup(i % 2 ? 'b' : 'a', raids[1].id, me))
   check('a raid takes members from level 15 on', answers.every((answer, i) => answer === (i < 2 ? '400 LEVEL_TOO_LOW Character level 15 required for tier 1' : 'in')), answers)
 
-  const plate = await dress()
+  const plate = await dress('Iron Breastplate', 'chest')
   check('plate asks both heroes for strength', plate.every(answer => answer === '400 INSUFFICIENT_ATTRIBUTE Insufficient strength to equip item (requires 9)'), plate)
 
   const now = await state(), again = await refused('balanced')
@@ -181,7 +208,7 @@ export default async function () {
   const end = await look(), rest = await season(late)
   check('the other file brings back every value of the original', await state(late) === start && same(end, ORIGINAL) &&
     text(rest) === text({ items: 0, monsters: 0, loot: 0 }), [end, rest])
-  const worn = await dress()
+  const worn = await dress('Iron Breastplate', 'chest')
   check('and plate asks for nothing any more', worn.every(answer => answer === 'on'), worn)
   await sql('DELETE FROM guild_expeditions WHERE guild_id=$1', home)
 }

@@ -10,6 +10,9 @@ code for them and no restart.
 
 Nobody has to use them. Without them everything stays as faithful as before.
 
+The newest version of PocketRealm has the same values since [its pull request 391](https://github.com/Clar17y/PocketRealm/pull/391). In a database
+with its migrations everything is balanced already. `balanced.sql` refuses there, and `original.sql` brings back the faithful values.
+
 ## How to use it
 
 1. Update every server of the database first. They must know the [shared numbers](../../realm/online/NUMBERS.md) with the points
@@ -18,16 +21,20 @@ Nobody has to use them. Without them everything stays as faithful as before.
    Without them use [numbers.sql](../../realm/online/numbers.sql) and [raid_shop.sql](../../realm/online/raid_shop.sql).
 2. Make a backup.
 3. `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f balanced.sql`. It takes about a second, and people can go on playing.
-   All servers follow within ten seconds.
+   All servers follow within ten seconds, with the two exceptions below.
 
-Each file is one transaction, so it does everything or nothing. `balanced.sql` first compares every row with the original's
-value. If some are different, it changes nothing and names up to ten of them. So it never overwrites a value that somebody chose,
-and a second run is refused. `original.sql` writes the original's values whatever the rows hold now.
+Each file is one transaction, so it does everything or nothing. `balanced.sql` first holds back all other changes of these rows and
+compares each of them with the original's value. If some are different or missing, it changes nothing and names up to ten of them.
+So it never overwrites a value that somebody chose, and a second run is refused. `original.sql` writes the original's values
+whatever the rows hold now. That discards chosen values too.
 
 Both files find the rows by name, in the permanent world and in every season. A season that begins later copies the new values.
 Only don't prepare a new season in the same moment, because it could copy the old values.
 
-Gear has its values in these rows and not in each item. So what people own and wear changes in the same moment.
+Gear has its values in these rows and not in each item, so what people own and wear changes too. Two things take longer:
+
+- A TypeScript server remembers the sum of what somebody wears for up to ten minutes. The Rattle server reads it for each action.
+- A raid keeps the monsters that it was launched with until its party is wiped, and a room that has begun keeps the gear of its first round.
 
 ## What changes
 
@@ -38,7 +45,7 @@ Gear has its values in these rows and not in each item. So what people own and w
 | Late monsters | From level 20: 10% more health and 25% more damage, because heroes have better gear | A fight costs 9, 8 and 7% of the health in the twenties, thirties and forties | 11, 7 and 5% |
 | Roads | An ambush in 3% of the turns instead of 4% | 22% of the walks to the Sunken Ruins arrive | 38% |
 | Raids | They open at level 15 instead of 10, and three of them have weaker monsters | Five heroes of level 15 with a plan win 0 to 69% | They win 70 to 99% |
-| Sets of the raid shop | Values that suit the style of each set | One set is worse than ordinary armour | Each wins 62 to 81% against the same hero without it, from level 30 |
+| Sets of the raid shop | Values that suit the style of each set | One set is worse than ordinary armour | Each wins 62 to 81% against the best heroes without a set, from level 30 |
 
 All values are in [make.py](make.py). It writes both files from the original's rows. [measure.py](measure.py) measured the Arena and the
 raids with the later original's own rules, and [results](results) has what it found.
@@ -83,7 +90,7 @@ The Lich Staff had 38 magic power, and the best sword has only 30 attack. A hero
 ### Who wins in the Arena
 
 The first number is for melee, then ranged, then magic. Each is the share of fights in percent that the best hero of a style wins against
-the best heroes of all three styles. In a fair game all three numbers are 50. The arrow leads from the original's values to the balanced ones.
+the best heroes of all three styles. All of them wear the armour of their own style. In a fair game all three numbers are 50. The arrow leads from the original's values to the balanced ones.
 Talents begin at level 16 of a skill.
 
 | Level | Light Attack, ordinary gear | Talents, ordinary gear | Light Attack, also rare gear | Talents, also rare gear |
@@ -99,7 +106,9 @@ Talents begin at level 16 of a skill.
 | 50 | 45/28/76 → 55/47/49 | 47/39/63 → 56/52/42 | 44/25/81 → 51/46/52 | 45/34/70 → 54/51/45 |
 | 60 | 46/27/76 → 56/46/48 | 49/38/63 → 57/51/42 | 46/24/80 → 55/44/52 | 47/34/70 → 57/50/42 |
 
-At level 10 they win 36 to 65%. Nobody wins more than 57% in the armour of another style.
+At level 10 they win 36 to 65%. Nobody wins more than 57% in the armour of another style. That limit belongs to mages: at level 60 they win
+57% in plate with Light Attack, and 48 to 52% in cloth. In the original it was the melee fighters who gained most from other armour. In cloth
+they won up to 60%.
 
 ### Raids
 
@@ -113,7 +122,8 @@ At level 10 they win 36 to 65%. Nobody wins more than 57% in the armour of anoth
 Percent of 500 first tries: fixed roles with a healer, a plan with a healer, a plan without a healer. A plan means that all hit the most dangerous
 monster, block announced blows and drink a potion in time. The groups wear ordinary gear or raid sets.
 
-So five heroes of level 15 need a plan. More heroes, a higher level or raid sets also win without one.
+So five heroes of level 15 need a plan. Eight heroes, level 20 or raid sets win 70 to 100% without one too. Only the Corrupted Grove
+stays hard for five heroes without a plan: they win 53% at level 20, and 42% in raid sets.
 
 ### The sets of the raid shop
 
@@ -126,7 +136,7 @@ Again the chest piece. The other pieces have their share.
 | Arcanist | magic defence 16, magic power 10 | armour 7, dodge 3, magic defence 16, magic power 5 |
 
 A complete set costs 420 tokens. A won raid gives 86, and a hero can finish one a week. So its first owners are above level 30.
-There a hero with a set wins 62 to 81% against the same hero without it, and if everybody wears one, each style wins 43 to 57% of its fights. Below level 30 the sets are much stronger, up to 100%. The bonuses for two and four pieces only count in raids.
+There a hero with a set wins 62 to 81% against the best heroes of all three styles without one, and if everybody wears one, each style wins 43 to 57% of its fights. Below level 30 the sets are much stronger, up to 100%. The bonuses for two and four pieces only count in raids.
 
 ## A hero's way
 
@@ -150,5 +160,6 @@ for, it would be 3.9%. And from level 10 on they clear fewer monster sites.
 - They come from simulations with the original's rules and simple habits. Real people play differently.
   So these are good starting values and not the last word.
 - The Arena numbers are for heroes of the same level whose gear has no random bonuses.
+- The best heroes come from three rounds of searching among all tiers of gear and five ways to spend the free points. There could be better ones.
 - The simulated heroes of the last table only fight. Whoever also gathers and crafts has less skill with weapons at the same level.
-- The scripts of the simulated ways are not part of this repository.
+- The scripts of the simulated ways and their single results are not part of this repository, only the table above.

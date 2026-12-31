@@ -28,6 +28,15 @@ def shares(numbers):
     return "/".join(f"{number:.0f}" for number in numbers)
 
 
+def span(numbers):
+    return f"{min(numbers):.0f} to {max(numbers):.0f}%"
+
+
+def cells(arena, version):
+    """Attack, level and results of each cell of the Arena."""
+    return [(attack, int(level), one) for attacks in arena[version].values() for attack, levels in attacks.items() for level, one in levels.items()]
+
+
 class Balance(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -129,16 +138,39 @@ class Balance(unittest.TestCase):
 
     def test_the_page_tells_the_extremes(self):
         arena = results("arena")
-        wins = {version: [(int(level), one["own armour"].values()) for attacks in by.values() for levels in attacks.values() for level, one in levels.items()]
-                for version, by in arena.items()}
-        most = max(max(own) for _, own in wins["original"])
-        early = [win for level, own in wins["balanced"] if level < 12 for win in own]
-        later = [win for level, own in wins["balanced"] if level >= 12 for win in own]
-        self.assertIn(f"One style wins up to {most:.0f}% | From level 12 on each style wins {min(later):.0f} to {max(later):.0f}%", self.page)
-        self.assertIn(f"At level 10 they win {min(early):.0f} to {max(early):.0f}%", self.page)
-        foreign = [(max(one["other armour"][style].values()), int(level), style) for attacks in arena["balanced"].values() for levels in attacks.values()
-                   for level, one in levels.items() for style in one["own armour"]]
-        self.assertIn(f"Nobody wins more than {max(foreign)[0]:.0f}% in the armour of another style", self.page)
+        old, new = cells(arena, "original"), cells(arena, "balanced")
+        most = max(win for _, _, one in old for win in one["own armour"].values())
+        early = [win for _, level, one in new if level < 12 for win in one["own armour"].values()]
+        later = [win for _, level, one in new if level >= 12 for win in one["own armour"].values()]
+        self.assertIn(f"One style wins up to {most:.0f}% | From level 12 on each style wins {span(later)}", self.page)
+        self.assertIn(f"At level 10 they win {span(early)}", self.page)
+        foreign, level, style, armour = max((win, level, style, armour) for _, level, one in new for style, by in one["other armour"].items() for armour, win in by.items())
+        own = [one["own armour"]["magic"] for attack, height, one in new if (attack, height) == ("light attack", level)]
+        self.assertEqual((level, style, armour), (60, "magic", "heavy"))
+        self.assertIn(f"Nobody wins more than {foreign:.0f}% in the armour of another style. That limit belongs to mages: at level {level} they win\n"
+                      f"{foreign:.0f}% in plate with Light Attack, and {span(own)} in cloth", self.page)
+        gain, win, style, armour = max((win - one["own armour"][style], win, style, armour) for _, _, one in old for style, by in one["other armour"].items() for armour, win in by.items())
+        self.assertEqual((style, armour), ("melee", "light"))
+        self.assertIn(f"In cloth\nthey won up to {max(one['other armour'][style][armour] for _, _, one in old):.0f}%", self.page)
+
+    def test_the_page_tells_what_a_set_is_worth(self):
+        new = cells(results("arena"), "balanced")
+        alone = [win for _, level, one in new if level >= 30 for win in one["raid set"].values()]
+        self.assertIn(f"Each wins {span(alone)} against the best heroes without a set, from level 30", self.page)
+        both = []
+        for _, level, one in new:
+            if level >= 30:
+                ranged, magic, other = one["all in raid sets"].values()
+                both += (250 - ranged - magic) / 3, (150 + ranged - other) / 3, (50 + magic + other) / 3
+        self.assertIn(f"wins {span(alone)} against the best heroes of all three styles without one, and if everybody wears one, each style wins {span(both)}", self.page)
+
+    def test_the_page_tells_where_a_plan_is_not_needed(self):
+        raids = results("raids")["balanced"]
+        groups = "5 of level 20", "5 of level 15 in raid sets", "8 of level 15"
+        wins = {(theme, group): by[group]["fixed roles"] for theme, by in raids.items() for group in groups}
+        hard = [wins.pop(("corrupted_grove", group)) for group in groups[:2]]
+        self.assertIn(f"win {span(wins.values())} without one too", self.page)
+        self.assertIn(f"they win {hard[0]:.0f}% at level 20, and {hard[1]:.0f}% in raid sets", self.page)
 
 
 if __name__ == "__main__":

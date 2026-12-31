@@ -23,7 +23,7 @@ export const STYLES = {
 export const LIGHT = S.SKILL_POINT_CONSTANTS.DEFAULT_ACTION_ID
 
 let state = 0
-/** Every fight and every raid begins with its own dice, which are the same for both versions. */
+/** Every fight and every raid begins with its own dice. A raid has the same ones in both versions. */
 export function dice(...parts) {
   const factors = [1, 0x9e3779b1, 0x85ebca6b, 0x632be5ab]
   state = parts.reduce((sum, part, i) => (sum + Math.imul(part, factors[i])) >>> 0, 0)

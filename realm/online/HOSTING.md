@@ -119,7 +119,9 @@ the last command to fill them once with zones, items and bots.
 
 That commit knows neither the [shared numbers](NUMBERS.md#the-table) nor the
 [items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items). Its later version has migrations for both.
-If you don't use that one, add them once with these two files:
+The newest one also changes gear, monsters and four of the numbers to a
+[better balance](../../online/balance/README.md), and that page tells how to bring the original's values back.
+If you use neither of them, add the numbers and the items once with these two files:
 
 ```sh
 psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sql \
