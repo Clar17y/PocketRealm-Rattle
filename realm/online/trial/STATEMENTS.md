@@ -56,7 +56,7 @@ The [hosting trial](../../../online/server/near.py) runs in another fresh databa
 Nagle's algorithm on both sides of the measuring proxy. It repeats boss 40 as a cross-check.
 In the renewed rounds every fighter survives and automatically pays for a place in the next round.
 The 64-member expedition clears the first room in one forced round, including its rewards.
-This database has no shared numbers. With them the renewed rounds and the expedition need one statement more.
+The rounds and the expedition find the shared numbers in their database, the merge does not need them.
 These are samples of particular fights. The counts depend on the outcome.
 
 The merge starts with an evaluated season. Each seasonal character has a permanent recipient,
@@ -70,6 +70,6 @@ Larger inventories or a missing ranking board can change the cost.
 | merge 2 | 64 | 55 | 15 |
 | merge 3 | 85 | 74 | 19 |
 | boss 64 | 406 | 400 | 681 |
-| boss 40 renewed | 385 | 379 | 501 |
-| boss 64 renewed | 601 | 595 | 873 |
-| expedition 64 | 1429 | 1426 | 1706 |
+| boss 40 renewed | 386 | 380 | 527 |
+| boss 64 renewed | 602 | 596 | 899 |
+| expedition 64 | 1430 | 1427 | 1732 |

@@ -995,12 +995,14 @@ class Records(unittest.TestCase):
         equal = sum(replay[name]["steps"] - replay[name]["changed"] for name in self.base["suites"])
         self.assertIn(f"In the replay {equal} steps match completely.", report)
         # No difference with a later version has a name.
-        [(name, later)] = self.base["later"].items()
-        self.assertIn(f"all\n{later['steps']} steps match completely", report)
-        with patch.dict(replay, {name: dict(replay[name], fields=1, changed=1)}):
-            seal("replay")
-            with self.assertRaisesRegex(ValueError, "extra difference"):
-                check.validate(entries, self.base, "test")
+        later = self.base["later"]
+        self.assertEqual(sorted(later), ["later-costs", "later-raid-sets"])
+        self.assertIn(f"all\n{sum(case['steps'] for case in later.values())} steps match completely", report)
+        for name in later:
+            with self.subTest(name=name), patch.dict(replay, {name: dict(replay[name], fields=1, changed=1)}):
+                seal("replay")
+                with self.assertRaisesRegex(ValueError, "extra difference"):
+                    check.validate(entries, self.base, "test")
         # The second race of the casino leaves no difference when the bets are stored in the other order.
         casino = dict(replay["casino"], fields=replay["casino"]["fields"] - 6, changed=1, other_order=["stored bets"])
         with patch.dict(replay, casino=casino):

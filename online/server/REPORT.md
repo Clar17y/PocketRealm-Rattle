@@ -143,7 +143,7 @@ program or the original. The [rules for a shared world](../../realm/online/SHARE
 original. They fix who may play a round, what others remember of a player and the form of each live message.
 A server without this setting opens no connection to Redis.
 
-A [laboratory](../together/README.md) starts two servers on one empty database and plays up to thirteen scenes on both at the same
+A [laboratory](../together/README.md) starts two servers on one empty database and plays up to fourteen scenes on both at the same
 time, among them casino rounds, boss and raid rounds, chat, weekly crowns, a stopped Redis and a killed server.
 Two originals are its measure. The page has the [results](../together/README.md#results), with the commit of the server that
 played. The reasons for what [two originals do not manage](../together/README.md#what-two-originals-do-not-manage) come
@@ -180,9 +180,9 @@ against changed monsters, also with a change in the middle of a raid. In a fight
 values of a worn belt change while the server prepares the fight. Heroes put on each kind of gear with enough points and
 with one too few. Sixty of them put plate on and take their points back in the same moment, and none may keep it.
 
-[Eight more](../../realm/online/trial/shared_costs.py) change prices, the K-factor and the chances of a trip. With one turn too
-few each action must be refused, and with five more those five must be left. A room that is fought by hand and a boss go on
-while their price changes. The finds of thirteen trips must be exactly those of their dice, up to the highest chances.
+[Eight more](../../realm/online/trial/shared_costs.py) change prices, the K-factor and the chances of a trip. Each price is
+tried with one turn too few and with some to spare, also the lowest and the highest one. A room that is fought by hand and a
+boss go on while their price changes. The finds of thirteen trips must be exactly those of their dice, up to the highest chances.
 
 14 of the runtime faults below belong to the first trials and 20 to the others, and 12 of the proof faults to the
 [rules](../../realm/online/shared/numbers/CONTRACT.md). In the laboratory above the numbers change while two servers play.

@@ -63,28 +63,30 @@ def fights(program):
 
 def rooms(program):
     """A room costs the price for each monster. Who fights by hand pays the price of the start, and in a room from before
-    the shared costs the original's."""
+    the shared costs the original's. Whoever cannot pay at the end gets nothing and keeps the turns."""
     fresh_players()
     battle.prepare()
     with server(standstill(program)) as s, table():
-        change(FIGHT, 70)
-        who, path = battle.site(582, size=3, rooms=2)
-        site, = s.ask("GET", "/api/v1/combat/sites", who)[1]["encounterSites"]
-        assert site["totalTurnCost"] == 6 * 70, ("the list", site["totalTurnCost"])
-        costs(who, 210, lambda: s.ask("POST", path + "auto-resolve", who, {}))
-        assert logged(who) == [210]
+        for i, price in ((582, 70), (586, 1), (587, 1000)):
+            change(FIGHT, price)
+            who, path = battle.site(i, size=3, rooms=2)
+            site, = s.ask("GET", "/api/v1/combat/sites", who)[1]["encounterSites"]
+            assert site["totalTurnCost"] == 6 * price, ("the list", site["totalTurnCost"])
+            costs(who, 3 * price, lambda: s.ask("POST", path + "auto-resolve", who, {}))
+            assert logged(who) == [3 * price]
 
-        for i, price, older in ((583, 70, False), (584, 50, True)):
+        for i, price, bank, older in ((583, 70, 1000, False), (584, 50, 1000, True), (585, 70, 139, False)):
             who, path = battle.site(i, size=2)
             change(FIGHT, 70)
             assert s.ask("POST", path + "start-room", who, {})[0] == 200
             if older:
                 sql(f"UPDATE rattle.room_fights SET state=state #- '{{base,turnCost}}' WHERE player_id='{who}'")
             change(FIGHT, 90)
-            put(who, 1000, last=LATER)
+            put(who, bank, last=LATER)
             while (reply := s.ask("POST", path + "round", who, {}))[1].get("outcome") == "ongoing":
                 pass
-            assert reply[0] == 200 and logged(who) == [2 * price] and turns(who) == 1000 - 2 * price, ("by hand", price, logged(who))
+            paid = [2 * price] if bank >= 2 * price else []
+            assert (reply[0], logged(who), turns(who)) == (200 if paid else 400, paid, bank - sum(paid)), ("by hand", price, logged(who))
 
 
 def gathering(program):
@@ -102,9 +104,9 @@ def gathering(program):
             return body["results"]["actions"], body["yieldBreakdown"]["turnCostPerAction"], body["turns"]["spent"]
 
         low = lambda price: (400, "INVALID_TURNS", f"Minimum is {price} turns")
-        for price, offer, expected in ((40, 139, (3, 40, 120)), (7, 20, (2, 7, 14)), (30, 89, (2, 30, 60)), (1000, 1000, (1, 1000, 1000))):
+        for price, offer, expected in ((40, 139, (3, 40, 120)), (7, 20, (2, 7, 14)), (30, 89, (2, 30, 60)), (1000, 1000, (1, 1000, 1000)), (1, 3, (3, 1, 3))):
             change(GATHER, price)
-            assert mine(price - 1) == low(price), ("an offer below", price)
+            assert price == 1 or mine(price - 1) == low(price), ("an offer below", price)
             found = mine(offer)
             assert found == expected, ("gathering", price, found)
         sql(f"""INSERT INTO world_events(id,type,zone_id,title,description,effect_type,effect_value,started_at,status,created_by)
@@ -138,20 +140,23 @@ def duels(program):
         post = ask_arena(s)
         for who in (a, b):
             s.tokens[who] = token(who, accountId=who)
-        for key, price in ((SPAR, 210), (SCOUT, 120), (CHALLENGE, 620), (REVENGE, 310)):
-            change(key, price)
-        costs(a, 210, lambda: post(f"/api/v1/friends/{friends}/spar", a, {}))
-        costs(a, 120, lambda: post("/api/v1/pvp/scout", a, {"targetId": b}))
-        for who, target, price, revenge in ((a, b, 620, False), (b, a, 310, True)):
-            sql(f"UPDATE players SET current_hp=100 WHERE id IN ('{a}','{b}')")
-            body = costs(who, price, lambda: post("/api/v1/pvp/challenge", who, {"targetId": target}))
-            assert (body["turnsSpent"], body["isRevenge"]) == (price, revenge), body["turnsSpent"]
-        matches = sql("SELECT turns_spent,is_revenge FROM pvp_matches ORDER BY 1,2")
-        assert matches == [["310", "t"], ["620", "f"]], ("the matches", matches)
+        for prices in ((210, 120, 620, 310), (1, 1, 1, 1), (10000, 10000, 10000, 10000)):
+            for key, price in zip((SPAR, SCOUT, CHALLENGE, REVENGE), prices):
+                change(key, price)
+            sql("DELETE FROM pvp_matches; DELETE FROM pvp_cooldowns")
+            costs(a, prices[0], lambda: post(f"/api/v1/friends/{friends}/spar", a, {}))
+            costs(a, prices[1], lambda: post("/api/v1/pvp/scout", a, {"targetId": b}))
+            for who, target, price, revenge in ((a, b, prices[2], False), (b, a, prices[3], True)):
+                sql(f"UPDATE players SET current_hp=100 WHERE id IN ('{a}','{b}')")
+                body = costs(who, price, lambda: post("/api/v1/pvp/challenge", who, {"targetId": target}))
+                assert (body["turnsSpent"], body["isRevenge"]) == (price, revenge), body["turnsSpent"]
+            matches = sql("SELECT turns_spent,is_revenge FROM pvp_matches ORDER BY is_revenge")
+            assert matches == [[str(prices[2]), "f"], [str(prices[3]), "t"]], ("the matches", matches)
 
 
 def ratings(program):
-    """A fight moves both ratings by its share of the factor. At 0 it still counts as a victory and a defeat."""
+    """A fight moves both ratings by its share of the factor. At 0 it still counts as a victory and a defeat. No rating falls
+    below 0, but the match names the whole loss of an attacker."""
     fresh_players()
     with server(standstill(program)) as s, table():
         post = ask_arena(s)
@@ -173,6 +178,12 @@ def ratings(program):
             assert sql(f"SELECT rating,wins,losses FROM pvp_ratings WHERE player_id IN ('{strong}','{weak}') ORDER BY wins DESC") == [
                 [str(first), "2", "0"], [str(second), "0", "2"]], k
             assert (first, second) == (1100, 1000) or k, "a rating moved at 0"
+        change(FACTOR, 100)
+        sql(f"UPDATE pvp_ratings SET rating=10 WHERE player_id IN ('{strong}','{weak}'); DELETE FROM pvp_cooldowns")
+        put(weak, 1000, last=LATER)
+        _, body, _ = post("/api/v1/pvp/challenge", weak, {"targetId": strong})
+        assert (body["attackerRatingChange"], body["defenderRatingChange"]) == (-50, 50), body
+        assert sql(f"SELECT rating FROM pvp_ratings WHERE player_id IN ('{strong}','{weak}') ORDER BY 1") == [["0"], ["60"]], "below 0"
 
 
 def bosses(program):
@@ -183,10 +194,12 @@ def bosses(program):
     with server(program) as s, table():
         a, b, c, _ = rounds.login(s)
         sql(f"UPDATE players SET current_zone_id=(SELECT current_zone_id FROM players WHERE id='{a}') WHERE id='{c}'")
-        change(BOSS, 350)
-        costs(c, 350, lambda: s.ask("POST", path, c, {}))
-        place = sql(f"SELECT round_number,turns_committed FROM boss_participants WHERE player_id='{c}'")
-        assert place == [["1", "350"]], ("the place", place)
+        for price in (350, 1, 10000):
+            change(BOSS, price)
+            sql(f"DELETE FROM boss_participants WHERE player_id='{c}'")
+            costs(c, price, lambda: s.ask("POST", path, c, {}))
+            place = sql(f"SELECT round_number,turns_committed FROM boss_participants WHERE player_id='{c}'")
+            assert place == [["1", str(price)]], ("the place", place)
         change(BOSS, 450)
         put(a, 455, last=LATER)
         put(b, 449, last=LATER)
@@ -197,14 +210,15 @@ def bosses(program):
 
 
 def raids(program):
-    """Two members of one raid sign up at two prices."""
+    """Two members of one raid sign up at two prices, and once more at the lowest and the highest one."""
     pair = rounds.expedition_fixture()
     with server(program) as s, table():
         for who, account in pair:
             member(s, who, account)
         path = launch(s, pair[0][0]) + "/signup"
-        for (who, _), price in zip(pair, (300, 620)):
+        for (who, _), price in zip(pair * 2, (300, 620, 1, 10000)):
             change(RAID, price)
+            sql(f"DELETE FROM guild_expedition_members WHERE player_id='{who}'")
             costs(who, price, lambda: s.ask("POST", path, who, {}))
 
 

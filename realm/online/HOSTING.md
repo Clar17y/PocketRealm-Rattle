@@ -166,9 +166,9 @@ network time for the whole request at a steady 20 ms per statement.
 |---|---:|---:|
 | Boss round, 40 fighters | 262 | 5.24 s |
 | Boss round, 64 fighters | 406 | 8.12 s |
-| Boss round, 40 fighters who all sign up again | 385 | 7.70 s |
-| Boss round, 64 fighters who all sign up again | 601 | 12.02 s |
-| Expedition, 64 members clearing room one | 1429 | 28.58 s |
+| Boss round, 40 fighters who all sign up again | 386 | 7.72 s |
+| Boss round, 64 fighters who all sign up again | 602 | 12.04 s |
+| Expedition, 64 members clearing room one | 1430 | 28.60 s |
 | Season merge, one character | 43 | 0.86 s |
 | Season merge, two characters | 64 | 1.28 s |
 | Season merge, three characters | 85 | 1.70 s |

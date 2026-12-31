@@ -166,7 +166,7 @@ can take a server several times as long.
 
 1. An action has one price. It is checked, taken from the player, shown and written into the logs.
 2. Gathering: the events of a zone multiply the yield with `m`. Below 1 the yield stays and an action costs `ceil(BASE_TURN_COST / m)` turns instead, a quotient of two doubles. Whoever offers fewer turns than `BASE_TURN_COST` gets 400 with the code `INVALID_TURNS` and the text `Minimum is 30 turns`, with the number of the table.
-3. A room that is fought by hand is paid at its end, as in the original. Without enough turns the player loses what the room would have given, and nobody warns them at its start.
+3. A room that is fought by hand is paid at its end, as in the original. Without enough turns the player loses what the room would have given, and nobody warns them at its start. The list of sites shows the price of this moment, also for a room that has already begun.
 4. A revenge should not cost more than a challenge. The website cannot tell them apart before the fight, so its button shows and checks the price of a challenge.
 
 ## The rating of the Arena
@@ -175,9 +175,10 @@ After a fight the attacker's rating changes by `round(K_FACTOR × (score − exp
 
 1. `score` is 1 for a victory of the attacker, 0.5 for a draw and 0 for a defeat.
 2. `expected` is `1 / (1 + 10^((other − own) / 400))`, with the ratings of the defender and the attacker before the fight.
-3. The defender's rating changes by the opposite, but not below 0.
-4. With 0 no rating moves. Victories, defeats and streaks still count.
-5. Fights with an administrator move no rating, whatever the number is.
+3. The defender's rating changes by the opposite.
+4. No rating falls below 0. The match then names what a defender really lost, but the whole loss of an attacker.
+5. With 0 no rating moves. Victories, defeats and streaks still count.
+6. Fights with an administrator move no rating, whatever the number is.
 
 ## Rows that servers keep
 
@@ -246,9 +247,9 @@ If the server has no such answer, the website shows its own.
   server plays both again without a difference.
 - [raid_sets.py](trial/raid_sets.py) fights raids with other percentages, half a set, broken gear and gear that comes off or goes on during a raid.
 - [shared_numbers.py](trial/shared_numbers.py) plays roads, sign-ups, raids and gear on the Rattle server alone: without the table, with each limit, with forbidden and missing values, and with other rows in the middle of a raid.
-- [shared_costs.py](trial/shared_costs.py) pays each price with one turn too few and with five more, changes it between two actions and in the middle of a room and a boss, and
-  works out all finds of thirteen trips from their dice.
-- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value on this page: a road has exactly the ambushes of its dice, chances, levels and points stay within their limits, and the price of gathering during an event and the points of a fight follow their rules. Tests compare the exact chances, levels and points. The parts of a number for the raid sets and the draw for a second hit have [proofs](shared/sets/CONTRACT.md) too.
+- [shared_costs.py](trial/shared_costs.py) tries each price with one turn too few and with some to spare, also the lowest and the highest one. It changes prices between two actions
+  and in the middle of a room and a boss, and works out all finds of thirteen trips from their dice.
+- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value of the numbers that they concern: a road has exactly the ambushes of its dice, its chance, the levels and the points stay within their limits, and the price of gathering during an event and the points of a fight follow their rules. The chances of exploring and the number of gathering actions are tested and not proved. Tests also compare the exact chances, levels and points. The parts of a number for the raid sets and the draw for a second hit have [proofs](shared/sets/CONTRACT.md) too.
 
 ## What this does not do
 

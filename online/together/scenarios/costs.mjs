@@ -32,7 +32,8 @@ const before = []
 export default () => play().finally(() => after(async () => { for (const { key, value } of before) await tune(key, value) }))
 
 async function play() {
-  before.push(...await sql('SELECT key, value FROM game_numbers'))
+  // Without the revision: it may only grow.
+  before.push(...await sql("SELECT key, value FROM game_numbers WHERE key<>'STATIC_DATA_REVISION'"))
   const forest = await place('Forest Edge')
   const { id: vermin } = await one("SELECT id FROM mob_families WHERE name='Vermin'")
   const { id: mouse } = await one("SELECT id FROM mob_templates WHERE name='Field Mouse' AND season_id IS NULL")
@@ -147,7 +148,7 @@ async function play() {
       8, list => list.length === fighters.length)
     rounds.push([places?.map(({ turns }) => turns), await Promise.all(fighters.map(taken))])
   }
-  check('the next round of a boss costs what the table says when it is paid, whichever site plays the round', joined.every(turns => paid(turns, PRICES.boss[OLD])) &&
+  check('the next round of a boss costs what the table says when it is paid, whichever site is asked for it', joined.every(turns => paid(turns, PRICES.boss[OLD])) &&
     rounds.every(([noted, banks]) => text(noted) === text(fighters.map(() => PRICES.boss[NEW])) && banks.every(turns => paid(turns, PRICES.boss[NEW]))), [joined, rounds])
   await sql("UPDATE world_events SET status='expired' WHERE status='active'")
 
