@@ -675,6 +675,47 @@ fn a_server_that_has_come_takes_no_place_of_a_quiet_one()
 }
 
 #[test]
+fn a_part_that_can_be_of_two_servers_is_counted_again_at_the_next_look()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two"]);
+    world.arrive(0, 1, "p", "z", "");
+    world.add("three");
+    world.run();
+    world.arrive(2, 3, "r", "", "");
+    // The third server has two parts without a name: somebody in a place, and nobody. Now the second one tells the numbers of the first.
+    world.arrive(1, 2, "q", "z", "");
+    world.wait(30_000);
+    assert_eq!(world.got(3), online(3, 2));
+}
+
+#[test]
+fn a_server_that_missed_the_question_is_asked_at_the_next_look()
+    panics_only_if { ⊤ }
+{
+    let hub = Hub::new(9, b"test".to_vec());
+    let mut others = Others::new(Some("one".to_string()));
+    let everybody = || vec![linkwire::answers("one"), linkwire::answers("two"), linkwire::answers("three")];
+    others.listening(1_000, Some(everybody()));
+    let work = others.step(1_000, &hub);
+    let [Work::Ask { id, .. }] = work.as_slice() else { panic!("a question") };
+    others.heard(1_000, Heard::Echo(id.clone()));
+    let anna = linkwire::Person { id: "n1".to_string(), player: "p".to_string(), rooms: Vec::new() };
+    // `two` was still on the list, but only `three` has heard the question.
+    others.heard(1_000, Heard::People(id.clone(), vec![anna]));
+    others.counted(id, Some(2));
+    others.step(1_001, &hub);
+    let (channel, body) = linkwire::message(Message {
+        from: "two".to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(), event: "chat:presence".to_string(),
+        values: vec![object! { "worldOnline": 1u32, "zoneOnline": object! {} }],
+    });
+    others.heard(2_000, heard("one", &channel, &body).unwrap());
+    others.step(2_000, &hub);
+    others.listening(31_000, Some(everybody()));
+    assert!(others.step(31_000, &hub).iter().any(|work| matches!(work, Work::Ask { .. })));
+}
+
+#[test]
 fn whoever_has_only_spoken_is_forgotten()
     panics_only_if { ⊤ }
 {

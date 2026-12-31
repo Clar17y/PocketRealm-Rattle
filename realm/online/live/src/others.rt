@@ -505,6 +505,12 @@ impl Others {
         }
     }
 
+    /// So many of the servers that were asked have not told any numbers yet. This one is always among them.
+    fn nameless(&self) -> usize {
+        let named: Vec<String> = self.parts.iter().map(|part| linkwire::answers(&part.name)).collect();
+        self.servers.iter().filter(|channel| !named.contains(channel)).count()
+    }
+
     // The first time it is most likely the part without a name that is nearest. Whoever was not asked has none.
     fn learn(&mut self, now: u64, name: String, numbers: Numbers) -> bool {
         self.changed = true;
@@ -513,6 +519,8 @@ impl Others {
         let known = self.parts.iter().position(|part| part.name == new.name);
         let nearest = || self.parts.iter().enumerate().filter(|(_, part)| was_asked && part.name.is_empty())
             .min_by_key(|(_, part)| part.numbers.distance(&new.numbers)).map(|(i, _)| i);
+        // As long as another server has no name either, this can be the part of the other one. The next look counts again.
+        if known.is_none() && self.nameless() > 2 { self.again = now; }
         if let Some(part) = known.or_else(nearest).and_then(|i| self.parts.get_mut(i)) {
             let changed = part.numbers.distance(&new.numbers) > 0;
             *part = new;
@@ -550,7 +558,7 @@ impl Others {
         if !servers.contains(&linkwire::answers(name)) { return; }
         if self.counted && servers.len() == 1 && self.parts.is_empty() { return; }
         servers.sort_unstable();
-        // Each server says when its numbers change. Another count finds only what was lost on the way.
+        // Each server says when its numbers change. Another count finds what was lost on the way.
         if self.counted && servers == self.servers && now < self.again { return; }
         self.rest = Some(now.saturating_add(REST));
         self.question(now, WORLD, servers);

@@ -81,7 +81,8 @@ goes or travels. So `Others` asks everybody for their people (number 5 for `chat
 - after a new connection. Then it also reports its own numbers once more, because the last report may be lost.
 - if the list is not the one of the last complete count. Every process has a new random name, so a restart changes the list too.
 - if numbers came from a server that was not asked in the last count. It can be gone before the next look.
-- five minutes after the last complete count.
+- if a server has told its numbers for the first time while others had not told any yet. They may stand in the place of another one's.
+- at the first look that is five minutes after the last complete count.
 
 A server that is alone and has no other counts left asks nobody. A report that is lost without a break of the connection can leave a
 number wrong for five minutes, and longer if an answer is missing then. So can a server that takes somebody out of a room before a message, because that alone is no report.
@@ -94,10 +95,10 @@ These answers have no name in them. After a complete count, each known server th
 name on one answer with the same world and zone counts. A server that reported during the count takes the nearest of the rest.
 The first time that a server tells its
 numbers, they replace the nearest part without a name, but only if it was asked in the last count. Otherwise they are a new part.
-With several quiet originals this can be wrong until each has told once. It can also be wrong if the first count of a new server is partial: a server whose answer was missing can then take the place of another one
+As long as another server has not told any numbers either, this can be the part of the other one. The next look counts again then. It can also be wrong if the first count of a new server is partial: a server whose answer was missing can then take the place of another one
 until the next count that is complete, usually 30 seconds later.
-An answer that is too long for the link ends the connection that listens. So if an answer was still missing when this connection broke,
-the same count waits until five minutes after the last one. After a complete count a new connection counts again as soon as 30 seconds
+An answer that is too long for the link ends the connection that listens. So if this connection breaks while a count is under way,
+the next one waits until five minutes after it. After a complete count a new connection counts again as soon as 30 seconds
 have passed since then. If Redis gives no list after reconnection, we ask for the list again in two seconds.
 
 Limits: 256 messages in one room, for 30 seconds while the database gives no answer. After a failure 250 ms until the next try.
