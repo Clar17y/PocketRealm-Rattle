@@ -25,7 +25,7 @@ NUMBERS, SHOP = (HERE.parents[1] / "realm/online" / name for name in ("numbers.s
 # What a scenario can order with `apply`.
 FILES = {name: HERE.parent / f"balance/{name}.sql" for name in ("balanced", "original")}
 # The original does not know the table that these change.
-NEWER = {"numbers", "sets", "balance"}
+NEWER = {"numbers", "sets", "costs", "balance"}
 PORTS = {"a": 4000, "b": 4001}
 KINDS = ("original", "later", "rattle")
 # A later version has the original's packages, so its image needs no network.
