@@ -119,7 +119,7 @@ def comparison(text):
     return {"api": api["compared"], "routes": api["routes"], "generated": api["generated"],
             "routed": api["rules"], "state": api["needsState"], "deferred": api["deferred"], "unreadable": api["unreadable"],
             "live": int(one(r"^(\d+) native comparisons passed$", text)),
-            "letters": int(one(r"^(\d+) letters equal to emailService.ts$", text)),
+            "letters": int(one(r"^(\d+) letters equal to those of the later original$", text)),
             **{name: result["rows"] for name, result in zip(expected_rules, rules)}}
 
 
@@ -341,7 +341,7 @@ def faults(text):
     if (sorted(re.findall(r"^caught (\w+) [1-9]\d*$", text, re.M)) != plan["storm.py"]
             or sorted(re.findall(r"^(\w+) detected by (\w+)$", text, re.M))
             != sorted(pair for script in controls.trial_faults().CASES for pair in plan[script].items())
-            or text.splitlines().count("letter detected by deferred refusal") != 1
+            or re.findall(r"^(\w+) detected by (?:a used reward|deferred refusal)$", text, re.M) != plan["mail.py"]
             or re.findall(r"^settlement (.+)$", text, re.M) != ["clean", *(f"{key} detected" for key in plan["settle.py"])]
             or sorted(f"{c}/{k}" for c, k in re.findall(r"^refused ([\w/]+) ([\w.]+)$", text, re.M)) != sorted(plan["proof"])
             or re.findall(r"^harmless ([\w/.]+)$", text, re.M) != plan["harmless"]):

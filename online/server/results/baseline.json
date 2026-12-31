@@ -147,8 +147,12 @@
   "differences": "239b9bdb099d5f1cc85b5148be932bd6065427ee5565ef00c0097c9b22689b3b",
   "fields": 1443,
   "later": {
+    "later-costs": {
+      "sha256": "7718ac7c73fd25df05493d6ed7f72e80e10e77a89f984bcb3560a1c94869d3ed",
+      "steps": 42
+    },
     "later-raid-sets": {
-      "sha256": "928a5a36f715ffe5b27abe1d398925d6f8bdc79a4d389a00d8553d72015f13ca",
+      "sha256": "9045ba3fefd89f386fe471dbefddc9fee327d76c40d8a0cb3064ca18f3b0908c",
       "steps": 53
     }
   },
@@ -186,6 +190,7 @@
       "deadlock": "circle",
       "disband": "disband_log",
       "early": "lost",
+      "left_behind": "farewell",
       "release": "release",
       "repeat": "lost",
       "stale": "order",
@@ -331,6 +336,7 @@
       "surplus_auth": "greeting"
     },
     "mail.py": [
+      "second_reward",
       "letter"
     ],
     "payments.py": {
@@ -468,6 +474,12 @@
       "shared/numbers/road.ambushes",
       "shared/numbers/road.order",
       "shared/numbers/road.word",
+      "shared/numbers/unit_cost.exact",
+      "shared/numbers/gather.unit",
+      "shared/numbers/gather.spent",
+      "shared/numbers/swing.up",
+      "shared/numbers/swing.down",
+      "shared/numbers/swing.most",
       "shared/pools/projected.exact",
       "shared/pools/projected.bounded",
       "shared/sets/part.exact",
@@ -534,6 +546,28 @@
       "twice",
       "reverse"
     ],
+    "shared_costs.py": {
+      "base_price": "gathering",
+      "fixed_boss": "bosses",
+      "fixed_challenge": "duels",
+      "fixed_estimate": "finds",
+      "fixed_factor": "ratings",
+      "fixed_fight": "fights",
+      "fixed_finds": "finds",
+      "fixed_gathering": "gathering",
+      "fixed_list": "rooms",
+      "fixed_raid": "raids",
+      "fixed_room": "rooms",
+      "fixed_scout": "duels",
+      "fixed_spar": "duels",
+      "fixed_stay": "bosses",
+      "late_price": "rooms",
+      "match_price": "duels",
+      "old_note": "bosses",
+      "older_price": "rooms",
+      "plain_choice": "finds",
+      "same_price": "duels"
+    },
     "shared_numbers.py": {
       "any_season": "monsters",
       "bare_reset": "scroll",
@@ -1410,7 +1444,7 @@
       "steps": 301
     }
   },
-  "template": "3b65fe143b0271b000f2236a89b239b1fb9e97406d545480e4d06e52778b6863",
+  "template": "59b3f0ccf69452994d9980e8258e9cd0ca0d8d50dca0fb22e6b721c4ecaaa83f",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000

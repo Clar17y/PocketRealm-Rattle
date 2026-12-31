@@ -19,12 +19,45 @@ pub fn delay(status: u16, tries: u8) -> u64
 }
 
 #[derive(Clone, Copy)]
-pub enum Kind { Verify, Reset }
+pub enum Kind {
+    /// With a reward the letter promises the days of Champion, which an account gets once.
+    Verify { reward: bool },
+    Reset,
+}
 
 impl Kind {
     pub fn link(self, app: &str, token: &str) -> String {
-        let page = match self { Self::Verify => "verify-email", Self::Reset => "reset-password" };
+        let page = match self { Self::Verify { .. } => "verify-email", Self::Reset => "reset-password" };
         format!("{app}/{page}?token={token}")
+    }
+
+    fn words(self) -> Words {
+        match self {
+            Self::Verify { reward } => Words {
+                subject: "Confirm your email for PocketRealm",
+                preview: if reward { "One click, and 3 days of Champion are yours." } else { "One click, and your new address is confirmed." },
+                picture: "confirm.jpg",
+                title: "PocketRealm: Confirm your email",
+                hello: if reward { "Welcome" } else { "Hello" },
+                text: "Confirm your address, so you can get back into your account if you ever forget your password.",
+                reward,
+                button: "Confirm my email",
+                note: "This link works for 24 hours.",
+                footer: "You get this email because somebody used this address for a PocketRealm account. If it wasn't you, you can ignore it.",
+            },
+            Self::Reset => Words {
+                subject: "Reset your PocketRealm password",
+                preview: "Choose a new password for your account.",
+                picture: "password.jpg",
+                title: "PocketRealm: Reset your password",
+                hello: "Hello",
+                text: "Somebody asked for a new password for your account. If it was you, choose a new one here.",
+                reward: false,
+                button: "Choose a new password",
+                note: "This link works for 1 hour.",
+                footer: "If it wasn't you, you can ignore this email. Your password stays as it is.",
+            },
+        }
     }
 }
 
@@ -44,41 +77,104 @@ impl Letter {
     }
 
     pub fn body(&self, from: &str, app: &str) -> Vec<u8> {
+        let words = self.kind.words();
         let url = self.kind.link(app, &self.token);
-        let name = self.name.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-        let (subject, html) = match self.kind {
-            Kind::Verify => ("Verify your email — Pocketrealm", verify(&name, &url)),
-            Kind::Reset => ("Reset your password — Pocketrealm", reset(&name, &url)),
-        };
+        let greeting = format!("{}, {}!", words.hello, self.name);
+        // With a name in front, the inbox shows "PocketRealm" instead of the address.
+        let from = if from.contains('<') { from.to_string() } else { format!("PocketRealm <{from}>") };
         let mut bytes = Vec::new();
-        let body = json::object! { "from": from, "to": self.email.as_str(), "subject": subject, "html": html };
+        let body = json::object! { "from": from.as_str(), "to": self.email.as_str(), "subject": words.subject,
+            "html": page(&words, app, &url, &greeting), "text": plain(&words, &url, &greeting) };
         json::push_value(&mut bytes, &body);
         bytes
     }
 }
 
-fn verify(name: &str, url: &str) -> String {
-    format!(r##"
-      <div style="font-family: 'Georgia', serif; max-width: 560px; margin: 0 auto; background: #1a1a2e; color: #e0d4b8; padding: 32px; border-radius: 8px;">
-        <h1 style="color: #d4a947; font-size: 24px; margin-bottom: 16px;">Welcome, {name}!</h1>
-        <p style="line-height: 1.6;">Verify your email to unlock <strong>account recovery</strong> and claim <strong style="color: #d4a947;">3 days of Champion</strong>.</p>
-        <div style="text-align: center; margin: 24px 0;">
-          <a href="{url}" style="display: inline-block; background: #d4a947; color: #1a1a2e; padding: 12px 32px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 16px;">Verify Email</a>
-        </div>
-        <p style="font-size: 13px; color: #8a8a8a;">This link expires in 24 hours. If you didn't create a Pocketrealm account, ignore this email.</p>
-      </div>
-    "##)
+/// What a letter says. None of it needs an escape in HTML.
+#[derive(Drop)]
+struct Words {
+    subject: &'static str,
+    /// Stands next to the subject in the inbox, not in the letter.
+    preview: &'static str,
+    /// A file of the website. The title is part of it, because Gmail and Outlook load no fonts.
+    picture: &'static str,
+    title: &'static str,
+    hello: &'static str,
+    text: &'static str,
+    reward: bool,
+    button: &'static str,
+    note: &'static str,
+    footer: &'static str,
 }
 
-fn reset(name: &str, url: &str) -> String {
-    format!(r##"
-      <div style="font-family: 'Georgia', serif; max-width: 560px; margin: 0 auto; background: #1a1a2e; color: #e0d4b8; padding: 32px; border-radius: 8px;">
-        <h1 style="color: #d4a947; font-size: 24px; margin-bottom: 16px;">Password Reset</h1>
-        <p style="line-height: 1.6;">Hi {name}, we received a request to reset your password.</p>
-        <div style="text-align: center; margin: 24px 0;">
-          <a href="{url}" style="display: inline-block; background: #d4a947; color: #1a1a2e; padding: 12px 32px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 16px;">Reset Password</a>
-        </div>
-        <p style="font-size: 13px; color: #8a8a8a;">This link expires in 1 hour. If you didn't request this, ignore this email — your password won't change.</p>
-      </div>
-    "##)
+const REWARD: &str = "Your reward: 3 days of Champion";
+const PERKS: &str = "Champions gain turns faster, can save more of them, carry more in their backpack, and get more from crafting, gathering and bosses.";
+
+/// Tables and inline styles, because Outlook and Gmail ignore most of modern CSS.
+fn page(words: &Words, app: &str, url: &str, greeting: &str) -> String {
+    let greeting = greeting.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    let (preview, picture, title, text) = (words.preview, words.picture, words.title, words.text);
+    let (button, note, footer) = (words.button, words.note, words.footer);
+    // The website's font, then the most similar ones that computers and phones already have.
+    let font = "'Crimson Text','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif";
+    let table = r#"role="presentation" cellpadding="0" cellspacing="0" border="0""#;
+    let filler = "&#847;&zwnj;&nbsp;".repeat(80);
+    let reward = if words.reward {
+        format!(r##"<table {table} width="100%" style="margin:0 0 24px;"><tr><td align="center" bgcolor="#2a2820" style="padding:14px 20px;border:1px solid #d4a84b;border-radius:8px;font-family:{font};font-size:17px;line-height:1.45;color:#e8e8e0;">
+                <strong style="font-size:19px;color:#d4a84b;">{REWARD}</strong><br>{PERKS}
+              </td></tr></table>"##)
+    } else { String::new() };
+    format!(r##"<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="supported-color-schemes" content="dark">
+  <title>{title}</title>
+  <style>@font-face{{font-family:'Crimson Text';font-weight:400;src:url('{app}/email/crimson-text-400.woff2') format('woff2');}}@font-face{{font-family:'Crimson Text';font-weight:600;src:url('{app}/email/crimson-text-600.woff2') format('woff2');}}</style>
+  <!--[if mso]><style>td,p,a{{font-family:'Palatino Linotype',Georgia,serif !important;}}</style><![endif]-->
+</head>
+<body style="margin:0;padding:0;background-color:#0c0a08;">
+  <div style="display:none;max-height:0;overflow:hidden;">{preview}{filler}</div>
+  <table {table} width="100%" bgcolor="#0c0a08">
+    <tr>
+      <td align="center" style="padding:24px 12px;">
+        <!--[if mso]><table {table} width="560"><tr><td><![endif]-->
+        <table {table} width="100%" style="max-width:560px;">
+          <tr>
+            <td align="center" bgcolor="#1e1c18" style="border-radius:12px 12px 0 0;font-family:{font};font-size:28px;line-height:1.3;color:#d4a84b;">
+              <img src="{app}/email/{picture}" width="560" alt="{title}" style="display:block;width:100%;height:auto;border:0;border-radius:12px 12px 0 0;">
+            </td>
+          </tr>
+          <tr>
+            <td align="center" bgcolor="#1e1c18" style="padding:12px 28px 32px;border-radius:0 0 12px 12px;font-family:{font};font-size:18px;line-height:1.5;color:#e8e8e0;word-break:break-word;">
+              <p style="margin:0 0 8px;font-size:22px;font-weight:600;">{greeting}</p>
+              <p style="margin:0 0 24px;">{text}</p>
+              {reward}
+              <table {table} width="100%" style="margin:0 0 20px;"><tr><td align="center" bgcolor="#3d6b4a" style="border-radius:8px;mso-padding-alt:14px 20px;">
+                <a href="{url}" style="display:block;padding:14px 20px;font-family:{font};font-size:19px;font-weight:600;color:#e8e8e0;text-decoration:none;">{button}</a>
+              </td></tr></table>
+              <p style="margin:0;font-size:16px;color:#8a8878;">{note}</p>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" style="padding:16px 20px 0;font-family:{font};font-size:15px;line-height:1.45;color:#8a8878;">
+              {footer}
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"##)
+}
+
+/// The same letter for programs that show no HTML.
+fn plain(words: &Words, url: &str, greeting: &str) -> String {
+    let (title, text, button, note, footer) = (words.title, words.text, words.button, words.note, words.footer);
+    let reward = if words.reward { format!("{REWARD}\n{PERKS}\n\n") } else { String::new() };
+    format!("{title}\n\n{greeting}\n\n{text}\n\n{reward}{button}:\n{url}\n\n{note}\n\n{footer}")
 }

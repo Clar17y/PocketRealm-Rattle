@@ -8,13 +8,14 @@ and drops it again.
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from hashlib import md5
+from itertools import count
 import json
 from pathlib import Path
 import subprocess
 from uuid import UUID
 
 from awards import seed_shop_items
-from check import PSQL, Session, database_check, dice, ids, player, put_many, run_tests, server, sql, standstill, token, waits, warm_visit
+from check import PSQL, Session, database_check, dice, ids, player, put_many, run_tests, seeded, server, sql, standstill, token, waits, warm_visit
 from faults import fresh_players
 import rounds
 import rows
@@ -25,7 +26,23 @@ TIERS = tuple(f"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.{tier}" for tier 
 ARMOR, WEAPON = (f"EQUIPMENT_CONSTANTS.{kind}_ATTRIBUTE_PER_LEVEL" for kind in ("ARMOR", "WEAPON"))
 SETS = tuple(f"EXPEDITION_SET_CONSTANTS.{bonus}_PERCENT" for bonus in (
     "VANGUARD_MAX_HP", "SHARPSHOOTER_CRIT_CHANCE", "SHARPSHOOTER_DOUBLE_HIT", "ARCANIST_MANA_REGEN", "ARCANIST_HEAL_SPLASH"))
-ORIGINAL = {CHANCE: 0.04, TIERS[0]: 10, TIERS[1]: 16, TIERS[2]: 23, ARMOR: 0, WEAPON: 0, **dict(zip(SETS, (10, 10, 15, 15, 30)))}
+# What exploring finds and what actions cost: the original's value, a few allowed ones and the first ones beyond both limits.
+COSTS = {f"{group}_CONSTANTS.{name}": numbers for group, name, *numbers in (
+    ("EXPLORATION", "AMBUSH_CHANCE_PER_TURN", 0.005, (0, 0.007, 0.02), (-1e-9, 0.0200001)),
+    ("EXPLORATION", "ENCOUNTER_SITE_CHANCE_PER_TURN", 0.0015, (0, 0.01), (-1e-9, 0.0100001)),
+    ("EXPLORATION", "RESOURCE_NODE_CHANCE", 0.0005, (0, 0.01), (-1e-9, 0.0100001)),
+    ("EXPLORATION", "HIDDEN_CACHE_CHANCE", 0.0002, (0, 0.01), (-1e-9, 0.0100001)),
+    ("COMBAT", "ENCOUNTER_TURN_COST", 50, (1, 1000), (0, 50.5, 1001)),
+    ("GATHERING", "BASE_TURN_COST", 30, (1, 1000), (0, 30.5, 1001)),
+    ("WORLD_EVENT", "BOSS_SIGNUP_TURN_COST", 200, (1, 10000), (0, 200.5, 10001)),
+    ("EXPEDITION", "SIGNUP_TURN_COST", 300, (1, 10000), (0, 300.5, 10001)),
+    ("SPAR", "TURN_COST", 200, (1, 10000), (0, 200.5, 10001)),
+    ("PVP", "SCOUT_TURN_COST", 100, (1, 10000), (0, 100.5, 10001)),
+    ("PVP", "CHALLENGE_TURN_COST", 500, (1, 10000), (0, 500.5, 10001)),
+    ("PVP", "REVENGE_TURN_COST", 250, (1, 10000), (0, 250.5, 10001)),
+    ("PVP", "K_FACTOR", 32, (0, 100), (-1, 32.5, 101)))}
+ORIGINAL = {CHANCE: 0.04, TIERS[0]: 10, TIERS[1]: 16, TIERS[2]: 23, ARMOR: 0, WEAPON: 0, **dict(zip(SETS, (10, 10, 15, 15, 30))),
+            **{key: usual for key, (usual, _, _) in COSTS.items()}}
 PAGE = "/api/v1/game-numbers"
 RAID = "/api/v1/expedition/"
 WOOD, TOWN = player(210), player(242)
@@ -64,9 +81,11 @@ def change(key, value):
 
 def page(program):
     """The page shows the numbers that count at this moment, whatever the table holds."""
+    asked = count()
     with server(program) as s:
         def shown():
-            status, body, _ = s.ask("GET", PAGE)
+            # An address has 120 questions a minute.
+            status, body, _ = s.ask("GET", PAGE, headers={"x-forwarded-for": f"192.0.2.{next(asked) // 100 + 1}"})
             assert status == 200 and list(body) == ["numbers"], (status, body)
             return body["numbers"]
 
@@ -74,7 +93,8 @@ def page(program):
         with table():
             assert shown() == ORIGINAL
             for key, values in ((CHANCE, (0, 0.03, 0.15)), (TIERS[0], (1, 15, 95)), (TIERS[1], (95,)), (TIERS[2], (1,)),
-                                (ARMOR, (0.75, 1)), (WEAPON, (0.5, 1)), *((key, (0, 55, 100)) for key in SETS)):
+                                (ARMOR, (0.75, 1)), (WEAPON, (0.5, 1)), *((key, (0, 55, 100)) for key in SETS),
+                                *((key, allowed) for key, (_, allowed, _) in COSTS.items())):
                 for value in values:
                     change(key, value)
                     assert shown() == ORIGINAL | {key: value}
@@ -84,7 +104,8 @@ def page(program):
             strange = "'NaN'", "'Infinity'", "'-Infinity'"
             for key, values in ((CHANCE, (-1e-9, 0.15000001, *strange)), (TIERS[0], (0, 0.5, 10.5, 96, -10, 2**32 + 15, *strange)),
                                 (ARMOR, (-1e-9, 1.00000001, *strange)), (WEAPON, (-1e-9, 1.00000001, *strange)),
-                                *((key, (-1, 12.5, 101, 2**32 + 12, *strange)) for key in SETS)):
+                                *((key, (-1, 12.5, 101, 2**32 + 12, *strange)) for key in SETS),
+                                *((key, (*beyond, 2**32 + 12, *strange)) for key, (_, _, beyond) in COSTS.items())):
                 for value in values:
                     change(key, value)
                     assert shown() == ORIGINAL, (key, value)
@@ -149,7 +170,7 @@ def journeys(program):
             for i, who in enumerate(TRAVELLERS):
                 seed = i * (2**32 // len(TRAVELLERS))
                 status, body, _ = s.ask("POST", "/api/v1/zones/travel", who, {"zoneId": TOWN},
-                                        headers={"x-request-id": f"49b2bb4e-beef-4000-8000-0000{seed:08x}", "x-forwarded-for": f"192.0.2.{i + 1}"})
+                                        headers={"x-request-id": seeded(seed), "x-forwarded-for": f"192.0.2.{i + 1}"})
                 assert status == 200 and not body["aborted"], (status, body)
                 assert {event["type"] for event in body["events"]} <= {"ambush_victory"}
                 assert [event["turn"] for event in body["events"]] == chosen(seed, 50, chance), (seed, chance)

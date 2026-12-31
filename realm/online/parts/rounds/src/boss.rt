@@ -3,10 +3,9 @@
 
 use crate::{boss_json, expedition::pagination, orders, turn::Turn};
 use json::{Json, object};
+use onlinenumbers::Cost;
 use onlineparts::{json, refused};
 use rows::boss_participants::BossParticipant;
-
-pub const BOSS_SIGNUP_TURN_COST: u32 = 200;
 use onlineturns::iso;
 use onlineworks::{Done, Fault, Tx, Work};
 use rows::{Record, boss_encounters::BossEncounter};
@@ -379,7 +378,8 @@ pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up
         }
 
         let (max_stamina, max_mana) = crate::expedition::pools(tx, player_id)?;
-        if let Err(err) = onlinepools::debit(tx, player_id, BOSS_SIGNUP_TURN_COST)? {
+        let cost = onlinenumbers::read(tx)?.cost(Cost::Boss);
+        if let Err(err) = onlinepools::debit(tx, player_id, cost)? {
             return Ok(refused(&err, request_id));
         }
 
@@ -387,7 +387,7 @@ pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up
             encounter_id: encounter_id.to_string(),
             player_id: player_id.to_string(),
             round_number: next_round,
-            turns_committed: BOSS_SIGNUP_TURN_COST as i32,
+            turns_committed: cost as i32,
             current_hp: hp_state.current as i32,
             current_stamina: max_stamina,
             current_mana: max_mana,

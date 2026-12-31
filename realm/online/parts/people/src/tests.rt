@@ -132,3 +132,17 @@ fn ownership_and_state_first_validation() {
         assert_eq!(act.players(), std::slice::from_ref(&claims.player));
     }
 }
+
+/// With the original's K-factor a fight moves the ratings exactly as the released rule does.
+#[test]
+fn a_fight_moves_the_ratings_as_before() {
+    let numbers = onlinenumbers::Numbers::default();
+    let ratings = [0, 1, 400, 900, 999, 1000, 1001, 1016, 1100, 1399, 1400, 1401, 2500, 4_000, u32::MAX];
+    for outcome in [pvp::DRAW, pvp::WIN, pvp::LOSS] {
+        for own in ratings {
+            for other in ratings {
+                assert_eq!(duel::points(&numbers, outcome, own, other), pvp::points(outcome, own, other), "{outcome} {own} {other}");
+            }
+        }
+    }
+}

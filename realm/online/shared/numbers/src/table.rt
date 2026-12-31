@@ -6,9 +6,9 @@ use json::{Json, object};
 use onlinebase::Rows;
 use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 
-/// The ambushes of a road, the levels for the raids of tier 1 to 3, the points that gear asks for, and the percentages
-/// of the raid sets.
-const KEYS: [&str; 11] = [
+/// The ambushes of a road, the levels for the raids of tier 1 to 3, the points that gear asks for, the percentages of
+/// the raid sets, the finds of an exploration, the costs in the order of `Cost`, and the K-factor of the Arena.
+const KEYS: [&str; 24] = [
     "EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN",
     "EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1",
     "EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.2",
@@ -20,9 +20,27 @@ const KEYS: [&str; 11] = [
     "EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_DOUBLE_HIT_PERCENT",
     "EXPEDITION_SET_CONSTANTS.ARCANIST_MANA_REGEN_PERCENT",
     "EXPEDITION_SET_CONSTANTS.ARCANIST_HEAL_SPLASH_PERCENT",
+    "EXPLORATION_CONSTANTS.AMBUSH_CHANCE_PER_TURN",
+    "EXPLORATION_CONSTANTS.ENCOUNTER_SITE_CHANCE_PER_TURN",
+    "EXPLORATION_CONSTANTS.RESOURCE_NODE_CHANCE",
+    "EXPLORATION_CONSTANTS.HIDDEN_CACHE_CHANCE",
+    "COMBAT_CONSTANTS.ENCOUNTER_TURN_COST",
+    "GATHERING_CONSTANTS.BASE_TURN_COST",
+    "WORLD_EVENT_CONSTANTS.BOSS_SIGNUP_TURN_COST",
+    "EXPEDITION_CONSTANTS.SIGNUP_TURN_COST",
+    "SPAR_CONSTANTS.TURN_COST",
+    "PVP_CONSTANTS.SCOUT_TURN_COST",
+    "PVP_CONSTANTS.CHALLENGE_TURN_COST",
+    "PVP_CONSTANTS.REVENGE_TURN_COST",
+    "PVP_CONSTANTS.K_FACTOR",
 ];
 pub const THERE: &str = "SELECT 1 WHERE to_regclass('public.game_numbers') IS NOT NULL";
 pub const ROWS: &str = "SELECT key,value FROM public.game_numbers";
+
+/// An action that costs turns: one monster of a fight, one action of gathering, one round against a world boss, the
+/// sign-up to a raid, and what friends and opponents do.
+#[derive(Clone, Copy)]
+pub enum Cost { Fight, Gathering, Boss, Raid, Spar, Scout, Challenge, Revenge }
 
 /// Holds only numbers that the page allows.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,6 +52,9 @@ pub struct Numbers {
     pub(crate) armor: f64,
     pub(crate) weapon: f64,
     percents: [u32; 5],
+    finds: [f64; 4],
+    costs: [u32; 8],
+    k: u32,
 }
 
 impl Default for Numbers {
@@ -41,7 +62,8 @@ impl Default for Numbers {
     fn default() -> Self {
         Self {
             chance: 0.04, bar: 171_798_692, levels: [1, 2, 3].map(raids::least_level), armor: 0.0, weapon: 0.0,
-            percents: [10, 10, 15, 15, 30],
+            percents: [10, 10, 15, 15, 30], finds: [0.005, 0.0015, 0.0005, 0.0002],
+            costs: [50, 30, 200, 300, 200, 100, 500, 250], k: 32,
         }
     }
 }
@@ -56,6 +78,17 @@ impl Numbers {
             Some(4) if share => { self.armor = value; true }
             Some(5) if share => { self.weapon = value; true }
             Some(at @ 6..=10) => whole(value, 0, 100).map(|percent| self.percents[at - 6] = percent).is_some(),
+            Some(at @ 11..=14) => {
+                let most = if at == 11 { 0.02 } else { 0.01 };
+                let allowed = (0.0..=most).contains(&value);
+                if allowed { self.finds[at - 11] = value; }
+                allowed
+            }
+            Some(at @ 15..=22) => {
+                let most = if at < 17 { 1_000 } else { 10_000 };
+                whole(value, 1, most).map(|turns| self.costs[at - 15] = turns).is_some()
+            }
+            Some(23) => whole(value, 0, 100).map(|k| self.k = k).is_some(),
             _ => false,
         }
     }
@@ -68,9 +101,22 @@ impl Numbers {
     /// The percentages of the raid sets, in the order of the page.
     pub fn percents(&self) -> [u32; 5] { self.percents }
 
+    /// The chances of one turn for an ambush, an encounter site, a resource node and a hidden cache.
+    pub fn finds(&self, spawn: f64, prospector: bool, champion: bool) -> [f64; 4] {
+        let [ambush, site, node, cache] = self.finds;
+        let (rarer, richer) = if prospector { (1.0 / 3.0, 3.0) } else { (1.0, 1.0) };
+        [ambush * spawn, site * spawn * rarer, node * richer, cache * if champion { 1.1 } else { 1.0 }]
+    }
+
+    /// The turns that this action costs.
+    pub fn cost(&self, action: Cost) -> u32 { self.costs[action as usize] }
+
+    /// The points that an Arena fight gives to the attacker, and those that it takes away.
+    pub fn swing(&self, score: F, expected: F) -> (u32, u32) { swing(self.k, score, expected) }
+
     pub(crate) fn shown(&self) -> Json {
         let values = [self.chance].into_iter().chain(self.levels.map(f64::from)).chain([self.armor, self.weapon])
-            .chain(self.percents.map(f64::from));
+            .chain(self.percents.map(f64::from)).chain(self.finds).chain(self.costs.map(f64::from)).chain([f64::from(self.k)]);
         Json::Object(KEYS.iter().zip(values).map(|(key, value)| (key.to_string(), Json::Number(value))).collect())
     }
 }

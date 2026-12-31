@@ -1,14 +1,14 @@
 {
-  "checksum": "681adf06b41d2ee5c70988570c9aa79a791fd50f4d392eb929086b51e5216d45",
+  "checksum": "68737d476ae2e78e56d0881b1dabb39abab39148740c5d671d34e9786359b7e5",
   "failed": [],
   "image": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
-  "input": "c3465c56960ec294589386979d148513b34e1265752fa01c1693e1426bebddb8",
-  "log": "0071f326cba7c3f0bd7bdf0200269cdbae0d2627ab78b17910a33973f7a046be",
+  "input": "d1168503007f2a12539b9b2e6c80a45052b047906943b5f970e5818c3d557b4c",
+  "log": "b433e0590154396c2811aa33b2a21d6dbf75c2c0cfc655a1d80d4ddef2ca2318",
   "programs": {
     "botstandstill": "a781df8fb0be64171f7c87ab729c8b451e10dcf85957c44951f322d012989ad9",
     "discordbot": "d93361cb1017c4f238e2af067e1baf9ca1f34d42d5caaca497cf1b37fe598d32",
-    "online": "c27a76a7b339b0c6276122aa65fcd5f2fb29823978cd9577e3ae1e9b61a02f9b",
-    "standstill": "898a9651382503c6c4295fc08db28530ed49b1a70419061edd9df410b222f8ed"
+    "online": "23df655e263cfe2ab060ee30cbf45b8b3c7cb09bc4caa61421fc26af101e135a",
+    "standstill": "6753ef7e0c91afaa722bfbf0179d32bcd1824af0d53c7a03a563a1675c9a846e"
   },
   "result": {
     "admin": {
@@ -310,6 +310,11 @@
       "changed": 0,
       "fields": 0,
       "steps": 15
+    },
+    "later-costs": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 42
     },
     "later-raid-sets": {
       "changed": 0,
@@ -629,9 +634,6 @@
     "seasons": {
       "changed": 2,
       "fields": 51,
-      "other_order": [
-        "season tie"
-      ],
       "steps": 39
     },
     "shop": {

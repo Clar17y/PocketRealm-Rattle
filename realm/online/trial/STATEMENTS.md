@@ -8,7 +8,8 @@ measures again and changes both. Each case restores its own public rows for play
 The clock is fixed. The measured HTTP requests reuse their recorded IDs. The defeat uses
 one HP in the recorded danger zone. The rounds add seeded bots in ID order.
 The boss survives the first round. Chat measures a send through receipt of the live message.
-The database also has the [shared numbers](../numbers.sql). A journey, putting gear on and a round of a raid read them with two statements.
+The database also has the [shared numbers](../numbers.sql). Two statements read them, for a fight, a room, a trip, gathering, a journey,
+putting gear on, a place at a boss and a round of a raid.
 
 The server connection requests PostgreSQL's statement log with parameter values disabled.
 Count executions, including transaction control, and check against completions. A rejected
@@ -26,24 +27,24 @@ to find the viewer's place and reads the viewer's crown counts separately.
 | Request | Statements | After lock | Rows read |
 |---|---:|---:|---:|
 | bootstrap | 32 | 0 | 619 |
-| explore | 88 | 86 | 201 |
-| won fight | 59 | 57 | 65 |
-| lost fight | 62 | 60 | 66 |
-| room | 46 | 44 | 52 |
-| clear site | 62 | 60 | 70 |
-| gather | 58 | 56 | 176 |
+| explore | 90 | 88 | 227 |
+| won fight | 61 | 59 | 91 |
+| lost fight | 64 | 62 | 92 |
+| room | 48 | 46 | 78 |
+| clear site | 64 | 62 | 96 |
+| gather | 60 | 58 | 202 |
 | craft | 60 | 58 | 58 |
 | repair | 12 | 10 | 6 |
-| equip | 17 | 15 | 44 |
+| equip | 17 | 15 | 57 |
 | buy | 11 | 9 | 9 |
 | quest board | 4 | 0 | 5 |
-| travel | 76 | 74 | 176 |
+| travel | 76 | 74 | 189 |
 | guild | 5 | 0 | 3 |
 | contribute | 14 | 12 | 23 |
-| boss signup | 20 | 18 | 12 |
+| boss signup | 22 | 20 | 38 |
 | boss 5 | 52 | 46 | 47 |
 | boss 40 | 262 | 256 | 381 |
-| expedition 5 | 97 | 94 | 141 |
+| expedition 5 | 97 | 94 | 154 |
 | chat | 7 | 4 | 4 |
 | leaderboard | 6 | 0 | 5 |
 | bet | 15 | 13 | 10 |
@@ -55,7 +56,7 @@ The [hosting trial](../../../online/server/near.py) runs in another fresh databa
 Nagle's algorithm on both sides of the measuring proxy. It repeats boss 40 as a cross-check.
 In the renewed rounds every fighter survives and automatically pays for a place in the next round.
 The 64-member expedition clears the first room in one forced round, including its rewards.
-This database has no shared numbers. With them the round needs one statement more.
+The rounds and the expedition find the shared numbers in their database, the merge does not need them.
 These are samples of particular fights. The counts depend on the outcome.
 
 The merge starts with an evaluated season. Each seasonal character has a permanent recipient,
@@ -69,6 +70,6 @@ Larger inventories or a missing ranking board can change the cost.
 | merge 2 | 64 | 55 | 15 |
 | merge 3 | 85 | 74 | 19 |
 | boss 64 | 406 | 400 | 681 |
-| boss 40 renewed | 384 | 378 | 501 |
-| boss 64 renewed | 600 | 594 | 873 |
-| expedition 64 | 1429 | 1426 | 1706 |
+| boss 40 renewed | 386 | 380 | 527 |
+| boss 64 renewed | 602 | 596 | 899 |
+| expedition 64 | 1430 | 1427 | 1732 |

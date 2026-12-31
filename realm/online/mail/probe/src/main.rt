@@ -6,10 +6,10 @@ use onlinemail::{Kind, Letter};
 fn main() {
     let mut output = io::BufWriter::new(io::stdout());
     for line in io::stdin().lines().map_while(Result::ok) {
-        let fields: Vec<_> = line.splitn(4, '\t').collect();
-        let [kind, email, token, name] = fields.as_slice() else { break };
-        let kind = if *kind == "0" { Kind::Verify } else { Kind::Reset };
+        let fields: Vec<_> = line.splitn(6, '\t').collect();
+        let [kind, from, app, email, token, name] = fields.as_slice() else { break };
+        let kind = match *kind { "welcome" => Kind::Verify { reward: true }, "verify" => Kind::Verify { reward: false }, _ => Kind::Reset };
         let letter = Letter::new([0; 16], kind, email, token.to_string(), name);
-        if output.write_all(&letter.body(onlinemail::FROM, onlinemail::APP)).is_err() || output.write_all(b"\n").is_err() { break; }
+        if output.write_all(&letter.body(from, app)).is_err() || output.write_all(b"\n").is_err() { break; }
     }
 }

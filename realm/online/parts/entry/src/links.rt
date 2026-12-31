@@ -50,7 +50,7 @@ impl Act for Manual {
             if row.get_bool(1).ok().flatten().ok_or(Fault::BadRow)? { return Ok(json(403, &Json::Null)); }
         }
         let body = match self.kind {
-            Kind::Verify => verify_link(tx, &account)?,
+            Kind::Verify { .. } => verify_link(tx, &account)?,
             Kind::Reset => {
                 tx.ask("UPDATE accounts SET email_verified = true WHERE id = $1", &[&account])?;
                 reset_link(tx, &account)?
@@ -90,9 +90,9 @@ impl Request {
         Ok(())
     }
 
-    pub(super) fn confirmation(&self, tx: &mut Tx<'_>, account: &str, email: &str, name: &str) -> Work<()> {
-        let token = verify_link(tx, account)?;
-        self.deliver(tx, Kind::Verify, email, token, name)
+    pub(super) fn confirmation(&self, tx: &mut Tx<'_>, a: &Account, email: &str, name: &str) -> Work<()> {
+        let token = verify_link(tx, &a.id)?;
+        self.deliver(tx, Kind::Verify { reward: !a.premium_trial_claimed }, email, token, name)
     }
 
     /// The answer, if it must not depend on what the work finds, not even by its time.
@@ -120,7 +120,7 @@ impl Request {
     pub(super) fn resend(&self, tx: &mut Tx<'_>, a: &Account) -> Work<Done> {
         if a.email_verified { return Ok(self.error(refusal(400, "ALREADY_VERIFIED", "Email is already verified"))); }
         let name = active(tx, a)?;
-        self.confirmation(tx, &a.id, &a.email, &name)?;
+        self.confirmation(tx, a, &a.email, &name)?;
         Ok(message("Verification email sent"))
     }
 
@@ -132,7 +132,7 @@ impl Request {
             other => { other?; }
         }
         let name = active(tx, a)?;
-        self.confirmation(tx, &a.id, email, &name)?;
+        self.confirmation(tx, a, email, &name)?;
         Ok(message("Email updated. Check your inbox to verify your new address."))
     }
 

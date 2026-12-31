@@ -1,4 +1,6 @@
 """Extra measurements for the hosting guide. Run beside statements.py in a fresh trial database."""
+from pathlib import Path
+
 import office
 from check import recording, server, sql, token
 from rows import load, tables
@@ -46,6 +48,7 @@ def rounds(meter):
     actor = recording("players")["users"]["a"]
     who = actor["id"]
     load(names)
+    sql(Path("numbers.sql").read_text())
     with server("./standstill", meter.url, WORKERS=1) as app:
         app.tokens[who] = token(who, accountId=actor["accountId"], username=actor["username"])
         warm(app, who)

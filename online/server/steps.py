@@ -50,7 +50,7 @@ SERVER_TREES = ("online", "storage", "foreign")
 PROBES = ("api", "friends", "mail", "pvp")
 CHECK_FILES = (
     "foreign.py", "api_routes.txt", "api_boundaries.mjs", "api_schemas.mjs", "live_compare.mjs",
-    "friend-reference.mjs", "pvp-reference.mjs", "tactics-reference.mjs", "vex-reference.mjs",
+    "friend-reference.mjs", "mail-reference.mjs", "pvp-reference.mjs", "tactics-reference.mjs", "vex-reference.mjs",
     "smith-reference.mjs", "outfit-reference.mjs", "styles-gear.mjs", "working-gear.mjs", "relics-reference.mjs",
 )
 
@@ -90,8 +90,8 @@ def rule_files():
 
 
 def inputs():
-    # The hosting guide puts the finished program and the CA bundle of the machine into the checkout.
-    made = {HERE / "REPORT.md", *(REALM / "online/hosting" / name for name in ("online", "ca-certificates.crt"))}
+    # The hosting guide puts the finished program, the CA bundle of the machine and the notices into the checkout.
+    made = {HERE / "REPORT.md", *(REALM / "online/hosting" / name for name in ("online", "ca-certificates.crt", "notices.txt"))}
     # No step reads the measured speed. What check.py and the tests need from a text they read again for each change.
     apart = {RESULTS, REFERENCE / "measurements"}
     files = []
@@ -290,7 +290,8 @@ def assignment(script, name):
 
 
 # These scripts name their cases in a list.
-LISTED = ("check.py", "people.py", "hall.py", "link.py", "shared_world.py", "shared_numbers.py", "raid_sets.py", "repairs.py", "beside.py")
+LISTED = ("check.py", "people.py", "hall.py", "link.py", "shared_world.py", "shared_numbers.py", "shared_costs.py", "raid_sets.py", "repairs.py",
+          "beside.py")
 
 
 def trial_cases():
@@ -336,7 +337,7 @@ def trials():
 
 
 COMPARE = {"api_replay": ("api", "online/reference/recordings"), "live_replay": ("online/live",),
-           "mail-reference": ("online/mail",), "mail_replay": ("mail",), "pvp_replay": ("pvp",),
+           "letters": ("online/mail",), "mail_replay": ("mail",), "pvp_replay": ("pvp",),
            "friend_replay": ("friends",)}
 
 

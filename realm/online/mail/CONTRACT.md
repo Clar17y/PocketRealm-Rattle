@@ -15,9 +15,21 @@ The comparison program confines configured delivery to a closed loopback port.
 The HTTPS URL accepts a DNS name, IPv4 or bracketed IPv6, subject to the TLS name check.
 The port is optional and the path defaults to `/`. No redirects.
 The request target, authority and bearer key contain only visible ASCII bytes. The account's
-email address and the sender are JSON strings, never inserted into HTTP headers. The template
-uses the original's four HTML escapes, preserving apostrophes and whitespace. The link uses
+email address and the sender are JSON strings, never inserted into HTTP headers. The link uses
 the configured application URL and a fresh hexadecimal token.
+
+## What the letters say
+
+The server sends the letters of the later original, PocketRealm since its
+[pull request 396](https://github.com/Clar17y/PocketRealm/pull/396). The pinned version sent others.
+Each letter has a header picture, one button and the website's font, and its text once more without HTML.
+In HTML the name of the character has the original's four escapes, which leave apostrophes and whitespace alone.
+
+- The pictures and the font are files below `APP_URL/email`. A website from before that change does not have them.
+  Mail programs then show the title as text.
+- Mail programs load a font only from the address that has it. If `APP_URL` redirects, the font is missing.
+- The letter that confirms an address promises 3 days of Champion only to an account that has not had them.
+- With an address alone in `EMAIL_FROM`, the inbox shows the name PocketRealm. `Name <address>` sets another one.
 
 ## Sending
 
@@ -49,6 +61,6 @@ once per letter without supplying an idempotency key.
 
 The [pure crate](pure/src/lib.rt) builds the two letters and bounds retry delays.
 The [shared HTTPS client](../https/CONTRACT.md) handles transport and queue admission. Socket, trust store, thread and transaction behavior are checked by
-[the closed trial](../trial/mail.py). [The comparison](../../checks/mail-reference.mjs)
-uses the pinned email service and sanitizer, replacing delivery with a local capture. It checks
-both kinds for 512 names and addresses. Neither check requires a provider account.
+[the closed trial](../trial/mail.py). [The comparison](../../checks/letters.mjs) builds 48 letters for
+eight names and two websites. Each has to equal [the one that the later original's code wrote](letters.json.gz)
+in every field. Neither check requires a provider account.

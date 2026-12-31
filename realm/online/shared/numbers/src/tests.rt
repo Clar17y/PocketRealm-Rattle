@@ -10,6 +10,15 @@ fn written(value: &json::Json) -> String {
 
 const ARMOR: &str = "EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL";
 const WEAPON: &str = "EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL";
+/// The finds of an exploration and the costs, each with its original and the highest value of the page.
+const FINDS: [(&str, f64, f64); 4] = [("AMBUSH_CHANCE_PER_TURN", 0.005, 0.02), ("ENCOUNTER_SITE_CHANCE_PER_TURN", 0.0015, 0.01),
+    ("RESOURCE_NODE_CHANCE", 0.0005, 0.01), ("HIDDEN_CACHE_CHANCE", 0.0002, 0.01)];
+const COSTS: [(Cost, &str, u32, u32); 8] = [
+    (Cost::Fight, "COMBAT_CONSTANTS.ENCOUNTER_TURN_COST", 50, 1_000), (Cost::Gathering, "GATHERING_CONSTANTS.BASE_TURN_COST", 30, 1_000),
+    (Cost::Boss, "WORLD_EVENT_CONSTANTS.BOSS_SIGNUP_TURN_COST", 200, 10_000), (Cost::Raid, "EXPEDITION_CONSTANTS.SIGNUP_TURN_COST", 300, 10_000),
+    (Cost::Spar, "SPAR_CONSTANTS.TURN_COST", 200, 10_000), (Cost::Scout, "PVP_CONSTANTS.SCOUT_TURN_COST", 100, 10_000),
+    (Cost::Challenge, "PVP_CONSTANTS.CHALLENGE_TURN_COST", 500, 10_000), (Cost::Revenge, "PVP_CONSTANTS.REVENGE_TURN_COST", 250, 10_000),
+];
 const SETS: [&str; 5] = ["VANGUARD_MAX_HP", "SHARPSHOOTER_CRIT_CHANCE", "SHARPSHOOTER_DOUBLE_HIT", "ARCANIST_MANA_REGEN", "ARCANIST_HEAL_SPLASH"];
 
 fn below(word: u32, chance: f64) -> bool { f64::from(word) / 4_294_967_296.0 < chance }
@@ -73,7 +82,7 @@ fn a_road_draws_once_for_each_turn() {
 #[test]
 fn a_reading_keeps_the_original_for_everything_else() {
     let original = Numbers::default();
-    let answer = r#"{"EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN":0.04,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1":10,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.2":16,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.3":23,"EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL":0,"EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL":0,"EXPEDITION_SET_CONSTANTS.VANGUARD_MAX_HP_PERCENT":10,"EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_CRIT_CHANCE_PERCENT":10,"EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_DOUBLE_HIT_PERCENT":15,"EXPEDITION_SET_CONSTANTS.ARCANIST_MANA_REGEN_PERCENT":15,"EXPEDITION_SET_CONSTANTS.ARCANIST_HEAL_SPLASH_PERCENT":30}"#;
+    let answer = r#"{"EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN":0.04,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1":10,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.2":16,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.3":23,"EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL":0,"EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL":0,"EXPEDITION_SET_CONSTANTS.VANGUARD_MAX_HP_PERCENT":10,"EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_CRIT_CHANCE_PERCENT":10,"EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_DOUBLE_HIT_PERCENT":15,"EXPEDITION_SET_CONSTANTS.ARCANIST_MANA_REGEN_PERCENT":15,"EXPEDITION_SET_CONSTANTS.ARCANIST_HEAL_SPLASH_PERCENT":30,"EXPLORATION_CONSTANTS.AMBUSH_CHANCE_PER_TURN":0.005,"EXPLORATION_CONSTANTS.ENCOUNTER_SITE_CHANCE_PER_TURN":0.0015,"EXPLORATION_CONSTANTS.RESOURCE_NODE_CHANCE":0.0005,"EXPLORATION_CONSTANTS.HIDDEN_CACHE_CHANCE":0.0002,"COMBAT_CONSTANTS.ENCOUNTER_TURN_COST":50,"GATHERING_CONSTANTS.BASE_TURN_COST":30,"WORLD_EVENT_CONSTANTS.BOSS_SIGNUP_TURN_COST":200,"EXPEDITION_CONSTANTS.SIGNUP_TURN_COST":300,"SPAR_CONSTANTS.TURN_COST":200,"PVP_CONSTANTS.SCOUT_TURN_COST":100,"PVP_CONSTANTS.CHALLENGE_TURN_COST":500,"PVP_CONSTANTS.REVENGE_TURN_COST":250,"PVP_CONSTANTS.K_FACTOR":32}"#;
     assert_eq!(written(&original.shown()), answer);
     let mut numbers = original;
     let ambush = "EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN";
@@ -98,7 +107,7 @@ fn a_reading_keeps_the_original_for_everything_else() {
     assert!(numbers.set(&format!("{tier}3"), 95.0));
     assert_eq!([1, 2, 3].map(|n| numbers.least_level(n)), [15, 16, 95]);
     assert_eq!(numbers.road(1000, 5), road(1000, bar(0.03).unwrap(), 5));
-    let changed = answer.replace("0.04", "0.03").replace("TIER.1\":10", "TIER.1\":15").replace(":23", ":95");
+    let changed = answer.replace(":0.04", ":0.03").replace("TIER.1\":10", "TIER.1\":15").replace(":23", ":95");
     assert_eq!(written(&numbers.shown()), changed);
     assert!(numbers.set(ARMOR, 0.75) && numbers.set(WEAPON, 1.0));
     let changed = changed.replace("ARMOR_ATTRIBUTE_PER_LEVEL\":0", "ARMOR_ATTRIBUTE_PER_LEVEL\":0.75")
@@ -161,4 +170,99 @@ fn gear_asks_for_the_attribute_of_its_kind() {
     ] {
         assert_eq!(numbers.asks(&nothing), None);
     }
+}
+
+#[test]
+fn finds_and_costs_stay_within_the_page() {
+    let mut numbers = Numbers::default();
+    for (key, original, most) in FINDS {
+        let key = format!("EXPLORATION_CONSTANTS.{key}");
+        for chance in [-5e-324, f64::from_bits(most.to_bits() + 1), 0.5, f64::NAN, f64::INFINITY] { assert!(!numbers.set(&key, chance), "{key} {chance}"); }
+        for chance in [0.0, most, original] { assert!(numbers.set(&key, chance), "{key} {chance}"); }
+    }
+    for (_, key, _, most) in COSTS {
+        for turns in [0.0, 0.5, 30.5, f64::from(most) + 1.0, -1.0, f64::NAN, f64::INFINITY] { assert!(!numbers.set(key, turns), "{key} {turns}"); }
+    }
+    let k = "PVP_CONSTANTS.K_FACTOR";
+    for value in [-1.0, 0.5, 101.0, f64::NAN] { assert!(!numbers.set(k, value), "{value}"); }
+    assert_eq!(numbers, Numbers::default());
+    assert_eq!(COSTS.map(|(action, ..)| numbers.cost(action)), COSTS.map(|(_, _, turns, _)| turns));
+    // Each key moves its own number: the highest, then one that no other key gets.
+    for (_, key, _, most) in COSTS { assert!(numbers.set(key, f64::from(most)), "{key}"); }
+    assert_eq!(COSTS.map(|(action, ..)| numbers.cost(action)), COSTS.map(|(_, _, _, most)| most));
+    for (i, (_, key, ..)) in COSTS.iter().enumerate() { assert!(numbers.set(key, i as f64 + 1.0), "{key}"); }
+    assert_eq!(COSTS.map(|(action, ..)| numbers.cost(action)), [1, 2, 3, 4, 5, 6, 7, 8]);
+    for (i, (key, ..)) in FINDS.iter().enumerate() { assert!(numbers.set(&format!("EXPLORATION_CONSTANTS.{key}"), i as f64 / 512.0), "{key}"); }
+    assert_eq!(numbers.finds(1.0, false, false), [0.0, 1.0 / 512.0, 2.0 / 512.0, 3.0 / 512.0]);
+    let sure: F = MaybeNan::new(1.0);
+    let even: F = MaybeNan::new(0.5);
+    for (value, points) in [(100, 50), (0, 0), (33, 17)] {
+        assert!(numbers.set(k, f64::from(value)));
+        assert_eq!(numbers.swing(sure, even), (points, 0), "{value}");
+    }
+}
+
+/// With the original's numbers the chances are bit by bit those of the original's rule.
+#[test]
+fn finds_are_the_original_ones_times_their_factors() {
+    let numbers = Numbers::default();
+    let (one, zero): (F, F) = (MaybeNan::new(1.0), MaybeNan::new(0.0));
+    for spawn in [1.0, 0.5, 1.5, 1.25 * 1.1, 0.7, 3.0, 1.0 / 3.0] {
+        for (prospector, champion) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (site, node): (F, F) = if prospector { (MaybeNan::new(1.0 / 3.0), MaybeNan::new(3.0)) } else { (one, one) };
+            let rates = exploration::rates(100, MaybeNan::new(spawn), site, node, u32::from(champion), land::champion_cache(), zero, zero);
+            let expected = [rates.ambush, rates.site, rates.resource, rates.cache].map(|rate| rate.to_bits());
+            assert_eq!(numbers.finds(spawn, prospector, champion).map(f64::to_bits), expected, "{spawn} {prospector} {champion}");
+        }
+    }
+}
+
+fn fields(plan: &Plan) -> [u64; 10] {
+    [plan.unit_cost.into(), plan.actions.into(), plan.status.into(), plan.spent, plan.unclamped.into(), plan.raw.into(),
+        plan.quantity.into(), plan.remaining.into(), plan.excess.into(), plan.depleted.into()]
+}
+
+/// At 30 turns gathering is the original's. At another price the same turns buy more or fewer of the same actions.
+#[test]
+fn gathering_costs_what_the_table_says() {
+    let mut word = 11;
+    let mut below = |limit: u32| { word = next(word); word % limit };
+    for i in 0..60_000u32 {
+        let event = [1.0, 0.9, 0.9 * 0.9, 0.75, 0.1, 0.5 * 0.7, 1.2, 1.0 / 3.0][(i % 8) as usize];
+        let (turns, capacity) = (below(100_001), 1 + below(500));
+        let per = f64::from(1 + below(4)) * (1.0 + 0.1 * f64::from(below(30)));
+        let base = match i % 5 { 0 => 30, 1 => 1, 2 => 1_000, _ => 1 + below(1_000) };
+        let (event, per): (F, F) = (MaybeNan::new(event), MaybeNan::new(per));
+        let plan = gather(base, turns, capacity, per, event);
+        if base == 30 { assert_eq!(fields(&plan), fields(&events::gather(turns, capacity, per, event)), "{i}"); }
+        let share = f64::from_bits(event.to_bits());
+        let unit = if share < 1.0 { (f64::from(base) / share).ceil() } else { f64::from(base) } as u32;
+        let needed = (f64::from(capacity) / f64::from_bits(per.to_bits())).ceil() as u32;
+        let actions = (turns / unit).min(needed);
+        assert_eq!((plan.unit_cost, plan.actions, plan.spent), (unit, actions, u64::from(actions) * u64::from(unit)), "{i}");
+        // The rest depends on the actions alone.
+        let same = events::gather(actions * unit_cost(30, event), capacity, per, event);
+        assert_eq!(fields(&plan)[4..], fields(&same)[4..], "{i}");
+        assert_eq!(plan.status, same.status, "{i}");
+    }
+    let one = MaybeNan::new(1.0);
+    assert_eq!([gather(40, 39, 9, one, one).actions, gather(40, 40, 9, one, one).actions, gather(40, 9_999, 9, one, one).actions], [0, 1, 9]);
+    assert_eq!(gather(0, 100, 9, one, one).spent, 0);
+}
+
+/// Fractions of 1024 are exact in every step, so whole numbers can check the rounding: halves go up, also below zero.
+#[test]
+fn a_fight_moves_the_rating_by_its_share_of_k() {
+    let part = |n: u32| -> F { MaybeNan::new(f64::from(n) / 1024.0) };
+    for k in 0..=100u32 {
+        for score in [0, 512, 1024u32] {
+            for expected in 0..=1024u32 {
+                let (up, down) = swing(k, part(score), part(expected));
+                let exact = i64::from(k) * (i64::from(score) - i64::from(expected));
+                assert_eq!(i64::from(up) - i64::from(down), (exact + 512).div_euclid(1024), "{k} {score} {expected}");
+                assert!(up == 0 || down == 0, "{k} {score} {expected}");
+            }
+        }
+    }
+    assert_eq!((swing(1, part(1024), part(512)), swing(1, part(0), part(512))), ((1, 0), (0, 0)));
 }

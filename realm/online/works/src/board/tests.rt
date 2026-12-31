@@ -1,4 +1,5 @@
 use super::*;
+use crate::act::tests::{End, Log, Postgres, source};
 use crate::{Mode, Tx, Work, Fault};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
@@ -117,6 +118,43 @@ fn a_full_or_closed_board_takes_nothing() {
     board.close();
     assert!(board.put(Box::new(Named(vec!["b".to_string()])), |_| {}) == Err(Full));
     assert!(board.take().is_none());
+}
+
+#[test]
+fn a_worker_without_a_connection_stays_while_something_waits() {
+    let settings = Settings { workers: 2, patience: Duration::from_millis(500), ..Settings::default() };
+    let (board, workers) = start(&source(1), settings, Arc::new(|| 0));
+    let (told, heard) = mpsc::channel();
+    let act = Named(vec!["a".to_string()]);
+    assert!(board.put(Box::new(act), move |result| { let _ = told.send(result); }).is_ok());
+    board.close();
+    rest(700);
+    assert!(!workers.finished());
+    board.sweep();
+    assert_eq!(heard.try_recv(), Ok(Err(Failure::new(Why::Busy, "late", ""))));
+    workers.join();
+}
+
+#[test]
+fn only_the_database_can_say_that_it_is_alive() {
+    let board = board(60_000);
+    let (own, source) = (board.clone(), Postgres::start(&Log::default(), End::Saved));
+    let worker = thread::spawn(move || work(&own, &source, &|| 0));
+    let beat = || board.pulse.beat.load(Ordering::SeqCst);
+    while beat() == 0 { rest(5); }
+    let (told, heard) = mpsc::channel();
+    let mut ask = |since: Instant| {
+        let (before, told) = (beat(), told.clone());
+        rest(20);
+        let act = Named(vec!["a".to_string()]);
+        assert!(board.put_since(since, Box::new(act), move |result| { let _ = told.send(result); }).is_ok());
+        (heard.recv().unwrap().unwrap_err().state, beat() != before)
+    };
+    let now = Instant::now();
+    assert_eq!(ask(now), ("row".to_string(), true));
+    assert_eq!(ask(now.checked_sub(crate::act::BUDGET).unwrap()), ("late".to_string(), false));
+    board.close();
+    worker.join().unwrap();
 }
 
 #[test]

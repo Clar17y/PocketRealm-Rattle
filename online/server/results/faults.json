@@ -1,14 +1,14 @@
 {
-  "checksum": "e1850b427c7d5079dd3aad7b3253e84a55acc05a03edeab532649238873a917c",
+  "checksum": "be7a19227ed8f3719efd457167e49864775a490d94f18065decf24d2510327d8",
   "failed": [],
   "image": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
-  "input": "c3465c56960ec294589386979d148513b34e1265752fa01c1693e1426bebddb8",
-  "log": "77438a84008feb8e4745076bb9ee3a06fd23362863701127d17b59839401fc47",
+  "input": "d1168503007f2a12539b9b2e6c80a45052b047906943b5f970e5818c3d557b4c",
+  "log": "f7307c79e9e7f9e23f7a21072fa57b199983eada77f04eb40682264c81a930ef",
   "programs": {
     "botstandstill": "a781df8fb0be64171f7c87ab729c8b451e10dcf85957c44951f322d012989ad9",
     "discordbot": "d93361cb1017c4f238e2af067e1baf9ca1f34d42d5caaca497cf1b37fe598d32",
-    "online": "c27a76a7b339b0c6276122aa65fcd5f2fb29823978cd9577e3ae1e9b61a02f9b",
-    "standstill": "898a9651382503c6c4295fc08db28530ed49b1a70419061edd9df410b222f8ed"
+    "online": "23df655e263cfe2ab060ee30cbf45b8b3c7cb09bc4caa61421fc26af101e135a",
+    "standstill": "6753ef7e0c91afaa722bfbf0179d32bcd1824af0d53c7a03a563a1675c9a846e"
   },
   "result": {
     "beside.py": {
@@ -43,6 +43,7 @@
       "deadlock": "circle",
       "disband": "disband_log",
       "early": "lost",
+      "left_behind": "farewell",
       "release": "release",
       "repeat": "lost",
       "stale": "order",
@@ -188,6 +189,7 @@
       "surplus_auth": "greeting"
     },
     "mail.py": [
+      "second_reward",
       "letter"
     ],
     "payments.py": {
@@ -325,6 +327,12 @@
       "shared/numbers/road.ambushes",
       "shared/numbers/road.order",
       "shared/numbers/road.word",
+      "shared/numbers/unit_cost.exact",
+      "shared/numbers/gather.unit",
+      "shared/numbers/gather.spent",
+      "shared/numbers/swing.up",
+      "shared/numbers/swing.down",
+      "shared/numbers/swing.most",
       "shared/pools/projected.exact",
       "shared/pools/projected.bounded",
       "shared/sets/part.exact",
@@ -391,6 +399,28 @@
       "twice",
       "reverse"
     ],
+    "shared_costs.py": {
+      "base_price": "gathering",
+      "fixed_boss": "bosses",
+      "fixed_challenge": "duels",
+      "fixed_estimate": "finds",
+      "fixed_factor": "ratings",
+      "fixed_fight": "fights",
+      "fixed_finds": "finds",
+      "fixed_gathering": "gathering",
+      "fixed_list": "rooms",
+      "fixed_raid": "raids",
+      "fixed_room": "rooms",
+      "fixed_scout": "duels",
+      "fixed_spar": "duels",
+      "fixed_stay": "bosses",
+      "late_price": "rooms",
+      "match_price": "duels",
+      "old_note": "bosses",
+      "older_price": "rooms",
+      "plain_choice": "finds",
+      "same_price": "duels"
+    },
     "shared_numbers.py": {
       "any_season": "monsters",
       "bare_reset": "scroll",

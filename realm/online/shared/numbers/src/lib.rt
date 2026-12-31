@@ -5,10 +5,11 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-pub use table::{Numbers, Page, ROWS, THERE, numbers, read};
+pub use table::{Cost, Numbers, Page, ROWS, THERE, numbers, read};
 
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
+use events::Plan;
 use wilds::next;
 
 type F = MaybeNan<f64>;
@@ -68,4 +69,46 @@ pub fn road(turns: u32, bar: u32, seed: u32) -> (Vec<u32>, u32)
         }
     }
     (hits, word)
+}
+
+/// The turns for one action of gathering. Events with a factor below 1 leave the yield and raise this price.
+#[total]
+pub fn unit_cost(base: u32, event: F) -> u32
+    ensures exact { result ≡ specs.unit_cost base event }
+{
+    let base: F = FloatCast::cast(base);
+    let one: F = FloatCast::cast(1u32);
+    let cost = if event < one { (base / event).ceil() } else { base };
+    FloatCast::cast(cost)
+}
+
+/// `events::gather` for a price of `base` turns. That rule has the original's 30 turns built in, so it gets the turns
+/// that buy as many actions at that price.
+#[total]
+pub fn gather(base: u32, turns: u32, capacity: u32, per_action: F, event: F) -> Plan
+    ensures unit { result.unit_cost ≡ specs.unit_cost base event }
+    ensures spent { result.spent ≡ result.actions * result.unit_cost }
+{
+    let unit = unit_cost(base, event);
+    let affordable = if unit == 0 { 0 } else { turns / unit };
+    let mut plan = events::gather(affordable.saturating_mul(unit_cost(30, event)), capacity, per_action, event);
+    plan.unit_cost = unit;
+    plan.spent = plan.actions as u64 * unit as u64;
+    plan
+}
+
+/// What an Arena fight adds to the attacker's rating, and what it takes away. Halves are rounded up.
+#[total]
+pub fn swing(k: u32, score: F, expected: F) -> (u32, u32)
+    ensures up { result.0 ≡ specs.gain k score expected }
+    ensures down { result.1 ≡ specs.loss k score expected }
+    ensures most { (result.0 ≤ k) × (result.1 ≤ k) }
+{
+    let scale: F = FloatCast::cast(k);
+    let one: F = FloatCast::cast(1u32);
+    let two: F = FloatCast::cast(2u32);
+    // f64::round takes halves away from zero, so a loss rounds down instead.
+    let up: u32 = FloatCast::cast((scale * (score - expected)).round());
+    let down: u32 = FloatCast::cast((scale * (expected - score) - one / two).ceil());
+    (up.min(k), down.min(k))
 }

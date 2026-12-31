@@ -32,19 +32,22 @@ python3 -B realm/checks/foreign.py realm/foreign/openrattle &&
 
 `install` also replaces the read-only copy of an earlier build, where `cp` would fail.
 
-For Docker, put the CA bundle of the build machine beside the program. Debian and Ubuntu have it in the package
-`ca-certificates`. Use a BuildKit builder that supports `--build-context`.
+For Docker, put two more files beside the program: the CA bundle of the build machine, which Debian and Ubuntu have in
+the package `ca-certificates`, and the licences and notices of everything that is compiled into the program. Docker needs
+its usual builder, BuildKit.
 
 ```sh
-install -m 0644 /etc/ssl/certs/ca-certificates.crt realm/online/hosting/ca-certificates.crt
-docker build --build-context realm=realm -t realm-online realm/online/hosting
+install -m 0644 /etc/ssl/certs/ca-certificates.crt realm/online/hosting/ca-certificates.crt &&
+  python3 -B realm/online/hosting/notices.py > realm/online/hosting/notices.txt &&
+  docker build -t realm-online realm/online/hosting
 ```
 
-The image starts empty and the build downloads nothing. It contains the executable, the public CA bundle, the Apache
-licence and the notice. The context is only `realm/online/hosting`, and its `.dockerignore` lets nothing but the program
-and the CA bundle in. The named context `realm` has the licence and the notice. The build of the image cannot establish
-which sources produced the program, so use the fresh build above. Git ignores both files. For each update repeat all
-commands, because the CA bundle gets old too.
+The image starts empty and the build downloads nothing. It contains these three files. The notices are in `/NOTICES`:
+the game's licence, Arm's and SecLists' terms, Open Rattle's licence and notice, those of Rattle and its library, and
+a word about the CA bundle.
+The context is only `realm/online/hosting`, and its `.dockerignore` lets nothing else in. The build of the image cannot
+establish which sources produced the program, so use the fresh build above. Git ignores the three files. For each update
+repeat all commands, because the CA bundle gets old too.
 
 ## Prepare PostgreSQL
 
@@ -166,9 +169,9 @@ network time for the whole request at a steady 20 ms per statement.
 |---|---:|---:|
 | Boss round, 40 fighters | 262 | 5.24 s |
 | Boss round, 64 fighters | 406 | 8.12 s |
-| Boss round, 40 fighters who all sign up again | 384 | 7.68 s |
-| Boss round, 64 fighters who all sign up again | 600 | 12.00 s |
-| Expedition, 64 members clearing room one | 1429 | 28.58 s |
+| Boss round, 40 fighters who all sign up again | 386 | 7.72 s |
+| Boss round, 64 fighters who all sign up again | 602 | 12.04 s |
+| Expedition, 64 members clearing room one | 1430 | 28.60 s |
 | Season merge, one character | 43 | 0.86 s |
 | Season merge, two characters | 64 | 1.28 s |
 | Season merge, three characters | 85 | 1.70 s |
@@ -225,8 +228,8 @@ Include a boss announcement with many subscribed players. Use `docker stats real
 | `RANKING_SECONDS` | 60 | Seconds before refresh (0 to 900). If a read fails an older page can still appear with its original time. 0 disables storage |
 | `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | 15 / 30 | 10 minutes / 7 days |
 | `RESEND_API_KEY` | unset, no mail | Set the sending key as a runtime secret to enable Resend |
-| `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain |
-| `APP_URL` | required for mail, hosted Stripe checkout and `./online link` | `https://play.example.org`, the website's origin without a slash at the end |
+| `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain. The inbox shows the name PocketRealm, or yours with `Name <game@example.org>` |
+| `APP_URL` | required for mail, hosted Stripe checkout and `./online link` | `https://play.example.org`, the website's origin without a slash at the end. Not one that redirects, or [the letters](mail/CONTRACT.md#what-the-letters-say) lack their font |
 | `RESEND_URL` | `https://api.resend.com/emails` | Keep this endpoint. It receives the key |
 | `SSL_CERT_FILE` | `/etc/ssl/certs/ca-certificates.crt` | Trusted PEM roots for mail, Stripe, browser push, triage and Redis. PostgreSQL uses `sslrootcert` separately |
 | `STRIPE_SECRET_KEY` | unset, no checkout or confirmation | Secret API key for the selected Stripe environment |
@@ -703,7 +706,7 @@ spend or pay twice on a single website.
 - **Boss.** If an active boss event has no encounter, confirm the spawn has stopped and have an administrator
   cancel the event. If the boss is waiting with a paid seat for the next round, have that player sign up again.
   This activates the boss without a second charge. After a wipe an original can leave a boss `in_progress`
-  with no `next_round_at`. Neither clock can play it and new seats can still cost 200 turns each.
+  with no `next_round_at`. Neither clock can play it and new seats can still cost turns.
   Stop signups, check the charges and have an administrator end the event once the resolver has stopped.
   If a wipe overlapped cancellation, check whether the original reopened the boss and cancel again if necessary.
   A saved defeat can lack damage credit, experience and some or all loot. Have an administrator end any event
@@ -821,14 +824,26 @@ SELECT count(DISTINCT name) FROM mob_templates WHERE is_expedition_mob AND seaso
 
 ### From a version with the shared numbers
 
-This version gives the [bonuses of the raid sets](NUMBERS.md#bonuses-of-a-raid-set). It also lets the maximum health of a raid
-member follow the gear of each room. That concerns all gear with health, so it matters even if nobody owns a set.
+Later versions read more numbers, among them the turn costs and the chances of exploring. They give the
+[bonuses of the raid sets](NUMBERS.md#bonuses-of-a-raid-set) and let the maximum health of a raid member follow the gear of
+each room. That concerns all gear with health, so it matters even if nobody owns a set.
 
 1. Finish open raids first if you can. In a raid that is under way, the next round counts what everybody wears at that moment.
-2. Update every server of the world together. An earlier one gives no bonuses and keeps the maximum health of the sign-up,
-   so two versions would play one raid by two rules.
-3. Run `online check`. It names the numbers that have no row in the table of an earlier [numbers.sql](numbers.sql).
-   The server then uses the original's. To change one of them, insert its row from the new file.
+2. Update every server of the world together. An earlier one gives no bonuses, keeps the maximum health of the sign-up and
+   ignores the new numbers, so two versions would play one world by two rules.
+3. The table of an earlier [numbers.sql](numbers.sql) has no rows for the new numbers. The server then uses the original's.
+   But `online check` names them and ends with an error, and an `UPDATE` of such a number changes nothing. This command adds
+   the rows that are missing and leaves all others alone. The whole file can't run a second time.
+   PocketRealm's own migration adds the same rows.
+
+```sh
+sed -n '/^INSERT INTO "game_numbers"/,/;$/p' realm/online/numbers.sql | sed '$ s/;$/ ON CONFLICT DO NOTHING;/' | psql "$DATABASE_URL"
+```
+
+4. Run `online check`.
+5. Update the website if the server sends mail or if somebody changes a price. The
+   [letters](mail/CONTRACT.md#what-the-letters-say) show pictures that a website from before PocketRealm's pull request 396
+   does not have, and a website from before its pull request 392 goes on showing the prices that it was built with.
 
 ### Take over a world with outside services
 

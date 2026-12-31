@@ -77,23 +77,26 @@ fn prospect(nodes: &mut [(ResourceNode, f64)], id: &str, level: i32, required: i
     for (node, weight) in nodes { *weight = if node.id == id { fraction } else { others }; }
 }
 
-fn tape(rng: &mut Draw, turns: u32, guided: bool, spawn: f64, prospect: bool, champion: bool,
-    exit: f64, percent: f64) -> Work<Vec<u32>> {
-    if turns > 2500 || !spawn.is_finite() { return Err(Fault::BadRow); }
+/// What each turn finds. An exploration of the tutorial has one ambush and draws nothing.
+fn tape(rng: &mut Draw, turns: u32, finds: Option<[f64; 4]>, exit: f64, percent: f64) -> Work<Vec<u32>> {
+    if turns > 2500 { return Err(Fault::BadRow); }
     let mut masks = vec![0; turns as usize];
-    if guided {
+    let Some(finds) = finds else {
         *masks.get_mut(49).ok_or(Fault::BadRow)? = 1;
         return Ok(masks);
-    }
+    };
+    if finds.iter().any(|chance| !chance.is_finite()) { return Err(Fault::BadRow); }
     let mut cursor = rng.x;
     let draws: Vec<_> = (0..turns.saturating_mul(6)).map(|_| {
         cursor = wilds::next(cursor);
         wilds::draw(cursor)
     }).collect();
     if draws.len() / 6 < masks.len() { return Err(Fault::BadRow); }
-    let (site, node) = if prospect { (1.0 / 3.0, 3.0) } else { (1.0, 1.0) };
-    let end = traversal::simulate(F::new(spawn), F::new(site), F::new(node), u32::from(champion), land::champion_cache(),
-        F::new(exit), F::new(percent), &draws, &mut masks);
+    let one = F::new(1.0);
+    // Only the way out of the zone. The other chances are those of the shared numbers.
+    let way = exploration::rates(turns, one, one, one, 0, one, F::new(exit), F::new(percent));
+    let [ambush, site, node, cache] = finds.map(F::new);
+    let end = traversal::resume((ambush, site, node, cache, way.exit), way.active, 1, &draws, &mut masks);
     for _ in 0..end.used { rng.unit(); }
     Ok(masks)
 }
@@ -264,7 +267,8 @@ impl World {
         if area.tracking.is_some() { spawn *= 0.75; }
         let premium = onlinegrowth::premium(tx, player)?;
         let exit = if area.exits.is_empty() { 0.0 } else { area.zone.zone_exit_chance.unwrap_or_default() };
-        let masks = tape(&mut tx.rng, turns, guided, spawn, target.is_some(), premium, exit, area.progress.percent)?;
+        let finds = if guided { None } else { Some(onlinenumbers::read(tx)?.finds(spawn, target.is_some(), premium)) };
+        let masks = tape(&mut tx.rng, turns, finds, exit, area.progress.percent)?;
         let mut found = Discoveries::default();
         let mut battle = ambush::Party::new(prepared, hp, Some(buffs));
         for (index, mask) in masks.into_iter().enumerate() {
@@ -404,7 +408,8 @@ mod tests {
             (0xaec3a85f, 500, false, vec![(103, 2), (210, 1), (434, 1)]),
         ] {
             let mut rng = Draw { x: seed, count: 0 };
-            let masks = tape(&mut rng, turns, false, 1.0, prospect, false, 0.0001, 0.0).unwrap();
+            let finds = onlinenumbers::Numbers::default().finds(1.0, prospect, false);
+            let masks = tape(&mut rng, turns, Some(finds), 0.0001, 0.0).unwrap();
             let hits: Vec<_> = (1..=turns).zip(masks).filter(|pair| pair.1 != 0).collect();
             assert_eq!(hits, expected);
             assert_eq!(rng.count, u64::from(turns) * 6);
@@ -414,13 +419,27 @@ mod tests {
     #[test]
     fn guided_and_optional_draws() {
         let mut rng = Draw { x: 3, count: 0 };
-        let guided = tape(&mut rng, 100, true, 1.0, false, false, 0.0, 0.0).unwrap();
+        let guided = tape(&mut rng, 100, None, 0.0, 0.0).unwrap();
         assert_eq!(guided.iter().filter(|m| **m != 0).count(), 1);
         assert_eq!(guided[49], 1);
         assert_eq!(rng.count, 0);
-        let masks = tape(&mut rng, 100, false, 1.0, false, false, 1.0, 0.0).unwrap();
+        let masks = tape(&mut rng, 100, Some([0.0; 4]), 1.0, 0.0).unwrap();
         assert_eq!(masks.iter().filter(|m| **m & 16 != 0).count(), 1);
         let event = masks.iter().position(|m| *m & 32 != 0).map_or(100, |i| i + 1);
         assert_eq!(rng.count, 401 + event as u64);
+    }
+
+    /// Each chance decides over its own mark: 1 ambush, 2 site, 4 node and 8 cache.
+    #[test]
+    fn each_chance_moves_its_own_finds() {
+        for find in 0..4 {
+            let mut finds = [0.0; 4];
+            finds[find] = 1.0;
+            let mut rng = Draw { x: 9, count: 0 };
+            let masks = tape(&mut rng, 200, Some(finds), 0.0, 0.0).unwrap();
+            assert!(masks.iter().all(|mask| mask & 15 == 1 << find), "{find}");
+        }
+        let mut rng = Draw { x: 9, count: 0 };
+        assert!(tape(&mut rng, 200, Some([f64::NAN, 0.0, 0.0, 0.0]), 0.0, 0.0).is_err());
     }
 }

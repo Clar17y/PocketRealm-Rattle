@@ -84,6 +84,11 @@ def dice(seed: int):
         yield seed / 2**32
 
 
+def seeded(seed: int) -> str:
+    """The number of a request that gets these draws."""
+    return f"49b2bb4e-beef-4000-8000-0000{seed:08x}"
+
+
 def token(who: str, secret: str = SECRET, **more) -> str:
     def part(value) -> str:
         raw = value if isinstance(value, bytes) else json.dumps(value, separators=(",", ":")).encode()
@@ -663,6 +668,7 @@ def farewell(program):
     # Most workers have nothing to do, and one action waits for another one of the same player.
     last_answers(program, 4, [player(200)] * 2, 5)
     last_words(program)
+    last_orders(program)
 
 
 def last_answers(program, workers, asking, seconds):
@@ -713,6 +719,30 @@ def last_words(program):
             assert s.process.wait(5) == 0
     finally:
         sql("DELETE FROM seasons WHERE id = 'trial';")
+
+
+def last_orders(program):
+    """The database is away when the server has to stop. What waits is saved when it comes back, even if the player has left."""
+    who, proxy = player(241), Proxy()
+    put(who, 1000)
+    before = receipts()
+    with server(program, proxy.url, WORKERS=1) as s:
+        proxy.plan = "closed"
+        with proxy.lock:
+            proxy.cut(*proxy.open)
+        # Only this one shows the worker that its connection is gone.
+        assert s.spend(who, 1)[0] == 503
+        left, _ = s.send("POST", "/api/v1/turns/spend", who, {"amount": 1})
+        assert s.ask("GET", "/health/live")[0] == 200
+        # Without the reset the server would still wait with the stop for this answer.
+        left.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        left.close()
+        s.process.send_signal(signal.SIGTERM)
+        # The worker tries again after two seconds at most.
+        time.sleep(3)
+        proxy.plan = None
+        assert s.process.wait(10) == 0
+    assert receipts() == before + 1, "what waited for the database is lost"
 
 
 def crash(program):

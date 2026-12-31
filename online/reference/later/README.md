@@ -1,16 +1,19 @@
-# A rule that only a later version has
+# Rules that only a later version has
 
-The original at `49b2bb4e` sells three raid sets and promises bonuses for them, but no code gives any.
-A later version of the TypeScript server does, by the same [ten rules](../../../realm/online/NUMBERS.md#bonuses-of-a-raid-set) as our server.
-So here that later version is the yardstick. It played one raid, and other servers can play it again with the same clock and the same dice.
+The original at `49b2bb4e` sells three raid sets and promises bonuses for them, but no code gives any. And whoever wants to change
+what an action costs or how much a trip finds has to change its code.
+A later version of the TypeScript server gives the bonuses and reads those numbers from a table, by [the same rules](../../../realm/online/NUMBERS.md) as our server.
+So here that later version is the yardstick. It played two cases, and other servers can play them again with the same clock and the same dice.
 
 | Recording | Steps | Play |
 | --- | --- | --- |
+| [later-costs](later-costs.mjs) | 42 | Everything that costs turns at other prices, two Arena fights with another K-factor, and four trips with other chances |
 | [later-raid-sets](later-raid-sets.mjs) | 53 | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 single rounds, the others with Auto-Resolve |
 
-The later version is the commit [`6f1f06a3`](https://github.com/Clar17y/PocketRealm/commit/6f1f06a31dbf1476d23539ad28f830222d954085).
-[lab.py](lab.py) is the [reference laboratory](../README.md) with the case and the recording of this folder, so it compares the same things:
-answers, live messages and all changed rows. [environment.json](environment.json) names the commit and the images that made the recording.
+The later version is the commit [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4).
+[lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and one more table for the
+[shared numbers](../../../realm/online/numbers.sql), so it compares the same things: answers, live messages and all changed rows. Every case begins with an empty
+table, and then the original's numbers count. [environment.json](environment.json) names the commit and the images that made the recordings.
 
 ## Run
 
@@ -19,15 +22,31 @@ Then, from the root of this repository, with `GAME` as a repository that contain
 command also the later commit:
 
 ```
-python -B -m online.reference.later.lab --game GAME replay later-raid-sets
-python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-raid-sets
-python -B -m online.reference.later.lab --game GAME record later-raid-sets
+python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets
+python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets
+python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets
 python -B -m unittest online.reference.later.test_lab
 ```
 
-The first command lets the later version play its own recording again. The second one compares another program with it.
-The third one records the raid anew. The image of the later version is built from the image of the original, without a network.
-The [complete check of our server](../../server/REPORT.md) plays this recording too and accepts no difference.
+The first command lets the later version play its own recordings again. The second one compares another program with them.
+The third one records both cases anew. The image of the later version is built from the image of the original, without a network.
+The [complete check of our server](../../server/REPORT.md) plays these recordings too and accepts no difference.
+
+## What the other prices and chances show
+
+All thirteen numbers differ from the original's, and no two of them are equal.
+
+- A fight, a room at once, a duel with a friend, a look at an opponent, a challenge, a revenge and the places at a boss and in a raid
+  are each refused with one turn too few. With five turns more than the price, those five are left.
+- A room that is fought by hand costs its two monsters at the end.
+- Gathering is refused below the price. While an event lowers the yield, each action costs more.
+- Two attackers lose their fights. A fight between equals moves 37 points at a K-factor of 75, and the next one moves 45.
+- Two fighters sign up for each round of a boss. When the first round is over, only one of them can pay for the second.
+- Four trips of a guild member find monsters, encounter sites, resource nodes and hidden caches: one as usual, one on the trail of a family, one
+  in search of ore, and one by a Champion while an event brings more monsters. Before each trip the page with the estimate is asked.
+
+One case with one set of dice cannot show every number. [shared_costs.py](../../../realm/online/trial/shared_costs.py) tries the limits of each
+number, numbers that change between two actions, and the exact finds of thirteen more trips.
 
 ## What the raid shows
 

@@ -95,8 +95,9 @@ pub(super) fn list(tx: &mut Tx<'_>, player: &str, q: &Query) -> Work<Done> {
     let page = history::pagination(q.page, q.size, active.len() as f64);
     let mut items = Vec::new();
     let offset = (q.page as usize).saturating_sub(1).saturating_mul(q.size as usize);
+    let cost = onlinenumbers::read(tx)?.cost(onlinenumbers::Cost::Fight);
     for (site, state, zone, family) in active.into_iter().skip(offset).take(q.size as usize) {
-        items.push(preview(tx, site, state, zone, family)?);
+        items.push(preview(tx, site, state, zone, family, cost)?);
     }
     Ok(json(200, &object! { "encounterSites": items, "pagination": page,
         "filters": object! { "zones": options(zones), "mobFamilies": options(families) } }))
@@ -116,7 +117,7 @@ pub(super) fn vitals(row: &Mob, slot: &onlineground::Mob, multiplier: f64) -> Wo
     Ok((wilds::promoted(foes::scaled(base.hp, multiplier)?, hp, 1), wilds::promoted(base.xp, xp, 1)))
 }
 
-fn preview(tx: &mut Tx<'_>, row: EncounterSite, state: Site, zone: String, family: String) -> Work<Json> {
+fn preview(tx: &mut Tx<'_>, row: EncounterSite, state: Site, zone: String, family: String, cost: u32) -> Work<Json> {
     let (effects, _) = wild::modifiers(tx, &row.zone_id, Some(&row.mob_family_id))?;
     let mut rooms = std::collections::BTreeMap::<i32, (u32, u32)>::new();
     let mut current = Vec::new();
@@ -152,6 +153,6 @@ fn preview(tx: &mut Tx<'_>, row: EncounterSite, state: Site, zone: String, famil
         "nextMobDisplayName": display, "discoveredAt": onlineturns::iso(row.discovered_at.max(0) as u64),
         "totalRooms": f64::from(row.total_rooms), "currentRoom": f64::from(row.current_room),
         "roomMobCounts": counts, "currentRoomMobs": current, "eventModifiers": effects.badges,
-        "totalTurnCost": n.alive.saturating_mul(50) as f64
+        "totalTurnCost": n.alive.saturating_mul(cost as usize) as f64
     })
 }

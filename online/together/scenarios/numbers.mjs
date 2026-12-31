@@ -5,8 +5,15 @@ const AMBUSH = 'EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN'
 const LEVEL = 'EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1'
 const [ARMOR, WEAPON] = ['ARMOR', 'WEAPON'].map(kind => `EQUIPMENT_CONSTANTS.${kind}_ATTRIBUTE_PER_LEVEL`)
 const SETS = { VANGUARD_MAX_HP: 10, SHARPSHOOTER_CRIT_CHANCE: 10, SHARPSHOOTER_DOUBLE_HIT: 15, ARCANIST_MANA_REGEN: 15, ARCANIST_HEAL_SPLASH: 30 }
+// The scene `costs` changes these.
+const COSTS = {
+  EXPLORATION: { AMBUSH_CHANCE_PER_TURN: 0.005, ENCOUNTER_SITE_CHANCE_PER_TURN: 0.0015, RESOURCE_NODE_CHANCE: 0.0005, HIDDEN_CACHE_CHANCE: 0.0002 },
+  COMBAT: { ENCOUNTER_TURN_COST: 50 }, GATHERING: { BASE_TURN_COST: 30 }, WORLD_EVENT: { BOSS_SIGNUP_TURN_COST: 200 }, EXPEDITION: { SIGNUP_TURN_COST: 300 },
+  SPAR: { TURN_COST: 200 }, PVP: { SCOUT_TURN_COST: 100, CHALLENGE_TURN_COST: 500, REVENGE_TURN_COST: 250, K_FACTOR: 32 },
+}
 const ORIGINAL = { [AMBUSH]: 0.04, [LEVEL]: 10, [LEVEL.replace('.1', '.2')]: 16, [LEVEL.replace('.1', '.3')]: 23, [ARMOR]: 0, [WEAPON]: 0,
-  ...Object.fromEntries(Object.entries(SETS).map(([name, value]) => [`EXPEDITION_SET_CONSTANTS.${name}_PERCENT`, value])) }
+  ...Object.fromEntries(Object.entries(SETS).map(([name, value]) => [`EXPEDITION_SET_CONSTANTS.${name}_PERCENT`, value])),
+  ...Object.fromEntries(Object.entries(COSTS).flatMap(([group, numbers]) => Object.entries(numbers).map(([name, value]) => [`${group}_CONSTANTS.${name}`, value]))) }
 const JOURNEYS = 10
 // So often each hero puts plate on and loses the points for it in the same moment.
 const ROUNDS = 6

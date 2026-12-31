@@ -9,6 +9,10 @@ Jobs with no keys in common can run together.
 The worker invokes the result callback before releasing its keys.
 A hash collision can delay unrelated actions. Consistency across processes depends on PostgreSQL locks.
 
+`Board::close` refuses new actions. Those that wait are still done, also if the database comes back only then.
+Without a connection nobody takes them, and `sweep` refuses them as `late` after 8 seconds. The app calls it four times
+a second until the end. `Board::beat` says how long ago the database answered. Refusing a late action does not count.
+
 Writes lock advisory slots, seasons, bosses, expeditions and roulette rounds in order.
 Each requested table takes one statement with IDs in byte order. A due job skips the attempt if a slot is
 busy or any of these rows is missing or has a conflicting lock. It can wait for player, bank and guild locks.
