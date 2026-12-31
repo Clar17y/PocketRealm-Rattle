@@ -37,13 +37,14 @@ the package `ca-certificates`, and the licences and notices of everything that i
 its usual builder, BuildKit.
 
 ```sh
-install -m 0644 /etc/ssl/certs/ca-certificates.crt realm/online/hosting/ca-certificates.crt
-python3 -B realm/online/hosting/notices.py > realm/online/hosting/notices.txt
-docker build -t realm-online realm/online/hosting
+install -m 0644 /etc/ssl/certs/ca-certificates.crt realm/online/hosting/ca-certificates.crt &&
+  python3 -B realm/online/hosting/notices.py > realm/online/hosting/notices.txt &&
+  docker build -t realm-online realm/online/hosting
 ```
 
 The image starts empty and the build downloads nothing. It contains these three files. The notices are in `/NOTICES`:
-the game's licence, Arm's and SecLists' terms, Open Rattle's licence and notice, and those of Rattle and its library.
+the game's licence, Arm's and SecLists' terms, Open Rattle's licence and notice, those of Rattle and its library, and
+a word about the CA bundle.
 The context is only `realm/online/hosting`, and its `.dockerignore` lets nothing else in. The build of the image cannot
 establish which sources produced the program, so use the fresh build above. Git ignores the three files. For each update
 repeat all commands, because the CA bundle gets old too.

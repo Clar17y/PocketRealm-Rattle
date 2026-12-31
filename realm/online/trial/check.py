@@ -734,9 +734,12 @@ def last_orders(program):
         assert s.spend(who, 1)[0] == 503
         left, _ = s.send("POST", "/api/v1/turns/spend", who, {"amount": 1})
         assert s.ask("GET", "/health/live")[0] == 200
+        # Without the reset the server would still wait with the stop for this answer.
+        left.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
         left.close()
         s.process.send_signal(signal.SIGTERM)
-        time.sleep(1)
+        # The worker tries again after two seconds at most.
+        time.sleep(3)
         proxy.plan = None
         assert s.process.wait(10) == 0
     assert receipts() == before + 1, "what waited for the database is lost"

@@ -1,5 +1,6 @@
 // `letters.mjs PROBE` compares the server's account letters with those of the later original.
 // `letters.mjs record GAME` writes the latter anew. GAME is a clone of PocketRealm with COMMIT.
+// `compareLetters` in mail-reference.mjs is for the probe before that change. That file stays, because older records name it.
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {readFileSync, writeFileSync} from 'node:fs';

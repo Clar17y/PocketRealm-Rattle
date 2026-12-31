@@ -80,10 +80,10 @@ class Documentation(unittest.TestCase):
                 "COPY --chmod=0555 online /online"])
             self.assertIn("USER 65532:65532", image.splitlines())
         with self.subTest("context"):
-            self.assertIn("install -m 0644 /etc/ssl/certs/ca-certificates.crt realm/online/hosting/ca-certificates.crt\n", guide)
-            # Only this folder is the build context, so its .dockerignore has an effect.
-            self.assertIn("python3 -B realm/online/hosting/notices.py > realm/online/hosting/notices.txt\n"
-                          "docker build -t realm-online realm/online/hosting\n", guide)
+            # Without the notices there is no image. Only this folder is the build context, so its .dockerignore has an effect.
+            self.assertIn("install -m 0644 /etc/ssl/certs/ca-certificates.crt realm/online/hosting/ca-certificates.crt &&\n"
+                          "  python3 -B realm/online/hosting/notices.py > realm/online/hosting/notices.txt &&\n"
+                          "  docker build -t realm-online realm/online/hosting\n", guide)
             self.assertEqual((REALM / "online/hosting/.dockerignore").read_text(encoding="utf8").split(),
                              ["**", "!online", "!ca-certificates.crt", "!notices.txt"])
             self.assertEqual((REALM / "online/hosting/.gitignore").read_text(encoding="utf8").split(),
@@ -91,8 +91,9 @@ class Documentation(unittest.TestCase):
 
     def test_notices(self):
         ours = ("LICENSE", "power/CONTRACT.md", "realm/foreign/openrattle/LICENSE", "realm/foreign/openrattle/NOTICE")
-        rattle = {name: f"text of {name}" for name in ("LICENSE", "NOTICE", "library/core/src/third_party/a/COPYING",
-                                                       "library/third_party/b/LICENSE-MIT", "library/third_party/b/NOTICE.txt")}
+        rattle = {name: f"text of {name}" for name in (
+            "LICENSE", "NOTICE", "library/core/src/third_party/a/COPYING", "library/third_party/b/LICENSE-MIT", "library/third_party/b/NOTICE.txt",
+            "library/third_party/c/COPYRIGHT", "library/third_party/c/UNLICENSE", "library/third_party/c/license.txt")}
         with TemporaryDirectory() as place:
             root = Path(place)
             for name in ours:
@@ -102,12 +103,15 @@ class Documentation(unittest.TestCase):
                 path = root / "deps/rattle/rattle" / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf8")
-            text = notices(root)
-            for name in rattle:
-                if name.startswith("library/"):
-                    (root / "deps/rattle/rattle" / name).unlink()
-            with self.assertRaisesRegex(SystemExit, "no library"):
-                notices(root)
+            source = root / "deps/rattle/rattle/library/core/src/slice/copying.rt"
+            source.parent.mkdir(parents=True)
+            source.write_text("a source file", encoding="utf8")
+            text = notices(root, 6)
+            # A text that is gone, or a new one, needs a look.
+            for number in (5, 7):
+                with self.assertRaisesRegex(SystemExit, f"6 files with terms instead of {number}"):
+                    notices(root, number)
+        self.assertNotIn("a source file", text)
         for name in ours[2:]:
             self.assertIn((REALM.parent / name).read_text(encoding="utf8").strip(), text)
         for words in rattle.values():
