@@ -15,7 +15,7 @@ pub use chat::{GUILD, ZONE};
 pub use handshake::{Method, handshake};
 use jwt::Claims;
 use linkwire::Person;
-pub use others::{Heard, Numbers, Others, Work, answer, channels, heard};
+pub use others::{Heard, Numbers, Others, Work, channels, heard};
 use packets::Packet;
 use std::collections::{BTreeMap, BTreeSet};
 use transport::Session;

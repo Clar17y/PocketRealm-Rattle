@@ -144,7 +144,8 @@ impl World {
                 self.sites[site].others.counted(&id, count);
             }
             Work::Answer(request) => {
-                let (channel, body, _) = answer(&self.sites[site].hub, request).unwrap();
+                let Site { hub, others, .. } = &self.sites[site];
+                let (channel, body, _) = others.answer(hub, request).unwrap();
                 if self.sites[site].answers && !self.away { self.redis((channel, body)); }
             }
             Work::Read(room, players) => {
@@ -365,7 +366,7 @@ fn a_server_without_an_answer_costs_a_second()
     world.wait(800);
     assert_eq!((world.got(1), world.got(3)), (r#"42["b",null]"#.to_string(), String::new()));
     // An answer that comes too late is for nobody.
-    let (late, _) = linkwire::people("one-1", world.sites[1].hub.people(&To::room("chat:zone:z")));
+    let (late, _) = linkwire::people("one-1", Some("two"), world.sites[1].hub.people(&To::room("chat:zone:z")));
     world.heard((linkwire::ANSWERS.to_string(), late));
     assert_eq!(world.got(3), "");
 }
@@ -502,11 +503,11 @@ fn orders_reach_only_the_named_connections()
     assert_eq!((world.players(0, "other"), world.players(0, "chat:guild:g")), (String::new(), "q".to_string()));
     world.heard(order(&["p"], Wish::Leave(vec!["chat:casino".to_string()])));
     assert_eq!(world.players(0, "chat:casino"), "");
-    // Who is there, in the words of the original.
+    // Who is there, in the words of the original. Only the name of the server is new.
     assert_eq!(world.answers(vec![order(&["n1"], Wish::People)]), [
-        concat!(r#"{"requestId":"q","sockets":[{"id":"n1","handshake":{"headers":{},"auth":{}},"#,
+        concat!(r#"{"requestId":"q","uid":"one","sockets":[{"id":"n1","handshake":{"headers":{},"auth":{}},"#,
             r#""rooms":["n1","account","p","chat:world","chat:zone:y","chat:guild:h"],"data":{"playerId":"p"}}]}"#),
-        r#"{"requestId":"q","sockets":[]}"#,
+        r#"{"requestId":"q","uid":"two","sockets":[]}"#,
     ]);
     let answers = world.answers(vec![order(&["chat:zone:z"], Wish::Connections), order(&["n1"], Wish::Rooms)]);
     for answer in [
@@ -659,12 +660,13 @@ fn a_change_during_a_break_is_told_right_after_it()
 fn a_server_that_has_come_takes_no_place_of_a_quiet_one()
     panics_only_if { ⊤ }
 {
-    let mut world = World::new(&["two"]);
+    let mut world = World::new(&[]);
+    world.add_original();
     world.arrive(0, 2, "q", "z", "");
     world.add("one");
     world.run();
     world.arrive(1, 1, "p", "z", "");
-    // The second server has said nothing since the first one is there, so its people have no name. The third one has nobody.
+    // The original has said nothing since this server is there, so its people have no name. The third server has nobody.
     world.add("three");
     world.run();
     assert_eq!(world.got(1), "");
@@ -674,45 +676,96 @@ fn a_server_that_has_come_takes_no_place_of_a_quiet_one()
     assert_eq!(world.got(1), online(2, 2));
 }
 
-#[test]
-fn a_part_that_can_be_of_two_servers_is_counted_again_at_the_next_look()
-    panics_only_if { ⊤ }
-{
-    let mut world = World::new(&["one", "two"]);
-    world.arrive(0, 1, "p", "z", "");
-    world.add("three");
-    world.run();
-    world.arrive(2, 3, "r", "", "");
-    // The third server has two parts without a name: somebody in a place, and nobody. Now the second one tells the numbers of the first.
-    world.arrive(1, 2, "q", "z", "");
-    world.wait(30_000);
-    assert_eq!(world.got(3), online(3, 2));
-}
-
-#[test]
-fn a_server_that_missed_the_question_is_asked_at_the_next_look()
+/// This server asks who is there. It hears itself and these answers: whose each is, and how many people it names.
+/// An original doesn't say its name. Redis tells how many have heard the question, if it does.
+fn count(others: &mut Others, now: u64, servers: &[&str], answers: &[(&str, usize)], listeners: Option<usize>) -> Vec<Work>
     panics_only_if { ⊤ }
 {
     let hub = Hub::new(9, b"test".to_vec());
-    let mut others = Others::new(Some("one".to_string()));
-    let everybody = || vec![linkwire::answers("one"), linkwire::answers("two"), linkwire::answers("three")];
-    others.listening(1_000, Some(everybody()));
-    let work = others.step(1_000, &hub);
-    let [Work::Ask { id, .. }] = work.as_slice() else { panic!("a question") };
-    others.heard(1_000, Heard::Echo(id.clone()));
+    others.listening(now, Some(list(servers)));
+    let work = others.step(now, &hub);
+    let Some(Work::Ask { id, .. }) = work.iter().find(|it| matches!(it, Work::Ask { .. })) else { panic!("a question") };
+    others.heard(now, Heard::Echo(id.clone()));
     let anna = linkwire::Person { id: "n1".to_string(), player: "p".to_string(), rooms: Vec::new() };
-    // `two` was still on the list, but only `three` has heard the question.
-    others.heard(1_000, Heard::People(id.clone(), vec![anna]));
-    others.counted(id, Some(2));
-    others.step(1_001, &hub);
+    for (name, people) in answers {
+        let from = if name.is_empty() { None } else { Some(name.to_string()) };
+        others.heard(now, Heard::People(id.clone(), vec![anna.clone(); *people], from));
+    }
+    others.counted(id, listeners);
+    others.step(now, &hub)
+}
+
+/// The channels for answers of the server `one` and these.
+fn list(servers: &[&str]) -> Vec<String> { ["one"].iter().chain(servers).map(|it| linkwire::answers(it)).collect() }
+
+/// Another server says how many people it has.
+fn tell(others: &mut Others, now: u64, name: &str, people: u32)
+    panics_only_if { ⊤ }
+{
     let (channel, body) = linkwire::message(Message {
-        from: "two".to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(), event: "chat:presence".to_string(),
-        values: vec![object! { "worldOnline": 1u32, "zoneOnline": object! {} }],
+        from: name.to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(), event: "chat:presence".to_string(),
+        values: vec![object! { "worldOnline": people, "zoneOnline": object! {} }],
     });
-    others.heard(2_000, heard("one", &channel, &body).unwrap());
-    others.step(2_000, &hub);
-    others.listening(31_000, Some(everybody()));
-    assert!(others.step(31_000, &hub).iter().any(|work| matches!(work, Work::Ask { .. })));
+    others.heard(now, heard("one", &channel, &body).unwrap());
+}
+
+/// What this server tells its own people at last.
+fn total(work: &[Work]) -> Option<&Json> {
+    let Some(Work::Give(Input::Publish { values, .. })) = work.last() else { return None };
+    values.first()?.get("worldOnline")
+}
+
+#[test]
+fn only_a_count_without_a_doubt_lasts_for_five_minutes()
+    panics_only_if { ⊤ }
+{
+    let hub = Hub::new(9, b"test".to_vec());
+    for (answers, lasts) in [
+        (vec!["two", "three"], true),
+        // An original doesn't say who it is, but nobody else is left. Of two nobody knows which is which.
+        (vec!["two", ""], true),
+        (vec!["", ""], false),
+        // One on the list has not heard the question, or somebody has who is not on it.
+        (vec!["three"], false),
+        (vec!["two", "four"], false),
+        (vec!["two", "three", ""], false),
+    ] {
+        let mut others = Others::new(Some("one".to_string()));
+        let answers: Vec<(&str, usize)> = answers.into_iter().map(|name| (name, 1)).collect();
+        count(&mut others, 1_000, &["two", "three"], &answers, Some(answers.len() + 1));
+        let mut asks = |now: u64| {
+            others.listening(now, Some(list(&["two", "three"])));
+            others.step(now, &hub).iter().any(|it| matches!(it, Work::Ask { .. }))
+        };
+        assert_eq!(asks(31_000), !lasts, "{answers:?}");
+        if lasts { assert!(!asks(300_999) && asks(301_000)); }
+    }
+}
+
+#[test]
+fn whoever_comes_during_a_count_is_counted_once()
+    panics_only_if { ⊤ }
+{
+    for is_original in [false, true] {
+        let mut world = World::new(&["one", "two"]);
+        if is_original { world.add_original(); } else { world.add("three"); }
+        world.arrive(0, 1, "p", "z", "");
+        world.arrive(1, 2, "q", "z", "");
+        world.arrive(2, 3, "r", "z", "");
+        if is_original { world.heard(presence(object! { "worldOnline": 1u32, "zoneOnline": object! { "z": 1u32 } })); }
+        world.wait(30_000);
+        world.got.clear();
+        // The other two have told the same numbers. In the moment of the next count somebody comes to the second server.
+        // Its answer has the new number, and its report leaves a second later.
+        world.now += 300_000;
+        world.places.insert("s".to_string(), ("z", ""));
+        world.hub(1, open(4, true));
+        world.hub(1, ws(4, &auth("s", 900)));
+        world.run();
+        assert_eq!(world.got(1), online(4, 4));
+        world.wait(1_000);
+        assert_eq!(world.got(1), "");
+    }
 }
 
 #[test]
@@ -860,7 +913,7 @@ fn a_count_that_nobody_has_heard_changes_nothing()
     // As long as this server isn't in the list, it hears nobody, and asks nothing.
     others.listening(500, Some(vec![linkwire::answers("orig")]));
     assert!(others.step(500, &hub).is_empty());
-    others.listening(1_000, Some(vec![linkwire::answers("one"), linkwire::answers("orig")]));
+    others.listening(1_000, Some(list(&["orig"])));
     let work = others.step(1_000, &hub);
     let [Work::Ask { id, .. }] = work.as_slice() else { panic!("a question") };
     // The connection that listens breaks. Not even the own question comes back.
@@ -946,31 +999,15 @@ fn one_that_never_answers_keeps_nobody_who_is_gone()
     assert!(has_asked(&mut world));
 }
 
-/// This server asks who is there and hears itself and one answer, but Redis doesn't say who else has heard the question.
-fn half_a_count(others: &mut Others, now: u64, people: usize) -> Vec<Work>
-    panics_only_if { ⊤ }
-{
-    let hub = Hub::new(9, b"test".to_vec());
-    others.listening(now, Some(vec![linkwire::answers("one"), linkwire::answers("orig")]));
-    let work = others.step(now, &hub);
-    let [Work::Ask { id, .. }] = work.as_slice() else { panic!("a question") };
-    others.heard(now, Heard::Echo(id.clone()));
-    let anna = linkwire::Person { id: "n1".to_string(), player: "p".to_string(), rooms: Vec::new() };
-    others.heard(now, Heard::People(id.clone(), vec![anna; people]));
-    others.counted(id, None);
-    others.step(now, &hub)
-}
-
 #[test]
 fn half_a_count_is_better_than_none_and_worse_than_an_old_one()
     panics_only_if { ⊤ }
 {
     let mut others = Others::new(Some("one".to_string()));
-    let work = half_a_count(&mut others, 1_000, 3);
-    let Some(Work::Give(Input::Publish { values, .. })) = work.last() else { panic!("the numbers") };
-    assert!(values[0].get("worldOnline") == Some(&Json::from(3u32)));
+    let work = count(&mut others, 1_000, &["orig"], &[("", 3)], None);
+    assert!(total(&work) == Some(&Json::from(3u32)));
     // It is made again, although the same servers are there. Now the three are known.
-    assert!(half_a_count(&mut others, 31_000, 1).is_empty());
+    assert!(count(&mut others, 31_000, &["orig"], &[("", 1)], None).is_empty());
 }
 
 #[test]
@@ -979,19 +1016,17 @@ fn numbers_that_come_during_a_count_are_newer_than_it()
 {
     let hub = Hub::new(9, b"test".to_vec());
     let mut others = Others::new(Some("one".to_string()));
-    others.listening(1_000, Some(vec![linkwire::answers("one"), linkwire::answers("orig")]));
+    others.listening(1_000, Some(list(&["orig"])));
     let work = others.step(1_000, &hub);
     let [Work::Ask { id, .. }] = work.as_slice() else { panic!("a question") };
     others.heard(1_000, Heard::Echo(id.clone()));
     let anna = linkwire::Person { id: "n1".to_string(), player: "p".to_string(), rooms: Vec::new() };
-    others.heard(1_000, Heard::People(id.clone(), vec![anna]));
+    others.heard(1_000, Heard::People(id.clone(), vec![anna], None));
     // One was there when it answered. Two more have come before the count ends.
     let (channel, body) = presence(object! { "worldOnline": 3u32, "zoneOnline": object! {} });
     others.heard(1_001, heard("one", &channel, &body).unwrap());
     others.counted(id, Some(2));
-    let work = others.step(1_002, &hub);
-    let Some(Work::Give(Input::Publish { values, .. })) = work.last() else { panic!("the numbers") };
-    assert!(values[0].get("worldOnline") == Some(&Json::from(3u32)));
+    assert!(total(&others.step(1_002, &hub)) == Some(&Json::from(3u32)));
 }
 
 #[test]
@@ -1000,28 +1035,19 @@ fn a_report_during_a_count_takes_no_answer_from_a_quiet_server()
 {
     let hub = Hub::new(9, b"test".to_vec());
     let mut others = Others::new(Some("one".to_string()));
-    let tell = |others: &mut Others, now: u64, name: &str, count: u32| panics_only_if { ⊤ } {
-        let (channel, body) = linkwire::message(Message {
-            from: name.to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(), event: "chat:presence".to_string(),
-            values: vec![object! { "worldOnline": count, "zoneOnline": object! {} }],
-        });
-        others.heard(now, heard("one", &channel, &body).unwrap());
-    };
     tell(&mut others, 0, "two", 2);
     tell(&mut others, 0, "three", 3);
-    others.listening(1_000, Some(vec![linkwire::answers("one"), linkwire::answers("two"), linkwire::answers("three")]));
+    others.listening(1_000, Some(list(&["two", "three"])));
     let work = others.step(1_000, &hub);
     let Some(Work::Ask { id, .. }) = work.iter().find(|it| matches!(it, Work::Ask { .. })) else { panic!("a question") };
     others.heard(1_000, Heard::Echo(id.clone()));
     let anna = linkwire::Person { id: "n1".to_string(), player: "p".to_string(), rooms: Vec::new() };
-    others.heard(1_000, Heard::People(id.clone(), vec![anna.clone(); 2]));
+    others.heard(1_000, Heard::People(id.clone(), vec![anna.clone(); 2], None));
     // Somebody comes to `two`. Now it has as many people as `three`, which has not answered yet.
     tell(&mut others, 1_001, "two", 3);
-    others.heard(1_002, Heard::People(id.clone(), vec![anna; 3]));
+    others.heard(1_002, Heard::People(id.clone(), vec![anna; 3], None));
     others.counted(id, Some(3));
-    let work = others.step(1_003, &hub);
-    let Some(Work::Give(Input::Publish { values, .. })) = work.last() else { panic!("the numbers") };
-    assert!(values[0].get("worldOnline") == Some(&Json::from(6u32)));
+    assert!(total(&others.step(1_003, &hub)) == Some(&Json::from(6u32)));
 }
 
 #[test]
@@ -1062,7 +1088,7 @@ fn a_message_names_only_so_many_connections()
     others.counted(id, Some(2));
     others.heard(0, Heard::Echo(id.clone()));
     let people = (0..5_001).map(|i| linkwire::Person { id: format!("n{i}"), player: "p".to_string(), rooms: Vec::new() }).collect();
-    others.heard(0, Heard::People(id.clone(), people));
+    others.heard(0, Heard::People(id.clone(), people, None));
     assert!(matches!(others.step(0, &hub).as_slice(), [Work::Read(_, players)] if *players == ["p"]));
     others.members(0, "chat:zone:z", Some(known(&[("p", true)])));
     let mut named = Vec::new();
@@ -1100,6 +1126,7 @@ fn an_answer_tells_about_everybody_whom_a_server_reads()
     let question = || Request {
         from: "orig".to_string(), id: "q".to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(), wish: Wish::People,
     };
+    let others = Others::new(Some("one".to_string()));
     let mut hub = Hub::new(2_000, b"test".to_vec());
     let long = "0123456789-abcdef-0123456789-abcdef-0123456789-abcdef-0123456789";
     for ticket in 0..1_600 {
@@ -1110,7 +1137,7 @@ fn an_answer_tells_about_everybody_whom_a_server_reads()
         let place = Membership { zone: Some(long.to_string()), guild: Some(long.to_string()) };
         hub.step(now(0), Input::Membership(socket, 1, Some(place)));
     }
-    let (_, body, whole) = answer(&hub, question()).unwrap();
+    let (_, body, whole) = others.answer(&hub, question()).unwrap();
     assert!(linkwire::read_people(&body).unwrap().1.len() == 1_600 && whole);
     // The names of these rooms alone are longer than what a server reads. Whoever asks learns about the first people.
     let mut hub = Hub::new(9, b"test".to_vec());
@@ -1119,7 +1146,7 @@ fn an_answer_tells_about_everybody_whom_a_server_reads()
         let place = Membership { zone: Some("z".repeat(1 << 20)), guild: None };
         hub.step(now(0), Input::Membership(format!("n{ticket}"), 1, Some(place)));
     }
-    let (_, body, whole) = answer(&hub, question()).unwrap();
+    let (_, body, whole) = others.answer(&hub, question()).unwrap();
     assert!(linkwire::read_people(&body).unwrap().1.len() == 6 && !whole);
 }
 
@@ -1147,28 +1174,23 @@ fn a_connection_that_breaks_again_and_again_asks_for_nobody()
 }
 
 #[test]
-fn a_count_keeps_the_names_of_unchanged_servers()
+fn a_count_keeps_the_names_of_unchanged_originals()
     panics_only_if { ⊤ }
 {
-    for (neighbours, here, arrivals, total) in [(1, 0, 1, 3), (4, 1, 2, 8), (1, 1, 1, 4)] {
-        let mut world = World::new(&["one", "two", "three"]);
-        world.arrive(0, 1, "p", "z", "");
-        for i in 0..neighbours { world.arrive(1, 2 + i, &format!("q{i}"), "z", ""); }
-        world.arrive(2, 6, "r", "z", "");
-        if here == 0 {
-            world.hub(2, Input::Gone(6));
-            world.wait(1_000);
-        }
-        world.wait(300_000);
-        world.got.clear();
-        for i in 0..arrivals {
-            let player = format!("new{i}");
-            world.places.insert(player.clone(), ("z", ""));
-            world.hub(2, open(7 + i, true));
-            world.hub(2, ws(7 + i, &auth(&player, 900)));
-        }
-        world.wait(1_000);
-        assert_eq!(world.got(1), online(total, total));
+    let hub = Hub::new(9, b"test".to_vec());
+    for (known, servers, answers, reports, sum) in [
+        // An old and a new version during a deploy. Two people at once come to the one with fewer.
+        (vec![("old", 4), ("new", 1)], vec!["old", "new"], vec![("", 1), ("", 4)], vec![("new", 3)], 7u32),
+        // One of our servers has a part with its name, so the other part is no second one of it.
+        (vec![("two", 1), ("orig", 1)], vec!["two", "orig"], vec![("", 1), ("two", 1)], vec![("two", 2), ("orig", 2)], 4),
+        // Whoever is gone leaves its name to nobody.
+        (vec![("gone", 1), ("orig", 1)], vec!["orig"], vec![("", 1)], vec![("orig", 2)], 2),
+    ] {
+        let mut others = Others::new(Some("one".to_string()));
+        for (name, people) in &known { tell(&mut others, 0, name, *people); }
+        count(&mut others, 1_000, &servers, &answers, Some(servers.len() + 1));
+        for (name, people) in &reports { tell(&mut others, 2_000, name, *people); }
+        assert!(total(&others.step(2_000, &hub)) == Some(&Json::from(sum)), "{known:?}");
     }
 }
 

@@ -104,19 +104,22 @@ fn answers_tell_who_is_there_and_no_secret()
 {
     let recorded = recorded();
     let (_, _, body) = recorded.iter().find(|it| it.1 == ANSWERS).unwrap();
-    let (id, there) = read_people(body).unwrap();
+    let (id, there, from) = read_people(body).unwrap();
     let rooms = list(&["SOCKET-ID-OF-SOMEBODY", "chat:zone:Z"]);
     let anna = Person { id: "SOCKET-ID-OF-SOMEBODY".to_string(), player: "P".to_string(), rooms };
-    assert!(id == "g3Xy_J" && there == vec![anna.clone()]);
-    let (own, whole) = people("g3Xy_J", vec![anna]);
+    assert!(id == "g3Xy_J" && there == vec![anna.clone()] && from.is_none());
+    let (own, whole) = people("g3Xy_J", Some("aaaaaa"), vec![anna]);
     assert!(whole);
     assert_eq!(String::from_utf8(own.clone()).unwrap(), concat!(
-        r#"{"requestId":"g3Xy_J","sockets":[{"id":"SOCKET-ID-OF-SOMEBODY","handshake":{"headers":{},"auth":{}},"#,
+        r#"{"requestId":"g3Xy_J","uid":"aaaaaa","sockets":[{"id":"SOCKET-ID-OF-SOMEBODY","#,
+        r#""handshake":{"headers":{},"auth":{}},"#,
         r#""rooms":["SOCKET-ID-OF-SOMEBODY","chat:zone:Z"],"data":{"playerId":"P"}}]}"#));
-    assert!(read_people(&own).unwrap() == (id, there));
+    assert!(read_people(&own).unwrap() == (id, there, Some("aaaaaa".to_string())));
     assert_eq!(connections("q", list(&["a", "b"])), br#"{"requestId":"q","sockets":["a","b"]}"#);
     assert_eq!(all_rooms("q", list(&["a"])), br#"{"requestId":"q","rooms":["a"]}"#);
     assert_eq!(answers("aaaaaa"), "socket.io-response#/#aaaaaa#");
+    // A name that no server has counts as none.
+    assert!(read_people(br#"{"requestId":"q","uid":"a b","sockets":[]}"#) == Some(("q".to_string(), Vec::new(), None)));
     // Somebody without a player is still a connection.
     assert_eq!(read_people(br#"{"requestId":"q","sockets":[{"id":"a","rooms":[],"data":{}}]}"#).unwrap().1[0].player, "");
 }
@@ -253,13 +256,13 @@ fn the_closing_bytes_of_an_answer_count_too()
     panics_only_if { ⊤ }
 {
     let answer = |size: usize| panics_only_if { ⊤ } {
-        people("q", vec![Person { id: "a".to_string(), player: "p".to_string(), rooms: vec!["x".repeat(size)] }])
+        people("q", Some("a"), vec![Person { id: "a".to_string(), player: "p".to_string(), rooms: vec!["x".repeat(size)] }])
     };
     let room = FULL - answer(0).0.len();
     let (body, whole) = answer(room);
     assert!(whole && body.len() == FULL);
     for extra in [1, 2] {
-        assert!(answer(room + extra) == (people("q", Vec::new()).0, false));
+        assert!(answer(room + extra) == (people("q", Some("a"), Vec::new()).0, false));
     }
 }
 
@@ -295,7 +298,7 @@ fn an_own_answer_ends_before_nobody_reads_it()
 {
     let crowd = |count: usize, size: usize| panics_only_if { ⊤ } {
         let person = Person { id: "a".to_string(), player: "p".to_string(), rooms: vec!["r".repeat(size)] };
-        let (body, whole) = people("q", vec![person; count]);
+        let (body, whole) = people("q", None, vec![person; count]);
         (read_people(&body).unwrap().1.len(), whole)
     };
     assert_eq!((crowd(0, 0), crowd(CROWD, 500), crowd(CROWD + 1, 0)), ((0, true), (CROWD, true), (CROWD, false)));
