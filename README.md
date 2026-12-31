@@ -192,3 +192,15 @@ bash scripts/benchmark.sh
 A simulated free account with 86,400 stored turns returned 64,800 on its first read with no time elapsed. The [regeneration contract](regen/CONTRACT.md) preserves that observation. Whether to protect the starting grant is still a product decision. The same distinction applies to the saved fraction after spending and to the difference between a whole-tick wait and elapsed wall time.
 
 After the setup above, run `bash scripts/verify-regeneration.sh` to check the read rules, both replays, mutation controls and the alternative implementation. For the performance comparison, run `bash scripts/benchmark-regeneration.sh` with Rust available, followed by `python3 regen/results/check.py ordered/regeneration.json --verify-sources`. To inspect the recorded results without building anything, run `python3 regen/results/check.py`.
+
+## Licence
+
+This repository has the same [MIT licence](LICENSE) as the [original game](https://github.com/Clar17y/PocketRealm/blob/dc916935cdf129cf812ec6dba1092318e9fe2827/LICENSE). Three parts come from other people and keep their own terms:
+
+| Part | Origin | Licence |
+|---|---|---|
+| The 77 source files in [`realm/foreign/openrattle`](realm/foreign/openrattle/README.md) | [Open Rattle](https://github.com/openrattleorg/rattle/tree/f9cd6f89d1423695806cc7320c71807d98fb471c/stack), a modified version of Rattle | [Apache 2.0](realm/foreign/openrattle/LICENSE), with its [notice](realm/foreign/openrattle/NOTICE) |
+| The method and the number tables of the [power function](power/README.md) | [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines/tree/v23.01/math) | [MIT, Arm Limited](power/CONTRACT.md#source-and-license) |
+| The common passwords that the [accounts](realm/accounts/src/common.rt) and the [online server](realm/api/src/common.rt) refuse | The original game, which names [SecLists](https://github.com/danielmiessler/SecLists/tree/7c705045d1316d86fb2dfbaa4ee349d9eba010c3) as a source | [MIT](https://github.com/danielmiessler/SecLists/blob/7c705045d1316d86fb2dfbaa4ee349d9eba010c3/LICENSE), Copyright (c) 2018 Daniel Miessler, with the permission text of our [LICENSE](LICENSE) |
+
+A few published test values, such as those for [bcrypt](realm/bcrypt/src/tests.rt), are named where they are used. Rattle itself and the packages that builds and tests download are not part of this repository.
