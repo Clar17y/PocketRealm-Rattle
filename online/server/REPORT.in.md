@@ -38,7 +38,9 @@ socket. It misses writes that cancel within a step and activity after its observ
 Replay uses `standstill` with a fixed game clock and no periodic game jobs. Live pings and timeouts still run.
 Replay sets `RANKING_SECONDS=0` so each request gets a fresh ranking. The default cache lifetime is 60 seconds.
 The API and live probes check early refusals, routing and live messages against recordings of the original
-and generated cases. Other probes run the original's code for emails, game mail, friendships and player combat.
+and generated cases. Other probes run the original's code for game mail, friendships and player combat.
+The account emails are [those of the later original](../../realm/online/mail/CONTRACT.md#what-the-letters-say).
+A probe compares them with emails that its code wrote.
 
 A complete match covers the selected values after mapping IDs, sorting two inventory lists and comparing
 ETags by kind. In the replay @@EQUAL@@ steps match completely.

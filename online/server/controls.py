@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 ONLINE = ROOT / "realm/online"
+# These faults of the account letters need a mail service, so exercise.py tries them, in this order.
+LETTERS = ("second_reward", "letter")
 TRIAL = ONLINE / "trial"
 BAZEL = ["bazel", "--batch", "--ignore_all_rc_files", "build"]
 # Each pair is confined to the named function body. Keep the specification intact.
@@ -323,10 +325,10 @@ def plan():
     cases = {script: {fault: case for fault, (case, _) in faults.items()} for script, faults in trial_faults().CASES.items()}
     switches = re.findall(r'== Some\("(\w+)"\)', "\n".join(text for _, text in trial_edits()))
     settlement = ["twice", "reverse"]
-    if not {"letter"}.union(settlement, *cases.values()).issubset(switches):
+    if not {*LETTERS}.union(settlement, *cases.values()).issubset(switches):
         raise ValueError("missing runtime fault switch")
     cases["check.py"]["stale"] = "order"
-    return {"proof": proofs, "harmless": harmless(dict(packages())), **cases, "mail.py": ["letter"], "settle.py": settlement,
+    return {"proof": proofs, "harmless": harmless(dict(packages())), **cases, "mail.py": [*LETTERS], "settle.py": settlement,
             "storm.py": sorted(dictionary("storm.py", "faults"))}
 
 

@@ -25,6 +25,7 @@ CASES = {
         # If the last worker is late, it still calls one other. The first server ends then, the second has more sleepers.
         "wake": ("farewell", r"TimeoutExpired\(\['\./bin/faulty'\], (10|5)\)"),
         "stop": ("farewell", r"(RemoteDisconnected|ConnectionResetError)\(.*\)"),
+        "left_behind": ("farewell", r"AssertionError\('what waited for the database is lost'\)"),
         "visit": ("traces", r"AssertionError\(\[\['f'\]\]\)"),
     },
     "faults.py": {
@@ -239,6 +240,7 @@ READ, ORIGINAL = "onlinenumbers::read(tx)?", "onlinenumbers::Numbers::default()"
 
 # Default expression changes in the disposable copy. Some faults need coordinated changes below.
 REPAIRS = {
+    "parts/entry/src/links.rt": ("second_reward", "!a.premium_trial_claimed", "true"),
     "link/src/socket.rt": ("surplus_auth", 'word == b"OK" && socket.quiet()', 'word == b"OK"'),
     "turns/src/lib.rt": ("rewind", "now.max(last)", "now"),
     "parts/awards/src/quests.rt": ("fourth_daily", "gone.rows_affected() != Some(1)", "false"),
@@ -443,8 +445,8 @@ def change(path, text):
         text = replace(text, "self.part();", f'if !({switch("stray_ear")}) {{ self.part(); }}')
         return replace(text, "Err(Trouble::Refused(_)) => asked = false,", f'Err(Trouble::Refused(_)) if asked || !({switch("refused_ping")}) => asked = false,')
     if path == "parts/entry/src/starter.rt":
-        link = "tx.aside(|tx| self.confirmation(tx, &a.id, &a.email, name))?;"
-        return replace(text, link, "if " + switch("link") + " { self.confirmation(tx, &a.id, &a.email, name)?; } else { " + link + " }")
+        link = "tx.aside(|tx| self.confirmation(tx, a, &a.email, name))?;"
+        return replace(text, link, "if " + switch("link") + " { self.confirmation(tx, a, &a.email, name)?; } else { " + link + " }")
     if path == "parts/office/src/wheel.rt":
         text = either(text, "late_bet", "self.age(now) >= LAST_SAVE_MS", "self.age(now) >= 55_000")
         text = either(text, "slow_page", "last.unwrap_or_default()", '&b"spinning"[..]')
@@ -483,7 +485,7 @@ def change(path, text):
         call, calls = "self.news.notify_all();", "if !(" + switch("wake") + ") { self.news.notify_all(); }"
         for before, after in ((".open = false;\n        ", ""), ("", "\n                return None;")):
             text = replace(text, before + call + after, before + calls + after)
-        return text
+        return either(text, "left_behind", "board.over()", "!board.waiting.lock().unwrap().open")
     if path == "app/src/entry.rt":
         failed = "if !result.is_ok_and(|done| done.status == 204) {"
         return replace(text, failed, "if !(" + switch("visit") + ") && !result.is_ok_and(|done| done.status == 204) {")

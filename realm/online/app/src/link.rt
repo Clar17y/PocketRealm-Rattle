@@ -17,7 +17,7 @@ fn create(kind: Kind, name: String) -> Result<String, &'static str> {
 
 pub fn run(mode: &str, name: String) -> ExitCode {
     let kind = match mode {
-        "verify" => Kind::Verify,
+        "verify" => Kind::Verify { reward: false },
         "reset" => Kind::Reset,
         _ => { say("Use online link verify NAME or online link reset NAME."); return ExitCode::from(1); }
     };

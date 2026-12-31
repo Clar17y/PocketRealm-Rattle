@@ -32,19 +32,21 @@ python3 -B realm/checks/foreign.py realm/foreign/openrattle &&
 
 `install` also replaces the read-only copy of an earlier build, where `cp` would fail.
 
-For Docker, put the CA bundle of the build machine beside the program. Debian and Ubuntu have it in the package
-`ca-certificates`. Use a BuildKit builder that supports `--build-context`.
+For Docker, put two more files beside the program: the CA bundle of the build machine, which Debian and Ubuntu have in
+the package `ca-certificates`, and the licences and notices of everything that is compiled into the program. Docker needs
+its usual builder, BuildKit.
 
 ```sh
 install -m 0644 /etc/ssl/certs/ca-certificates.crt realm/online/hosting/ca-certificates.crt
-docker build --build-context realm=realm -t realm-online realm/online/hosting
+python3 -B realm/online/hosting/notices.py > realm/online/hosting/notices.txt
+docker build -t realm-online realm/online/hosting
 ```
 
-The image starts empty and the build downloads nothing. It contains the executable, the public CA bundle, the Apache
-licence and the notice. The context is only `realm/online/hosting`, and its `.dockerignore` lets nothing but the program
-and the CA bundle in. The named context `realm` has the licence and the notice. The build of the image cannot establish
-which sources produced the program, so use the fresh build above. Git ignores both files. For each update repeat all
-commands, because the CA bundle gets old too.
+The image starts empty and the build downloads nothing. It contains these three files. The notices are in `/NOTICES`:
+the game's licence, Arm's and SecLists' terms, Open Rattle's licence and notice, and those of Rattle and its library.
+The context is only `realm/online/hosting`, and its `.dockerignore` lets nothing else in. The build of the image cannot
+establish which sources produced the program, so use the fresh build above. Git ignores the three files. For each update
+repeat all commands, because the CA bundle gets old too.
 
 ## Prepare PostgreSQL
 
@@ -225,8 +227,8 @@ Include a boss announcement with many subscribed players. Use `docker stats real
 | `RANKING_SECONDS` | 60 | Seconds before refresh (0 to 900). If a read fails an older page can still appear with its original time. 0 disables storage |
 | `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | 15 / 30 | 10 minutes / 7 days |
 | `RESEND_API_KEY` | unset, no mail | Set the sending key as a runtime secret to enable Resend |
-| `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain |
-| `APP_URL` | required for mail, hosted Stripe checkout and `./online link` | `https://play.example.org`, the website's origin without a slash at the end |
+| `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain. The inbox shows the name PocketRealm, or yours with `Name <game@example.org>` |
+| `APP_URL` | required for mail, hosted Stripe checkout and `./online link` | `https://play.example.org`, the website's origin without a slash at the end. Not one that redirects, or [the letters](mail/CONTRACT.md#what-the-letters-say) lack their font |
 | `RESEND_URL` | `https://api.resend.com/emails` | Keep this endpoint. It receives the key |
 | `SSL_CERT_FILE` | `/etc/ssl/certs/ca-certificates.crt` | Trusted PEM roots for mail, Stripe, browser push, triage and Redis. PostgreSQL uses `sslrootcert` separately |
 | `STRIPE_SECRET_KEY` | unset, no checkout or confirmation | Secret API key for the selected Stripe environment |

@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
 from hashlib import sha256
+from html import unescape
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler
 from statistics import median, quantiles
@@ -230,13 +231,15 @@ def leftovers():
     print('leftovers: ended refresh tokens still open the game, an old reset link works, a new key ends both', flush=True)
 
 
-def letter(data, email, name, kind):
+def letter(data, email, name, kind, reward=True):
     verify = kind == 'verify'
-    assert data['from'] == FROM and data['to'] == email
-    assert data['subject'] == ('Verify your email' if verify else 'Reset your password') + ' — Pocketrealm'
-    assert name in data['html']
+    assert data['from'] == f'PocketRealm <{FROM}>' and data['to'] == email
+    assert data['subject'] == ('Confirm your email for PocketRealm' if verify else 'Reset your PocketRealm password')
+    assert f', {name}!</p>' in data['html'] and f', {unescape(name)}!\n' in data['text']
+    assert all(('3 days of Champion' in data[part]) == (verify and reward) for part in ('html', 'text'))
     prefix = APP + ('/verify-email' if verify else '/reset-password') + '?token='
     raw = data['html'].split('href="' + prefix)[1].split('"')[0]
+    assert f'\n{prefix}{raw}\n' in data['text']
     account = sql(f"SELECT id FROM accounts WHERE email='{email}'")[0][0]
     link_row(raw, kind, account)
     return raw
@@ -269,8 +272,12 @@ def letters(path):
             request = {'token': raw, 'password': credentials['password']}
             assert s.ask('POST', AUTH + 'reset-password', body=request)[0] == 200
             assert s.ask('POST', AUTH + 'reset-password', body=request)[0] == 400
-        assert len(box.letters) == 5
-    print('registration, change, escaped resend, verification, reset and one use', flush=True)
+            s.tokens[player(1)] = token(player(1), accountId='account-1')
+            change(s, player(1), credentials['password'], 'third@example.invalid')
+            eventually(lambda: len(box.letters) == 6)
+            letter(box.letters[5], 'third@example.invalid', name, 'verify', reward=False)
+        assert len(box.letters) == 6
+    print('registration, change, escaped resend, verification, reset, one use and no second reward', flush=True)
 
 
 def certificates(path):

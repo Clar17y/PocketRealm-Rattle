@@ -64,7 +64,7 @@ mod tests {
         let queue = Queue::start(1, 256, |_: Letter| panic!("delivery after stop")).unwrap();
         let mailbox = Mailbox { queue: Arc::new(queue), log_errors: false };
         mailbox.queue.stop();
-        mailbox.enqueue(Letter::new([0; 16], crate::Kind::Verify, "fixture", String::new(), ""));
+        mailbox.enqueue(Letter::new([0; 16], crate::Kind::Reset, "fixture", String::new(), ""));
         assert_eq!(mailbox.queue.unfinished(), 1);
     }
 }

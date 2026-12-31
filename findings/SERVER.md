@@ -144,6 +144,7 @@ The comparison sends the recorded requests to our server and compares answers, c
 
 - **Three gaps are closed.** Gear from hidden caches has the bonuses of its rarity, the raid shop sells its fifteen items, and a win over another player in the Arena counts for quests and the guild. A later version of the original [does the same](../realm/online/REPAIRS.md).
 - **The three sets of the raid shop give what the shop promises.** In the original no code does. The bonuses count in guild raids only, and a later version of the original gives [the same ones](../realm/online/NUMBERS.md#bonuses-of-a-raid-set). In a raid the maximum health now follows the gear of each room, so nobody keeps the health of armour that they took off after signing up.
+- **The emails about accounts look like the website.** PocketRealm [redesigned them](https://github.com/Clar17y/PocketRealm/pull/396) after the version that we ported, and this server [sends the same ones](../realm/online/mail/CONTRACT.md#what-the-letters-say).
 
 **Left to chance on both.** Where a list has no order, or two rows carry the same time, [the database decides](../realm/online/app/CONTRACT.md). This holds for a bag, for the members of a guild and for [the fighters of a boss round](../realm/online/parts/rounds/CONTRACT.md#boundaries-and-known-differences), and so also for who gets which loot.
 

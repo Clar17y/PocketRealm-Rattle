@@ -83,6 +83,7 @@ def running(docker, cid):
 def applied(service, name):
     """Runs one of the files. The answer says why, if it does not exist or the database refuses it."""
     try:
+        # Without the error code, as the command of the balance page shows it.
         service.sql(b"\\set VERBOSITY default\n" + FILES[name].read_bytes(), timeout=60)
     except (KeyError, CommandError) as error:
         return "refused " + " ".join(str(error).split())

@@ -269,7 +269,8 @@ class Records(unittest.TestCase):
     def test_installed_files_texts_and_speed_are_no_inputs(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
-            for name in ("realm/online/hosting/online", "realm/online/hosting/ca-certificates.crt", "realm/online/HOSTING.md",
+            for name in ("realm/online/hosting/online", "realm/online/hosting/ca-certificates.crt",
+                         "realm/online/hosting/notices.txt", "realm/online/HOSTING.md",
                          "realm/online/hosting/Dockerfile", "lab/measurements/1.json", "lab/bench.mjs"):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).touch()
@@ -427,7 +428,7 @@ class Records(unittest.TestCase):
         log = ["harmless " + package for package in plan["harmless"]]
         log += ["refused " + " ".join(name.rsplit("/", 1)) for name in plan["proof"]]
         log += [f"{fault} detected by {case}" for script in controls.trial_faults().CASES for fault, case in plan[script].items()]
-        log += ["letter detected by deferred refusal"]
+        log += ["second_reward detected by a used reward", "letter detected by deferred refusal"]
         log += ["settlement clean", "settlement twice detected", "settlement reverse detected"]
         log += storm_log()
         log += [f"caught {key} 1" for key in plan["storm.py"]]
@@ -598,6 +599,7 @@ class Records(unittest.TestCase):
             "other_twin": "AssertionError(('another row', ['Arcanist Wraps']))",
             "twice_counted": "AssertionError('bonuses beside those of the row')",
             "unknown_gear": "AssertionError('15 unknown items')",
+            "left_behind": "AssertionError('what waited for the database is lost')",
             "surplus_auth": "AssertionError('a surplus OK granted a lock')",
             "late_join": "AssertionError('still listening during stop')",
             "solo_setting": "IndexError('list index out of range')",
@@ -701,7 +703,7 @@ class Records(unittest.TestCase):
     def test_rules_require_distinct_complete_comparisons(self):
         summary = dict(different=0, routes=246, generated=5, rules=7, compared=6, requests=19,
                        needsState=5, deferred=4, unreadable=1, codes={"FORBIDDEN": 6})
-        lines = ["10 native comparisons passed", "2 letters equal to emailService.ts"]
+        lines = ["10 native comparisons passed", "2 letters equal to those of the later original"]
         rules = record.rule_records()
         rows = list(rules.values())
 

@@ -109,7 +109,7 @@ impl Request {
         let kind = if existing.is_some() { Session::Join } else { Session::Register };
         let done = self.issue(tx, a, who, kind)?;
         if existing.is_none() {
-            tx.aside(|tx| self.confirmation(tx, &a.id, &a.email, name))?;
+            tx.aside(|tx| self.confirmation(tx, a, &a.email, name))?;
         }
         Ok(done)
     }

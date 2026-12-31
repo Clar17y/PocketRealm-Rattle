@@ -77,14 +77,23 @@ def settlement(fault):
 
 
 def letter():
-    # A deferred constraint fails only at COMMIT. No link for that write may leave the process.
     import mail
     from outside import certified
-    mail.sql("""CREATE FUNCTION rattle.reject_mail() RETURNS trigger LANGUAGE plpgsql AS $$
-                  BEGIN RAISE EXCEPTION 'refuse'; END $$;
-                CREATE CONSTRAINT TRIGGER reject_mail AFTER INSERT ON email_verification_tokens
-                  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION rattle.reject_mail()""")
     with certified() as path:
+        # An account gets its days of Champion once. A later letter must not promise them again.
+        mail.sql("UPDATE accounts SET premium_trial_claimed = true WHERE id = 'account-25'")
+        for fault in ("", "second_reward"):
+            os.environ["TRIAL_FAULT"] = fault
+            with mail.service(path) as (box, settings), mail.server("./bin/faulty", **settings) as server:
+                assert mail.resend(server, 25) == 200
+                mail.eventually(lambda: len(box.letters) == 1)
+                assert ("3 days of Champion" in box.letters[0]["text"]) == bool(fault)
+        print("second_reward detected by a used reward", flush=True)
+        # A deferred constraint fails only at COMMIT. No link for that write may leave the process.
+        mail.sql("""CREATE FUNCTION rattle.reject_mail() RETURNS trigger LANGUAGE plpgsql AS $$
+                      BEGIN RAISE EXCEPTION 'refuse'; END $$;
+                    CREATE CONSTRAINT TRIGGER reject_mail AFTER INSERT ON email_verification_tokens
+                      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION rattle.reject_mail()""")
         for fault in ("", "letter"):
             os.environ["TRIAL_FAULT"] = fault
             with mail.service(path) as (box, settings), mail.server("./bin/faulty", **settings) as server:
