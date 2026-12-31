@@ -59,18 +59,19 @@ were running at the final inspection. A failed check still appears in the table.
 or a missing final record prevents publication.
 
 <!-- plays -->
-| Scenario | Two originals | Original, then Rattle server | Rattle server, then original | Two Rattle servers |
-| --- | --- | --- | --- | --- |
-| `boss` | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 |
-| `caches` | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 |
-| `crowd` | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
-| `events` | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
-| `faults` | 8 of 11 | 13 of 13 | 12 of 12 | 14 of 14 |
-| `raid` | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 |
-| `rooms` | 4 of 4 | 6 of 6 | 6 of 6 | 6 of 6 |
-| `week` | 1 of 1 | 6 of 6 | 6 of 6 | 6 of 6 |
-| `wheel` | 5 of 8 | 8 of 8 | 8 of 8 | 8 of 8 |
-| `words` | 11 of 14 | 14 of 14 | 13 of 14 | 14 of 14 |
+| Scenario | Two originals | Original, then Rattle server | Rattle server, then original | Two Rattle servers | Two later TypeScript servers | Later TypeScript server, then Rattle server | Rattle server, then later TypeScript server |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `boss` | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 |
+| `caches` | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 |
+| `crowd` | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
+| `events` | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| `faults` | 8 of 11 | 13 of 13 | 12 of 12 | 14 of 14 | 8 of 11 | 13 of 13 | 12 of 12 |
+| `raid` | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 |
+| `rooms` | 4 of 4 | 6 of 6 | 6 of 6 | 6 of 6 | 4 of 4 | 6 of 6 | 6 of 6 |
+| `week` | 1 of 1 | 6 of 6 | 6 of 6 | 6 of 6 | 1 of 1 | 6 of 6 | 6 of 6 |
+| `wheel` | 5 of 8 | 8 of 8 | 8 of 8 | 8 of 8 | 6 of 8 | 8 of 8 | 8 of 8 |
+| `words` | 11 of 14 | 14 of 14 | 13 of 14 | 14 of 14 | 11 of 14 | 14 of 14 | 13 of 14 |
+| `numbers` | not played | not played | not played | 20 of 20 | 20 of 20 | 20 of 20 | 20 of 20 |
 
 Checks that failed:
 
@@ -84,16 +85,25 @@ Checks that failed:
 - Two originals, `words`: and all people of a place
 - Two originals, `words`: and everybody who comes there later
 - Rattle server, then original, `words`: and everybody who comes there later
+- Two later TypeScript servers, `faults`: bets from before the loss are paid once
+- Two later TypeScript servers, `faults`: bets at a dead server are paid once
+- Two later TypeScript servers, `faults`: nobody has paid a round again until the end
+- Two later TypeScript servers, `wheel`: bets that open a round in the same moment are all drawn
+- Two later TypeScript servers, `wheel`: no bet is left in a forgotten round
+- Two later TypeScript servers, `words`: everybody sees all people of both sites online
+- Two later TypeScript servers, `words`: and all people of a place
+- Two later TypeScript servers, `words`: and everybody who comes there later
+- Rattle server, then later TypeScript server, `words`: and everybody who comes there later
 <!-- end of plays -->
 
-`words` pins its note on site `a` and looks for it on site `b`. So this weakness of the original shows only when an original is site `b`.
+`words` pins its note on site `a` and looks for it on site `b`. So this weakness of the original shows only when an original or its later version is site `b`.
 Two of the checks that two originals pass look only at the answers of a Rattle server, so they cannot fail there.
 
 ## What two originals do not manage
 
 These reasons come from reading the source of the original. Its gaps can make a check fail for two copies of it, and some also if one
 original plays beside a Rattle server. The results above show which checks failed. Whether two copies open two rounds at the wheel
-depends on the moment.
+depends on the moment. The later version has the same gaps.
 
 | Check | Reason |
 | --- | --- |
