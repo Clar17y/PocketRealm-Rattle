@@ -40,7 +40,8 @@ entire change, including rewards, and the board delivers messages after commit.
 * The background event clock reconciles expired Champion flags at startup and hourly. A null expiry
   leaves the flag set but gives no Champion bonus on boss loot. A failed transaction leaves the sweep
   deadline unchanged for the next tick.
-* A new boss signup costs 200 turns. Changing automatic renewal on an existing signup is free.
+* A new boss signup costs what the [shared numbers](../../NUMBERS.md#what-actions-cost) say. An automatic one costs what they say
+  when the round before it is resolved. Changing automatic renewal on an existing signup is free.
   After the zone check, a recovering player gets 400 `IS_RECOVERING`. Losing all HP in a round
   need not start recovery. The next check returns 410 `ENCOUNTER_ENDED` for a defeated or expired boss.
   A single signup targets the next open round, even after a wait.

@@ -15,7 +15,7 @@ It retries as a write to save decay or delete a matching site with no living ene
 Open combat checks activity, recovery, encumbrance, HP, location and opponent before play.
 Read the zone, family, mob, events, equipment and plan in the transaction. A zone whose exploration
 tiers hold the JSON value null, as a town of a season does, has the ordinary tiers. Resolve through
-tactics and render its journal without drawing more words. Charge 50 turns before settlement.
+tactics and render its journal without drawing more words. Charge the [price of a fight](../../NUMBERS.md#what-actions-cost) before settlement.
 Settle potion use, wear, resources, loot, XP, sightings, quest progress, achievements and history.
 After defeat use the escape result for remaining health, gold and recovery. The original takes
 any gold lost and potions used. Carried gear stays, and a durability shield prevents wear.
@@ -42,7 +42,8 @@ Decay and the room preview keep slot order. The next enemy and the party enterin
 (ordinary, elite, mini-boss), then slot. A target still names its original slot. After a chest grant the
 locked site is deleted by player and site ID, even if decay changed its occupants.
 Starting manual play resumes a stored room or snapshots its party,
-equipment, guild combat bonuses, pools and supplies. Both modes use enemy stats from the table.
+equipment, guild combat bonuses, pools, supplies and the price of each enemy (`turnCost`). A room that an older version
+has stored names no price and costs the original's 50 turns for each. Both modes use enemy stats from the table.
 Apply the prefix, then zone events, then the role. A saved enemy keeps those values even if its template
 or events change later. Refresh the plan each manual round. Automatic play keeps the
 starting plan. A private snapshot expires 84 hours after the last save. Manual play

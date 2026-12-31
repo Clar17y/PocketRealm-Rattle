@@ -182,18 +182,27 @@ name the rest. Rattle looks back one day for unpaid roulette rounds with bets.
 
 ### Shared numbers
 
-The chance of an ambush on a road, the levels for raids and the attribute points that gear asks for are
-[rows of a table](../../realm/online/NUMBERS.md) that every server of the database reads. Somebody can change them while the
-game runs. The strength of a raid monster comes from its row too, as for all other monsters. The original at `49b2bb4e` has
-these numbers in its code, asks for no points and knows no such table. So the replay runs without it, and this server then
-uses the original's numbers. The table begins with them too.
+The chance of an ambush on a road, the levels for raids, the attribute points that gear asks for, what actions cost, how much a
+trip finds and how far a fight moves the ratings of the Arena are [rows of a table](../../realm/online/NUMBERS.md) that every
+server of the database reads. Somebody can change them while the game runs. The strength of a raid monster comes from its row
+too, as for all other monsters. The original at `49b2bb4e` has these numbers in its code, asks for no points and knows no such
+table. So the replay runs without it, and this server then uses the original's numbers. The table begins with them too.
+
+A later version of the TypeScript server reads the same table. It recorded [two cases](../reference/later/README.md), one with
+other prices, another K-factor and other chances, and one with a whole raid. This server plays both again, and all
+@@LATER_STEPS@@ steps match completely: every answer, message and changed row.
 
 [Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
 every ambush of 40 roads for each of four chances with the dice, sign up below and at a raised level, and fight raids
 against changed monsters, also with a change in the middle of a raid. In a fight with a monster and in one in the Arena the
 values of a worn belt change while the server prepares the fight. Heroes put on each kind of gear with enough points and
 with one too few. Sixty of them put plate on and take their points back in the same moment, and none may keep it.
-@@NUMBER_FAULTS@@ of the runtime faults below belong to these trials, and @@NUMBER_PROOFS@@ of the proof faults to the
+
+[Eight more](../../realm/online/trial/shared_costs.py) change prices, the K-factor and the chances of a trip. With one turn too
+few each action must be refused, and with five more those five must be left. A room that is fought by hand and a boss go on
+while their price changes. The finds of thirteen trips must be exactly those of their dice, up to the highest chances.
+
+@@NUMBER_FAULTS@@ of the runtime faults below belong to the first trials and @@COST_FAULTS@@ to the others, and @@NUMBER_PROOFS@@ of the proof faults to the
 [rules](../../realm/online/shared/numbers/CONTRACT.md). In the laboratory above the numbers change while two servers play.
 
 ### Bonuses of the raid sets
@@ -204,8 +213,7 @@ This server gives them in guild raids, and since a later version the TypeScript 
 The rules also change raids for everybody whose gear has health: the maximum health follows the gear of each room,
 while in the original the one of the sign-up stays. One recorded walk shows this, as a named difference.
 
-That later version played [a whole raid](../reference/later/README.md) with four heroes in raid sets. This server plays it again, and all
-@@LATER_STEPS@@ steps match completely: every hit and heal in the log, every answer, message and changed row.
+In the [recorded raid](../reference/later/README.md) of that later version four heroes wear raid sets. This server repeats every hit and heal of its log.
 
 [Five trials](../../realm/online/trial/raid_sets.py) read what the shop promises and fight with other percentages, with half a set, with
 broken gear and with gear that comes off or goes on during a raid. Health, mana, heals and the number of hits must be the ones that the rules give.

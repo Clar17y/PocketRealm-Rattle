@@ -18,7 +18,8 @@ The actor and the guards come from the authenticated route. The eight admin rout
   The tutorial charges and simulates 100 turns even with tax. Its only ambush comes on turn 50.
   It picks the `Field Mouse` if present and skips the selection draw.
   A refusal after combat preparation retains newly created skill allocations and any scheduler changes.
-  Ordinary exploration draws four to six channels per turn in traversal order. A zero exit chance skips the exit draw.
+  Ordinary exploration draws four to six channels per turn in traversal order. The chances of the first four and the
+  price of gathering are [shared numbers](../../NUMBERS.md#what-exploring-finds). A zero exit chance skips the exit draw.
   A successful exit or event closes its channel.
   The second pass chooses enemies, rooms, resources, caches and exits in turn order. Open caches after combat.
   A draw chooses among the zone's families in the order in which `zone_mob_families` stores them. The original names no

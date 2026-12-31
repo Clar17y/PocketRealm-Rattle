@@ -703,7 +703,7 @@ spend or pay twice on a single website.
 - **Boss.** If an active boss event has no encounter, confirm the spawn has stopped and have an administrator
   cancel the event. If the boss is waiting with a paid seat for the next round, have that player sign up again.
   This activates the boss without a second charge. After a wipe an original can leave a boss `in_progress`
-  with no `next_round_at`. Neither clock can play it and new seats can still cost 200 turns each.
+  with no `next_round_at`. Neither clock can play it and new seats can still cost turns.
   Stop signups, check the charges and have an administrator end the event once the resolver has stopped.
   If a wipe overlapped cancellation, check whether the original reopened the boss and cancel again if necessary.
   A saved defeat can lack damage credit, experience and some or all loot. Have an administrator end any event

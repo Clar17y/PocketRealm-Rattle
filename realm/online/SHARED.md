@@ -93,7 +93,7 @@ The transaction must end at least 5 seconds before the lock does. If nobody can 
 
 Sign up well before a boss round. If the lock check fails or the lock is held, Rattle refuses a new seat
 on an active boss unless the deadline is more than a minute away. Even after a successful check, an original
-can read the roster before the signup commits. The player can spend 200 turns and miss the fight.
+can read the roster before the signup commits. The player can pay for the seat and miss the fight.
 
 `MONDAY` is the first day of the week in UTC as `YYYY-MM-DD`.
 

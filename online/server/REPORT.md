@@ -166,18 +166,25 @@ name the rest. Rattle looks back one day for unpaid roulette rounds with bets.
 
 ### Shared numbers
 
-The chance of an ambush on a road, the levels for raids and the attribute points that gear asks for are
-[rows of a table](../../realm/online/NUMBERS.md) that every server of the database reads. Somebody can change them while the
-game runs. The strength of a raid monster comes from its row too, as for all other monsters. The original at `49b2bb4e` has
-these numbers in its code, asks for no points and knows no such table. So the replay runs without it, and this server then
-uses the original's numbers. The table begins with them too.
+The chance of an ambush on a road, the levels for raids, the attribute points that gear asks for, what actions cost, how much a
+trip finds and how far a fight moves the ratings of the Arena are [rows of a table](../../realm/online/NUMBERS.md) that every
+server of the database reads. Somebody can change them while the game runs. The strength of a raid monster comes from its row
+too, as for all other monsters. The original at `49b2bb4e` has these numbers in its code, asks for no points and knows no such
+table. So the replay runs without it, and this server then uses the original's numbers. The table begins with them too.
+
+Follows with the release.
 
 [Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
 every ambush of 40 roads for each of four chances with the dice, sign up below and at a raised level, and fight raids
 against changed monsters, also with a change in the middle of a raid. In a fight with a monster and in one in the Arena the
 values of a worn belt change while the server prepares the fight. Heroes put on each kind of gear with enough points and
 with one too few. Sixty of them put plate on and take their points back in the same moment, and none may keep it.
-14 of the runtime faults below belong to these trials, and 6 of the proof faults to the
+
+[Eight more](../../realm/online/trial/shared_costs.py) change prices, the K-factor and the chances of a trip. With one turn too
+few each action must be refused, and with five more those five must be left. A room that is fought by hand and a boss go on
+while their price changes. The finds of thirteen trips must be exactly those of their dice, up to the highest chances.
+
+14 of the runtime faults below belong to the first trials and 20 to the others, and 12 of the proof faults to the
 [rules](../../realm/online/shared/numbers/CONTRACT.md). In the laboratory above the numbers change while two servers play.
 
 ### Bonuses of the raid sets
@@ -188,7 +195,7 @@ This server gives them in guild raids, and since a later version the TypeScript 
 The rules also change raids for everybody whose gear has health: the maximum health follows the gear of each room,
 while in the original the one of the sign-up stays. One recorded walk shows this, as a named difference.
 
-Follows with the release.
+In the [recorded raid](../reference/later/README.md) of that later version four heroes wear raid sets. This server repeats every hit and heal of its log.
 
 [Five trials](../../realm/online/trial/raid_sets.py) read what the shop promises and fight with other percentages, with half a set, with
 broken gear and with gear that comes off or goes on during a raid. Health, mana, heals and the number of hits must be the ones that the rules give.
@@ -213,7 +220,7 @@ Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/tr
 
 ### Trials and faults
 
-44 [trial scripts](steps.py) run in 73 fresh databases.
+45 [trial scripts](steps.py) run in 74 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
@@ -261,8 +268,8 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 201 | 9,248 | 5.576 |
 | 200 | 202 | 9,048 | 5.914 |
 
-The [checks](controls.py) in the [saved plan](results/baseline.json) require 136 edits to fail at the intended proof clause,
-93 harmless edits to build and 164 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
+The [checks](controls.py) in the [saved plan](results/baseline.json) require 142 edits to fail at the intended proof clause,
+93 harmless edits to build and 184 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,

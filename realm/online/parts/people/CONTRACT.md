@@ -60,9 +60,10 @@ It submits the write once for `chat:send`. Other event names return `None`.
 
 Spar checks the accepted friendship as the legacy endpoint does, using player IDs in the
 account columns. It spends turns and sends the result by system letter. It leaves ratings alone.
+The prices of all four actions and the K-factor of the ratings are [shared numbers](../../NUMBERS.md#what-actions-cost).
 On a draw, the letter tells the defender that the attacker lost, as in the original.
 If the friend has no character with that ID, the answer is 500 before anything is paid. The original takes
-the 200 turns first and then fails.
+the turns first and then fails.
 Scout and challenge check activity lockout before field errors. Ratings are created on demand.
 Bracket and turn refusals retain the applicable initialization writes. A challenge that moves
 outside the bracket while waiting for the bank gets 409, also if the turns are too few. The original checks
