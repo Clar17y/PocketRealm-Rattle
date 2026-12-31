@@ -50,6 +50,9 @@ The pinned original has no `EQUIPMENT_CONSTANTS`. It asks for no attribute, and 
 It has no `EXPEDITION_SET_CONSTANTS` either. It shows these percentages in its raid shop, but nobody could buy a piece.
 Bots for testing a raid are five levels above the required level, and nobody is above level 100. So the level ends at 95.
 
+The [balanced version](../../online/balance/README.md) shows what the table is good for. It changes four of these numbers and many rows of gear,
+monsters and loot, and another file takes everything back.
+
 ## Reading
 
 1. Read all rows in one statement. Ignore keys that you do not know.
@@ -186,5 +189,5 @@ If the server has no such answer, the website shows its own.
 - A new kind of number needs a new version of every server. After that its value can change freely.
 - The rules stay in the programs, only their numbers move.
 - `seasons.constant_overrides` is something else. Administrators can fill it when they create a season, but no rule of the original reads it.
-- `npm run db:seed` is for a new world only, because it deletes everything that players own. It writes all monsters, items and loot with the original's values and does not touch this table.
+- `npm run db:seed` is for a new world only, because it deletes everything that players own. It writes all monsters, items and loot with the values of its version and does not touch this table.
 - The raid tab of the bestiary keeps the numbers of the program. Nobody can see them, because it [counts no victory](../../findings/ORIGINAL.md).

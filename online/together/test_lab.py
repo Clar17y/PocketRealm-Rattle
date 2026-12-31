@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from online.together import lab, results
 
@@ -67,8 +67,17 @@ class Laboratory(unittest.TestCase):
         play = "for order in ['b kill', 'b rm', 'a kill']:\n    print('@' + order, flush=True)\n    print('told', input(), flush=True)"
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            code = lab.play([sys.executable, "-c", play], docker, {"a": "first", "b": "second"})
+            code = lab.play([sys.executable, "-c", play], docker, {"a": "first", "b": "second"}, None)
         self.assertEqual((code, said.getvalue()), (0, "told done\ntold refused\ntold refused\n"))
+
+    def test_the_database_gets_only_known_files(self):
+        service = Mock()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertTrue(lab.applied(service, "balanced"))
+            self.assertFalse(lab.applied(service, "numbers"))
+            service.sql.assert_called_once_with(lab.FILES["balanced"].read_bytes(), timeout=60)
+            service.sql.side_effect = lab.CommandError("Nothing was changed")
+            self.assertFalse(lab.applied(service, "original"))
 
 
 if __name__ == "__main__":

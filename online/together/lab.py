@@ -22,8 +22,10 @@ from online.sandbox import PG_IMAGE, REDIS_IMAGE, CommandError, Services, _run, 
 
 HERE = Path(__file__).resolve().parent
 NUMBERS, SHOP = (HERE.parents[1] / "realm/online" / name for name in ("numbers.sql", "raid_shop.sql"))
+# What a scenario can order with `apply`.
+FILES = {name: HERE.parent / f"balance/{name}.sql" for name in ("balanced", "original")}
 # The original does not know the table that these change.
-NEWER = {"numbers", "sets"}
+NEWER = {"numbers", "sets", "balance"}
 PORTS = {"a": 4000, "b": 4001}
 KINDS = ("original", "later", "rattle")
 # A later version has the original's packages, so its image needs no network.
@@ -78,8 +80,19 @@ def running(docker, cid):
     return _run(*docker, "inspect", "--format", "{{.State.Running}}", cid, timeout=60) == "true"
 
 
-def play(command, docker, containers):
-    """Runs the scenarios. A line like `@b kill` is an order for one of the containers, everything else is for the reader."""
+def applied(service, name):
+    """Runs one of the files. False if it does not exist or the database refuses it."""
+    try:
+        service.sql(FILES[name].read_bytes(), timeout=60)
+    except (KeyError, CommandError) as error:
+        print(error, file=sys.stderr)
+        return False
+    return True
+
+
+def play(command, docker, containers, service):
+    """Runs the scenarios. A line like `@b kill` is an order for one of the containers, `@balanced apply` one for the database,
+    everything else is for the reader."""
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", errors="replace") as run:
         for line in run.stdout:
             if not line.startswith("@"):
@@ -87,7 +100,7 @@ def play(command, docker, containers):
                 continue
             name, verb = line[1:].split()
             # A restart must not hide that a server has ended by itself before.
-            done = verb in VERBS and (verb != "restart" or running(docker, containers[name])) and subprocess.run(
+            done = applied(service, name) if verb == "apply" else verb in VERBS and (verb != "restart" or running(docker, containers[name])) and subprocess.run(
                 [*docker, verb, containers[name]], capture_output=True, timeout=60).returncode == 0
             run.stdin.write("done\n" if done else "refused\n")
             run.stdin.flush()
@@ -142,7 +155,7 @@ def main(argv=None):
         servers = {name: stack.enter_context(server(docker, kind, PORTS[name], network, opt, image)) for name, kind in kinds.items()}
         # The older scenarios expect the same of a later version as of the original.
         code = play([*inside, "env", "KINDS=" + " ".join(kinds.values()).replace("later", "original"), "node", "together/run.mjs", *names],
-                    docker, {"redis": redis, **servers})
+                    docker, {"redis": redis, **servers}, service)
         alive = {}
         for name, cid in servers.items():
             said = subprocess.run([*docker, "logs", cid], capture_output=True, timeout=60)
