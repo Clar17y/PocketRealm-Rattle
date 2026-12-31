@@ -58,12 +58,12 @@ fn identity(mob: &Json, theme: u32) -> Work<u32> {
 }
 
 /// The numbers that an enemy has in its room. Its name and its patterns belong to the program.
-fn own(mob: &Json, theme: u32, code: u32) -> Work<Enemy> {
+fn own(mob: &Json, theme: u32, id: u32) -> Work<Enemy> {
     let stats = mob.get("stats").ok_or(Fault::BadRow)?;
     Ok(Enemy {
         cap: number(mob, "maxHp"), accuracy: number(stats, "accuracy"), defence: number(stats, "defence"),
         magic_defence: number(stats, "magicDefence"), dodge: number(stats, "dodge"), low: number(stats, "damageMin"),
-        high: number(stats, "damageMax"), ..raid::enemy(theme, code).ok_or(Fault::BadRow)?
+        high: number(stats, "damageMax"), ..raid::enemy(theme, id).ok_or(Fault::BadRow)?
     })
 }
 

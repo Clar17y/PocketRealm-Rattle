@@ -402,6 +402,13 @@ def health(program):
             assert s.ask(method, path, player(1))[:2] == (404, page.replace("GET /nothing", route)), route
 
 
+def database_check(program):
+    """What `online check` says about the rows, line by line, and how it ends."""
+    run = subprocess.run([program, "check"], env=dict(os.environ, DATABASE_URL=DATABASE, ALLOW_INSECURE_DATABASE="1"),
+                         capture_output=True, text=True, timeout=60)
+    return run.returncode, run.stdout.splitlines()
+
+
 def rules(program):
     """The answers and the rows are those of the original's rule, with a clock that stands still."""
     now, chance = 1_781_697_600_000, random.Random(7)

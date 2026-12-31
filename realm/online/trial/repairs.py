@@ -5,11 +5,9 @@
 from collections import Counter
 import json
 from math import floor
-import os
 from pathlib import Path
-import subprocess
 
-from check import DATABASE, dice, player, put, run_tests, server, sql, standstill, token, until
+from check import database_check, dice, player, put, run_tests, server, sql, standstill, token, until
 from faults import fresh_players
 import rows
 from world import A, NOW, trip, wolves
@@ -207,9 +205,7 @@ def shop(program):
 def known(program):
     """`online check` knows the fifteen items by name and slot."""
     def strange():
-        run = subprocess.run([program, "check"], env=dict(os.environ, DATABASE_URL=DATABASE, ALLOW_INSECURE_DATABASE="1"),
-                             capture_output=True, text=True, timeout=60)
-        return [line.split('"')[1] for line in run.stdout.splitlines() if line.startswith("item_templates.")]
+        return [line.split('"')[1] for line in database_check(program)[1] if line.startswith("item_templates.")]
 
     rows.load(rows.tables())
     assert strange() == [], strange()

@@ -9,13 +9,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from hashlib import md5
 import json
-import os
 from pathlib import Path
-import subprocess
 from uuid import UUID
 
 from awards import seed_shop_items
-from check import DATABASE, dice, ids, player, put_many, run_tests, server, sql, standstill, token
+from check import database_check, dice, ids, player, put_many, run_tests, server, sql, standstill, token
 from faults import fresh_players
 import rounds
 import rows
@@ -105,9 +103,8 @@ def page(program):
 def checked(program):
     """`online check` names every number in whose place the original's stands."""
     def named():
-        run = subprocess.run([program, "check"], env=dict(os.environ, DATABASE_URL=DATABASE, ALLOW_INSECURE_DATABASE="1"),
-                             capture_output=True, text=True, timeout=60)
-        return run.returncode, [line for line in run.stdout.splitlines() if line.startswith("game_numbers.")]
+        code, lines = database_check(program)
+        return code, [line for line in lines if line.startswith("game_numbers.")]
 
     rows.load(rows.tables())
     usual = named()
@@ -171,9 +168,9 @@ def refusal(reply):
     return status if status < 300 else (status, body["error"]["code"], body["error"]["message"])
 
 
-def mobs():
-    rooms, = sql("SELECT room_definitions FROM guild_expeditions")
-    return [mob for room in json.loads(rooms[0]) for mob in room["mobs"]]
+def mobs(rooms="*"):
+    """The monsters of a raid, of all its rooms or of one."""
+    return [json.loads(mob) for mob, in sql(f"SELECT jsonb_path_query(room_definitions,'$[{rooms}].mobs[*]') FROM guild_expeditions")]
 
 
 def launch(s, leader):
@@ -305,11 +302,11 @@ def called(program):
     with server(program) as s:
         who = rounds.login(s)[0]
         arm(4, maxHp=9000)
-        king, = json.loads(sql("SELECT room_definitions->4->'mobs' FROM guild_expeditions")[0][0])
+        king, = mobs(4)
         sql("""UPDATE guild_expeditions SET round_number=4;
                UPDATE mob_templates SET hp=4321,accuracy=22,defence=1000000,magic_defence=1000000,evasion=9,damage_min=2,damage_max=3 WHERE is_expedition_mob""")
         fight(s, path, who)
-        first, *guards = json.loads(sql("SELECT room_definitions->4->'mobs' FROM guild_expeditions")[0][0])
+        first, *guards = mobs(4)
         assert strength(first) == strength(king) and first["name"] == king["name"]
         assert guards and all(mob["id"].startswith("mob-summon-") for mob in guards), guards
         assert all(strength(mob) == [4321, 22, 1000000, 1000000, 9, 2, 3] and mob["hp"] == 4321 for mob in guards), guards

@@ -146,12 +146,13 @@ export default async function () {
   check('an Attribute Reset Scroll takes off what asks for points, and both sites see it', scrolls.every(([before, status, effect, after]) =>
     before[0] === 'chest,main_hand,off_hand' && status === 200 && effect.refundedPoints === 90 && text(after) === '["off_hand","off_hand"]'), scrolls)
 
+  const undress = () => sql('UPDATE player_equipment SET item_id=NULL WHERE player_id = ANY($1)', everybody)
   // Putting plate on at one site and using the scroll at the other. The one or the other starts a little later, so both orders happen.
   const orders = {}
   let kept = 0
   for (let round = 0; round < ROUNDS; round++) {
     await points(heroes, { strength: plate })
-    await sql('UPDATE player_equipment SET item_id=NULL WHERE player_id = ANY($1)', everybody)
+    await undress()
     await sql('DELETE FROM player_shop_purchases WHERE player_id = ANY($1)', everybody)
     await sql('UPDATE player_quest_state SET quest_tokens=40 WHERE player_id = ANY($1)', everybody)
     const [here, there] = round % 2 ? ['a', 'b'] : ['b', 'a']
@@ -170,13 +171,13 @@ export default async function () {
   let [on, weaker] = [0, 0]
   for (let round = 0; round < ROUNDS; round++) {
     await sql(`UPDATE players SET attributes='{"strength":0}', attribute_points=$2 WHERE id = ANY($1)`, everybody, plate)
-    await sql('UPDATE player_equipment SET item_id=NULL WHERE player_id = ANY($1)', everybody)
+    await undress()
     const [here, there] = round % 2 ? ['a', 'b'] : ['b', 'a']
     const spend = (site, me, attribute) => me.ask(site, 'POST', '/player/attributes', { attribute, points: plate })
     await Promise.all(heroes.map(async (me, i) => {
-      const both = [[here, 'strength'], [there, 'intelligence']]
-      if (i % 2) both.reverse()
-      const answers = await Promise.all([...both.map(([site, attribute]) => spend(site, me, attribute)), wait(2 * i).then(() => wear(there, me, 'chest'))])
+      const wishes = [[here, 'strength'], [there, 'intelligence']]
+      if (i % 2) wishes.reverse()
+      const answers = await Promise.all([...wishes.map(([site, attribute]) => spend(site, me, attribute)), wait(2 * i).then(() => wear(there, me, 'chest'))])
       const statuses = answers.slice(0, 2).map(answer => answer.status).sort().join(' and ')
       spent[statuses] = (spent[statuses] ?? 0) + 1
     }))
