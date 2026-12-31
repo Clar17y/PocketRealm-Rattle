@@ -127,7 +127,7 @@
     }
   },
   "capacity": 64,
-  "changed": 98,
+  "changed": 107,
   "client": {
     "commit": "f9cd6f89d1423695806cc7320c71807d98fb471c",
     "files": 77,
@@ -144,8 +144,8 @@
       "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
     }
   },
-  "differences": "552fa317e0069406ca3386a8e74bc0b4a2f2f2b0fc014e664a800651e94ed2d9",
-  "fields": 1323,
+  "differences": "f4703c69bbb0149a65d83bc51ff911de4424dae35e556705daae310939202ca9",
+  "fields": 1440,
   "observations": "954e4812a058f8fa3d9c1ae03642a27258f862d58fa8665102209007d9b07f3a",
   "plan": {
     "beside.py": {
@@ -194,6 +194,7 @@
       "pending": "clocks",
       "twice_scout": "scout",
       "twice_ticket": "delivery",
+      "unheard_loser": "scout",
       "unlinked": "notices"
     },
     "discord_links.py": {
@@ -205,10 +206,12 @@
     "faults.py": {
       "balance": "saved_balance",
       "expired": "fallback",
+      "idle_quests": "guild_credit",
       "link": "registration",
       "reward": "negative_xp",
       "tick": "tick_sources",
-      "unarmed": "unarmed"
+      "unarmed": "unarmed",
+      "unpaid_win": "guild_credit"
     },
     "harmless": [
       "app/src/lib.rt",
@@ -289,6 +292,7 @@
       "shared/hand/src/lib.rt",
       "shared/news/pure/src/lib.rt",
       "shared/news/src/lib.rt",
+      "shared/numbers/src/lib.rt",
       "shared/pools/src/lib.rt",
       "shared/progress/src/lib.rt",
       "shared/progress/trials/src/main.rt",
@@ -451,6 +455,12 @@
       "shared/news/pure/chat_rate_limit_ms.positive",
       "shared/news/pure/chat_rate_limit_ms.bounded",
       "shared/news/pure/rate_limit_cutoff.monotone",
+      "shared/numbers/bar.most",
+      "shared/numbers/level.inside",
+      "shared/numbers/points.within",
+      "shared/numbers/road.ambushes",
+      "shared/numbers/road.order",
+      "shared/numbers/road.word",
       "shared/pools/projected.exact",
       "shared/pools/projected.bounded",
       "turns/known.bound",
@@ -471,6 +481,21 @@
       "push_rest": "rest",
       "push_service": "services"
     },
+    "repairs.py": {
+      "bare_waiting": "caches",
+      "epic_rolls": "caches",
+      "first_recipe": "caches",
+      "foreign_row": "shop",
+      "last_recipe": "caches",
+      "no_slot": "caches",
+      "other_twin": "shop",
+      "permanent_first": "shop",
+      "plain_gear": "caches",
+      "twice_counted": "shop",
+      "unknown_gear": "known",
+      "unlisted": "shop",
+      "untold_spare": "caches"
+    },
     "rounds.py": {
       "deadline": "broken_run",
       "optional": "refused_event",
@@ -485,6 +510,21 @@
       "twice",
       "reverse"
     ],
+    "shared_numbers.py": {
+      "any_season": "monsters",
+      "bare_reset": "scroll",
+      "first_bots": "levels",
+      "first_level": "levels",
+      "fixed_road": "journeys",
+      "free_gear": "gear",
+      "kept_gear": "scroll",
+      "no_season": "monsters",
+      "other_share": "gear",
+      "program_foes": "blows",
+      "program_guards": "called",
+      "silent_check": "checked",
+      "wide_numbers": "page"
+    },
     "shared_world.py": {
       "any_draw": "stuck",
       "double_credit": "absent",
@@ -1345,7 +1385,7 @@
       "steps": 301
     }
   },
-  "template": "801a5646a5f10fb7c642de42070a37da903135c1e6fc56f55d810f306c18b661",
+  "template": "cf6d5b82bb10335adc79122ad2c1f3be50ac6100a6ff23c25a4bf21d01679799",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000
