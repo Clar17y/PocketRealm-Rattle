@@ -2,7 +2,7 @@
 
 **[What the whole port has shown so far](findings/README.md).** One report across all releases: what is proved, what is only tested, what was found in the original, what it cost and what is still missing.
 
-**[The online server](online/server/REPORT.md)** replaces the game backend, or [plays beside it](realm/online/SHARED.md) in the same world. See how to host it, what the proofs cover and where replies, live messages and database writes differ from [the recorded original](online/README.md). Its base libraries have [a report of their own](online/base/REPORT.md).
+**[The online server](online/server/REPORT.md)** replaces the game backend, or [plays beside it](realm/online/SHARED.md) in the same world. It is online at [rattle.pocketrealm.gg](https://rattle.pocketrealm.gg). See how to host it, what the proofs cover and where replies, live messages and database writes differ from [the recorded original](online/README.md). Its base libraries have [a report of their own](online/base/REPORT.md).
 
 **[Play the native game](realm/README.md)** · [What runs in Rattle today](realm/PROGRESS.md) · [The first playable release](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
 
@@ -16,7 +16,7 @@ The goal is to run PocketRealm in Rattle, from the rules to the services, saved 
 
 **[What the later studies found](synthesis/README.md)** · [Results and evidence for PRs #32–48](synthesis/RESULTS.md#study-links) · [Index for PRs #1–42](reports/README.md)
 
-In warm runs Rattle beat numeric Node on seven of the fourteen later workloads. Node won the other seven. Rust was fastest of the three on thirteen. The research covers bounded numerical behavior for all 138 public engine names. The published game still runs TypeScript.
+In warm runs Rattle beat numeric Node on seven of the fourteen later workloads. Node won the other seven. Rust was fastest of the three on thirteen. The research covers bounded numerical behavior for all 138 public engine names. The game at [www.pocketrealm.gg](https://www.pocketrealm.gg) still runs TypeScript.
 
 **[The first service substitution](turnbridge/README.md)** ran the original PocketRealm turn service against a verified Rattle calculator. Both transports passed all 46 original tests. The [measurements and outage test](turnbridge/results/REPORT.md) explain why the same design is risky on a live request path.
 
