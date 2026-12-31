@@ -26,24 +26,24 @@ to find the viewer's place and reads the viewer's crown counts separately.
 | Request | Statements | After lock | Rows read |
 |---|---:|---:|---:|
 | bootstrap | 32 | 0 | 619 |
-| explore | 89 | 87 | 202 |
-| won fight | 60 | 58 | 66 |
-| lost fight | 63 | 61 | 67 |
-| room | 47 | 45 | 53 |
-| clear site | 63 | 61 | 71 |
+| explore | 88 | 86 | 201 |
+| won fight | 59 | 57 | 65 |
+| lost fight | 62 | 60 | 66 |
+| room | 46 | 44 | 52 |
+| clear site | 62 | 60 | 70 |
 | gather | 58 | 56 | 176 |
 | craft | 60 | 58 | 58 |
 | repair | 12 | 10 | 6 |
 | equip | 17 | 15 | 44 |
 | buy | 11 | 9 | 9 |
 | quest board | 4 | 0 | 5 |
-| travel | 77 | 75 | 177 |
+| travel | 76 | 74 | 176 |
 | guild | 5 | 0 | 3 |
 | contribute | 14 | 12 | 23 |
 | boss signup | 20 | 18 | 12 |
-| boss 5 | 57 | 51 | 52 |
-| boss 40 | 302 | 296 | 475 |
-| expedition 5 | 102 | 99 | 146 |
+| boss 5 | 52 | 46 | 47 |
+| boss 40 | 262 | 256 | 381 |
+| expedition 5 | 97 | 94 | 141 |
 | chat | 7 | 4 | 4 |
 | leaderboard | 6 | 0 | 5 |
 | bet | 15 | 13 | 10 |
@@ -68,7 +68,7 @@ Larger inventories or a missing ranking board can change the cost.
 | merge 1 | 43 | 36 | 11 |
 | merge 2 | 64 | 55 | 15 |
 | merge 3 | 85 | 74 | 19 |
-| boss 64 | 470 | 464 | 907 |
-| boss 40 renewed | 424 | 418 | 595 |
-| boss 64 renewed | 664 | 658 | 1099 |
-| expedition 64 | 1493 | 1490 | 1932 |
+| boss 64 | 406 | 400 | 681 |
+| boss 40 renewed | 384 | 378 | 501 |
+| boss 64 renewed | 600 | 594 | 873 |
+| expedition 64 | 1429 | 1426 | 1706 |

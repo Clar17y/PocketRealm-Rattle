@@ -6,6 +6,7 @@ rattle_binary(
         "//realm/json:json",
         "//realm/online/base:onlinebase",
         "//realm/online/shared/fighters:onlinefighters",
+        "//realm/online/shared/pools:onlinepools",
         "//realm/online/works:onlineworks",
         "//realm/storage/client:storageclient",
         "@rattle//library/std",

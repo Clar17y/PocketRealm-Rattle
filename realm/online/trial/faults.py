@@ -113,6 +113,7 @@ CASES = {
         "no_season": ("monsters", r"""AssertionError\("'frost'"\)"""),
         "program_foes": ("blows", r"""AssertionError\("not the room's numbers"\)"""),
         "program_guards": ("called", r"AssertionError\(\[\{.*'mob-summon-.*\}\]\)"),
+        "second_look": ("midway", r"AssertionError\(\[\(500, None, 110\), \(500, None, 110\)\]\)"),
         "free_gear": ("gear", r"AssertionError\(\('axe', 200\)\)"),
         "other_share": ("gear", r"AssertionError\(\('axe', \(400, 'INSUFFICIENT_ATTRIBUTE', '.*\(requires 18\)'\)\)\)"),
         "kept_gear": ("scroll", r"AssertionError\(\('after the scroll', \{.*'plate'.*\}\)\)"),
@@ -248,6 +249,9 @@ def change(path, text):
         return either(text, "solo_setting", '(sharing || *key != "REDIS_URL") && close(&upper, key)', "close(&upper, key)")
     if path == "shared/numbers/src/table.rt":
         return either(text, "wide_numbers", "bar(value)", "Some(bar(value).unwrap_or(u32::MAX))")
+    if path == "shared/fighters/src/lib.rt":
+        start = "    let hand = main_hand(tx, player)?;\n    let attack_skill"
+        return replace(text, start, f'    let equipment = if {switch("second_look")} {{ onlinegear::stats(tx, player)? }} else {{ equipment }};\n{start}')
     if path == "shared/numbers/src/gear.rt":
         return either(text, "other_share", "if weapon { self.weapon } else { self.armor }", "if weapon { self.armor } else { self.weapon }")
     if path == "parts/goods/src/inventory.rt":

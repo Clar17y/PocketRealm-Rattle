@@ -207,7 +207,7 @@ impl World {
             let weight = f64::from(node.discovery_weight);
             nodes.push((node, weight));
         }
-        let prepared = onlinefighters::prepare(tx, player, None, hp.max)?;
+        let prepared = onlinefighters::prepare(tx, player, None, &hp)?;
         // Preparation can create skill allocations. The original keeps them even when a later check refuses.
         let reject = |mut answer: Done| { answer.save_refusal = true; answer };
         let buffs = onlinegrowth::combat_buffs(tx, player)?;

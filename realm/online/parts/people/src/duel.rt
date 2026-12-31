@@ -44,9 +44,12 @@ struct Bout<'a> {
 }
 
 impl<'a> Bout<'a> {
-    fn prepare(tx: &mut Tx<'_>, actor: &'a str, target: &'a str, name: &'a str, other: &'a str, hp: u32) -> Work<Self> {
-        let a = fighters::practice(tx, actor)?;
-        let b = fighters::practice(tx, target)?;
+    fn prepare(tx: &mut Tx<'_>, actor: &'a str, target: &'a str, name: &'a str, other: &'a str, hp: &onlinepools::Hp)
+        -> Work<Self>
+    {
+        let a = fighters::practice(tx, actor, hp.gear)?;
+        let gear = onlinegear::stats(tx, target)?;
+        let b = fighters::practice(tx, target, gear)?;
         let left = load::kit(&a)?;
         let right = load::kit(&b)?;
         // An empty hand displays melee, but direct combat uses the strongest skill.
@@ -58,7 +61,7 @@ impl<'a> Bout<'a> {
         };
         Ok(Self {
             actor, target, name, other, left, right, style: a.attack_skill, weapon_skill, other_style: b.attack_skill,
-            start: [hp, a.resources.stamina.current, a.resources.mana.current],
+            start: [hp.current, a.resources.stamina.current, a.resources.mana.current],
         })
     }
 
@@ -87,7 +90,7 @@ pub fn spar(tx: &mut Tx<'_>, actor: &str, name: &str, id: &str, req: &str) -> Wo
     let other = player(tx, &target)?.ok_or(Fault::BadRow)?;
     if !tx.players.contains(&target) { return Err(Fault::Replan); }
     if let Err(r) = onlinepools::debit(tx, actor, pvp::SPAR)? { return Ok(refused(&r, req)); }
-    let bout = Bout::prepare(tx, actor, &target, name, &other.name, hp.current)?;
+    let bout = Bout::prepare(tx, actor, &target, name, &other.name, &hp)?;
     let (fight, combat, winner) = bout.play(tx, true)?;
     let [left, right] = fight.hp;
     let body = if fight.outcome == pvp::WIN {
@@ -212,7 +215,7 @@ fn attempt(tx: &mut Tx<'_>, actor: &str, name: &str, scout_only: bool, target: &
     let since = now.saturating_sub(604_800_000);
     let revenge = !tx.ask("SELECT 1 FROM pvp_matches WHERE attacker_id=$1 AND defender_id=$2
         AND created_at>=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms' LIMIT 1", &[&target, &actor, &since])?.is_empty();
-    let bout = Bout::prepare(tx, actor, target, name, &other.name, hp.current)?;
+    let bout = Bout::prepare(tx, actor, target, name, &other.name, &hp)?;
     if !close {
         return Ok(keep(err_done(req, 409, "OUT_OF_BRACKET", "Target moved outside your rating bracket")));
     }

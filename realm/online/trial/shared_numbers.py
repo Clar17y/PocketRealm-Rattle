@@ -6,7 +6,7 @@ Only for the closed box. The other trials know the original's 87 tables, so each
 and drops it again.
 """
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from hashlib import md5
 import json
 from pathlib import Path
@@ -14,7 +14,7 @@ import subprocess
 from uuid import UUID
 
 from awards import seed_shop_items
-from check import PSQL, database_check, dice, ids, player, put_many, run_tests, server, sql, standstill, token
+from check import PSQL, Session, database_check, dice, ids, player, put_many, run_tests, server, sql, standstill, token, waits, warm_visit
 from faults import fresh_players
 import rounds
 import rows
@@ -329,6 +329,39 @@ def called(program):
         assert aimed and all(blow["defenderAvoidScore"] == 9 and blow.get("totalDamage", 1) == 1 for blow in aimed), ours
 
 
+def midway(program):
+    """Somebody changes a worn belt while a fight is being prepared. That fight still counts with the belt it began with."""
+    fresh_players()
+    who, rival, mouse = player(404), player(405), player(244)
+    sql(f"""INSERT INTO zones(id,name,zone_type,travel_cost,is_starter)
+                VALUES ('{WOOD}','Forest Edge','wilderness',1,false), ('{TOWN}','Haven','town',1,true);
+            INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+                VALUES ('{mouse}','Field Mouse','{WOOD}',8,8,1,2,1,3,4);
+            INSERT INTO item_templates(id,name,item_type,slot) VALUES ('belt','Belt','armor','belt');
+            INSERT INTO items(id,template_id,owner_id) VALUES ('belt','belt','{who}');
+            INSERT INTO player_equipment(player_id,slot,item_id) VALUES ('{who}','belt','belt');
+            INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at) VALUES ('blade','{who}','melee',{world.NOW});
+            UPDATE players SET character_level=10 WHERE id='{rival}';""")
+    # Each fight reads the table with the lock after the health and before the rest of what the hero wears.
+    fights = [(WOOD, "mob_templates", "/api/v1/combat/start", {"zoneId": WOOD, "mobTemplateId": mouse}, "playerMaxHp"),
+              (TOWN, "pvp_cooldowns", "/api/v1/pvp/challenge", {"targetId": rival}, "combatantAMaxHp")]
+    seen = []
+    with server(program) as s, ThreadPoolExecutor(1) as pool:
+        warm_visit(s, who, fixed=False)
+        for place, table, path, order, most in fights:
+            sql(f"""UPDATE item_templates SET base_stats='{{"health":50}}' WHERE id='belt';
+                    UPDATE players SET character_level=10,current_zone_id='{place}',current_hp=150,last_hp_regen_at={world.NOW}
+                        WHERE id='{who}';""")
+            with closing(Session()) as other:
+                other.ask(f"BEGIN; LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE;")
+                reply = pool.submit(s.ask, "POST", path, who, order)
+                waits()
+                other.ask("""UPDATE item_templates SET base_stats='{"health":10}' WHERE id='belt'; COMMIT;""")
+            status, body, _ = reply.result()
+            seen.append((status, body.get("combat", {}).get(most), s.ask("GET", "/api/v1/hp", who)[1]["maxHp"]))
+    assert seen == [(200, 150, 110)] * 2, seen
+
+
 def dress(heroes, **points):
     """Heroes of level 30 with every piece of the wardrobe in a full backpack, enough tokens for a scroll, and these points."""
     fresh_players()
@@ -432,7 +465,7 @@ def both(program):
     assert sql("SELECT count(*) FROM player_equipment WHERE item_id IS NOT NULL") == [["0"]], "plate without strength"
 
 
-TESTS = page, checked, journeys, levels, monsters, blows, called, gear, scroll, both
+TESTS = page, checked, journeys, levels, monsters, blows, called, midway, gear, scroll, both
 
 
 if __name__ == "__main__":

@@ -142,7 +142,7 @@ the same moment. Nothing is lost then, and the aborted one can be repeated.
 3. Read the revision first and the rows after it, never the other way round.
 4. A sum for one player in `equipment:stats:PLAYER` has no revision. After a change of an item it can be old for up to ten minutes, or until the player changes clothes.
 
-The Rattle server keeps no copies. It reads the rows for each action.
+The Rattle server keeps no copies. It reads the rows for each action, and the sum of what a hero wears only once for each fight.
 
 ## Monsters of a raid
 

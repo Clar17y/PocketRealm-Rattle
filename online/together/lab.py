@@ -81,13 +81,12 @@ def running(docker, cid):
 
 
 def applied(service, name):
-    """Runs one of the files. False if it does not exist or the database refuses it."""
+    """Runs one of the files. The answer says why, if it does not exist or the database refuses it."""
     try:
         service.sql(FILES[name].read_bytes(), timeout=60)
     except (KeyError, CommandError) as error:
-        print(error, file=sys.stderr)
-        return False
-    return True
+        return "refused " + " ".join(str(error).split())
+    return "done"
 
 
 def play(command, docker, containers, service):
@@ -99,10 +98,14 @@ def play(command, docker, containers, service):
                 print(line, end="", flush=True)
                 continue
             name, verb = line[1:].split()
-            # A restart must not hide that a server has ended by itself before.
-            done = applied(service, name) if verb == "apply" else verb in VERBS and (verb != "restart" or running(docker, containers[name])) and subprocess.run(
-                [*docker, verb, containers[name]], capture_output=True, timeout=60).returncode == 0
-            run.stdin.write("done\n" if done else "refused\n")
+            if verb == "apply":
+                answer = applied(service, name)
+            else:
+                # A restart must not hide that a server has ended by itself before.
+                done = verb in VERBS and (verb != "restart" or running(docker, containers[name])) and subprocess.run(
+                    [*docker, verb, containers[name]], capture_output=True, timeout=60).returncode == 0
+                answer = "done" if done else "refused"
+            run.stdin.write(answer + "\n")
             run.stdin.flush()
     return run.returncode
 

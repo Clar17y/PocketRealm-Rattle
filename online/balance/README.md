@@ -24,8 +24,9 @@ with its migrations everything is balanced already. `balanced.sql` refuses there
 3. `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f balanced.sql`. It takes about a second, and people can go on playing.
    All servers follow within ten seconds, with the two exceptions below.
 
-Each file is one transaction, so it does everything or nothing. `balanced.sql` first holds back all other changes of these rows and
-compares each of them with the original's value. If some are different or missing, it changes nothing and names up to ten of them.
+Each file is one transaction, so it does everything or nothing. `balanced.sql` first waits until nobody else is changing these rows,
+at most 30 seconds. Then it holds back all other changes and compares each row with the original's value.
+If some are different or missing, it changes nothing and names up to ten of them.
 So it never overwrites a value that somebody chose, and a second run is refused. `original.sql` writes the original's values
 whatever the rows hold now. That discards chosen values too.
 
@@ -36,6 +37,7 @@ Gear has its values in these rows and not in each item, so what people own and w
 
 - A TypeScript server remembers the sum of what somebody wears for up to ten minutes. The Rattle server reads it for each action.
 - A raid keeps the monsters that it was launched with until its party is wiped, and a room that has begun keeps the gear of its first round.
+  Only a monster that a boss calls during a fight has the values of that moment.
 
 ## What changes
 
@@ -46,7 +48,7 @@ Gear has its values in these rows and not in each item, so what people own and w
 | Late monsters | From level 20: 10% more health and 25% more damage, because heroes have better gear | A fight costs 9, 8 and 7% of the health in the twenties, thirties and forties | 11, 7 and 5% |
 | Roads | An ambush in 3% of the turns instead of 4% | 22% of the walks to the Sunken Ruins arrive | 38% |
 | Raids | They open at level 15 instead of 10, and three of them have weaker monsters | Five heroes of level 15 with a plan win 0 to 69% | They win 70 to 99% |
-| Sets of the raid shop | Values that suit the style of each set | One set is worse than ordinary armour | Each wins 62 to 81% against the best heroes without a set, from level 30 |
+| Sets of the raid shop | Values that suit the style of each set | From level 30 on Vanguard wins 74 to 89% against the best heroes without a set, and Sharpshooter only 7 to 24% | Each wins 62 to 81% |
 
 All values are in [make.py](make.py). It writes both files from the original's rows. [measure.py](measure.py) measured the Arena and the
 raids with the later original's own rules, and [results](results) has what it found.

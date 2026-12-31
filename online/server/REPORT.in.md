@@ -188,9 +188,10 @@ game runs. The strength of a raid monster comes from its row too, as for all oth
 these numbers in its code, asks for no points and knows no such table. So the replay runs without it, and this server then
 uses the original's numbers. The table begins with them too.
 
-[Ten trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
+[Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
 every ambush of 40 roads for each of four chances with the dice, sign up below and at a raised level, and fight raids
-against changed monsters, also with a change in the middle of a raid. Heroes put on each kind of gear with enough points and
+against changed monsters, also with a change in the middle of a raid. In a fight with a monster and in one in the Arena the
+values of a worn belt change while the server prepares the fight. Heroes put on each kind of gear with enough points and
 with one too few. Sixty of them put plate on and take their points back in the same moment, and none may keep it.
 @@NUMBER_FAULTS@@ of the runtime faults below belong to these trials, and @@NUMBER_PROOFS@@ of the proof faults to the
 [rules](../../realm/online/shared/numbers/CONTRACT.md). In the laboratory above the numbers change while two servers play.

@@ -37,6 +37,8 @@ every end of a lost fight.
 Battle, world and Arena share the slot, unlock and equipment adapter. `gear` passes equipment totals to `../hand`
 even for items outside the catalogue. It preserves critical chance and damage. It truncates the other totals
 and replaces negative values with zero. The original uses unrounded totals, as does this server's scouting power rating.
+`prepare` takes the gear from the health that `../pools` read. Somebody can change the values of a worn item at any moment, and
+the gear of a second reading might not fit this maximum health.
 When `../pools` calculates HP, the gear health total must be an integer from 0 to 65,535 or the request returns 500.
 Reading stored HP alone skips this check. `./online check` tests template and bonus values separately.
 It accepts zero and allows fractions only for `critChance` and `critDamage`. It limits each `attack`, `rangedPower`,

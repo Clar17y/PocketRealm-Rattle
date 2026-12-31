@@ -12,7 +12,10 @@ const good = ({ status, json }, what) => {
   if (status >= 300) throw Error(`${what}: ${status} ${text(json)?.slice(0, 300)}`)
   return json
 }
-const refused = file => order(file + ' apply').then(() => false, error => String(error).includes('refused'))
+/** What the database says to `balanced.sql`, without the place in the file. */
+const refusal = () => order('balanced apply').then(() => 'nothing', error => error.message.replace(/ CONTEXT: .*/, ''))
+const REFUSED = 'balanced apply: refused ERROR: P0001: Nothing was changed. Rows without the original values: '
+const TAKE_BACK = ' HINT: original.sql gives them the original values and discards what somebody chose.'
 
 /** Everything that the two files can change, except in one season. */
 const state = async (except = '') => (await one(`SELECT md5(string_agg(line, ' ' ORDER BY line)) sum FROM (
@@ -30,13 +33,15 @@ const season = id => one(`SELECT
 
 const told = ({ status, json }, word) => status < 300 ? word : `${status} ${json?.error?.code} ${json?.error?.message}`
 
-const opened = []
-/** The next scene finds the world as it was, whatever happens here. What belongs to the zones, monsters and items of a season goes with them. */
+const opened = [], guilds = []
+/** The next scene finds the values, the seasons and the raids as they were, whatever happens here.
+    What belongs to the zones, monsters and items of a season goes with them. */
 export default () => play().finally(async () => {
-  await order('original apply')
+  await sql('DELETE FROM guild_expeditions WHERE guild_id = ANY($1)', guilds)
   for (const id of opened) for (const rows of ['crafting_recipes WHERE season_id=$1', 'mob_templates WHERE season_id=$1',
     'world_events WHERE zone_id IN (SELECT id FROM zones WHERE season_id=$1)', 'zones WHERE season_id=$1', 'item_templates WHERE season_id=$1',
     'seasons WHERE id=$1']) await sql('DELETE FROM ' + rows, id)
+  await order('original apply')
 })
 
 async function play() {
@@ -77,6 +82,7 @@ async function play() {
   const people = [await player('a', { name: 'Leader', level: 60, turns: 60000 })]
   for (const [i, level] of [14, 14, 15, 15].entries()) people.push(await player(i % 2 ? 'b' : 'a', { name: 'Member', level, turns: 60000 }))
   const [leader, ...members] = people, home = await guild(people)
+  guilds.push(home)
   const raid = async site => {
     await sql('DELETE FROM guild_expeditions WHERE guild_id=$1', home)
     await sql('DELETE FROM expedition_cooldowns WHERE player_id = ANY($1)', people.map(me => me.id))
@@ -122,22 +128,35 @@ async function play() {
 
   // Four values that somebody could have chosen. Each stops the first file, and the other one takes it back.
   const kept = []
-  for (const change of [
-    `UPDATE item_templates SET base_stats='{"armor":99}' WHERE name='Croc Scale Vest' AND season_id IS NULL`,
-    `UPDATE mob_templates SET hp=1 WHERE name='Fenris, the Ancient' AND season_id='${early}'`,
-    `UPDATE game_numbers SET value=0.05 WHERE key='EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN'`,
-    `INSERT INTO drop_tables (id, mob_template_id, item_template_id, drop_chance) SELECT 'own', m.id, i.id, 0.5
-      FROM mob_templates m, item_templates i WHERE m.name='Forest Rat' AND i.name='Copper Chainmail' AND m.season_id IS NULL AND i.season_id IS NULL`]) {
+  for (const [change, name] of [
+    [`UPDATE item_templates SET base_stats='{"armor":99}' WHERE name='Croc Scale Vest' AND season_id IS NULL`, 'Croc Scale Vest'],
+    [`UPDATE mob_templates SET hp=1 WHERE name='Fenris, the Ancient' AND season_id='${early}'`, 'Fenris, the Ancient in season ' + early],
+    [`UPDATE game_numbers SET value=0.05 WHERE key='EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN'`, 'EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN'],
+    [`INSERT INTO drop_tables (id, mob_template_id, item_template_id, drop_chance) SELECT 'own', m.id, i.id, 0.5
+      FROM mob_templates m, item_templates i WHERE m.name='Forest Rat' AND i.name='Copper Chainmail' AND m.season_id IS NULL AND i.season_id IS NULL`,
+    'Forest Rat with Copper Chainmail']]) {
     await sql(change)
-    const chosen = await state(), stopped = await refused('balanced')
-    kept.push([chosen !== start, stopped, await state() === chosen])
+    const chosen = await state(), said = await refusal()
+    kept.push([chosen !== start, said === REFUSED + '1, among them ' + name + TAKE_BACK || said, await state() === chosen])
     await order('original apply')
     kept.at(-1).push(await state() === start)
   }
-  check('a value that somebody chose is not overwritten', kept.flat().every(Boolean), kept)
+  check('a value that somebody chose is not overwritten', kept.flat().every(good => good === true), kept)
 
-  // Both heroes keep fighting while all values change. Somebody is still changing a number when the file begins,
-  // so the file waits for a moment and keeps the locks that it has already.
+  // Two rows that a database without the last migrations lacks, and a chosen value.
+  const lost = `EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL`
+  await sql(`UPDATE item_templates SET name='Another robe' WHERE name='Arcanist Robes'`)
+  await sql(`UPDATE game_numbers SET key='ANOTHER' WHERE key=$1`, lost)
+  await sql(`UPDATE mob_templates SET hp=1 WHERE name='Fenris, the Ancient' AND season_id IS NULL`)
+  const incomplete = await refusal()
+  await sql(`UPDATE item_templates SET name='Arcanist Robes' WHERE name='Another robe'`)
+  await sql(`UPDATE game_numbers SET key=$1 WHERE key='ANOTHER'`, lost)
+  await order('original apply')
+  check('a missing row is named first, with the pages that help', await state() === start && incomplete === REFUSED + `3, among them Arcanist Robes (missing), ${lost} (missing), Fenris, the Ancient` +
+    ' HINT: A row with another name, tier or level counts as missing. NUMBERS.md and REPAIRS.md in realm/online tell how to add the shared numbers and the items of the raid shop.', incomplete)
+
+  // Both heroes keep fighting while all values change. A monster's row is held when the file comes to it, so the file waits
+  // for a moment with all its locks and with changed items that nobody can see yet.
   let applied = false
   const busy = both(async site => {
     const fights = []
@@ -146,11 +165,12 @@ async function play() {
   })
   let file, begun, done
   try {
-    await during(`UPDATE game_numbers SET note=note WHERE key='STATIC_DATA_REVISION'`, async () => {
+    await during(`SELECT 1 FROM mob_templates WHERE name='The Broodqueen' AND season_id IS NULL FOR SHARE`, async () => {
       file = order('balanced apply')
       file.catch(() => {}) // Told by the `await` below, also if the file fails before that.
-      const waits = () => one(`SELECT count(*)::int number FROM pg_locks WHERE relation='game_numbers'::regclass AND NOT granted`)
-      if (!await until(waits, 10, ({ number }) => number)) throw Error('the file does not wait')
+      const waits = () => one(`SELECT count(DISTINCT held.relation)::int tables FROM pg_stat_activity file JOIN pg_locks held ON held.pid=file.pid
+        WHERE file.wait_event_type='Lock' AND file.query LIKE '%balanced_monsters%' AND held.mode='ShareRowExclusiveLock' AND held.granted`)
+      if (!await until(waits, 10, ({ tables }) => tables === 4)) throw Error('the file does not wait')
       begun = Date.now()
       await wait(1500)
       done = Date.now()
@@ -205,8 +225,8 @@ async function play() {
   const plate = await dress('Iron Breastplate', 'chest')
   check('plate asks both heroes for strength', plate.every(answer => answer === '400 INSUFFICIENT_ATTRIBUTE Insufficient strength to equip item (requires 9)'), plate)
 
-  const now = await state(), again = await refused('balanced')
-  check('a second run is refused and changes nothing', again && await state() === now, again)
+  const now = await state(), again = await refusal()
+  check('a second run is refused and changes nothing', again.startsWith(REFUSED) && again.endsWith(TAKE_BACK) && await state() === now, again)
 
   await order('original apply')
   await wait(OLDEST)
@@ -215,5 +235,4 @@ async function play() {
     text(rest) === text({ items: 0, monsters: 0, loot: 0 }), [end, rest])
   const worn = await dress('Iron Breastplate', 'chest')
   check('and plate asks for nothing any more', worn.every(answer => answer === 'on'), worn)
-  await sql('DELETE FROM guild_expeditions WHERE guild_id=$1', home)
 }

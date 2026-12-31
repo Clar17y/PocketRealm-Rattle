@@ -204,7 +204,7 @@ impl Battle {
         let modifiers = onlineevents::effects(&local, &global, Some(&site.mob_family_id), None)?.multipliers;
         let members = party(tx, &state.mobs, current, &site, &zone, &modifiers)?;
         if members.is_empty() { return Ok(self.error(410, "SITE_DECAYED", "No valid mobs in encounter room")); }
-        let prep = fighters::prepare(tx, player, None, hp.max)?;
+        let prep = fighters::prepare(tx, player, None, &hp)?;
         let levels = prep.scaling.levels;
         let (mask, worn) = fighters::gear(&prep);
         let (stock, bottles) = foes::stock(&prep.potions)?;

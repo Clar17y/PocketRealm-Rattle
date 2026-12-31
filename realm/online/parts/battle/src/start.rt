@@ -36,7 +36,7 @@ impl Battle {
         let prefix = prefixes::roll(wilds::draw(tx.rng.x));
         let key = foes::PREFIXES.get(prefix as usize).copied().filter(|s| !s.is_empty());
         let name = foes::display(&mob.name, key);
-        let prep = fighters::prepare(tx, player, skill, hp.max)?;
+        let prep = fighters::prepare(tx, player, skill, &hp)?;
         let families = tx.ask("SELECT mob_family_id FROM mob_family_members WHERE mob_template_id=$1::text LIMIT 1", &[&mob.id])?;
         let family = match families.get(0) { Some(r) => rowbase::text(r, 0)?, None => None };
         let (events, mut active) = wild::modifiers(tx, zone_id, family.as_deref())?;

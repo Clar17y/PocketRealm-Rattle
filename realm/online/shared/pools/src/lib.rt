@@ -17,6 +17,8 @@ pub struct Hp {
     pub last: i64,
     pub recovering: bool,
     pub recovery_cost: Option<i32>,
+    /// What the player wears. The maximum counts its health, and a fight uses this same reading.
+    pub gear: onlinegear::Stats,
 }
 
 #[derive(Clone, Copy)]
@@ -59,20 +61,21 @@ pub fn hp(tx: &mut Tx<'_>, player: &str) -> Work<Option<Hp>> {
 }
 
 pub fn hp_from(tx: &mut Tx<'_>, p: &Player) -> Work<Hp> {
-    Ok(hp_view(p, &health(tx, p)?))
+    let (pool, gear) = health(tx, p)?;
+    Ok(hp_view(p, &pool, gear))
 }
 
 /// Return the rate and recovery exit from the same projection as the HP view.
 pub fn hp_for_rest(tx: &mut Tx<'_>, player: &str) -> Work<Option<(Hp, f64, u32)>> {
     let Some(p) = load(tx, player)? else { return Ok(None) };
-    let pool = health(tx, &p)?;
-    Ok(Some((hp_view(&p, &pool), f64::from_bits(pool.per_turn.to_bits()), pool.exit_hp)))
+    let (pool, gear) = health(tx, &p)?;
+    Ok(Some((hp_view(&p, &pool, gear), f64::from_bits(pool.per_turn.to_bits()), pool.exit_hp)))
 }
 
-fn hp_view(p: &Player, pool: &resources::Pool) -> Hp {
+fn hp_view(p: &Player, pool: &resources::Pool, gear: onlinegear::Stats) -> Hp {
     Hp {
         current: pool.current, max: pool.maximum, regen_per_second: f64::from_bits(pool.passive.to_bits()),
-        last: p.last_hp_regen_at, recovering: p.is_recovering, recovery_cost: p.recovery_cost,
+        last: p.last_hp_regen_at, recovering: p.is_recovering, recovery_cost: p.recovery_cost, gear,
     }
 }
 
@@ -131,7 +134,7 @@ pub fn rest(tx: &mut Tx<'_>, player: &str, kind: Kind, turns: u32) -> Work<Resul
         return Ok(Err(api::refusal(400, "IS_RECOVERING", "Cannot rest while recovering. Spend recovery turns first.")));
     }
     let (stamina, mana) = energy(tx, &p, None)?;
-    let hp = health(tx, &p)?;
+    let (hp, gear) = health(tx, &p)?;
     let rate = onlinetax::rate(tx, player)?;
     let effective = onlinetax::effective_turns(turns, rate.percent)?.min(95_042);
     let (chosen, used, all) = match kind {
@@ -155,7 +158,7 @@ pub fn rest(tx: &mut Tx<'_>, player: &str, kind: Kind, turns: u32) -> Work<Resul
     let gross = onlinetax::inflated_cost(used, rate.percent)?;
     let bank = match debit(tx, player, gross)? { Ok(value) => value, Err(e) => return Ok(Err(e)) };
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
-    let mut h = hp_view(&p, &hp);
+    let mut h = hp_view(&p, &hp, gear);
     let mut energy = Resources { stamina: view(&stamina, p.last_stamina_regen_at), mana: view(&mana, p.last_mana_regen_at) };
     if let Some((s, m)) = all {
         h.current = chosen.value;
@@ -190,7 +193,7 @@ pub fn rest(tx: &mut Tx<'_>, player: &str, kind: Kind, turns: u32) -> Work<Resul
 pub fn recover(tx: &mut Tx<'_>, player: &str) -> Work<Result<Recovery, api::Refusal>> {
     let Some(p) = load(tx, player)? else { return Ok(Err(missing())) };
     if !p.is_recovering { return Ok(Err(api::refusal(400, "NOT_RECOVERING", "Not in recovering state"))); }
-    let hp = health(tx, &p)?;
+    let (hp, gear) = health(tx, &p)?;
     let turns_spent = p.recovery_cost.unwrap_or(0).max(0) as u32;
     let bank = match debit(tx, player, turns_spent)? { Ok(value) => value, Err(e) => return Ok(Err(e)) };
     let (s, m) = energy(tx, &p, None)?;
@@ -200,7 +203,7 @@ pub fn recover(tx: &mut Tx<'_>, player: &str) -> Work<Result<Recovery, api::Refu
     after.is_recovering = false;
     after.recovery_cost = None;
     p.patch(tx, &after, &[players::CURRENT_HP, players::LAST_HP_REGEN_AT, players::IS_RECOVERING, players::RECOVERY_COST], true)?;
-    let mut h = hp_view(&after, &hp);
+    let mut h = hp_view(&after, &hp, gear);
     h.current = hp.exit_hp;
     let resources = Resources { stamina: view(&s, p.last_stamina_regen_at), mana: view(&m, p.last_mana_regen_at) };
     Ok(Ok(Recovery { current: hp.exit_hp, max: hp.maximum, turns_spent, after: After { bank, hp: h, resources } }))
@@ -213,12 +216,13 @@ pub fn load(tx: &mut Tx<'_>, player: &str) -> Work<Option<Player>> {
     tx.ask(&sql, &[&player])?.get(0).map(Player::read).transpose()
 }
 
-fn health(tx: &mut Tx<'_>, p: &Player) -> Work<resources::Pool> {
+fn health(tx: &mut Tx<'_>, p: &Player) -> Work<(resources::Pool, onlinegear::Stats)> {
     let vitality = onlinegrowth::normalize(&json::read(p.attributes.as_bytes()).ok_or(Fault::BadRow)?)?.vitality;
-    let gear = onlinegear::stats(tx, &p.id)?.health;
-    if gear < 0.0 || gear > 65535.0 || gear.floor() != gear { return Err(Fault::BadRow); }
-    rules::hp(vitality, gear as u32, p.current_hp.max(0) as u32, age(tx.now, p.last_hp_regen_at), p.is_recovering)
-        .ok_or(Fault::BadRow)
+    let gear = onlinegear::stats(tx, &p.id)?;
+    let bonus = gear.health;
+    if bonus < 0.0 || bonus > 65535.0 || bonus.floor() != bonus { return Err(Fault::BadRow); }
+    let pool = rules::hp(vitality, bonus as u32, p.current_hp.max(0) as u32, age(tx.now, p.last_hp_regen_at), p.is_recovering);
+    Ok((pool.ok_or(Fault::BadRow)?, gear))
 }
 
 fn energy(tx: &mut Tx<'_>, p: &Player, levels: Option<Levels>) -> Work<(resources::Pool, resources::Pool)> {

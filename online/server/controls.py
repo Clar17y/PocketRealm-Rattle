@@ -286,7 +286,7 @@ def trial_edits():
              "parts/entry/src/starter.rt", "parts/office/src/wheel.rt", "parts/rounds/src/raid_stats.rt", "limits/waits/src/lib.rt",
              "parts/rounds/src/boss_resolve.rt", "parts/battle/src/lib.rt", "parts/battle/src/sites.rt",
              "link/src/link.rt", "link/src/listen.rt", "shared/numbers/src/table.rt", "shared/numbers/src/gear.rt",
-             "app/src/check.rt", "parts/goods/src/inventory.rt",
+             "shared/fighters/src/lib.rt", "app/src/check.rt", "parts/goods/src/inventory.rt",
              "parts/world/src/travel.rt", "parts/world/src/cache.rt", "parts/rounds/src/shop.rt", "parts/rounds/src/admin.rt", "parts/rounds/src/layout.rt",
              "parts/rounds/src/raid_party.rt", *helper.REPAIRS, *outside)
     for name in dict.fromkeys(paths):

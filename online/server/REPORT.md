@@ -172,11 +172,12 @@ game runs. The strength of a raid monster comes from its row too, as for all oth
 these numbers in its code, asks for no points and knows no such table. So the replay runs without it, and this server then
 uses the original's numbers. The table begins with them too.
 
-[Ten trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
+[Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
 every ambush of 40 roads for each of four chances with the dice, sign up below and at a raised level, and fight raids
-against changed monsters, also with a change in the middle of a raid. Heroes put on each kind of gear with enough points and
+against changed monsters, also with a change in the middle of a raid. In a fight with a monster and in one in the Arena the
+values of a worn belt change while the server prepares the fight. Heroes put on each kind of gear with enough points and
 with one too few. Sixty of them put plate on and take their points back in the same moment, and none may keep it.
-13 of the runtime faults below belong to these trials, and 6 of the proof faults to the
+14 of the runtime faults below belong to these trials, and 6 of the proof faults to the
 [rules](../../realm/online/shared/numbers/CONTRACT.md). In the laboratory above the numbers change while two servers play.
 
 ### Bonuses of the raid sets
@@ -261,7 +262,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 136 edits to fail at the intended proof clause,
-93 harmless edits to build and 163 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 13 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
+93 harmless edits to build and 164 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,

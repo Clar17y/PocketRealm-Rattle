@@ -349,7 +349,6 @@ fn renew(tx: &mut Tx<'_>, renewals: &[BossParticipant]) -> Work<()> {
 fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant, profile: &combat::Profile) -> Work<bossfight::Member> {
     let id = &p.player_id;
     let hp = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?;
-    let gear = onlinegear::stats(tx, id)?;
     let skill = onlinefighters::main_hand(tx, id)?.unwrap_or_else(|| "melee".into());
     let (melee, ranged, magic) = (profile.melee, profile.ranged, profile.magic);
     let level = match skill.as_str() { "ranged" => ranged, "magic" => magic, _ => melee };
@@ -362,7 +361,7 @@ fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant, profile: &combat::Profile)
     let plan = combat::slots(&onlinefighters::active_template(tx, id)?);
     let form = styles::Form { ranged, magic, broken: 0 };
     let mut fighter = bossfight::fighter(&pools, melee, 0, &[0; 12], form, plan).map_err(|_| Fault::BadRow)?;
-    fighter.stats = combat::stats(hp.max, &skill, level, a, &gear);
+    fighter.stats = combat::stats(hp.max, &skill, level, a, &hp.gear);
     let now = bossfight::Carried {
         hp: (p.current_hp.max(0) as u32).min(900 + outfit::MAX_HEALTH), stamina: MaybeNan::new(f64::from(p.current_stamina.clamp(0, 1000))),
         mana: MaybeNan::new(f64::from(p.current_mana.clamp(0, 1000))), threat: i64::from(p.threat).saturating_mul(2),

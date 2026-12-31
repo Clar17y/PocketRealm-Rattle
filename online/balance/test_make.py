@@ -154,9 +154,12 @@ class Balance(unittest.TestCase):
         self.assertIn(f"In cloth\nthey won up to {max(one['other armour'][style][armour] for _, _, one in old):.0f}%", self.page)
 
     def test_the_page_tells_what_a_set_is_worth(self):
-        new = cells(results("arena"), "balanced")
+        arena = results("arena")
+        before = {style: [one["raid set"][style] for _, level, one in cells(arena, "original") if level >= 30] for style in ("melee", "ranged")}
+        new = cells(arena, "balanced")
         alone = [win for _, level, one in new if level >= 30 for win in one["raid set"].values()]
-        self.assertIn(f"Each wins {span(alone)} against the best heroes without a set, from level 30", self.page)
+        self.assertIn(f"From level 30 on Vanguard wins {span(before['melee'])} against the best heroes without a set, "
+                      f"and Sharpshooter only {span(before['ranged'])} | Each wins {span(alone)} |", self.page)
         both = []
         for _, level, one in new:
             if level >= 30:

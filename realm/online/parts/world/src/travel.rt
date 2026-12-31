@@ -96,7 +96,7 @@ impl World {
                 road(&mut tx.rng, &numbers, fare)
             };
             if !hits.is_empty() {
-                let prepared = onlinefighters::prepare(tx, &self.player, None, hp.max)?;
+                let prepared = onlinefighters::prepare(tx, &self.player, None, &hp)?;
                 let mut party = ambush::Party::new(prepared, hp, None);
                 let progress = onlineground::exploration(tx, &self.player, from)?;
                 let tiers = site::tiers(&origin)?;

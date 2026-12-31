@@ -546,6 +546,7 @@ class Records(unittest.TestCase):
             "other_share": "AssertionError(('axe', (400, 'INSUFFICIENT_ATTRIBUTE', 'Insufficient strength to equip item (requires 18)')))",
             "kept_gear": "AssertionError(('after the scroll', {'shield', 'plate', 'ring', 'boots', 'hood', 'staff', 'wraps'}))",
             "bare_reset": "AssertionError(('after the scroll', set()))",
+            "second_look": "AssertionError([(500, None, 110), (500, None, 110)])",
             "first_level": "AssertionError(('sign-up at level', 14, 200))",
             "plain_texts": "AssertionError('other percentages')",
             "bare_signup": "AssertionError(('sign-up', {'57a944dd': (580, 580), 'b24582f5': (540, 540)}))",

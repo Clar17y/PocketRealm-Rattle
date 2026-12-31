@@ -691,8 +691,21 @@ SELECT monster, level, item FROM (VALUES
   ('Naga Queen', 36, 'Ancient Charm')
 ) AS listed (monster, level, item);
 
--- Until the COMMIT everybody can read these rows, and nobody else can change them.
-LOCK TABLE item_templates, mob_templates, drop_tables, game_numbers IN SHARE ROW EXCLUSIVE MODE;
+-- Until the COMMIT everybody can read these rows, and nobody else can change them. As long as somebody is changing one,
+-- this waits without holding any of them, so the two cannot block each other.
+DO $$
+BEGIN
+  FOR attempt IN 1..300 LOOP
+    BEGIN
+      LOCK TABLE item_templates, mob_templates, drop_tables, game_numbers IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM pg_sleep(0.1);
+    END;
+  END LOOP;
+  RAISE EXCEPTION 'Nothing was changed. Somebody else has been changing these rows for 30 seconds.';
+END
+$$;
 
 DO $$
 DECLARE
@@ -731,7 +744,7 @@ BEGIN
   FROM (SELECT *, count(*) OVER () AS total, count(*) FILTER (WHERE missing) OVER () AS lost FROM others ORDER BY missing DESC, name, season LIMIT 10) AS shown;
   IF many > 0 THEN
     RAISE EXCEPTION 'Nothing was changed. Rows without the original values: %, among them %', many, who
-      USING HINT = CASE WHEN gone > 0 THEN 'NUMBERS.md and REPAIRS.md in realm/online tell how to add the shared numbers and the items of the raid shop.'
+      USING HINT = CASE WHEN gone > 0 THEN 'A row with another name, tier or level counts as missing. NUMBERS.md and REPAIRS.md in realm/online tell how to add the shared numbers and the items of the raid shop.'
         ELSE 'original.sql gives them the original values and discards what somebody chose.' END;
   END IF;
 END

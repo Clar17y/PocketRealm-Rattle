@@ -142,20 +142,22 @@ fn build(levels: BySkill, gear: onlinegear::Stats, attributes: onlinegrowth::Sta
 }
 
 /// combatOrchestrationService.ts:57. A missing allocation is created in this transaction.
-pub fn prepare(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, max_hp: u32) -> Work<Prepared> {
-    load(tx, player, requested_skill, Some(max_hp))
+/// The gear comes from the health's reading. A second one could find other values, because a worn item can change at any time.
+pub fn prepare(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, hp: &onlinepools::Hp) -> Work<Prepared> {
+    load(tx, player, requested_skill, hp.gear, Some(hp.max))
 }
 
 /// trainingService.ts. Town practice excludes potions and guild bonuses.
-pub fn practice(tx: &mut Tx<'_>, player: &str) -> Work<Prepared> {
-    load(tx, player, None, None)
+pub fn practice(tx: &mut Tx<'_>, player: &str, gear: onlinegear::Stats) -> Work<Prepared> {
+    load(tx, player, None, gear, None)
 }
 
-fn load(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, field_hp: Option<u32>) -> Work<Prepared> {
+fn load(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, equipment: onlinegear::Stats, field_hp: Option<u32>)
+    -> Work<Prepared>
+{
     let hand = main_hand(tx, player)?;
     let attack_skill = hand.as_deref().or(requested_skill).unwrap_or("melee").to_string();
     let progression = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?;
-    let equipment = onlinegear::stats(tx, player)?;
     let guild = if field_hp.is_some() { onlinetax::modifiers(tx, player)? } else { Default::default() };
     let template = active_template(tx, player)?;
     let points = onlinegrowth::skill_points(tx, player)?;
