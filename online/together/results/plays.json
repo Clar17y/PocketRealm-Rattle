@@ -1,7 +1,7 @@
 {
- "commit": "531d9afe35c2a50d260e13fa55c33599fc637590",
- "program": "c27a76a7b339b0c6276122aa65fcd5f2fb29823978cd9577e3ae1e9b61a02f9b",
- "later": "6f1f06a31dbf1476d23539ad28f830222d954085",
+ "commit": "d10f4b65ad49dde4ccf26134e9b72e04708771ad",
+ "program": "23df655e263cfe2ab060ee30cbf45b8b3c7cb09bc4caa61421fc26af101e135a",
+ "later": "e2cd7987a4bf57dd9d96787b65567ccd16eddcd4",
  "pairs": {
   "original-original": {
    "boss": [
@@ -1212,6 +1212,40 @@
      "good": true
     }
    ],
+   "costs": [
+    {
+     "check": "both sites take the prices of the original, and a fight between equals moves 16 points",
+     "good": true
+    },
+    {
+     "check": "both sites show the new prices",
+     "good": true
+    },
+    {
+     "check": "both sites take the new prices, and a fight between equals moves 50 points",
+     "good": true
+    },
+    {
+     "check": "a room that is fought by hand costs the price of its start",
+     "good": true
+    },
+    {
+     "check": "the next round of a boss costs what the table says when it is paid, whichever site is asked for it",
+     "good": true
+    },
+    {
+     "check": "a trip finds only caches when nothing else has a chance",
+     "good": true
+    },
+    {
+     "check": "a trip finds everything but caches when only they have no chance",
+     "good": true
+    },
+    {
+     "check": "at K-factor 0 no fight moves a rating",
+     "good": true
+    }
+   ],
    "crowd": [
     {
      "check": "nothing is lost, doubled or sold twice",
@@ -1760,6 +1794,40 @@
      "good": true
     }
    ],
+   "costs": [
+    {
+     "check": "both sites take the prices of the original, and a fight between equals moves 16 points",
+     "good": true
+    },
+    {
+     "check": "both sites show the new prices",
+     "good": true
+    },
+    {
+     "check": "both sites take the new prices, and a fight between equals moves 50 points",
+     "good": true
+    },
+    {
+     "check": "a room that is fought by hand costs the price of its start",
+     "good": true
+    },
+    {
+     "check": "the next round of a boss costs what the table says when it is paid, whichever site is asked for it",
+     "good": true
+    },
+    {
+     "check": "a trip finds only caches when nothing else has a chance",
+     "good": true
+    },
+    {
+     "check": "a trip finds everything but caches when only they have no chance",
+     "good": true
+    },
+    {
+     "check": "at K-factor 0 no fight moves a rating",
+     "good": true
+    }
+   ],
    "crowd": [
     {
      "check": "nothing is lost, doubled or sold twice",
@@ -2265,6 +2333,40 @@
     },
     {
      "check": "a new place counts at once (changed on b, read on a)",
+     "good": true
+    }
+   ],
+   "costs": [
+    {
+     "check": "both sites take the prices of the original, and a fight between equals moves 16 points",
+     "good": true
+    },
+    {
+     "check": "both sites show the new prices",
+     "good": true
+    },
+    {
+     "check": "both sites take the new prices, and a fight between equals moves 50 points",
+     "good": true
+    },
+    {
+     "check": "a room that is fought by hand costs the price of its start",
+     "good": true
+    },
+    {
+     "check": "the next round of a boss costs what the table says when it is paid, whichever site is asked for it",
+     "good": true
+    },
+    {
+     "check": "a trip finds only caches when nothing else has a chance",
+     "good": true
+    },
+    {
+     "check": "a trip finds everything but caches when only they have no chance",
+     "good": true
+    },
+    {
+     "check": "at K-factor 0 no fight moves a rating",
      "good": true
     }
    ],
@@ -2809,6 +2911,40 @@
     },
     {
      "check": "a new place counts at once (changed on b, read on a)",
+     "good": true
+    }
+   ],
+   "costs": [
+    {
+     "check": "both sites take the prices of the original, and a fight between equals moves 16 points",
+     "good": true
+    },
+    {
+     "check": "both sites show the new prices",
+     "good": true
+    },
+    {
+     "check": "both sites take the new prices, and a fight between equals moves 50 points",
+     "good": true
+    },
+    {
+     "check": "a room that is fought by hand costs the price of its start",
+     "good": true
+    },
+    {
+     "check": "the next round of a boss costs what the table says when it is paid, whichever site is asked for it",
+     "good": true
+    },
+    {
+     "check": "a trip finds only caches when nothing else has a chance",
+     "good": true
+    },
+    {
+     "check": "a trip finds everything but caches when only they have no chance",
+     "good": true
+    },
+    {
+     "check": "at K-factor 0 no fight moves a rating",
      "good": true
     }
    ],

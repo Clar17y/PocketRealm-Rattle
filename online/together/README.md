@@ -75,6 +75,7 @@ or a missing final record prevents publication.
 | `wheel` | 6 of 8 | 8 of 8 | 8 of 8 | 8 of 8 | 6 of 8 | 8 of 8 | 8 of 8 |
 | `words` | 11 of 14 | 14 of 14 | 13 of 14 | 14 of 14 | 11 of 14 | 14 of 14 | 13 of 14 |
 | `balance` | not played | not played | not played | 13 of 13 | 13 of 13 | 13 of 13 | 13 of 13 |
+| `costs` | not played | not played | not played | 8 of 8 | 8 of 8 | 8 of 8 | 8 of 8 |
 | `numbers` | not played | not played | not played | 20 of 20 | 20 of 20 | 20 of 20 | 20 of 20 |
 | `sets` | not played | not played | not played | 8 of 8 | 8 of 8 | 8 of 8 | 8 of 8 |
 
