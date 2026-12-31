@@ -4,7 +4,8 @@ import { ACTIONS, G, LIGHT, S, STYLES, THEMES, WARNED, actions, dice, gear, hero
 const C = S.EXPEDITION_CONSTANTS
 const theme = structuredClone(THEMES.find((theme) => theme.id === job.theme))
 const adds = [theme.regularAdd, theme.casterAdd]
-for (const mob of [...theme.trash, ...theme.elites, theme.miniBoss, ...theme.miniBossAdds, theme.finalBoss.mob, ...adds]) {
+const mobs = [...theme.trash, ...theme.elites, theme.miniBoss, ...theme.miniBossAdds, theme.finalBoss.mob, ...adds]
+for (const mob of mobs) {
   const row = job.mobs.find((row) => row.name === mob.name)
   mob.hp = row.hp
   Object.assign(mob.stats, {
@@ -12,6 +13,7 @@ for (const mob of [...theme.trash, ...theme.elites, theme.miniBoss, ...theme.min
     damageMin: row.damage_min, damageMax: row.damage_max,
   })
 }
+const ids = new Map(mobs.map((mob) => [mob.key, mob.key]))
 const summonPool = adds.map((mob, i) => ({
   id: `called-${i}`, mobTemplateId: mob.key, name: mob.name, prefix: null, hp: mob.hp, maxHp: mob.hp,
   stats: { ...mob.stats, hp: mob.hp, maxHp: mob.hp }, actionTemplate: mob.actionTemplate, activeEffects: [],
@@ -91,7 +93,6 @@ function round(group, foes, room, roundNumber) {
 }
 
 function cleared(team, plans) {
-  const ids = new Map([...theme.trash, ...theme.elites, theme.miniBoss, ...theme.miniBossAdds, theme.finalBoss.mob, ...adds].map((mob) => [mob.key, mob.key]))
   for (const room of G.generateExpeditionRooms(theme.tier - 1, theme, Math.random, ids)) {
     if (room.roomIndex) rest(team)
     let foes = room.mobs, warnings = []

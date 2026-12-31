@@ -20,9 +20,8 @@ ARMOUR = {
     (4, "heavy"): {"magicDefence": 6}, (4, "medium"): {"magicDefence": 3}, (4, "light"): {"health": 1, "dodge": -1},
     (5, "heavy"): {"magicDefence": 8}, (5, "medium"): {"armor": 2, "magicDefence": 3, "health": 3}, (5, "light"): {"health": 2},
 }
-# What the main number of a weapon gains, by the skill that it needs and its tier.
-WEAPONS = {"ranged": {3: 3, 4: 8, 5: 8}}
-POWER = {"ranged": "rangedPower"}
+# What the main number of a bow gains, by its tier.
+BOWS = {3: 3, 4: 8, 5: 8}
 ITEMS = {
     "Spirit Staff": {"magicPower": -4},
     "Crystal Staff": {"magicPower": 2},
@@ -97,8 +96,8 @@ def item_changes(items, recipes):
         new, key = dict(old), (item["tier"], item["weight_class"])
         if item["slot"] in SHARES and key in ARMOUR:
             new = armour(item, chests[key], item["id"] in common)
-        if item["slot"] == "main_hand" and item["required_skill"] in WEAPONS:
-            new[POWER[item["required_skill"]]] += WEAPONS[item["required_skill"]].get(item["tier"], 0)
+        if item["slot"] == "main_hand" and item["required_skill"] == "ranged":
+            new["rangedPower"] += BOWS.get(item["tier"], 0)
         for stat, value in ITEMS.get(item["name"], {}).items():
             new[stat] += value
         new = {stat: value for stat, value in new.items() if value or old.get(stat) == 0}
@@ -116,9 +115,9 @@ def share(value, slot):
     return float(max(Decimal("0.01"), (Decimal(value) * Decimal(SHARES[slot])).quantize(Decimal("0.01"), ROUND_HALF_UP)))
 
 
-def set_pieces(shop):
+def set_pieces():
     """Set, slot, name and both values of each item in the raid shop. The recorded world is older than their rows."""
-    rows = re.findall(r"\('expedition_(\w+)_(\w+)', '([^']+)', '\w+', '\1', '\2', '(.+)'\)", shop)
+    rows = re.findall(r"\('expedition_(\w+)_(\w+)', '([^']+)', '\w+', '\1', '\2', '(.+)'\)", SHOP.read_text(encoding="utf-8"))
     assert len(rows) == 5 * len(SETS)
     return [(family, slot, name, json.loads(old), {stat: share(value, slot) for stat, value in SETS[family].items()})
             for family, slot, name, old in rows]
@@ -183,7 +182,7 @@ def listed(name, columns, types, rows):
 
 def files():
     items, monsters, recipes = world().values()
-    sets = [(name, 4, old, new) for _, _, name, old, new in set_pieces(SHOP.read_text(encoding="utf-8"))]
+    sets = [(name, 4, old, new) for _, _, name, old, new in set_pieces()]
     changed_items = sorted(item_changes(items, recipes) + sets, key=lambda row: row[:2])
     changed_monsters, gear = monster_changes(monsters), loot(items, monsters, recipes)
     numbers = "\n".join(f"UPDATE game_numbers SET value = {{{i}}} WHERE key = '{key}';" for i, key in enumerate(NUMBERS))

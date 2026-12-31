@@ -35,7 +35,7 @@ def versions():
     made, common = {r["result_template_id"] for r in recipes}, make.ordinary(recipes)
     changed = {row[:2]: row[-1] for row in make.item_changes(items, recipes)}
     monsters = {row[:2]: row[5:] for row in make.monster_changes(mobs)}
-    sets = make.set_pieces(make.SHOP.read_text("utf-8"))
+    sets = make.set_pieces()
     potion = next(i for i in items if i["name"] == "Health Potion")
     for version, balanced in ("original", False), ("balanced", True):
         gear = [{**i, "rare": i["id"] in made - common,

@@ -137,10 +137,12 @@ export async function guild(people) {
 // The shared numbers of realm/online/NUMBERS.md.
 export const page = async site => (await http(site, 'GET', '/game-numbers')).json
 export const tune = (key, value) => sql('UPDATE game_numbers SET value=$2 WHERE key=$1', key, value)
-/** Makes a change and gives what both pages show as soon as nobody may use an older reading: after ten seconds and a little for the way. */
+/** No action may begin with an older reading of them: ten seconds and a little for the way. */
+export const OLDEST = 10_200
+/** Makes a change and gives what both pages show as soon as nobody may use an older reading. */
 export async function after(change) {
   await change()
-  await wait(10_200)
+  await wait(OLDEST)
   return both(page)
 }
 

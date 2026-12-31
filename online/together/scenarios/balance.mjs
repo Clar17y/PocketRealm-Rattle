@@ -1,8 +1,6 @@
 // The better balanced version is put in place and taken back while both sites play. Its page: online/balance/README.md
-import { both, check, forget, http, one, order, place, player, sql, wait } from '../world.mjs'
+import { OLDEST, both, check, forget, guild, one, order, page, place, player, sql, wait } from '../world.mjs'
 
-// No action begins with a reading that is older than ten seconds. The rest is the way there and back.
-const OLDEST = 10_200
 const FIGHTS = 4
 const NEW_CHANCE = 0.0008
 // Percent of the original's health and damage for the monsters of each raid.
@@ -59,14 +57,9 @@ export default async function () {
   // A guild with two members just below and two at the new level.
   const people = [await player('a', { name: 'Leader', level: 60, turns: 60000 })]
   for (const [i, level] of [14, 14, 15, 15].entries()) people.push(await player(i % 2 ? 'b' : 'a', { name: 'Member', level, turns: 60000 }))
-  const [leader, ...members] = people, tag = 'B' + leader.username.slice(6)
-  good(await leader.ask('a', 'POST', '/guild', { name: 'Balance ' + tag, tag }), 'guild')
-  const { id: guild } = await one('SELECT guild_id id FROM guild_members WHERE player_id=$1', leader.id)
-  await sql('UPDATE guilds SET level=10, xp=6400, treasury_turns=5000000 WHERE id=$1', guild)
-  for (const me of members) await sql("INSERT INTO guild_members (guild_id, player_id, role) VALUES ($1, $2, 'member')", guild, me.id)
-  await forget(...people.map(me => me.id))
+  const [leader, ...members] = people, home = await guild(people)
   const raid = async site => {
-    await sql('DELETE FROM guild_expeditions WHERE guild_id=$1', guild)
+    await sql('DELETE FROM guild_expeditions WHERE guild_id=$1', home)
     await sql('DELETE FROM expedition_cooldowns WHERE player_id = ANY($1)', people.map(me => me.id))
     const { expedition: { id } } = good(await leader.ask(site, 'POST', '/expedition/launch', { tier: 1 }), 'raid')
     const { theme, rooms } = await one('SELECT theme_id theme, room_definitions rooms FROM guild_expeditions WHERE id=$1', id)
@@ -79,7 +72,7 @@ export default async function () {
 
   // What both sites show: the numbers, the breastplate in the hero's backpack and one item of each set.
   const look = () => both(async site => {
-    const { numbers } = good(await http(site, 'GET', '/game-numbers'), 'numbers')
+    const { numbers } = await page(site)
     const { items } = good(await heroes[site].ask(site, 'GET', '/inventory'), 'inventory')
     const shop = good(await leader.ask(site, 'GET', '/expedition/shop'), 'shop').items
     const stats = Object.entries(items.find(item => item.template.name === 'Iron Breastplate').template.baseStats).sort()
@@ -125,18 +118,22 @@ export default async function () {
   // Both heroes keep fighting while all values change.
   let applied = false
   const busy = both(async site => {
-    const statuses = []
-    while (!applied) statuses.push((await fight(site)).status)
-    return statuses
+    const fights = []
+    while (!applied) fights.push({ begun: Date.now(), status: (await fight(site)).status, done: Date.now() })
+    return fights
   })
-  await wait(500)
-  const from = Date.now()
-  await order('balanced apply')
-  const took = Date.now() - from
-  await wait(500)
-  applied = true
-  const during = await busy
-  check('people go on playing while the values change', during.every(statuses => statuses.length > 3 && statuses.every(status => status === 200)), { took, fights: during.map(statuses => statuses.length) })
+  let begun, done
+  try {
+    await wait(500)
+    begun = Date.now()
+    await order('balanced apply')
+    done = Date.now()
+    await wait(500)
+  } finally {
+    applied = true
+  }
+  const during = await busy, meanwhile = during.map(fights => fights.filter(fight => fight.begun > begun && fight.done < done).length)
+  check('people go on playing while the values change', during.flat().every(({ status }) => status === 200) && meanwhile.every(fights => fights > 3), { took: done - begun, meanwhile })
   const changed = await state()
 
   // A season that begins later, made by the other site.
@@ -186,5 +183,5 @@ export default async function () {
     text(rest) === text({ items: 0, monsters: 0, loot: 0 }), [end, rest])
   const worn = await dress()
   check('and plate asks for nothing any more', worn.every(answer => answer === 'on'), worn)
-  await sql('DELETE FROM guild_expeditions WHERE guild_id=$1', guild)
+  await sql('DELETE FROM guild_expeditions WHERE guild_id=$1', home)
 }

@@ -69,7 +69,7 @@ class Balance(unittest.TestCase):
         changed = {row[:2]: row[-1] for row in self.items}
         gear = [(item["slot"], item["base_stats"], changed.get((item["name"], item["tier"]), item["base_stats"]))
                 for item in self.world["item_templates"] if item["slot"]]
-        gear += [(slot, old, new) for _, slot, _, old, new in make.set_pieces(make.SHOP.read_text(encoding="utf-8"))]
+        gear += [(slot, old, new) for _, slot, _, old, new in make.set_pieces()]
         before, after = {}, {}
         for slot, old, new in gear:
             before[slot] = max(before.get(slot, 0), old.get("dodge", 0))
