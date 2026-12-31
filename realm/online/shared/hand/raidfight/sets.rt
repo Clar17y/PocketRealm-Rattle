@@ -1,0 +1,41 @@
+
+/// Marks of an attack, which add up. A splash has the second one.
+pub const CRITICAL: u32 = 1;
+pub const SECOND: u32 = 2;
+
+/// A hit can land once more on an enemy that still stands. The second one has its own damage against the same armour
+/// and leaves no effect.
+fn twice(who: u32, action: u32, percent: u32, attack: Attack, foe: &mut Foe, report: &mut Report) -> u32 {
+    if foe.hp == 0 { return 0; }
+    let (lands, word) = onlinesets::again(percent, report.seed);
+    report.seed = word;
+    if !lands { return 0; }
+    let (rolled, hit, mark, last) = land(attack, word);
+    report.seed = last;
+    foe.hp = foe.hp.saturating_sub(hit);
+    report.log.push(Line { whom: foe.id, amount: hit, rolled, mark: mark.saturating_add(SECOND), ..line(ATTACK, who, action) });
+    hit
+}
+
+/// A part of a heal goes to the member with the least health, among all who stand and miss some, except the one who was
+/// just healed.
+fn splash(
+    who: usize, healed: usize, action: u32, heal: u64, party: &mut [Member], log: &mut Vec<Line>,
+) -> Result<(), &'static str> {
+    let share = onlinesets::part(heal.min(4_294_967_295) as u32, party.get(who).ok_or(LOST)?.fighter.splash);
+    if share == 0 { return Ok(()); }
+    let mut hurt: Vec<u32> = Vec::new();
+    for (i, m) in party.iter().enumerate() {
+        hurt.push(if i != healed && m.hp < m.fighter.stats.cap { m.hp } else { 0 });
+    }
+    let target = support::lowest(0, &hurt);
+    if target == 0 { return Ok(()); }
+    let patient = party.get_mut(target - 1).ok_or(LOST)?;
+    let gain = share.min(patient.fighter.stats.cap.saturating_sub(patient.hp));
+    patient.hp = patient.hp.saturating_add(gain);
+    let healer = party.get_mut(who).ok_or(LOST)?;
+    healer.healed = healer.healed.saturating_add(gain as i64);
+    healer.threat = healer.threat.saturating_add(gain as i64);
+    log.push(Line { whom: small(target - 1), amount: gain, mark: SECOND, ..line(HELP, small(who), action) });
+    Ok(())
+}

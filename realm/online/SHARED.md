@@ -172,6 +172,7 @@ A room of a raid ends when it is cleared, when the party is wiped and when the r
 `expedition:RUN:room:ROOM:player:PLAYER:combat` for the whole party, after the change is saved ([original][stats]). This key holds the stats
 of a fighter for the room and lives 7,200 seconds. A server that stops after the change can leave it there. So whoever plays the first
 round of a room deletes the keys of its fighters too. The original overwrites them in its own first round. A server that keeps such stats somewhere else uses them only for the attempt in which it wrote them.
+So servers of different kinds do not know each other's. If a member changes gear in the middle of a room, a round at the other kind of server already counts the new gear.
 
 These waiting times and limits count for all servers together:
 

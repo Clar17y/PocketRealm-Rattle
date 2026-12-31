@@ -1,9 +1,11 @@
 #![dialect(Rust)]
 
-//! Equipment, guild bonuses and resource limits belong to the room. Plans and supplies belong to the turn.
+//! Equipment, raid sets, guild bonuses and resource limits belong to the room. Plans and supplies belong to the turn.
 use crate::combat;
 use core::num::MaybeNan;
 use json::{Json, object};
+use onlinenumbers::Numbers;
+use onlinesets::Bonuses;
 use onlineworks::{Fault, Tx, Work};
 use raidfight::Fighter;
 use rows::guild_expeditions::GuildExpedition as Run;
@@ -26,7 +28,8 @@ fn pack(f: &Fighter) -> Json {
         "magicDefence": p.magic_defence, "dodge": p.dodge, "evasion": p.evasion, "low": p.low,
         "high": p.high, "speed": p.speed, "magical": p.magical, "critChance": f64::from_bits(p.crit_chance.to_bits()),
         "critDamage": f64::from_bits(p.crit_damage.to_bits()), "stamina": f.stamina, "mana": f.mana,
-        "energy": f64::from_bits(f.energy.to_bits()), "magic": f64::from_bits(f.magic.to_bits())
+        "energy": f64::from_bits(f.energy.to_bits()), "magic": f64::from_bits(f.magic.to_bits()),
+        "taunts": f.taunts, "double": f.double, "splash": f.splash
     }
 }
 
@@ -44,11 +47,26 @@ fn unpack(raw: &str, attempt: Option<&Json>) -> Option<Fighter> {
             crit_chance: real("critChance")?, crit_damage: real("critDamage")?,
         },
         stamina: field("stamina")?, mana: field("mana")?, energy: real("energy")?, magic: real("magic")?,
+        taunts: *data.get("taunts")? == Json::Flag(true), double: field("double")?, splash: field("splash")?,
     })
 }
 
+/// The bonuses of the raid sets that somebody wears, and the most health that this player can have in a raid. `most` is
+/// the maximum outside. Broken pieces give nothing.
+pub fn worn(tx: &mut Tx<'_>, id: &str, numbers: &Numbers, most: u32) -> Work<(Bonuses, u32)> {
+    let mut sets = Vec::new();
+    for row in &tx.ask("SELECT t.set_id
+        FROM player_equipment e JOIN items i ON i.id=e.item_id JOIN item_templates t ON t.id=i.template_id
+        WHERE e.player_id=$1::text AND t.set_id IS NOT NULL AND COALESCE(i.current_durability,t.max_durability,1)>0", &[&id])?
+    {
+        sets.extend(rowbase::text(row, 0)?);
+    }
+    let bonuses = Bonuses::of(&sets, numbers.percents());
+    Ok((bonuses, most.saturating_add(onlinesets::part(most, bonuses.health))))
+}
+
 /// Reuse the plan and supplies loaded with fresh stats. Only the stats survive a round.
-pub fn fighter(tx: &mut Tx<'_>, id: &str, e: &Run, first: bool)
+pub fn fighter(tx: &mut Tx<'_>, id: &str, e: &Run, first: bool, numbers: &Numbers)
     -> Work<(Fighter, Vec<onlinefighters::Slot>, Vec<Json>)>
 {
     let (now, run, room) = (tx.now, &e.id, e.current_room as u32);
@@ -65,8 +83,10 @@ pub fn fighter(tx: &mut Tx<'_>, id: &str, e: &Run, first: bool)
             }
         }
     }
-    let hp = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?.max;
-    let p = onlinefighters::prepare(tx, id, None, hp)?;
+    let most = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?.max;
+    let (sets, hp) = worn(tx, id, numbers, most)?;
+    let mut p = onlinefighters::prepare(tx, id, None, hp)?;
+    p.equipment.crit_chance += f64::from(sets.critical) / 100.0;
     let mut stats = combat::stats(hp, &p.attack_skill, p.attack_level.clamp(1,100) as u32, &p.progression.attributes, &p.equipment);
     let mut modifiers = object! {
         "damageMin": stats.low, "damageMax": stats.high, "defence": stats.defence, "magicDefence": stats.magic_defence
@@ -77,9 +97,12 @@ pub fn fighter(tx: &mut Tx<'_>, id: &str, e: &Run, first: bool)
     stats.high = get("damageMax")?;
     stats.defence = get("defence")?;
     stats.magic_defence = get("magicDefence")?;
+    let mana = p.resources.mana.regen_per_round;
     let f = Fighter {
-        stats, stamina: p.resources.stamina.max, mana: p.resources.mana.max,
-        energy: MaybeNan::new(p.resources.stamina.regen_per_round), magic: MaybeNan::new(p.resources.mana.regen_per_round),
+        stats, stamina: p.resources.stamina.max, mana: p.resources.mana.max, energy: MaybeNan::new(p.resources.stamina.regen_per_round),
+        // Every server calculates in this order, so all of them get the same fraction.
+        magic: MaybeNan::new(mana + mana * f64::from(sets.mana) / 100.0),
+        taunts: sets.taunts, double: sets.double, splash: sets.splash,
     };
     if first {
         // No original has played a round of this attempt, so what one keeps is from an earlier attempt. The key can
@@ -94,4 +117,16 @@ pub fn fighter(tx: &mut Tx<'_>, id: &str, e: &Run, first: bool)
             &[&run, &id, &room, &now.saturating_add(7_200_000), &state])?;
     }
     Ok((f, p.template, p.potions))
+}
+
+#[test]
+fn a_room_keeps_what_its_first_round_read() {
+    let row = |sets: &str| format!(
+        r#"{{"skill":2,"cap":132,"attack":20,"accuracy":21,"defence":30,"magicDefence":31,"dodge":4,"evasion":5,"low":6,"high":17,"speed":8,"magical":1,"critChance":0.15,"critDamage":1.5,"stamina":120,"mana":90,"energy":11.4,"magic":5.9225{sets}}}"#
+    );
+    for sets in [r#","taunts":false,"double":0,"splash":0"#, r#","taunts":true,"double":15,"splash":30"#] {
+        assert_eq!(onlineparts::encode(&pack(&unpack(&row(sets), None).unwrap())), row(sets));
+    }
+    // This one is from an older program, so the room reads everything anew.
+    assert!(unpack(&row(""), None).is_none());
 }

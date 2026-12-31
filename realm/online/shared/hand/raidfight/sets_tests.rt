@@ -1,0 +1,105 @@
+
+use super::{ATTACK, COUNTER, HEAL_ALLY, REGENERATION, Report, SECOND, assault, land, lasting, mend, next, twice};
+
+#[test]
+fn a_counter_with_four_pieces_of_vanguard_works_like_a_taunt() {
+    for taunts in [false, true] {
+        let mut party = [member(500), member(500)];
+        party[0].slots = vec![rotations::plain(DEFEND)];
+        party[1].slots = vec![rotations::plain(COUNTER)];
+        party[1].fighter.taunts = taunts;
+        let mut foes = vec![foe(0, 0).unwrap()];
+        let report = advance(&Room { theme: 0, hazard: false, calls: calls(0) }, 1, &mut foes, &mut party, 9).unwrap();
+        let targets: Vec<_> = report.log.iter().filter(|l| l.kind == super::STRUCK).map(|l| l.whom).collect();
+        assert_eq!(targets, [u32::from(taunts)]);
+        assert_eq!((party[0].threat, party[1].threat), (0, if taunts { 1000 } else { 0 }));
+    }
+}
+
+/// A spider that no single round can fell.
+fn rock() -> Foe { super::foe(0, Enemy { cap: 100_000, ..enemy(0, 0).unwrap() }) }
+
+fn report(trial: u32) -> Report { Report { rounds: 1, seed: trial % 204 * 21_000_000, log: Vec::new() } }
+
+#[test]
+fn a_second_hit_is_drawn_like_the_first() {
+    let attack = (20, 1, 10, 30, 100, 5, fp(0), fp(0));
+    for trial in 0..200 {
+        let (mut foe, mut now) = (rock(), report(trial));
+        let seed = now.seed;
+        assert_eq!(twice(3, 9, 0, attack, &mut foe, &mut now), 0);
+        assert_eq!((now.seed, foe.hp, now.log.len()), (seed, 100_000, 0));
+        let (rolled, hit, mark, last) = land(attack, next(seed));
+        assert_eq!(twice(3, 9, 100, attack, &mut foe, &mut now), hit);
+        assert_eq!((now.seed, foe.hp, now.log.len()), (last, 100_000 - hit, 1));
+        let l = now.log[0];
+        assert_eq!((l.kind, l.who, l.what, l.whom, l.amount, l.rolled, l.mark), (ATTACK, 3, 9, 0, hit, rolled, SECOND + mark));
+        assert_eq!((l.word, l.score, l.avoid), (0, 0, 0));
+        foe.hp = 0;
+        assert_eq!(twice(3, 9, 100, attack, &mut foe, &mut now), 0);
+        assert_eq!((now.seed, now.log.len()), (last, 1));
+    }
+}
+
+#[test]
+fn a_second_hit_counts_but_leaves_no_effect() {
+    let (mut landed, mut missed) = (0, 0);
+    for action in 0..rotations::COUNT {
+        let Some(effect) = onlinetactics::effect(action).filter(|e| e.debuff && !e.always) else { continue };
+        for trial in 0..30 {
+            let mut hero = member(125);
+            hero.fighter.stats.accuracy = 30;
+            hero.fighter.double = 100;
+            let (mut foes, mut now) = (vec![rock()], report(action * 37 + trial));
+            assault(0, action, &mut hero, &mut foes, &mut now).unwrap();
+            let hits: Vec<u32> = now.log.iter().map(|l| l.amount).filter(|&amount| amount > 0).collect();
+            assert_eq!(u64::from(100_000 - foes[0].hp), hero.dealt);
+            assert_eq!((hero.dealt, hero.threat), (u64::from(hits.iter().sum::<u32>()), 2 * i64::from(hits.iter().sum::<u32>())));
+            if hits.is_empty() {
+                assert_eq!((now.log.len(), foes[0].active.len()), (1, 0));
+                missed += 1;
+                continue;
+            }
+            landed += 1;
+            assert_eq!((hits.len(), now.log.len(), foes[0].active.len()), (2, 2, 1));
+            assert_eq!(foes[0].active[0].bite, lasting(effect.flat, effect.percent, hits[0]));
+        }
+    }
+    assert!(landed > 100 && missed > 0);
+}
+
+/// Four members with room for 125 health. The second one heals and gives half of it away.
+fn healing(hps: [u32; 4], action: u32, ally: u32, alone: bool) -> ([u32; 4], Vec<(u32, u32, u32)>) {
+    let mut party = hps.map(member);
+    party[1].fighter.splash = 50;
+    party[1].ally = ally;
+    let mut log = Vec::new();
+    mend(1, action, alone, &mut party, &mut log).unwrap();
+    let gained: u32 = log.iter().map(|l| l.amount).sum();
+    assert_eq!((party[1].healed, party[1].threat), (i64::from(gained), i64::from(gained)));
+    assert!(log.iter().all(|l| l.kind == super::HELP && l.who == 1 && l.what == action));
+    ([0, 1, 2, 3].map(|i| party[i].hp), log.iter().map(|l| (l.whom, l.amount, l.mark)).collect())
+}
+
+#[test]
+fn a_heal_reaches_the_weakest_other_member() {
+    let minor = rotations::lookup("minor_heal");
+    for (hps, action, ally, alone, after, told) in [
+        ([100, 90, 50, 80], HEAL_ALLY, 2, false, [100, 90, 87, 98], vec![(2, 37, 0), (3, 18, SECOND)]),
+        // The healer too, and the first of equals.
+        ([100, 30, 50, 80], HEAL_ALLY, 2, false, [100, 48, 87, 80], vec![(2, 37, 0), (1, 18, SECOND)]),
+        ([80, 90, 50, 80], HEAL_ALLY, 2, false, [98, 90, 87, 80], vec![(2, 37, 0), (0, 18, SECOND)]),
+        ([80, 90, 50, 80], minor, 2, false, [80, 115, 62, 80], vec![(1, 25, 0), (2, 12, SECOND)]),
+        // No more than what is missing, also after a heal that restored nothing.
+        ([120, 125, 50, 125], HEAL_ALLY, 2, false, [125, 125, 87, 125], vec![(2, 37, 0), (0, 5, SECOND)]),
+        ([80, 125, 125, 125], HEAL_ALLY, 2, false, [98, 125, 125, 125], vec![(0, 18, SECOND)]),
+        // Nobody else is hurt, or nobody else stands.
+        ([125, 130, 50, 125], HEAL_ALLY, 2, false, [125, 130, 87, 125], vec![(2, 37, 0)]),
+        ([0, 125, 50, 0], HEAL_ALLY, 2, false, [0, 125, 87, 0], vec![(2, 37, 0)]),
+        // In place of a refused potion, and an action that restores nothing at once.
+        ([80, 90, 50, 80], HEAL_ALLY, 2, true, [80, 125, 50, 80], vec![(1, 35, 0)]),
+        ([80, 90, 50, 80], REGENERATION, 2, false, [80, 90, 50, 80], vec![]),
+    ] {
+        assert_eq!(healing(hps, action, ally, alone), (after, told), "{hps:?} {action}");
+    }
+}

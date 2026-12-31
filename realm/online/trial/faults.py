@@ -118,6 +118,17 @@ CASES = {
         "kept_gear": ("scroll", r"AssertionError\(\('after the scroll', \{.*'plate'.*\}\)\)"),
         "bare_reset": ("scroll", r"AssertionError\(\('after the scroll', set\(\)\)\)"),
     },
+    "raid_sets.py": {
+        "plain_texts": ("texts", r"AssertionError\('other percentages'\)"),
+        "bare_signup": ("health", r"AssertionError\(\('sign-up', \{.*: \(580, 580\).*\}\)\)"),
+        "broken_sets": ("health", r"AssertionError\(\('sign-up', \{.*: \(675, 675\).*\}\)\)"),
+        "old_health": ("health", r"AssertionError\(\('a round', \{.*: \(7\d\d, 725\).*\}\)\)"),
+        "full_return": ("health", r"AssertionError\(\('the return', \(174, 580\)\)\)"),
+        "new_sets": ("kept", r"AssertionError\(\('the same room', \d+, 0\)\)"),
+        "program_sets": ("fights", r"AssertionError\(\('heals', 100, \[.*, 45\)\]\)\)"),
+        "no_mana": ("fights", r"AssertionError\(\('mana', 100, 33\)\)"),
+        "no_crit": ("fights", r"AssertionError\(\('critical', \d+, \d+, \d+\)\)"),
+    },
     "repairs.py": {
         "plain_gear": ("caches", r"AssertionError\(\('(uncommon|rare|epic|legendary)', None, False\)\)"),
         "epic_rolls": ("caches", r"AssertionError\(\('common', \(\(.*\)\), False\)\)"),
@@ -240,9 +251,13 @@ def change(path, text):
         return either(text, "silent_check", "onlinenumbers::numbers(&base.ask(onlinenumbers::ROWS, &[])?)?.1", "Vec::new()")
     if path == "parts/world/src/travel.rt":
         return either(text, "fixed_road", "onlinenumbers::read(tx)?", "Numbers::default()")
-    if path in ("parts/rounds/src/expedition.rt", "parts/rounds/src/admin.rt"):
-        return either(text, "first_level" if path.endswith("expedition.rt") else "first_bots", "onlinenumbers::read(tx)?",
-                      "onlinenumbers::Numbers::default()")
+    if path == "parts/rounds/src/admin.rt":
+        return either(text, "first_bots", "onlinenumbers::read(tx)?", "onlinenumbers::Numbers::default()")
+    if path == "parts/rounds/src/expedition.rt":
+        for fault, place in (("bare_signup", "let most = "), ("full_return", "m.max_hp = ")):
+            most = "raid_stats::worn(tx, &self.player, &numbers, hp.max)?.1 as i32"
+            text = replace(text, place + most, f'{place}if {switch(fault)} {{ hp.max as i32 }} else {{ {most} }}')
+        return either(text, "first_level", "numbers.least_level(e.tier as u32)", "onlinenumbers::Numbers::default().least_level(e.tier as u32)")
     if path == "parts/people/src/duel.rt":
         beaten = "!other.bot && !pvp::credited(fight.outcome)"
         text = replace(text, "let [dealt, received] = fight.damage;",
@@ -268,6 +283,7 @@ def change(path, text):
                                     f'else if {switch("permanent_first")} {{ {replace(query, "BY name,season_id", "BY name,season_id NULLS FIRST")} }} '
                                     f'else if {switch("other_twin")} {{ {replace(query, "season_id,id", "season_id,id DESC")} }} '
                                     f'else {{ {query} }})')
+        text = either(text, "plain_texts", "onlinenumbers::read(tx)?", "onlinenumbers::Numbers::default()")
         found = "found.remove(piece.name)"
         text = replace(text, found, f'{found}.or_else(|| ({switch("unlisted")}).then(|| Template {{ id: String::new(), wear: 0, stats: object! {{}} }}))')
         return replace(text, "is_soulbound: true, ..Default::default()", "is_soulbound: true, "
@@ -280,6 +296,10 @@ def change(path, text):
                                     f'else {{ {query} }})')
         return text
     if path == "parts/rounds/src/raid_party.rt":
+        text = either(text, "program_sets", "onlinenumbers::read(tx)?", "onlinenumbers::Numbers::default()")
+        # The number stays in the statement, which has a place for it.
+        text = replace(text, "&(m.threat as f64 / 2.0),&most]", f'&(m.threat as f64 / 2.0),&if {switch("old_health")} {{ None }} else {{ Some(most) }}]')
+        text = replace(text, "max_hp=$11::integer", "max_hp=COALESCE($11::integer,max_hp)")
         text = either(text, "program_foes", "own(mob, theme, id)?", "raid::enemy(theme, id).ok_or(Fault::BadRow)?")
         return either(text, "program_guards", "own(mob, theme, code)?", "raid::enemy(theme, code).ok_or(Fault::BadRow)?")
     if path == "turns/src/lib.rt":
@@ -326,6 +346,11 @@ def change(path, text):
     if path == "parts/rounds/src/raid_stats.rt":
         attempt = 'data.get("attempt") != attempt'
         text = replace(text, attempt, f'!({switch("old_clothes")}) && {attempt}')
+        text = either(text, "new_sets", "!first", "false")
+        text = either(text, "no_crit", "f64::from(sets.critical) / 100.0", "0.0")
+        text = either(text, "no_mana", "mana * f64::from(sets.mana) / 100.0", "0.0")
+        query = '"SELECT t.set_id' + text.split('"SELECT t.set_id', 1)[1].split('"', 1)[0] + '"'
+        text = either(text, "broken_sets", query, replace(query, ",1)>0", ",1)>=0"))
         first = "tx.forget(abroad(e, id));"
         text = replace(text, first, f'if !({switch("earlier_clothes")}) {{ {first} }}')
         return replace(text, "abroad(e, id)).collect()", f'abroad(e, id)).filter(|_| !({switch("kept_clothes")})).collect()')

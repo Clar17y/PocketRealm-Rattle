@@ -7,17 +7,24 @@ use std::collections::HashMap;
 
 const SLOTS: [&str; 5] = ["head", "chest", "gloves", "legs", "boots"];
 
-/// Three sets with a piece for each of `SLOTS`. The bonuses for two and four pieces are only a text.
-struct Set { id: &'static str, names: [&'static str; 5], two: &'static str, four: &'static str }
+/// Three sets with a piece for each of `SLOTS`.
+struct Set { id: &'static str, names: [&'static str; 5] }
 
 const SETS: [Set; 3] = [
-    Set { id: "vanguard", two: "+10% max HP", four: "Counter triggers AoE taunt",
-        names: ["Vanguard Helm", "Vanguard Cuirass", "Vanguard Gauntlets", "Vanguard Greaves", "Vanguard Sabatons"] },
-    Set { id: "sharpshooter", two: "+10% crit chance", four: "15% double-hit",
+    Set { id: "vanguard", names: ["Vanguard Helm", "Vanguard Cuirass", "Vanguard Gauntlets", "Vanguard Greaves", "Vanguard Sabatons"] },
+    Set { id: "sharpshooter",
         names: ["Sharpshooter Hood", "Sharpshooter Vest", "Sharpshooter Bracers", "Sharpshooter Leggings", "Sharpshooter Treads"] },
-    Set { id: "arcanist", two: "+15% mana regen", four: "Heal splash 30% to lowest HP",
-        names: ["Arcanist Circlet", "Arcanist Robes", "Arcanist Wraps", "Arcanist Trousers", "Arcanist Slippers"] },
+    Set { id: "arcanist", names: ["Arcanist Circlet", "Arcanist Robes", "Arcanist Wraps", "Arcanist Trousers", "Arcanist Slippers"] },
 ];
+
+/// The bonuses for two and for four pieces of a set, with the percentages of the table.
+fn promises(set: &str, [health, critical, double, mana, splash]: [u32; 5]) -> [String; 2] {
+    match set {
+        "vanguard" => [format!("+{health}% max HP"), "Counter triggers AoE taunt".into()],
+        "sharpshooter" => [format!("+{critical}% crit chance"), format!("{double}% double-hit")],
+        _ => [format!("+{mana}% mana regen"), format!("Heal splash {splash}% to lowest HP")],
+    }
+}
 
 struct Piece { set: &'static Set, name: &'static str, slot: &'static str, price: u32 }
 
@@ -59,10 +66,14 @@ pub fn visit(tx: &mut Tx<'_>, player: &str, buy: Option<&str>, request: &str) ->
     let season = rowbase::text(row, 2)?;
     let Some(id) = buy else {
         let mut found = templates(tx, season.as_deref())?;
+        let percents = onlinenumbers::read(tx)?.percents();
         // Nobody can buy an item without a template.
-        let items = pieces().filter_map(|piece| found.remove(piece.name).map(|template| object! {
-            "id": piece.id(), "setId": piece.set.id, "name": piece.name, "slot": piece.slot, "tokenCost": piece.price,
-            "setBonus2pc": piece.set.two, "setBonus4pc": piece.set.four, "stats": template.stats
+        let items = pieces().filter_map(|piece| found.remove(piece.name).map(|template| {
+            let [two, four] = promises(piece.set.id, percents);
+            object! {
+                "id": piece.id(), "setId": piece.set.id, "name": piece.name, "slot": piece.slot, "tokenCost": piece.price,
+                "setBonus2pc": two, "setBonus4pc": four, "stats": template.stats
+            }
         })).collect();
         return Ok(json(200, &object! { "items": Json::List(items), "tokens": f64::from(balance) }));
     };
@@ -97,4 +108,11 @@ fn sets_and_prices() {
     assert_eq!(all.first().map(|(id, price)| (id.as_str(), *price)), Some(("vanguard_head", 80)));
     assert_eq!(all.get(8).map(|(id, price)| (id.as_str(), *price)), Some(("sharpshooter_legs", 100)));
     assert!(sold("Arcanist Slippers", "boots") && !sold("Arcanist Slippers", "head") && !sold("Iron Boots", "boots"));
+}
+
+#[test]
+fn the_texts_name_the_percentages_of_the_table() {
+    let texts = SETS.map(|set| promises(set.id, [1, 2, 3, 4, 5]));
+    assert_eq!(texts, [["+1% max HP", "Counter triggers AoE taunt"], ["+2% crit chance", "3% double-hit"],
+        ["+4% mana regen", "Heal splash 5% to lowest HP"]].map(|pair| pair.map(String::from)));
 }

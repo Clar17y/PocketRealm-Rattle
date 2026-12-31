@@ -1,19 +1,17 @@
 // A guild raid with members of both sites. Each step comes due while both sites are asked for it.
-import { KINDS, both, check, forget, one, player, sql, until, wait, watch } from '../world.mjs'
+import { KINDS, both, check, guild, one, player, sql, until, wait, watch } from '../world.mjs'
 
 const STEPS = 7
 
 export default async function () {
   const people = []
   for (let i = 0; i < 5; i++) people.push(await player(i % 2 ? 'b' : 'a', { name: 'Raider', level: 40, turns: 60000 }))
-  const [leader, ...others] = people, tag = 'R' + leader.username.slice(6)
-  const founded = await leader.ask('a', 'POST', '/guild', { name: 'Raiders ' + tag, tag })
-  const { id: guild } = await one('SELECT guild_id id FROM guild_members WHERE player_id=$1', leader.id)
-  await sql('UPDATE guilds SET level=10, xp=6400, treasury_turns=200000 WHERE id=$1', guild)
-  for (const me of others) await sql("INSERT INTO guild_members (guild_id, player_id, role) VALUES ($1, $2, 'member')", guild, me.id)
-  await forget(...people.map(me => me.id))
+  // Several monsters of a room can shake the ground in the same round. That would fell a party of the usual health at once.
+  await sql(`UPDATE players SET attributes='{"vitality":150}' WHERE id = ANY($1)`, people.map(me => me.id))
+  const [leader, ...others] = people
+  await guild(people)
   const launched = await leader.ask('a', 'POST', '/expedition/launch', { tier: 1 }), id = launched.json?.expedition?.id
-  if (!id) throw Error(`no raid: ${founded.status} ${launched.status} ${JSON.stringify(launched.json)}`)
+  if (!id) throw Error(`no raid: ${launched.status} ${JSON.stringify(launched.json)}`)
   for (const me of people) await me.ask(me.home, 'POST', `/expedition/${id}/signup`, {})
   const { n } = await one('SELECT count(*)::int n FROM guild_expedition_members WHERE expedition_id=$1', id)
   check('members of both sites sign up', n === 5, n)

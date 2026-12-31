@@ -21,7 +21,9 @@ from online.reference import lab
 from online.sandbox import PG_IMAGE, REDIS_IMAGE, CommandError, Services, _run, container, local_docker
 
 HERE = Path(__file__).resolve().parent
-NUMBERS = HERE.parents[1] / "realm/online/numbers.sql"
+NUMBERS, SHOP = (HERE.parents[1] / "realm/online" / name for name in ("numbers.sql", "raid_shop.sql"))
+# The original does not know the table that these change.
+NEWER = {"numbers", "sets"}
 PORTS = {"a": 4000, "b": 4001}
 KINDS = ("original", "later", "rattle")
 # A later version has the original's packages, so its image needs no network.
@@ -40,8 +42,7 @@ def scenarios():
 
 
 def playable(kinds):
-    """The original does not know the table that `numbers` changes."""
-    return [name for name in scenarios() if name != "numbers" or "original" not in kinds]
+    return [name for name in scenarios() if name not in NEWER or "original" not in kinds]
 
 
 def later(docker, game, name):
@@ -109,7 +110,7 @@ def main(argv=None):
     if unknown := set(names) - set(scenarios()):
         parser.error("unknown scenario " + ", ".join(sorted(unknown)))
     if not set(names) <= set(playable(kinds.values())):
-        parser.error("the original cannot play `numbers`, `later` can")
+        parser.error("the original cannot play " + " and ".join(f"`{name}`" for name in sorted(NEWER)) + ", `later` can")
     if "rattle" in kinds.values() and not opt.server:
         parser.error("`rattle` needs --server PROGRAM")
     if "later" in kinds.values() and not opt.later:
@@ -136,6 +137,8 @@ def main(argv=None):
         files = {"together/" + path.relative_to(HERE).as_posix(): path.read_bytes() for path in HERE.rglob("*.mjs")}
         _run(*inside, "tar", "-xf", "-", "-C", "/game", data=lab.tar(files), timeout=60)
         _run(*inside, "node", "-r", "tsx/cjs", "packages/database/prisma/seed.ts", timeout=300)
+        # The seed deletes all items and does not know those of the raid shop.
+        service.sql(SHOP.read_bytes(), timeout=60)
         servers = {name: stack.enter_context(server(docker, kind, PORTS[name], network, opt, image)) for name, kind in kinds.items()}
         # The older scenarios expect the same of a later version as of the original.
         code = play([*inside, "env", "KINDS=" + " ".join(kinds.values()).replace("later", "original"), "node", "together/run.mjs", *names],

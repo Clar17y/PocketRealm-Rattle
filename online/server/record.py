@@ -12,7 +12,7 @@ import sys
 import bot_replay
 import controls
 from steps import (ARCHIVES, COMPARE, CUTS, HERE, PROGRAMS, REALM, RECOVERY, RESULTS, ROOT, SERVER_TREES, STEPS, WITH_POSTGRES,
-                   bot_catalogue, catalogue, digest, expected, inputs, named, read, sources, stated, statement_counts,
+                   bot_catalogue, catalogue, digest, expected, inputs, later_catalogue, named, read, sources, stated, statement_counts,
                    ticket_steps, trial_cases, trials)
 
 
@@ -379,7 +379,7 @@ def capture(step, path, before):
         result = named.decode(text)
     elif step == "replay":
         groups = expected()
-        result = replay(text.splitlines(), groups, catalogue(groups))
+        result = replay(text.splitlines(), groups, catalogue(groups) | later_catalogue())
     else:
         result = {"trials": trial_results, "compare": comparison, "bot": bot_results, "faults": faults}[step](text)
     return seal({"input": before, "log": digest(path), **ran, "result": result})
@@ -492,7 +492,7 @@ def baseline():
     return {"scale": read(RESULTS / "scale-sample.json"), "sample": sample, "world": int(world), "season": int(season), "capacity": int(capacity),
             "website": digest(RESULTS / "website-sample.json"), "bootstrap": bootstrap_expected(),
             "observations": digest(RESULTS / "observations.json"), "storm_history": list(map(list, prior)),
-            "client": sources(), "suites": suites, "bot": bot_catalogue(), "tickets": ticket_steps(), "routes": route_count(routes),
+            "client": sources(), "suites": suites, "later": later_catalogue(), "bot": bot_catalogue(), "tickets": ticket_steps(), "routes": route_count(routes),
             "differences": digest(named.DEFAULT), "fields": len(named.names(groups)), "changed": sum(bool(g["fields"]) for g in groups),
             "plan": controls.plan(), "template": digest(HERE / "REPORT.in.md")}
 
@@ -554,7 +554,7 @@ def main(command, *args):
         for file, words in COMPARE.items():
             print(file, *words)
     elif command == "suites":
-        suites = catalogue(expected())
+        suites = catalogue(expected()) | later_catalogue()
         # A fresh process also prevents private rows and live admission counters leaking between suites.
         print(*suites, sep="\n")
     elif command == "capture":

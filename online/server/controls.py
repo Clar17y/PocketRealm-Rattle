@@ -127,13 +127,16 @@ EDITS = {
     # Each new exit of `road` has goals of its own, so the hand proofs of the loop stay as they are.
     "shared/numbers": {
         "bar.most": (" && up <= MOST", ""),
-        "level.inside": (" && 1 <= whole", ""),
+        "whole.inside": (" && lowest <= whole", ""),
         "points.within": ("if down <= level { down } else { level }", "down"),
         "road.ambushes": ("let mut hits", "if turns == 1 { return (Vec::new(), next(seed)); }\n    let mut hits"),
         "road.order": ("let mut hits", "if turns == 1 { return (vec![2], next(seed)); }\n    let mut hits"),
         "road.word": ("let mut hits", "if turns == 0 { return (Vec::new(), bar); }\n    let mut hits"),
     },
     "shared/pools": {"projected.exact": ("{ stored }", "{ 0 }"), "projected.bounded": ("{ cap }", "{ stored }")},
+    "shared/sets": {"part.exact": ("/ 100)", "/ 101)"),
+                    "part.bound": (".min(whole as u64)", ".min(4_294_967_295)"),
+                    "again.exact": ("(false, seed)", "(false, next(seed))")},
     "turns": {"known.bound": ("31_535_990_000", "31_536_000_000"),
               "known.same": ("{ elapsed }", "{ 0 }"),
               "known.full": ("31_535_990_000", "31_535_980_000"),

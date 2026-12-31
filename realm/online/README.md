@@ -52,6 +52,7 @@ the rule packages reached through BUILD labels including test dependencies, and 
 | [https](https/CONTRACT.md) | Shared trust roots, HTTPS deadlines, destination checks and bounded queues for the API process |
 | [link](link/CONTRACT.md) | The Redis of a [shared world](SHARED.md): questions, notices and what the other servers say |
 | [shared/numbers](shared/numbers/CONTRACT.md) | The [numbers](NUMBERS.md) that all servers of one database read from a table, the road that uses them, and what gear asks for |
+| [shared/sets](shared/sets/CONTRACT.md) | What two and four pieces of a [raid set](NUMBERS.md#bonuses-of-a-raid-set) give in a guild raid |
 | [app payments](app/src/payments.rt) and [shared/champion](shared/champion/CONTRACT.md) | Checkout, confirmation and the grant shared with webhooks and administrator actions |
 | [push](push/CONTRACT.md) | Select opted-in devices, encrypt each browser message, send it and remove expired subscriptions |
 | [parts/discord](parts/discord/CONTRACT.md) | Player links, bot requests, community XP, support tickets and notification receipts |

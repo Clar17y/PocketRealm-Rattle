@@ -9615,6 +9615,49 @@
     ]
   },
   {
+    "suite": "walk-guild-26",
+    "step": "85-sweep",
+    "reason": "After the sign-up a member put on gear with less health, so there are 20 points more than the maximum. In the original a heal takes them away and counts as -20. Here nobody begins a round with more.",
+    "reference": "NUMBERS.md, Nobody begins a round with more health than this maximum.",
+    "fields": [
+      {
+        "path": "/rows/2/after/expedition_attempt_logs/0/participants/1/totalHealing",
+        "table": "guild_expeditions",
+        "primaryKey": {
+          "id": "a39d1127-c0d7-441f-a7e1-9a667887f858"
+        },
+        "expected": -20,
+        "actual": 0
+      }
+    ]
+  },
+  {
+    "suite": "walk-guild-26",
+    "step": "98-abandon",
+    "reason": "After the sign-up a member put on gear with less health, so there are 20 points more than the maximum. In the original a heal takes them away and counts as -20. Here nobody begins a round with more.",
+    "reference": "NUMBERS.md, Nobody begins a round with more health than this maximum.",
+    "fields": [
+      {
+        "path": "/rows/2/before/expedition_attempt_logs/0/participants/1/totalHealing",
+        "table": "guild_expeditions",
+        "primaryKey": {
+          "id": "a39d1127-c0d7-441f-a7e1-9a667887f858"
+        },
+        "expected": -20,
+        "actual": 0
+      },
+      {
+        "path": "/rows/2/after/expedition_attempt_logs/0/participants/1/totalHealing",
+        "table": "guild_expeditions",
+        "primaryKey": {
+          "id": "a39d1127-c0d7-441f-a7e1-9a667887f858"
+        },
+        "expected": -20,
+        "actual": 0
+      }
+    ]
+  },
+  {
     "suite": "conquest",
     "step": "tokens-a",
     "reason": "The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one.",

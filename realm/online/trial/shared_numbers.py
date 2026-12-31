@@ -23,7 +23,9 @@ import world
 CHANCE = "EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN"
 TIERS = tuple(f"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.{tier}" for tier in (1, 2, 3))
 ARMOR, WEAPON = (f"EQUIPMENT_CONSTANTS.{kind}_ATTRIBUTE_PER_LEVEL" for kind in ("ARMOR", "WEAPON"))
-ORIGINAL = {CHANCE: 0.04, TIERS[0]: 10, TIERS[1]: 16, TIERS[2]: 23, ARMOR: 0, WEAPON: 0}
+SETS = tuple(f"EXPEDITION_SET_CONSTANTS.{bonus}_PERCENT" for bonus in (
+    "VANGUARD_MAX_HP", "SHARPSHOOTER_CRIT_CHANCE", "SHARPSHOOTER_DOUBLE_HIT", "ARCANIST_MANA_REGEN", "ARCANIST_HEAL_SPLASH"))
+ORIGINAL = {CHANCE: 0.04, TIERS[0]: 10, TIERS[1]: 16, TIERS[2]: 23, ARMOR: 0, WEAPON: 0, **dict(zip(SETS, (10, 10, 15, 15, 30)))}
 PAGE = "/api/v1/game-numbers"
 RAID = "/api/v1/expedition/"
 WOOD, TOWN = player(210), player(242)
@@ -72,7 +74,7 @@ def page(program):
         with table():
             assert shown() == ORIGINAL
             for key, values in ((CHANCE, (0, 0.03, 0.15)), (TIERS[0], (1, 15, 95)), (TIERS[1], (95,)), (TIERS[2], (1,)),
-                                (ARMOR, (0.75, 1)), (WEAPON, (0.5, 1))):
+                                (ARMOR, (0.75, 1)), (WEAPON, (0.5, 1)), *((key, (0, 55, 100)) for key in SETS)):
                 for value in values:
                     change(key, value)
                     assert shown() == ORIGINAL | {key: value}
@@ -81,7 +83,8 @@ def page(program):
             sql("ALTER TABLE game_numbers DROP CONSTRAINT game_numbers_value_allowed")
             strange = "'NaN'", "'Infinity'", "'-Infinity'"
             for key, values in ((CHANCE, (-1e-9, 0.15000001, *strange)), (TIERS[0], (0, 0.5, 10.5, 96, -10, 2**32 + 15, *strange)),
-                                (ARMOR, (-1e-9, 1.00000001, *strange)), (WEAPON, (-1e-9, 1.00000001, *strange))):
+                                (ARMOR, (-1e-9, 1.00000001, *strange)), (WEAPON, (-1e-9, 1.00000001, *strange)),
+                                *((key, (-1, 12.5, 101, 2**32 + 12, *strange)) for key in SETS)):
                 for value in values:
                     change(key, value)
                     assert shown() == ORIGINAL, (key, value)
@@ -273,13 +276,18 @@ def arm(room, **numbers):
             UPDATE guild_expedition_members SET current_hp=max_hp,current_stamina=max_stamina,is_knocked_out=false,active_effects='[]'""")
 
 
-def fight(s, path, who):
-    """The blows of one round, those of the party and those of the monsters. A lost attempt keeps its rounds elsewhere."""
+def phases(s, path, who):
+    """What happened in one round. A lost attempt keeps its rounds elsewhere."""
     status, body, _ = s.ask("POST", path + "/force-round", who, {})
     assert status == 200, (status, body)
-    phases = json.loads(sql("""SELECT COALESCE(round_summaries->-1,expedition_attempt_logs->-1->'roundLogs'->-1)->'phases'
-                               FROM guild_expeditions""")[0][0])
-    return phases["playerAttacks"], [target for deed in phases["mobActions"] for target in deed["targets"]], phases["outcome"]
+    return json.loads(sql("""SELECT COALESCE(round_summaries->-1,expedition_attempt_logs->-1->'roundLogs'->-1)->'phases'
+                             FROM guild_expeditions""")[0][0])
+
+
+def fight(s, path, who):
+    """The blows of one round, those of the party and those of the monsters."""
+    told = phases(s, path, who)
+    return told["playerAttacks"], [target for deed in told["mobActions"] for target in deed["targets"]], told["outcome"]
 
 
 def blows(program):

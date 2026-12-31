@@ -56,7 +56,8 @@ Bots for testing a raid are five levels above the required level, and nobody is 
 4. Read before the first action. After that no action may begin with a reading that is older than ten seconds. If a reading fails, keep the last one and try again within ten seconds. A server with several threads or processes may do this in each of them. Its [answer for the website](#the-answer-for-the-website) can then show a new number up to ten seconds before all its actions use it.
 5. An action uses one reading from its beginning to its end.
 
-With the numbers of the original in the table the game is exactly the original's.
+With the numbers of the original in the table the game is exactly the original's, apart from the [raid sets](#bonuses-of-a-raid-set): the original only
+promises their bonuses.
 
 ## What has already begun
 
@@ -167,8 +168,11 @@ If the server has no such answer, the website shows its own.
 ## How it is checked
 
 - The scene [`numbers`](../../online/together/scenarios/numbers.mjs) changes the table and the rows while two servers play, for every pair of the Rattle server and a later original. The [laboratory](../../online/together/README.md) has the results.
+- The scene [`sets`](../../online/together/scenarios/sets.mjs) does the same with the bonuses of the raid sets.
+- The later original recorded [a whole raid](../../online/reference/later/README.md) in raid sets. The Rattle server plays it again without a difference.
+- [raid_sets.py](trial/raid_sets.py) fights raids with other percentages, half a set, broken gear and gear that is exchanged on the way.
 - [shared_numbers.py](trial/shared_numbers.py) plays roads, sign-ups, raids and gear on the Rattle server alone: without the table, with each limit, with forbidden and missing values, and with other rows in the middle of a raid.
-- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value on this page: a road has exactly the ambushes of its dice, and chances, levels and points stay within their limits. Tests compare the exact chances, levels and points.
+- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value on this page: a road has exactly the ambushes of its dice, and chances, levels and points stay within their limits. Tests compare the exact chances, levels and points. The parts of a number for the raid sets and the draw for a second hit have [proofs](shared/sets/CONTRACT.md) too.
 
 ## What this does not do
 

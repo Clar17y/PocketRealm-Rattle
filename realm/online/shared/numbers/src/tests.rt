@@ -10,6 +10,7 @@ fn written(value: &json::Json) -> String {
 
 const ARMOR: &str = "EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL";
 const WEAPON: &str = "EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL";
+const SETS: [&str; 5] = ["VANGUARD_MAX_HP", "SHARPSHOOTER_CRIT_CHANCE", "SHARPSHOOTER_DOUBLE_HIT", "ARCANIST_MANA_REGEN", "ARCANIST_HEAL_SPLASH"];
 
 fn below(word: u32, chance: f64) -> bool { f64::from(word) / 4_294_967_296.0 < chance }
 
@@ -39,9 +40,11 @@ fn a_bar_parts_the_draws_exactly_at_its_chance() {
 fn numbers_outside_the_page_have_no_meaning() {
     let above = f64::from_bits(0.15f64.to_bits() + 1);
     for chance in [above, 0.5, 1.0, 1e300, f64::INFINITY, f64::NAN, f64::NEG_INFINITY, -5e-324, -0.04] { assert_eq!(bar(chance), None, "{chance}"); }
-    for n in 1..=95u32 { assert_eq!(level(f64::from(n)), Some(n)); }
-    for value in [0.0, 0.5, 0.999, 1.5, 94.999, 95.5, 96.0, 1e300, f64::INFINITY, f64::NAN, f64::NEG_INFINITY, -1.0, -10.0] {
-        assert_eq!(level(value), None, "{value}");
+    for (lowest, highest) in [(1, 95), (0, 100), (7, 7)] {
+        for n in 0..=200u32 { assert_eq!(whole(f64::from(n), lowest, highest), (lowest..=highest).contains(&n).then_some(n), "{n}"); }
+        for value in [0.5, 0.999, 1.5, 7.5, 94.999, 95.5, 99.999, 100.5, 1e300, f64::INFINITY, f64::NAN, f64::NEG_INFINITY, -1.0, -10.0] {
+            assert_eq!(whole(value, lowest, highest), None, "{value}");
+        }
     }
 }
 
@@ -70,7 +73,7 @@ fn a_road_draws_once_for_each_turn() {
 #[test]
 fn a_reading_keeps_the_original_for_everything_else() {
     let original = Numbers::default();
-    let answer = r#"{"EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN":0.04,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1":10,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.2":16,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.3":23,"EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL":0,"EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL":0}"#;
+    let answer = r#"{"EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN":0.04,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1":10,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.2":16,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.3":23,"EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL":0,"EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL":0,"EXPEDITION_SET_CONSTANTS.VANGUARD_MAX_HP_PERCENT":10,"EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_CRIT_CHANCE_PERCENT":10,"EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_DOUBLE_HIT_PERCENT":15,"EXPEDITION_SET_CONSTANTS.ARCANIST_MANA_REGEN_PERCENT":15,"EXPEDITION_SET_CONSTANTS.ARCANIST_HEAL_SPLASH_PERCENT":30}"#;
     assert_eq!(written(&original.shown()), answer);
     let mut numbers = original;
     let ambush = "EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN";
@@ -84,15 +87,30 @@ fn a_reading_keeps_the_original_for_everything_else() {
     for key in [ARMOR, WEAPON] {
         for share in [-5e-324, 1.0 + f64::EPSILON, 22.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] { assert!(!numbers.set(key, share), "{key} {share}"); }
     }
+    for set in SETS {
+        for percent in [-1.0, 0.5, 100.5, 101.0, f64::NAN, f64::INFINITY] {
+            assert!(!numbers.set(&format!("EXPEDITION_SET_CONSTANTS.{set}_PERCENT"), percent), "{set} {percent}");
+        }
+    }
     assert_eq!(numbers, original);
     assert!(numbers.set(ambush, 0.03));
     assert!(numbers.set(&format!("{tier}1"), 15.0));
     assert!(numbers.set(&format!("{tier}3"), 95.0));
     assert_eq!([1, 2, 3].map(|n| numbers.least_level(n)), [15, 16, 95]);
     assert_eq!(numbers.road(1000, 5), road(1000, bar(0.03).unwrap(), 5));
-    assert_eq!(written(&numbers.shown()), answer.replace("0.04", "0.03").replace(":10", ":15").replace(":23", ":95"));
+    let changed = answer.replace("0.04", "0.03").replace("TIER.1\":10", "TIER.1\":15").replace(":23", ":95");
+    assert_eq!(written(&numbers.shown()), changed);
     assert!(numbers.set(ARMOR, 0.75) && numbers.set(WEAPON, 1.0));
-    assert!(written(&numbers.shown()).ends_with(r#"ARMOR_ATTRIBUTE_PER_LEVEL":0.75,"EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL":1}"#));
+    let changed = changed.replace("ARMOR_ATTRIBUTE_PER_LEVEL\":0", "ARMOR_ATTRIBUTE_PER_LEVEL\":0.75")
+        .replace("WEAPON_ATTRIBUTE_PER_LEVEL\":0", "WEAPON_ATTRIBUTE_PER_LEVEL\":1");
+    assert_eq!(written(&numbers.shown()), changed);
+    assert_eq!(numbers.percents(), [10, 10, 15, 15, 30]);
+    for (set, percent) in SETS.into_iter().zip([0.0, 1.0, 50.0, 99.0, 100.0]) {
+        assert!(numbers.set(&format!("EXPEDITION_SET_CONSTANTS.{set}_PERCENT"), percent), "{set}");
+    }
+    assert_eq!(numbers.percents(), [0, 1, 50, 99, 100]);
+    assert_eq!(written(&numbers.shown()), changed.replace("HP_PERCENT\":10", "HP_PERCENT\":0").replace("CHANCE_PERCENT\":10", "CHANCE_PERCENT\":1")
+        .replace("HIT_PERCENT\":15", "HIT_PERCENT\":50").replace("REGEN_PERCENT\":15", "REGEN_PERCENT\":99").replace("SPLASH_PERCENT\":30", "SPLASH_PERCENT\":100"));
 }
 
 /// The points are those of the product of two doubles. In four of these cases it is a bit below the whole number that a person expects.

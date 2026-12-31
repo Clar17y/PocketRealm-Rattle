@@ -30,6 +30,16 @@ VALUES
     'Points per required level that armor asks for: strength for heavy, dexterity for medium, intelligence for light'),
   ('EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL', 0, 0, 1, false,
     'The same for weapons: strength for melee, dexterity for ranged, intelligence for magic'),
+  ('EXPEDITION_SET_CONSTANTS.VANGUARD_MAX_HP_PERCENT', 10, 0, 100, true,
+    'Two pieces of Vanguard: percent more maximum health'),
+  ('EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_CRIT_CHANCE_PERCENT', 10, 0, 100, true,
+    'Two pieces of Sharpshooter: percentage points more chance of a critical hit'),
+  ('EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_DOUBLE_HIT_PERCENT', 15, 0, 100, true,
+    'Four pieces of Sharpshooter: chance that a hit lands twice'),
+  ('EXPEDITION_SET_CONSTANTS.ARCANIST_MANA_REGEN_PERCENT', 15, 0, 100, true,
+    'Two pieces of Arcanist: percent more mana back each round'),
+  ('EXPEDITION_SET_CONSTANTS.ARCANIST_HEAL_SPLASH_PERCENT', 30, 0, 100, true,
+    'Four pieces of Arcanist: percent of a heal that a second member gets'),
   ('STATIC_DATA_REVISION', 0, 0, 9007199254740991, true,
     'Not for editing. Grows with every change of zones, monsters, items, loot or recipes');
 
