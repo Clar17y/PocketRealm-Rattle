@@ -15,8 +15,8 @@ Since 31 December 2026 the server also runs on Render, in [one world](#several-s
 original and with the server written in Blood. The database is at Neon, Redis at Upstash, the website on Vercel and the
 mail service is Resend. **We tested it there with one character only,** on all three servers in turn. Many players, the
 restore of a backup, a database role for the server alone, a letter to a real mailbox, payments, push and Discord are
-untried there. The advice below also draws on the providers' documentation and the original's deployment guide. Check
-the current
+untried there. The logs are unpublished. The advice below also draws on the providers' documentation and the original's
+deployment guide. Check the current
 [Render service settings](https://render.com/docs/web-services),
 [Neon connection options](https://neon.com/docs/connect/connection-pooling) and
 [Vercel monorepo settings](https://vercel.com/docs/monorepos) before deployment.
@@ -635,9 +635,10 @@ cards and notices after restarting. Keep the bot stopped on a restored test copy
 ## Several servers for one world
 
 Several servers can play in one world at the same time. They have one database and one Redis, and each has its own
-website. Each can be this server, the original or another one that follows the same rules, such as
-[the server written in Blood](https://github.com/Clar17y/pocketrealm-blood).
-[One world, several servers](SHARED.md) has these rules, and says what stays on one website.
+website. Each can be this server, the original or another one written for the same rules, such as
+[the server written in Blood](https://github.com/Clar17y/pocketrealm-blood). The plays of two servers that this
+repository describes had only the first two kinds. [One world, several servers](SHARED.md) has these rules, and says
+what stays on one website.
 
 1. Run one Redis, version 6.2 or newer, near the servers. It needs TLS 1.3 and a password. Whoever has the password can
    speak for every server, so let nobody else reach it. For a private CA add its certificate to the file of `SSL_CERT_FILE`.
