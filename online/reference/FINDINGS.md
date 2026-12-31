@@ -96,6 +96,11 @@ Source paths below are relative to `apps/api/src/` at the pinned revision.
   only. The shop therefore shows **96** while the membership row records **86**.
   Guild XP reaches 225 and renown stays at 17. See
   `services/expeditionRoundService.ts:684-706` and `services/expeditionLootService.ts:151-164`.
+* In `walk-guild-26` a member changes a vest with 20 health for a coat without any after the sign-up. The row
+  keeps the old maximum of 224 for every rest, while the fight works out 204. So in `85-sweep` this member
+  begins above the maximum, and Regeneration in the first round takes 20 points away. No line of the log tells it, but
+  the attempt ends with `totalHealing: -20`. See `services/expeditionTransitionService.ts:85-89`,
+  `services/expeditionRoundService.ts:132-149` and `packages/game-engine/src/combat/combatHelpers.ts:143-147`.
 * In `brews`, both potion rotations defend in rounds 2 through 5, then attack
   in round 6. With an empty stack the first action falls back to defence and
   the attack comes in round 2. The first successful forge spends luck but keeps

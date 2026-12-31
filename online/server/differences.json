@@ -9617,7 +9617,7 @@
   {
     "suite": "walk-guild-26",
     "step": "85-sweep",
-    "reason": "After the sign-up a member put on gear with less health, so there are 20 points more than the maximum. In the original a heal takes them away and counts as -20. Here nobody begins a round with more.",
+    "reason": "After the sign-up a member put on gear with less health, so there are 20 points more than the maximum. In the original Regeneration takes them away and counts as -20. Here nobody begins a round with more.",
     "reference": "NUMBERS.md, Nobody begins a round with more health than this maximum.",
     "fields": [
       {
@@ -9634,7 +9634,7 @@
   {
     "suite": "walk-guild-26",
     "step": "98-abandon",
-    "reason": "After the sign-up a member put on gear with less health, so there are 20 points more than the maximum. In the original a heal takes them away and counts as -20. Here nobody begins a round with more.",
+    "reason": "After the sign-up a member put on gear with less health, so there are 20 points more than the maximum. In the original Regeneration takes them away and counts as -20. Here nobody begins a round with more.",
     "reference": "NUMBERS.md, Nobody begins a round with more health than this maximum.",
     "fields": [
       {

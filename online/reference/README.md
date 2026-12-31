@@ -12,6 +12,7 @@ of [random walks](#random-walks) and of what they found, and a replay of the fir
 image for speed tests. See the [route matrix](COVERAGE.md) for outcomes and the
 [contract](CONTRACT.md) for scenario checks. The [speed tests](measurements/README.md)
 use a separate workload and can compare two servers.
+A rule that this version of the original lacks was recorded with [a later one](later/README.md).
 
 ## Run from the Rattle repository root
 
