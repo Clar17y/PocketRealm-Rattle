@@ -10,10 +10,11 @@ from contextlib import contextmanager
 from hashlib import md5
 import json
 from pathlib import Path
+import subprocess
 from uuid import UUID
 
 from awards import seed_shop_items
-from check import database_check, dice, ids, player, put_many, run_tests, server, sql, standstill, token
+from check import PSQL, database_check, dice, ids, player, put_many, run_tests, server, sql, standstill, token
 from faults import fresh_players
 import rounds
 import rows
@@ -254,6 +255,10 @@ def monsters(program):
     # The new table comes with the numbers that every server had built in, for each row of these monsters.
     with table():
         assert stored(None) == before and stored("frost") == {name: before[name] for name in frost}, "raid rows"
+        # A second run stops at the table, also in a psql that goes on after an error. What the host has changed stays.
+        sql("UPDATE mob_templates SET hp=hp+1 WHERE is_expedition_mob")
+        again = subprocess.run([*PSQL, "-v", "ON_ERROR_STOP=0"], input=Path("numbers.sql").read_bytes(), capture_output=True, timeout=60)
+        assert b"already exists" in again.stderr and stored(None) == {name: [hp + 1, *rest] for name, (hp, *rest) in before.items()}, "a second run"
 
 
 def arm(room, **numbers):

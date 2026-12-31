@@ -40,7 +40,7 @@ type, so a fight gives what the rules say. `online check` reports an unknown amo
 The numbers of a raid monster come from its row ([the contract](../../NUMBERS.md)), and a room keeps those that it was made with.
 The rules in `realm/raidfight` know the original's 32 monsters by number. `raidfight/rows.sed` therefore gives every foe its own numbers
 and every room those of the two kinds that a boss can call. The names, the patterns and all formulas stay as they are, with their proofs.
-A foe with more than a million health is refused.
+A last boss with more than a million health is refused, as before.
 
 ## Tests
 

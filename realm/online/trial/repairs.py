@@ -10,12 +10,13 @@ from pathlib import Path
 from check import database_check, dice, player, put, run_tests, server, sql, standstill, token, until
 from faults import fresh_players
 import rows
-from world import A, NOW, trip, wolves
+from world import A, NOW, ZONE, trip, wolves
 
-# What the wolves hide: the kinds of bonuses for the slot, and what the item has without them.
+# What the caches hide, in the order in which a draw finds it: the kinds of bonuses for the slot, and what the item has without them.
 GEAR = {
     "belt": (("armor", "magicDefence", "health", "luck", "inventorySlots"), {"armor": 20, "health": 50}),
     "sword": (("attack", "critChance", "critDamage", "accuracy", "luck"), {"attack": 30}),
+    "boots": (("dodge", "armor", "magicDefence", "luck"), {"dodge": 20, "armor": 10}),
 }
 CRITICAL = {"critChance": (0.03, 0.05), "critDamage": (0.10, 0.20)}
 # The share of each rarity in 101 caches. Its place is its number of rolls.
@@ -27,18 +28,25 @@ EVENT = 0.0001
 
 
 def den():
-    """Every hidden cache holds one of two bound items of the wolves, because the meadow has no gems. No event is a boss."""
+    """Every hidden cache holds a bound item of the wolves or the bears, because the meadow has no gems. No event is a boss.
+    The bears come first among the recipes and in the meadow, but not among the families."""
     fresh_players()
     wolves()
     sql(f"""
         UPDATE mob_templates SET is_boss=false;
+        INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large) VALUES ('bears','Bears','Cave','Cave','Cave');
+        INSERT INTO mob_family_members(mob_family_id,mob_template_id,role) VALUES ('bears','alpha','boss'),('bears','wolf','trash');
+        DELETE FROM zone_mob_families;
+        INSERT INTO zone_mob_families(zone_id,mob_family_id,min_size,max_size) VALUES ('{ZONE}','bears','small','small'),('{ZONE}','wolves','small','small');
         DELETE FROM crafting_recipes; DELETE FROM item_templates WHERE id='fang';
         INSERT INTO item_templates(id,name,item_type,slot,max_durability,base_stats) VALUES
             ('stone','Stone','resource',NULL,1,'{{}}'),
+            ('boots','Bear Boots','armor','boots',40,'{json.dumps(GEAR["boots"][1])}'),
             ('belt','Wolf Belt','armor','belt',40,'{json.dumps(GEAR["belt"][1])}'),
             ('sword','Wolf Sword','weapon','main_hand',40,'{json.dumps(GEAR["sword"][1])}');
         INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,soulbound,mob_family_id,turn_cost,materials,xp_reward)
-            SELECT 'hidden '||id,'weaponsmithing',1,id,true,'wolves',1,'[]',1 FROM item_templates WHERE id IN ('belt','sword') ORDER BY id;
+            SELECT 'hidden '||item,'weaponsmithing',1,item,true,family,1,'[]',1
+                FROM (VALUES ('boots','bears'),('belt','wolves'),('sword','wolves')) AS hidden(item,family);
     """)
 
 
@@ -71,7 +79,7 @@ def bonus(stats):
 def foretold(number, events):
     """The items of a trip's caches, from its dice alone. Before them each turn takes four draws, and a fifth until one finds an event.
     Then the family of a cache takes one, and an event or a node takes two. A cache draws for an item beside its gems,
-    for the recipe in stored order, for the rarity, and twice for each roll."""
+    for the recipe, for the rarity, and twice for each roll."""
     dealt = dice(int(player(1000 + number)[-8:], 16))
 
     def draw(times):
@@ -100,7 +108,8 @@ def caches(program):
     den()
     seen = {False: Counter(), True: Counter()}
     with server(standstill(program), WORKERS=2) as s:
-        for number in range(80):
+        # The last two hold a legendary item each.
+        for number in (*range(80), 263, 458):
             full = number % 4 == 3
             sql(f"""DELETE FROM items WHERE owner_id='{A}';
                     INSERT INTO items(id,owner_id,template_id) SELECT 'stone'||n,'{A}','stone' FROM generate_series(1,{24 if full else 1}) n""")
@@ -125,6 +134,7 @@ def caches(program):
             saved = sql(f"""SELECT template_id,rarity,coalesce(bonus_stats::text,'null') FROM items
                             WHERE owner_id='{A}' AND template_id<>'stone' AND current_durability=40 AND max_durability=40""")
             assert Counter((name, rarity, bonus(json.loads(stats))) for name, rarity, stats in saved) == kept, saved
+    assert set(seen[False] | seen[True]) == set(RARITIES), ("rarities", seen)
     print("Items in the backpack and after a wait", *(dict(counts) for counts in seen.values()))
 
 

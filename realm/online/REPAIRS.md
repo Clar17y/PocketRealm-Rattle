@@ -9,7 +9,7 @@ A hidden cache can hold an item of a soulbound recipe. The game draws its rarity
 bonuses that every other item of this rarity has. A legendary sword from a cache is an ordinary sword with a golden name.
 
 1. A weapon or a piece of armour gets as many bonus rolls as its rarity says: none for common, then one, two, three, and four for legendary. A roll follows the rules of gear from monsters.
-2. The order of the draws is: the recipe, the rarity, then for each roll the kind of the bonus and its size.
+2. The order of the draws is: the recipe, the rarity, then for each roll the kind of the bonus and its size. The recipes stand in the stored order of their families, and in their own stored order within a family.
 3. The bonuses are saved with the item, also if it has to wait for space in the backpack.
 4. A cache that would be empty gives a spare item. The answer names it among the new items, like every other one.
 

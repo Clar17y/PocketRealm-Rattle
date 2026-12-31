@@ -9026,7 +9026,7 @@
   {
     "suite": "expedition",
     "step": "expedition-shop-purchase-success",
-    "reason": "The recording makes a row for this one item. The bonuses are in the row, and the bought item has none of its own.",
+    "reason": "The recording makes a row for this one item. The bonuses are in the row, and the bought item has none of its own. This row names two that no worn item counts.",
     "reference": "REPAIRS.md, A bought item is epic and bound, has twice the durability of its row, and has no bonuses of its own.",
     "fields": [
       {
@@ -11518,7 +11518,7 @@
     "suite": "push-matches",
     "step": "winner",
     "reason": "The original saved the win and then failed. The server returns the saved match, counts the win and sends the defender's notice. The cooldown agrees.",
-    "reference": "parts/people/CONTRACT.md, A saved human victory in `push-matches` also returns 200 where the original returned 500.",
+    "reference": "REPAIRS.md, The win counts for achievements, for quests and for the contract of the winner's guild.",
     "fields": [
       {
         "path": "/responses/0/status",

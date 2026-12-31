@@ -122,11 +122,13 @@ damage and the kind of damage come from `mob_templates`.
 
 The right row has `is_expedition_mob`, the name of the monster and the `season_id` of the guild. If the season of the guild has no such row,
 take the one without a season. The original's starting data has one for each of the 32 monsters, and it has to stay: without it the Rattle server cannot make the rooms.
-It also refuses a fight against a monster with more than a million health.
+It also refuses a fight against a last boss with more than a million health. `online check` reports every monster with more, or with none.
+The kind of damage is only stored and shown. Whether armour or magic defence stops a blow depends on the attack.
 
 Before this page every server had these numbers built in, and the rows had no effect on a raid. The migration and
 [numbers.sql](numbers.sql) write the built-in numbers into the rows once, those of the seasons included. So raids stay as they are,
 also in a database whose rows were different. This raises the revision, so older copies no longer count.
+A raid that is already under way goes on with the numbers in its rooms. An older Rattle server did not read them, so on such a database finish open raids first.
 
 ## The answer for the website
 
@@ -138,7 +140,7 @@ If the server has no such answer, the website shows its own.
 
 - The scene [`numbers`](../../online/together/scenarios/numbers.mjs) changes the table and the rows while two servers play, for every pair of the Rattle server and a later original. The [laboratory](../../online/together/README.md) has the results.
 - [shared_numbers.py](trial/shared_numbers.py) plays roads, sign-ups, raids and gear on the Rattle server alone: without the table, with each limit, with forbidden and missing values, and with other rows in the middle of a raid.
-- The rules for chances, levels, roads and points are [proved](shared/numbers/CONTRACT.md) for every value on this page.
+- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value on this page: a road has exactly the ambushes of its dice, and chances, levels and points stay within their limits. Tests compare the exact chances, levels and points.
 
 ## What this does not do
 

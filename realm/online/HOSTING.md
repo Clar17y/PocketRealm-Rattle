@@ -122,7 +122,7 @@ That commit knows neither the [shared numbers](NUMBERS.md#the-table) nor the
 If you don't use that one, add them once with these two files:
 
 ```sh
-psql -v ON_ERROR_STOP=1 -1 -f realm/online/numbers.sql -f realm/online/raid_shop.sql \
+psql -v ON_ERROR_STOP=1 -f realm/online/numbers.sql -f realm/online/raid_shop.sql \
   'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
 ```
 

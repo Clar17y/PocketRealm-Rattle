@@ -58,7 +58,7 @@ struct Pack<'a> {
 
 impl Pack<'_> {
     fn equipment(&mut self, tx: &mut Tx<'_>, zone: &str, family: Option<&str>, luck: f64) -> Work<Option<(String, String, Json)>> {
-        // The original names no order. PostgreSQL answers it family by family, so with this order the same draw means the same item.
+        // The original names no order. PostgreSQL answered it family by family in our tests, so with this order the same draw means the same item.
         let recipes = tx.ask("SELECT t.id,t.name,t.item_type,t.max_durability,t.slot,t.base_stats::text FROM crafting_recipes r
             JOIN item_templates t ON t.id=r.result_template_id JOIN mob_families f ON f.id=r.mob_family_id WHERE r.soulbound AND
             (f.id=$1::text OR ($1::text IS NULL AND f.id IN

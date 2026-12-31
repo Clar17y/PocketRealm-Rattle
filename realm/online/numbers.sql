@@ -1,5 +1,7 @@
 -- The table of NUMBERS.md for a database that no TypeScript server migrates. That server's own migration
--- makes the same table. Keys, limits and original values are explained there.
+-- makes the same table. Keys, limits and original values are explained there. A second run changes nothing.
+BEGIN;
+
 CREATE TABLE "game_numbers" (
   "key" VARCHAR(100) NOT NULL,
   "value" DOUBLE PRECISION NOT NULL,
@@ -120,3 +122,5 @@ FROM (VALUES
   ('The Rot Heart', 1400, 26, 20, 22, 4, 18, 32, 'magic')
 ) AS "used" ("name", "hp", "accuracy", "defence", "magic_defence", "evasion", "damage_min", "damage_max", "damage_type")
 WHERE "mob"."is_expedition_mob" AND "mob"."name" = "used"."name";
+
+COMMIT;

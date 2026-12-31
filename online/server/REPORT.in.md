@@ -200,13 +200,14 @@ with one too few. Sixty of them put plate on and take their points back in the s
 The original gives gear from hidden caches a rarity without its bonuses, and its raid shop sells nothing. A win over another
 player in the Arena ends in an error and counts for nothing. A later version repairs all three, and this server does
 [the same](../../realm/online/REPAIRS.md). The replay runs without the rows of the raid shop, so its list is empty there.
-No recorded cache holds such gear. The recorded wins over players have the credit now, as a named difference.
+No recorded cache holds such gear. Two recordings have a win over another player. In `push-matches` the replay shows the
+achievement and the notice, and `challenge-revenge-b-vs-a` shows only the saved answer. All are named differences.
 
-[Three trials](../../realm/online/trial/repairs.py) look at the caches and the shop. The first works out from the dice of 80 long trips
+[Three trials](../../realm/online/trial/repairs.py) look at the caches and the shop. The first works out from the dice of 82 long trips
 which items with which bonuses their caches hold, and compares the answers and the rows. In the second two players, one of them
 in a season, buy all fifteen items. Names, prices and texts must be the ones that the original recorded, the bonuses those of
-the rows. The third runs the start check. @@REPAIR_FAULTS@@ of the runtime faults below belong to these three. Two more belong to the
-Arena, one for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
+the rows. The third runs the start check. @@REPAIR_FAULTS@@ of the runtime faults below belong to these three. Three more belong to the
+Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
 (`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)).
 
 ### Trials and faults

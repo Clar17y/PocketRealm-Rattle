@@ -35,6 +35,7 @@ CASES = {
         "expired": ("fallback", r"AssertionError\(\('character_level', 500, .*'INTERNAL_ERROR'.*\)\)"),
         "link": ("registration", r"AssertionError\(500\)"),
         "unpaid_win": ("guild_credit", r"AssertionError\(\[\['0'\], \['1'\]\]\)"),
+        "idle_quests": ("guild_credit", r"AssertionError\(\('quests', 2, .*\)\)"),
     },
     "payments.py": {
         "lost_grant": ("farewell", r"AssertionError\('lost grant during shutdown'\)"),
@@ -122,6 +123,7 @@ CASES = {
         "epic_rolls": ("caches", r"AssertionError\(\('common', \(\(.*\)\), False\)\)"),
         "no_slot": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
         "last_recipe": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
+        "first_recipe": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
         "bare_waiting": ("caches", r"AssertionError\(\('(uncommon|rare|epic|legendary)', None, True\)\)"),
         "untold_spare": ("caches", r"AssertionError\('a spare item without its name'\)"),
         "unlisted": ("shop", r"AssertionError\('an item without a row'\)"),
@@ -245,6 +247,9 @@ def change(path, text):
         beaten = "!other.bot && !pvp::credited(fight.outcome)"
         text = replace(text, "let [dealt, received] = fight.damage;",
                        f'if {switch("unpaid_win")} && {beaten} {{ return Ok(done); }}\n    let [dealt, received] = fight.damage;')
+        for quest in ('onlineprogress::track(tx, id, "pvp_wins", 1, &onlineprogress::Metadata::default())?;',
+                      'onlineprogress::track(tx, id, "pvp_damage", amount, &onlineprogress::Metadata::default())?;'):
+            text = replace(text, quest, f'if !({switch("idle_quests")} && {beaten}) {{ {quest} }}')
         notice = "onlinenews::notify_player(tx, target, onlinenews::Notice::Attack(bout.name))?;"
         return replace(text, notice, f'if !({switch("unheard_loser")} && {beaten}) {{ {notice} }}')
     if path == "parts/world/src/cache.rt":
@@ -253,6 +258,7 @@ def change(path, text):
         text = either(text, "no_slot", "slot.as_deref()", "None")
         recipes = '"SELECT t.id,t.name,t.item_type' + text.split('"SELECT t.id,t.name,t.item_type', 1)[1].split('"', 1)[0] + '"'
         text = either(text, "last_recipe", recipes, replace(recipes, "r.ctid", "r.ctid DESC"))
+        text = either(text, "first_recipe", recipes, replace(recipes, "f.ctid,", ""))
         text = either(text, "bare_waiting", "self.overflow.push(item)", "self.overflow.push(Pending { bonus_stats: None, ..item })")
         named = "self.granted.new_item_ids.push(onlinebag::keep(tx, self.player, &item)?)"
         return either(text, "untold_spare", named, f"if family.is_some() {{ {named} }} else {{ onlinebag::keep(tx, self.player, &item)?; }}")
