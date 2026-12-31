@@ -136,7 +136,8 @@ SIGTERM and SIGINT close the listener and end all live sessions at once, a waiti
 packet. The board closes once no HTTP request is pending and the main thread has collected and
 handled every payment pool reply, including those for disconnected buyers. In a shared world it also waits
 for accepted chat and pin jobs, their questions to other websites and their membership reads. Traffic
-from other websites alone does not hold the board open. The loop exits when board workers,
+from other websites alone does not hold the board open. An action that still waits then, such as one of a player
+who has left, is done if the database answers before its 8 seconds are over. The loop exits when board workers,
 push and the [mail sender](../mail/CONTRACT.md) finish and all clients disconnect, or after 20 seconds.
 Timeouts and shutdown can cut replies short. The sender drops queued letters and shares the deadline for its delivery.
 

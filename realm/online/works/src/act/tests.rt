@@ -9,13 +9,13 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU32, Ordering};
 use storageclient::Address;
 
-type Log = Arc<Mutex<Vec<String>>>;
+pub(crate) type Log = Arc<Mutex<Vec<String>>>;
 
 fn note(log: &Log, line: &str) { log.lock().unwrap().push(line.to_string()); }
 
 /// What becomes of the first COMMIT.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum End { Saved, Clash, AnswerLost, Undone, Silence }
+pub(crate) enum End { Saved, Clash, AnswerLost, Undone, Silence }
 
 fn message(kind: u8, body: &[u8]) -> Vec<u8> {
     let mut out = vec![kind];
@@ -44,24 +44,30 @@ fn part(stream: &mut TcpStream) -> Option<Vec<u8>> {
     Some(body)
 }
 
-/// As much of PostgreSQL as an action of this file needs.
-struct Postgres { log: Log, end: End, commits: AtomicU32 }
+/// The database at a port of this computer.
+pub(crate) fn source(port: u16) -> Source {
+    let address = Address {
+        host: "127.0.0.1".into(), port, user: "u".into(), password: "p".into(),
+        database: "d".into(), secure: false, authorities: String::new(), bound: false,
+    };
+    Source::new(&address, Limits { kept: 0, ..Limits::default() }).unwrap()
+}
+
+/// As much of PostgreSQL as an action of these tests needs.
+pub(crate) struct Postgres { log: Log, end: End, commits: AtomicU32 }
 
 struct Session { status: u8, strict: bool, last: String }
 
 impl Postgres {
-    fn start(log: &Log, end: End) -> Source {
+    pub(crate) fn start(log: &Log, end: End) -> Source {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = Address {
-            host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), user: "u".into(), password: "p".into(),
-            database: "d".into(), secure: false, authorities: String::new(), bound: false,
-        };
+        let source = source(listener.local_addr().unwrap().port());
         let server = Arc::new(Self { log: log.clone(), end, commits: AtomicU32::new(0) });
         thread::spawn(move || while let Ok((stream, _)) = listener.accept() {
             let server = server.clone();
             thread::spawn(move || server.serve(stream));
         });
-        Source::new(&address, Limits { kept: 0, ..Limits::default() }).unwrap()
+        source
     }
 
     fn serve(&self, mut stream: TcpStream) -> Option<()> {

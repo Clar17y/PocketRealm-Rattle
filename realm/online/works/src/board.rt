@@ -201,10 +201,16 @@ impl Board {
         })
     }
 
-    /// Takes nothing new. What waits is still done.
+    /// Takes nothing new. What waits is still done, or `sweep` refuses it when it is late.
     pub fn close(&self) {
         self.waiting.lock().unwrap().open = false;
         self.news.notify_all();
+    }
+
+    /// Nothing waits, and nothing comes any more.
+    fn over(&self) -> bool {
+        let waiting = self.waiting.lock().unwrap();
+        !waiting.open && waiting.jobs.is_empty()
     }
 
     fn millis(&self) -> u64 { (self.start.elapsed().as_millis() as u64).saturating_add(1) }
@@ -254,7 +260,7 @@ fn work(board: &Board, source: &Source, clock: &Clock) {
                     board.alive();
                 }
                 Err(_) => {
-                    if !board.waiting.lock().unwrap().open { return; }
+                    if board.over() { return; }
                     thread::sleep(pause);
                     pause = (pause * 2).min(Duration::from_secs(2));
                     continue;
@@ -269,7 +275,8 @@ fn work(board: &Board, source: &Source, clock: &Clock) {
         } else {
             perform(&*act, &mut base, source, clock, since)
         };
-        if base.is_none() { board.pulse.connected.fetch_sub(1, Ordering::SeqCst); } else { board.alive(); }
+        // Nobody has asked the database for a late one.
+        if base.is_none() { board.pulse.connected.fetch_sub(1, Ordering::SeqCst); } else if !late { board.alive(); }
         answer(act, tell, result);
         board.done(&keys);
     }
