@@ -147,7 +147,8 @@ export default async function () {
     before[0] === 'chest,main_hand,off_hand' && status === 200 && effect.refundedPoints === 90 && text(after) === '["off_hand","off_hand"]'), scrolls)
 
   const undress = () => sql('UPDATE player_equipment SET item_id=NULL WHERE player_id = ANY($1)', everybody)
-  // Putting plate on at one site and using the scroll at the other. The one or the other starts a little later, so both orders happen.
+  // Putting plate on at one site and using the scroll at the other. One of them starts later. The pause grows with the
+  // rounds, so both orders happen on a busy computer too.
   const orders = {}
   let kept = 0
   for (let round = 0; round < ROUNDS; round++) {
@@ -157,7 +158,7 @@ export default async function () {
     await sql('UPDATE player_quest_state SET quest_tokens=40 WHERE player_id = ANY($1)', everybody)
     const [here, there] = round % 2 ? ['a', 'b'] : ['b', 'a']
     await Promise.all(heroes.map(async (me, i) => {
-      const late = 3 * (i - 4.5), [put, reset] = await Promise.all([
+      const late = 3 * (round + 1) * (i - 4.5), [put, reset] = await Promise.all([
         wait(Math.max(0, -late)).then(() => wear(here, me, 'chest')), wait(Math.max(0, late)).then(() => read(there, me))])
       const order = `${put} / ${reset.status}`
       orders[order] = (orders[order] ?? 0) + 1
