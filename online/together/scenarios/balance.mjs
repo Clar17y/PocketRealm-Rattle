@@ -14,7 +14,7 @@ const good = ({ status, json }, what) => {
 }
 /** What the database says to `balanced.sql`, without the place in the file. */
 const refusal = () => order('balanced apply').then(() => 'nothing', error => error.message.replace(/ CONTEXT: .*/, ''))
-const REFUSED = 'balanced apply: refused ERROR: P0001: Nothing was changed. Rows without the original values: '
+const REFUSED = 'balanced apply: refused ERROR: Nothing was changed. Rows without the original values: '
 const TAKE_BACK = ' HINT: original.sql gives them the original values and discards what somebody chose.'
 
 /** Everything that the two files can change, except in one season. */

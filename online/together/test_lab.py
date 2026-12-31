@@ -74,7 +74,7 @@ class Laboratory(unittest.TestCase):
         service = Mock()
         self.assertEqual(lab.applied(service, "balanced"), "done")
         self.assertEqual(lab.applied(service, "numbers"), "refused 'numbers'")
-        service.sql.assert_called_once_with(lab.FILES["balanced"].read_bytes(), timeout=60)
+        service.sql.assert_called_once_with(b"\\set VERBOSITY default\n" + lab.FILES["balanced"].read_bytes(), timeout=60)
         service.sql.side_effect = lab.CommandError("ERROR:  Nothing was changed\nHINT:  Look")
         self.assertEqual(lab.applied(service, "original"), "refused ERROR: Nothing was changed HINT: Look")
 

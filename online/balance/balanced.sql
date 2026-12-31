@@ -692,7 +692,9 @@ SELECT monster, level, item FROM (VALUES
 ) AS listed (monster, level, item);
 
 -- Until the COMMIT everybody can read these rows, and nobody else can change them. As long as somebody is changing one,
--- this waits without holding any of them, so the two cannot block each other.
+-- this waits without holding any of them, so the two cannot block each other. Somebody who only holds a row, for example with
+-- SELECT ... FOR UPDATE, is not noticed here. A statement below then waits for that row, at most 30 seconds too.
+SET LOCAL lock_timeout = '30s';
 DO $$
 BEGIN
   FOR attempt IN 1..300 LOOP
@@ -703,7 +705,7 @@ BEGIN
       PERFORM pg_sleep(0.1);
     END;
   END LOOP;
-  RAISE EXCEPTION 'Nothing was changed. Somebody else has been changing these rows for 30 seconds.';
+  RAISE EXCEPTION 'Nothing was changed. Another change or a VACUUM has held these tables for 30 seconds.';
 END
 $$;
 
