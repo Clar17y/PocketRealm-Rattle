@@ -158,7 +158,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/online/app` | 2 | 1 | 2,574 | 8 | 1 | 343 |
+| `realm/online/app` | 2 | 1 | 2,587 | 8 | 1 | 343 |
 | `realm/online/base` | 0 | 0 | 199 | 0 | 0 | 0 |
 | `realm/online/desk` | 16 | 6 | 166 | 30 | 153 | 32 |
 | `realm/online/door` | 0 | 0 | 1,136 | 0 | 1 | 521 |
@@ -172,21 +172,21 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/live` | 3 | 2 | 1,697 | 11 | 1 | 596 |
 | `realm/online/mail/pure` | 2 | 1 | 82 | 7 | 1 | 17 |
 | `realm/online/mail` | 0 | 0 | 99 | 0 | 1 | 13 |
-| `realm/online/parts/awards` | 4 | 2 | 2,417 | 7 | 1 | 289 |
+| `realm/online/parts/awards` | 4 | 2 | 2,436 | 7 | 1 | 289 |
 | `realm/online/parts/battle` | 1 | 1 | 2,000 | 4 | 1 | 313 |
 | `realm/online/parts/discord/desk` | 3 | 1 | 57 | 0 | 1 | 24 |
 | `realm/online/parts/discord/member/pure` | 7 | 3 | 210 | 0 | 1 | 61 |
 | `realm/online/parts/discord/member` | 0 | 0 | 572 | 0 | 0 | 8 |
 | `realm/online/parts/discord` | 0 | 0 | 721 | 0 | 0 | 0 |
 | `realm/online/parts/entry` | 2 | 1 | 1,263 | 8 | 1 | 129 |
-| `realm/online/parts/goods` | 7 | 3 | 2,791 | 8 | 1 | 41 |
+| `realm/online/parts/goods` | 7 | 3 | 2,803 | 8 | 1 | 41 |
 | `realm/online/parts/hall` | 0 | 0 | 2,242 | 0 | 0 | 68 |
 | `realm/online/parts/hero` | 0 | 0 | 714 | 0 | 1 | 51 |
 | `realm/online/parts/office` | 3 | 1 | 3,693 | 8 | 1 | 457 |
-| `realm/online/parts/people` | 1 | 1 | 1,758 | 5 | 1 | 173 |
-| `realm/online/parts/rounds` | 2 | 3 | 4,021 | 4 | 1 | 446 |
+| `realm/online/parts/people` | 1 | 1 | 1,757 | 5 | 1 | 173 |
+| `realm/online/parts/rounds` | 2 | 3 | 4,062 | 4 | 1 | 449 |
 | `realm/online/parts` | 0 | 0 | 24 | 0 | 0 | 0 |
-| `realm/online/parts/world` | 2 | 1 | 2,481 | 4 | 1 | 157 |
+| `realm/online/parts/world` | 2 | 1 | 2,482 | 4 | 1 | 158 |
 | `realm/online/push/pure` | 7 | 4 | 187 | 0 | 1 | 55 |
 | `realm/online/push` | 0 | 0 | 323 | 0 | 0 | 147 |
 | `realm/online/rows/accounts` | 0 | 0 | 262 | 0 | 0 | 0 |
@@ -204,7 +204,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/shared/champion/pure` | 6 | 4 | 114 | 4 | 1 | 19 |
 | `realm/online/shared/champion` | 0 | 0 | 182 | 0 | 0 | 24 |
 | `realm/online/shared/events` | 0 | 0 | 966 | 0 | 0 | 45 |
-| `realm/online/shared/fighters` | 1 | 2 | 886 | 5 | 1 | 61 |
+| `realm/online/shared/fighters` | 1 | 2 | 887 | 5 | 1 | 61 |
 | `realm/online/shared/foes` | 0 | 0 | 319 | 0 | 1 | 83 |
 | `realm/online/shared/gear` | 2 | 1 | 196 | 4 | 1 | 21 |
 | `realm/online/shared/ground` | 1 | 7 | 446 | 4 | 1 | 44 |
@@ -212,6 +212,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/shared/hand` | 4 | 5 | 96 | 0 | 1 | 90 |
 | `realm/online/shared/news/pure` | 3 | 7 | 407 | 0 | 1 | 109 |
 | `realm/online/shared/news` | 0 | 0 | 382 | 0 | 0 | 71 |
+| `realm/online/shared/numbers` | 6 | 4 | 199 | 63 | 75 | 148 |
 | `realm/online/shared/pools` | 2 | 4 | 310 | 5 | 1 | 20 |
 | `realm/online/shared/progress` | 0 | 0 | 575 | 0 | 0 | 50 |
 | `realm/online/shared/settle` | 0 | 0 | 360 | 0 | 0 | 113 |
