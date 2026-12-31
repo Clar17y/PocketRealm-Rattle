@@ -25,8 +25,9 @@ somebody is still looking at it. For a database that no later original migrates,
 Never use that file where the migration still has to run. A table that an earlier version of the file made has no rows for newer keys.
 Servers then use the original's numbers for them, and `online check` names the keys. Insert their rows from the new file to change them.
 
-A server only reads the table. Its role needs `SELECT` on it, or roads, raids, the raid shop, putting gear on and the
-[Attribute Reset Scroll](#gear-that-asks-for-an-attribute) fail. Whoever changes the
+A server only reads the table. Its role needs `SELECT` on it, or every action that uses one of these numbers fails: exploring,
+roads, fights, gathering, sparring, the Arena, world bosses, raids, putting gear on and the
+[Attribute Reset Scroll](#gear-that-asks-for-an-attribute). Whoever changes the
 [rows that servers keep](#rows-that-servers-keep) also needs `UPDATE` for the triggers. That is a person with SQL,
 but also a server when an administrator creates a season.
 
@@ -43,6 +44,19 @@ but also a server when an administrator creates a season.
 | `EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_DOUBLE_HIT_PERCENT` | 15 | 0 | 100 | yes | Four pieces of Sharpshooter |
 | `EXPEDITION_SET_CONSTANTS.ARCANIST_MANA_REGEN_PERCENT` | 15 | 0 | 100 | yes | Two pieces of Arcanist |
 | `EXPEDITION_SET_CONSTANTS.ARCANIST_HEAL_SPLASH_PERCENT` | 30 | 0 | 100 | yes | Four pieces of Arcanist |
+| `EXPLORATION_CONSTANTS.AMBUSH_CHANCE_PER_TURN` | 0.005 | 0 | 0.02 | no | Chance of an ambush on each turn of exploring, see [What exploring finds](#what-exploring-finds) |
+| `EXPLORATION_CONSTANTS.ENCOUNTER_SITE_CHANCE_PER_TURN` | 0.0015 | 0 | 0.01 | no | The same for an encounter site |
+| `EXPLORATION_CONSTANTS.RESOURCE_NODE_CHANCE` | 0.0005 | 0 | 0.01 | no | The same for a resource node |
+| `EXPLORATION_CONSTANTS.HIDDEN_CACHE_CHANCE` | 0.0002 | 0 | 0.01 | no | The same for a hidden cache |
+| `COMBAT_CONSTANTS.ENCOUNTER_TURN_COST` | 50 | 1 | 1000 | yes | Turns for each monster in a fight, see [What actions cost](#what-actions-cost) |
+| `GATHERING_CONSTANTS.BASE_TURN_COST` | 30 | 1 | 1000 | yes | Turns for each action of gathering |
+| `WORLD_EVENT_CONSTANTS.BOSS_SIGNUP_TURN_COST` | 200 | 1 | 10000 | yes | Turns for one round against a world boss |
+| `EXPEDITION_CONSTANTS.SIGNUP_TURN_COST` | 300 | 1 | 10000 | yes | Turns for signing up to a raid |
+| `SPAR_CONSTANTS.TURN_COST` | 200 | 1 | 10000 | yes | Turns for sparring with a friend |
+| `PVP_CONSTANTS.SCOUT_TURN_COST` | 100 | 1 | 10000 | yes | Turns for scouting an opponent in the Arena |
+| `PVP_CONSTANTS.CHALLENGE_TURN_COST` | 500 | 1 | 10000 | yes | Turns for a fight in the Arena |
+| `PVP_CONSTANTS.REVENGE_TURN_COST` | 250 | 1 | 10000 | yes | Turns for a fight in the Arena that is a revenge |
+| `PVP_CONSTANTS.K_FACTOR` | 32 | 0 | 100 | yes | The most points that one fight can move a rating, see [The rating of the Arena](#the-rating-of-the-arena) |
 | `STATIC_DATA_REVISION` | 0 | 0 | 9007199254740991 | yes | Not a number of the game, see [Rows that servers keep](#rows-that-servers-keep) |
 
 A key is the place of the number in the original's `gameConstants.ts`. The last part of a raid's level is the tier, counted from 1.
@@ -67,7 +81,10 @@ the gear of each room.
 
 ## What has already begun
 
-- A journey is one action. All its turns have the same chance.
+- A journey is one action, and so is an exploration. All its turns have the same chances.
+- Whoever signed up to a raid or a round of a world boss has paid, and nothing is paid again. The automatic sign-up for the next
+  round of a boss costs what the table said when the round before it began to be resolved.
+- A room of an encounter site that a player fights by hand keeps the price of its start.
 - The level counts when a player signs up. Whoever is on the list stays there.
 - An attribute counts when a player puts a piece on. What somebody wears stays on, except after an
   [Attribute Reset Scroll](#gear-that-asks-for-an-attribute).
@@ -114,6 +131,53 @@ The raid shop of the original promises a bonus for two and for four pieces of a 
 8. Splash: Minor Heal and Heal Ally of somebody with four pieces of Arcanist also reach a second member. It is the one with the least health among all who stand and miss some, except the one who was just healed. The healer can be this member. Of two with the same health the first at sign-up gets it. It restores `floor(heal × percent / 100)`, or less if less is missing, where `heal` is what the spell restores without a limit. It counts as healing and as threat of the healer. A heal in place of a refused potion only reaches the healer, as in the original, so it has no splash.
 9. The log of a round has an own line for a second hit and for a splash. They are named after the action, such as `Aimed Shot (double hit)` and `Heal Ally (splash)`. The line of a second hit has no hit roll, because there was none, and no costs.
 10. The shop writes the percentages of the table into the original's texts, such as `+10% max HP`.
+
+## What exploring finds
+
+The four numbers are chances for one turn. A server first multiplies them with what the player and the zone add:
+
+| Find | Chance on a turn |
+| --- | --- |
+| Ambush | `AMBUSH_CHANCE_PER_TURN` × `spawn` |
+| Encounter site | `ENCOUNTER_SITE_CHANCE_PER_TURN` × `spawn` × 1/3 for a prospector |
+| Resource node | `RESOURCE_NODE_CHANCE` × 3 for a prospector |
+| Hidden cache | `HIDDEN_CACHE_CHANCE` × 1.1 for a Champion |
+
+1. `spawn` comes from the world events in the zone and is 1 without one. A prospector looks for a certain resource. The factors are the original's and stay in the programs.
+2. The products are doubles, multiplied from left to right. Something is found if the draw is below its chance.
+3. Every turn draws for all four, in this order, also at a chance of 0. A turn can find several things.
+4. The way out of a zone and the start of a world event have chances of their own. They stay as they are.
+5. The first exploration of the tutorial always has one ambush on turn 50 and nothing else. It uses none of these numbers.
+6. The estimate before an exploration uses the same numbers. Like the original's it does not know about prospecting.
+
+At the highest numbers a player with 2,500 turns meets about 50 ambushes instead of 13, before any factor. So an exploration
+can take a server several times as long.
+
+## What actions cost
+
+| Action | Turns |
+| --- | --- |
+| A fight against a monster | `ENCOUNTER_TURN_COST` |
+| A room of an encounter site | `ENCOUNTER_TURN_COST` for each monster that stands when the room begins |
+| One action of gathering | `BASE_TURN_COST`, or more during an event that lowers the yield |
+| One round against a world boss | `BOSS_SIGNUP_TURN_COST` |
+| Signing up to a raid | `EXPEDITION_CONSTANTS.SIGNUP_TURN_COST` |
+| Sparring, scouting, a challenge, a revenge | `SPAR_CONSTANTS.TURN_COST`, `SCOUT_TURN_COST`, `CHALLENGE_TURN_COST`, `REVENGE_TURN_COST` |
+
+1. A server reads the price before the action changes anything. The same price is checked, taken from the player, shown and written into the logs.
+2. Gathering: the events of a zone multiply the yield with `m`. Below 1 the yield stays and an action costs `ceil(BASE_TURN_COST / m)` turns instead, a quotient of two doubles. Whoever offers fewer turns than `BASE_TURN_COST` gets 400 with the code `INVALID_TURNS` and the text `Minimum is 30 turns`, with the number of the table.
+3. A room that is fought by hand is paid at its end, as in the original. Without enough turns the player loses what the room would have given, and nobody warns them at its start.
+4. A revenge should not cost more than a challenge. The website cannot tell them apart before the fight, so its button shows and checks the price of a challenge.
+
+## The rating of the Arena
+
+After a fight the attacker's rating changes by `round(K_FACTOR × (score − expected))`. Halves are rounded up.
+
+1. `score` is 1 for a victory of the attacker, 0.5 for a draw and 0 for a defeat.
+2. `expected` is `1 / (1 + 10^((other − own) / 400))`, with the ratings of the defender and the attacker before the fight.
+3. The defender's rating changes by the opposite, but not below 0.
+4. With 0 no rating moves. Victories, defeats and streaks still count.
+5. Fights with an administrator move no rating, whatever the number is.
 
 ## Rows that servers keep
 
