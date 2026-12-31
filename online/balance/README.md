@@ -19,6 +19,7 @@ with its migrations everything is balanced already. `balanced.sql` refuses there
    that gear asks for, the [bonuses of the raid sets](../../realm/online/NUMBERS.md#bonuses-of-a-raid-set) and the
    [items of the raid shop](../../realm/online/REPAIRS.md). The migrations of the later original bring both tables up to date.
    Without them use [numbers.sql](../../realm/online/numbers.sql) and [raid_shop.sql](../../realm/online/raid_shop.sql).
+   In a world that is already open they come in [this order](../../realm/online/HOSTING.md#from-a-version-without-the-shared-numbers).
 2. Make a backup.
 3. `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f balanced.sql`. It takes about a second, and people can go on playing.
    All servers follow within ten seconds, with the two exceptions below.

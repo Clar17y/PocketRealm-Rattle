@@ -28,6 +28,8 @@ const season = id => one(`SELECT
       WHERE s.season_id=$1 AND (s.hp,s.damage_min,s.damage_max)<>(p.hp,p.damage_min,p.damage_max)) monsters,
     (SELECT count(*)::int FROM drop_tables d JOIN mob_templates m ON m.id=d.mob_template_id WHERE m.season_id=$1 AND d.drop_chance=${NEW_CHANCE}) loot`, id)
 
+const told = ({ status, json }, word) => status < 300 ? word : `${status} ${json?.error?.code} ${json?.error?.message}`
+
 const opened = []
 /** The next scene finds the world as it was, whatever happens here. What belongs to the zones, monsters and items of a season goes with them. */
 export default () => play().finally(async () => {
@@ -62,8 +64,7 @@ async function play() {
   // The heroes have no strength. In the balanced version these pieces of level 12 ask for nine points.
   const dress = (name, slot) => both(async site => {
     const { id } = await one('SELECT i.id FROM items i JOIN item_templates t ON t.id=i.template_id WHERE i.owner_id=$1 AND t.name=$2', heroes[site].id, name)
-    const { status, json } = await heroes[site].ask(site, 'POST', '/equipment/equip', { itemId: id, slot })
-    return status < 300 ? 'on' : `${status} ${json?.error?.code} ${json?.error?.message}`
+    return told(await heroes[site].ask(site, 'POST', '/equipment/equip', { itemId: id, slot }), 'on')
   })
   if (text(await dress('Iron Greaves', 'legs')) !== text(['on', 'on'])) throw Error('greaves')
   const fight = async site => {
@@ -91,10 +92,7 @@ async function play() {
     }
     throw Error('only raids whose monsters stay as they are')
   }
-  const signup = async (site, id, me) => {
-    const { status, json } = await me.ask(site, 'POST', `/expedition/${id}/signup`, {})
-    return status < 300 ? 'in' : `${status} ${json?.error?.code} ${json?.error?.message}`
-  }
+  const signup = async (site, id, me) => told(await me.ask(site, 'POST', `/expedition/${id}/signup`, {}), 'in')
 
   // What both sites show: the numbers, the breastplate in the hero's backpack, the health in greaves and one item of each set.
   // A TypeScript server remembers the sum of worn gear for up to ten minutes. Here it has to read it again.
@@ -150,6 +148,7 @@ async function play() {
   try {
     await during(`UPDATE game_numbers SET note=note WHERE key='STATIC_DATA_REVISION'`, async () => {
       file = order('balanced apply')
+      file.catch(() => {}) // Told by the `await` below, also if the file fails before that.
       const waits = () => one(`SELECT count(*)::int number FROM pg_locks WHERE relation='game_numbers'::regclass AND NOT granted`)
       if (!await until(waits, 10, ({ number }) => number)) throw Error('the file does not wait')
       begun = Date.now()

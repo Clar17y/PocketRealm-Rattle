@@ -731,7 +731,7 @@ BEGIN
   FROM (SELECT *, count(*) OVER () AS total, count(*) FILTER (WHERE missing) OVER () AS lost FROM others ORDER BY missing DESC, name, season LIMIT 10) AS shown;
   IF many > 0 THEN
     RAISE EXCEPTION 'Nothing was changed. Rows without the original values: %, among them %', many, who
-      USING HINT = CASE WHEN gone > 0 THEN 'raid_shop.sql and numbers.sql in realm/online add the rows of the later original.'
+      USING HINT = CASE WHEN gone > 0 THEN 'NUMBERS.md and REPAIRS.md in realm/online tell how to add the shared numbers and the items of the raid shop.'
         ELSE 'original.sql gives them the original values and discards what somebody chose.' END;
   END IF;
 END

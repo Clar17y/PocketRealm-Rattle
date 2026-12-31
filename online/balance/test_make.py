@@ -127,9 +127,9 @@ class Balance(unittest.TestCase):
         arena, raids = results("arena"), results("raids")
         rows = []
         for level in arena["balanced"]["ordinary gear"]["light attack"]:
-            cells = [" → ".join(shares(by[level]["own armour"].values()) for by in (arena[version][gear].get(attack, {}) for version in arena) if level in by)
-                     for gear in ("ordinary gear", "all gear") for attack in ("light attack", "talents")]
-            rows.append([level, *cells])
+            wins = [" → ".join(shares(by[level]["own armour"].values()) for by in (arena[version][gear].get(attack, {}) for version in arena) if level in by)
+                    for gear in ("ordinary gear", "all gear") for attack in ("light attack", "talents")]
+            rows.append([level, *wins])
         self.assertEqual(table(self.page, "### Who wins in the Arena"), rows)
         groups = "5 of level 15", "5 of level 20", "8 of level 15", "5 of level 15 in raid sets"
         self.assertEqual([[raid, *cells] for raid, _, *cells in table(self.page, "### Raids")],
