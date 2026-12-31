@@ -74,10 +74,18 @@ With a name it follows [SHARED.md](../SHARED.md):
 
 An empty list of rooms means everybody. Whatever comes to one here is not sent at all.
 
-Which servers are there: every server listens on a channel of its own for answers, and Redis lists them. `Others` looks after
-each new connection, and every 30 seconds while somebody is online anywhere. Even with the same list, it asks everybody for
-their people (number 5 for `chat:world`) and counts them again, unless it is alone and has no other counts left.
-This corrects a missed change. An unchanged total needs no new broadcast. A server that has just started knows the people of an original
+Which servers are there: every server listens on a channel of its own for answers, and Redis lists them. `Others` reads this list after
+each new connection, and every 30 seconds while somebody is online anywhere. Every server reports its own numbers when somebody comes,
+goes or travels. So `Others` asks everybody for their people (number 5 for `chat:world`) and counts them again only
+
+- after a new connection. Then it also reports its own numbers once more, because the last report may be lost.
+- if the list is not the one of the last complete count. Every process has a new random name, so a restart changes the list too.
+- if numbers came from a server that was not asked in the last count. It can be gone before the next look.
+- five minutes after the last complete count.
+
+A server that is alone and has no other counts left asks nobody. A report that is lost without a break of the connection can leave a
+number wrong for five minutes. So can a server that takes somebody out of a room before a message, because that alone is no report.
+An unchanged total needs no new broadcast. A server that has just started knows the people of an original
 that is quiet, and one that was killed is forgotten. If an answer is missing or Redis is too slow, the old numbers stay and the
 next look asks again. Without old numbers the answers that came count until then. If an answer is missing in three counts in a row, those
 that came have to be enough, because somebody may listen and never answer. Then the next count comes only after five minutes, until one
@@ -85,8 +93,8 @@ is complete again. A count in which this server did not hear itself, or Redis na
 These answers have no name in them. After a complete count, each known server that said nothing meanwhile keeps its
 name on one answer with the same world and zone counts. A server that reported during the count takes the nearest of the rest.
 The first time that a server tells its
-numbers, they replace the nearest part without a name. With several quiet originals this can be wrong until each has told once. It can
-also be wrong if the first count of a new server is partial: a server whose answer was missing can then take the place of another one
+numbers, they replace the nearest part without a name, but only if it was asked in the last count. Otherwise they are a new part.
+With several quiet originals this can be wrong until each has told once. It can also be wrong if the first count of a new server is partial: a server whose answer was missing can then take the place of another one
 until the next count that is complete, usually 30 seconds later.
 An answer that is too long for the link ends the connection that listens. So if an answer was still missing when this connection broke,
 the same count waits until five minutes after the last one. After a complete count a new connection counts again as soon as 30 seconds

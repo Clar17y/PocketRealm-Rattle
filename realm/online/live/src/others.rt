@@ -19,7 +19,7 @@ const WAIT: u64 = 800;
 /// Between two looks at who is there.
 const LOOK: u64 = 30_000;
 /// An original with very many people gives an answer that ends the connection. Then the same question waits so long.
-/// It also does if somebody listens and never answers.
+/// It also does if somebody listens and never answers, and if nobody has come or gone since the last count.
 const REST: u64 = 300_000;
 /// After so many counts in a row in which an answer was missing, those that came have to be enough.
 const TRIES: u32 = 3;
@@ -200,6 +200,8 @@ impl Room {
 #[derive(Drop)]
 struct Question {
     room: String,
+    /// Who was there to answer, if it is a count of everybody.
+    servers: Vec<String>,
     since: u64,
     /// Everybody who listens answers once. This server listens too, and hears itself.
     listeners: Option<usize>,
@@ -231,8 +233,14 @@ pub struct Others {
     rooms: BTreeMap<String, Room>,
     questions: BTreeMap<String, Question>,
     parts: Vec<Part>,
+    /// The channels for answers of the servers that were asked for these parts, in the order of their names.
+    servers: Vec<String>,
+    /// From then on they are asked again, even if they are the same.
+    again: u64,
     /// Even an idle server counts once after joining.
     counted: bool,
+    /// What this server said last may be lost. It says its numbers again after the next count.
+    back: bool,
     /// When to look again who is there. None before this server listens.
     look: Option<u64>,
     /// A new connection counts nobody before this time, because the last count may have ended the one before.
@@ -260,8 +268,9 @@ fn checked(to: &To) -> Option<String> {
 impl Others {
     pub fn new(name: Option<String>) -> Self {
         Self {
-            name, serial: 0, rooms: BTreeMap::new(), questions: BTreeMap::new(), parts: Vec::new(), counted: false, look: None,
-            rest: None, missed: 0, due: false, changed: false, seen: Vec::new(), told: Numbers::default(), work: Vec::new(),
+            name, serial: 0, rooms: BTreeMap::new(), questions: BTreeMap::new(), parts: Vec::new(), servers: Vec::new(), again: 0,
+            counted: false, back: false, look: None, rest: None, missed: 0, due: false, changed: false, seen: Vec::new(),
+            told: Numbers::default(), work: Vec::new(),
         }
     }
 
@@ -381,14 +390,14 @@ impl Others {
         self.rooms.values().any(|room| room.waiting.iter().any(|it| it.own))
     }
 
-    fn question(&mut self, now: u64, room: &str) {
+    fn question(&mut self, now: u64, room: &str, servers: Vec<String>) {
         let Some(from) = self.name.clone() else { return };
         self.serial = self.serial.wrapping_add(1);
         let id = format!("{from}-{}", self.serial);
         let body = linkwire::request(Request {
             from, id: id.clone(), rooms: vec![room.to_string()], except: Vec::new(), wish: Wish::People,
         });
-        let question = Question { room: room.to_string(), since: now, listeners: None, echo: false, answers: Vec::new() };
+        let question = Question { room: room.to_string(), servers, since: now, listeners: None, echo: false, answers: Vec::new() };
         self.questions.insert(id.clone(), question);
         self.work.push(Work::Ask { id, channel: linkwire::REQUESTS.to_string(), body, until: now.saturating_add(WAIT) });
     }
@@ -469,7 +478,7 @@ impl Others {
             let is_ours = room.waiting.iter().any(|it| it.own);
             if is_ours && self.name.is_some() { questions.push(name.clone()); } else { reads.push(name.clone()); }
         }
-        for name in questions { self.question(now, &name); }
+        for name in questions { self.question(now, &name, Vec::new()); }
         for name in reads { self.read(now, hub, name, Vec::new()); }
         self.rooms.retain(|_, room| !room.waiting.is_empty());
     }
@@ -495,18 +504,21 @@ impl Others {
         }
     }
 
-    // The first time it is most likely the part without a name that is nearest.
+    // The first time it is most likely the part without a name that is nearest. Whoever was not asked has none.
     fn learn(&mut self, now: u64, name: String, numbers: Numbers) -> bool {
         self.changed = true;
+        let was_asked = self.servers.contains(&linkwire::answers(&name));
         let new = Part { name, numbers, since: now };
         let known = self.parts.iter().position(|part| part.name == new.name);
-        let nearest = || self.parts.iter().enumerate().filter(|(_, part)| part.name.is_empty())
+        let nearest = || self.parts.iter().enumerate().filter(|(_, part)| was_asked && part.name.is_empty())
             .min_by_key(|(_, part)| part.numbers.distance(&new.numbers)).map(|(i, _)| i);
         if let Some(part) = known.or_else(nearest).and_then(|i| self.parts.get_mut(i)) {
             let changed = part.numbers.distance(&new.numbers) > 0;
             *part = new;
             return changed;
         }
+        // It can be gone before the next look, and then the same servers are there as before.
+        self.again = now;
         if self.parts.len() >= SERVERS { return false; }
         let changed = new.numbers.world > 0 || !new.numbers.zones.is_empty();
         self.parts.push(new);
@@ -516,6 +528,7 @@ impl Others {
     /// The connection that listens is there again. What was said before is lost.
     pub fn joined(&mut self, now: u64) {
         self.counted = false;
+        self.back = true;
         self.look = Some(self.rest.map_or(now, |at| now.max(at)));
     }
 
@@ -531,21 +544,23 @@ impl Others {
     /// The channels for answers to a single server. Everybody who is there has one. None if Redis has no answer.
     pub fn listening(&mut self, now: u64, channels: Option<Vec<String>>) {
         if channels.is_none() && !self.counted { self.look = Some(now.saturating_add(2_000)); }
-        let (Some(name), Some(servers)) = (&self.name, channels) else { return };
+        let (Some(name), Some(mut servers)) = (&self.name, channels) else { return };
         // Without this server among them it doesn't hear the others at the moment, and `joined` comes later.
         if !servers.contains(&linkwire::answers(name)) { return; }
-        // A publish can be lost and a whole server can come and go between two identical lists.
         if self.counted && servers.len() == 1 && self.parts.is_empty() { return; }
+        servers.sort_unstable();
+        // Each server says when its numbers change. Another count finds only what was lost on the way.
+        if self.counted && servers == self.servers && now < self.again { return; }
         self.rest = Some(now.saturating_add(REST));
-        self.question(now, WORLD);
+        self.question(now, WORLD, servers);
     }
 
-    // All parts are counted again, even if nobody seems to have come or gone.
-    fn recount(&mut self, question: Question) {
+    fn recount(&mut self, mut question: Question) {
         if question.is_complete() {
             self.counted = true;
             self.missed = 0;
             self.rest = Some(question.since.saturating_add(LOOK));
+            self.again = question.since.saturating_add(REST);
         } else {
             self.counted = false;
             if question.is_heard() { self.missed = self.missed.saturating_add(1); }
@@ -557,6 +572,7 @@ impl Others {
                 return;
             }
         }
+        self.servers = std::mem::take(&mut question.servers);
         let before = std::mem::take(&mut self.parts);
         for people in &question.answers {
             self.parts.push(Part { name: String::new(), numbers: Numbers::of(people), since: question.since });
@@ -576,6 +592,7 @@ impl Others {
             if since >= question.since && !name.is_empty() { self.learn(since, name, numbers); }
         }
         self.changed = true;
+        self.due |= std::mem::take(&mut self.back);
         if self.seen.len() < SERVERS { self.seen.push(self.told.clone()); }
     }
 

@@ -593,7 +593,7 @@ Without the payment key, valid checkout and confirmation requests for an existin
 routes stay hidden. If `DISCORD_LINK_CODE_SECRET` is also absent, a signed-in claim with a well-formed code returns
 `DISCORD_LINK_CODE_INVALID`. The original reports a missing secret. Without `RESEND_API_KEY`, `forgot-password`
 and `resend-verification` report that email is unavailable. A reset link still works until used, replaced or expired.
-The [sender trial](../../realm/online/mail/CONTRACT.md) uses a local stand-in. No real mail service was called.
+The [sender trial](../../realm/online/mail/CONTRACT.md) uses a local stand-in and calls no real mail service.
 
 ## Third-party code
 

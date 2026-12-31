@@ -93,6 +93,8 @@ async function play() {
     await heal(hunter, 600)
     await act('fight', hunter, '/combat/start', { zoneId: forest, mobTemplateId: mouse })
     await act('room', hunter, await burrow(hunter) + 'auto-resolve')
+    // The later original answers a few milliseconds before it lets the hero go, and refuses everything until then.
+    await until(async () => (await one('SELECT active_encounter_site_id site FROM players WHERE id=$1', hunter.id)).site === null)
     const { id } = await one(`INSERT INTO player_resource_nodes (id, player_id, resource_node_id, remaining_capacity)
       VALUES (gen_random_uuid(), $1, $2, 1000) RETURNING id`, hunter.id, ore)
     await act('gathering', hunter, '/gathering/mine', { playerNodeId: id, turns: PRICES.gathering[when] })

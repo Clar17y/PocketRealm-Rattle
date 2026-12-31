@@ -52,8 +52,8 @@ The original does its weekly job only in the first two minutes of a real Monday.
 in its own process and not in one of the two servers, also for two Rattle servers.
 Some checks depend on the pair, so the numbers of checks can differ.
 
-The later version answers a room that is played at once a few milliseconds before it lets the hero go. If the next action of
-`costs` comes sooner, that site refuses it with `ENCOUNTER_SITE_LOCKED` and the scenario ends early. Play it again in this case.
+The later version answers a room that is played at once a few milliseconds before it lets the hero go, and refuses every action
+until then with `ENCOUNTER_SITE_LOCKED`. So `costs` waits for this moment.
 
 ## Results
 
