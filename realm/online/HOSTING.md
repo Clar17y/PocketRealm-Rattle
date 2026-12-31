@@ -165,13 +165,13 @@ network time for the whole request at a steady 20 ms per statement.
 | Boss round, 64 fighters | 470 | 9.40 s |
 | Boss round, 40 fighters who all sign up again | 424 | 8.48 s |
 | Boss round, 64 fighters who all sign up again | 664 | 13.28 s |
-| Expedition, 64 members clearing room one | 1428 | 28.56 s |
+| Expedition, 64 members clearing room one | 1493 | 29.86 s |
 | Season merge, one character | 43 | 0.86 s |
 | Season merge, two characters | 64 | 1.28 s |
 | Season merge, three characters | 85 | 1.70 s |
 
 For that expedition, even **7 ms** per round trip exceeds the budget before COMMIT.
-At 2 ms its network time is about 2.86 seconds, leaving time for queueing, locks, SQL and combat.
+At 2 ms its network time is about 2.99 seconds, leaving time for queueing, locks, SQL and combat.
 The largest boss round with automatic renewals exceeds the budget at 15 ms. On a local SQL refusal the worker
 rolls back the batch and retries each renewal separately. A late refusal can add about 50% more statements.
 A conflict or timeout affects the whole attempt.

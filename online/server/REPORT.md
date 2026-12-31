@@ -24,7 +24,7 @@ It queues the letter only after commit.
 
 ## What the checks establish
 
-The build requires 61 passing test targets, each server and bot program byte-for-byte equal to its verdict,
+The build requires 62 passing test targets, each server and bot program byte-for-byte equal to its verdict,
 and no verdict axiom files. The [queue rules](../../realm/online/desk/src/lib.rt) specify which job
 may run and when a write may be retried. Other proofs cover selected calculations such as turn
 bounds, bag space and email limits. Proofs apply to those functions under their stated assumptions.
@@ -179,6 +179,21 @@ with one too few. Sixty of them put plate on and take their points back in the s
 13 of the runtime faults below belong to these trials, and 6 of the proof faults to the
 [rules](../../realm/online/shared/numbers/CONTRACT.md). In the laboratory above the numbers change while two servers play.
 
+### Bonuses of the raid sets
+
+The original sells three sets of armour for raids and promises a bonus for two and for four pieces, but no code gives one.
+This server gives them in guild raids, and since a later version the TypeScript server does too, by the same
+[ten rules](../../realm/online/NUMBERS.md#bonuses-of-a-raid-set). Five percentages are rows of the table above.
+The rules also change raids for everybody whose gear has health: the maximum health follows the gear of each room,
+while in the original the one of the sign-up stays. One recorded walk shows this, as a named difference.
+
+That later version played [a whole raid](../reference/later/README.md) with four heroes in raid sets. This server plays it again, and all
+53 steps match completely: every hit and heal in the log, every answer, message and changed row.
+[Five trials](../../realm/online/trial/raid_sets.py) fight with other percentages, with half a set, with broken gear and with gear that
+is exchanged between and within rooms. Health, mana, heals and the number of hits must be the ones that the rules give.
+9 of the runtime faults below belong to these trials, and 3 of the proof faults to the [counting rules](../../realm/online/shared/sets/CONTRACT.md).
+In the laboratory above two servers fight one raid in turns while the percentages change.
+
 ### Three repairs
 
 The original gives gear from hidden caches a rarity without its bonuses, and its raid shop sells nothing. A win over another
@@ -196,7 +211,7 @@ Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/tr
 
 ### Trials and faults
 
-43 [trial scripts](steps.py) run in 72 fresh databases.
+44 [trial scripts](steps.py) run in 73 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
@@ -244,8 +259,8 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 201 | 9,248 | 5.576 |
 | 200 | 202 | 9,048 | 5.914 |
 
-The [checks](controls.py) in the [saved plan](results/baseline.json) require 133 edits to fail at the intended proof clause,
-92 harmless edits to build and 151 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 13 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 13 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
+The [checks](controls.py) in the [saved plan](results/baseline.json) require 136 edits to fail at the intended proof clause,
+93 harmless edits to build and 160 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 9 by `raid_sets.py`, 13 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 13 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
@@ -444,7 +459,7 @@ recruitment gives `NO_THEMES`.
 ### Named replay differences
 
 An [earlier run](results/observations.json) of 71 suites on `a04b8f78` had only differences listed
-at the time, before the service suites. In the default order the [current](differences.json) list has 1440 fields at 107
+at the time, before the service suites. In the default order the [current](differences.json) list has 1443 fields at 109
 steps. The earlier run had 1027 at 82, with `casino` (stored bets) and `seasons` (season tie) in the other order.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
@@ -544,6 +559,7 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `versions` | `admin-admin-turns-grant`, `boss-boss-signup-concurrent-ab`, `casino-exchange-success-a`, `combat-auto-resolve-room-1`, `combat-start-melee-victory`, `crafting-craft-no-turns`, `crafting-forge-reroll-no-turns-retry-3`, `crafting-salvage-batch-no-turns`, `crafting-salvage-no-turns-retry-2`, `expedition-expedition-recover-ko-success-retry-2`, `expedition-expedition-signup-2-b-retry-3`, `forage-hp-recover-success-retry-3`, `forage-hp-rest-success`, `forage-mine-partial`, `forage-resources-rest-stamina-retry-2`, `guild-guild-create-a`, `guild-guild-project-turns-player-a`, `inventory-repair-damaged-retry-2`, `inventory-repair-equipped-damaged`, `player-skillpoints-respec-success-retry-2`, `pvp-challenge-a-vs-b-retry-2`, `pvp-scout-b`, `quests-ach-claim-turns-retry-2`, `travel-explore` | The bank lock lets the action finish while other clients write. The original ran out of retries. |
 | `versions` | `travel-wild-travel` | The bank lock lets the action finish while other clients write. The original ran out of retries. Since `109f2681` the ambush log in `events` and `activity_logs` names the monster without its role. Since `29edbda6` the comparison sorts the new items in `stateUpdates`. |
 | `versions` | `crafting-forge-upgrade-no-turns-retry-3` | The bank lock lets the action finish while other clients write. The original ran out of retries. The two unchanged sacrifice identities appear in reversed deletion order in this run. |
+| `walk-guild-26` | `85-sweep`, `98-abandon` | After the sign-up a member put on gear with less health, so there are 20 points more than the maximum. In the original a heal takes them away and counts as -20. Here nobody begins a round with more. |
 | `walk-odd-6` | `151-sensible` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
 | `walk-trade-2` | `6-outfits`, `230-expedition-shop`, `278-expedition-shop` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
 

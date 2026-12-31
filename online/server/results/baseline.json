@@ -127,7 +127,7 @@
     }
   },
   "capacity": 64,
-  "changed": 107,
+  "changed": 109,
   "client": {
     "commit": "f9cd6f89d1423695806cc7320c71807d98fb471c",
     "files": 77,
@@ -144,8 +144,14 @@
       "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
     }
   },
-  "differences": "f4703c69bbb0149a65d83bc51ff911de4424dae35e556705daae310939202ca9",
-  "fields": 1440,
+  "differences": "cb199d78e3d200ec0d3ef3f7ea9b03ce897fcb439d20682077733d899094541e",
+  "fields": 1443,
+  "later": {
+    "later-raid-sets": {
+      "sha256": "c0224dfb36b174c4ab6f33ea461bef3ca023d7fd32d08b1413b7d04120a2ce82",
+      "steps": 53
+    }
+  },
   "observations": "954e4812a058f8fa3d9c1ae03642a27258f862d58fa8665102209007d9b07f3a",
   "plan": {
     "beside.py": {
@@ -296,6 +302,7 @@
       "shared/pools/src/lib.rt",
       "shared/progress/src/lib.rt",
       "shared/progress/trials/src/main.rt",
+      "shared/sets/src/lib.rt",
       "shared/settle/src/lib.rt",
       "shared/settle/trials/src/main.rt",
       "shared/tax/src/lib.rt",
@@ -456,13 +463,16 @@
       "shared/news/pure/chat_rate_limit_ms.bounded",
       "shared/news/pure/rate_limit_cutoff.monotone",
       "shared/numbers/bar.most",
-      "shared/numbers/level.inside",
+      "shared/numbers/whole.inside",
       "shared/numbers/points.within",
       "shared/numbers/road.ambushes",
       "shared/numbers/road.order",
       "shared/numbers/road.word",
       "shared/pools/projected.exact",
       "shared/pools/projected.bounded",
+      "shared/sets/part.exact",
+      "shared/sets/part.bound",
+      "shared/sets/again.exact",
       "turns/known.bound",
       "turns/known.same",
       "turns/known.full",
@@ -480,6 +490,17 @@
       "push_player": "bound",
       "push_rest": "rest",
       "push_service": "services"
+    },
+    "raid_sets.py": {
+      "bare_signup": "health",
+      "broken_sets": "health",
+      "full_return": "health",
+      "new_sets": "kept",
+      "no_crit": "fights",
+      "no_mana": "fights",
+      "old_health": "health",
+      "plain_texts": "texts",
+      "program_sets": "fights"
     },
     "repairs.py": {
       "bare_waiting": "caches",
@@ -1385,7 +1406,7 @@
       "steps": 301
     }
   },
-  "template": "cf6d5b82bb10335adc79122ad2c1f3be50ac6100a6ff23c25a4bf21d01679799",
+  "template": "572d1615f6c90d45bfe40f0d7f7c302469ffe1863a2dfdeb2cd4b5596849784f",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000

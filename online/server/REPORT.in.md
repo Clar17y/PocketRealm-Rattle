@@ -195,6 +195,21 @@ with one too few. Sixty of them put plate on and take their points back in the s
 @@NUMBER_FAULTS@@ of the runtime faults below belong to these trials, and @@NUMBER_PROOFS@@ of the proof faults to the
 [rules](../../realm/online/shared/numbers/CONTRACT.md). In the laboratory above the numbers change while two servers play.
 
+### Bonuses of the raid sets
+
+The original sells three sets of armour for raids and promises a bonus for two and for four pieces, but no code gives one.
+This server gives them in guild raids, and since a later version the TypeScript server does too, by the same
+[ten rules](../../realm/online/NUMBERS.md#bonuses-of-a-raid-set). Five percentages are rows of the table above.
+The rules also change raids for everybody whose gear has health: the maximum health follows the gear of each room,
+while in the original the one of the sign-up stays. One recorded walk shows this, as a named difference.
+
+That later version played [a whole raid](../reference/later/README.md) with four heroes in raid sets. This server plays it again, and all
+@@LATER_STEPS@@ steps match completely: every hit and heal in the log, every answer, message and changed row.
+[Five trials](../../realm/online/trial/raid_sets.py) fight with other percentages, with half a set, with broken gear and with gear that
+is exchanged between and within rooms. Health, mana, heals and the number of hits must be the ones that the rules give.
+@@SET_FAULTS@@ of the runtime faults below belong to these trials, and @@SET_PROOFS@@ of the proof faults to the [counting rules](../../realm/online/shared/sets/CONTRACT.md).
+In the laboratory above two servers fight one raid in turns while the percentages change.
+
 ### Three repairs
 
 The original gives gear from hidden caches a rarity without its bonuses, and its raid shop sells nothing. A win over another

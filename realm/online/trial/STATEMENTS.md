@@ -8,7 +8,7 @@ measures again and changes both. Each case restores its own public rows for play
 The clock is fixed. The measured HTTP requests reuse their recorded IDs. The defeat uses
 one HP in the recorded danger zone. The rounds add seeded bots in ID order.
 The boss survives the first round. Chat measures a send through receipt of the live message.
-The database also has the [shared numbers](../numbers.sql). A journey and putting gear on read them with two statements.
+The database also has the [shared numbers](../numbers.sql). A journey, putting gear on and a round of a raid read them with two statements.
 
 The server connection requests PostgreSQL's statement log with parameter values disabled.
 Count executions, including transaction control, and check against completions. A rejected
@@ -34,16 +34,16 @@ to find the viewer's place and reads the viewer's crown counts separately.
 | gather | 58 | 56 | 176 |
 | craft | 60 | 58 | 58 |
 | repair | 12 | 10 | 6 |
-| equip | 17 | 15 | 39 |
+| equip | 17 | 15 | 44 |
 | buy | 11 | 9 | 9 |
 | quest board | 4 | 0 | 5 |
-| travel | 77 | 75 | 172 |
+| travel | 77 | 75 | 177 |
 | guild | 5 | 0 | 3 |
 | contribute | 14 | 12 | 23 |
 | boss signup | 20 | 18 | 12 |
 | boss 5 | 57 | 51 | 52 |
 | boss 40 | 302 | 296 | 475 |
-| expedition 5 | 95 | 92 | 133 |
+| expedition 5 | 102 | 99 | 146 |
 | chat | 7 | 4 | 4 |
 | leaderboard | 6 | 0 | 5 |
 | bet | 15 | 13 | 10 |
@@ -55,6 +55,7 @@ The [hosting trial](../../../online/server/near.py) runs in another fresh databa
 Nagle's algorithm on both sides of the measuring proxy. It repeats boss 40 as a cross-check.
 In the renewed rounds every fighter survives and automatically pays for a place in the next round.
 The 64-member expedition clears the first room in one forced round, including its rewards.
+This database has no shared numbers. With them the round needs one statement more.
 These are samples of particular fights. The counts depend on the outcome.
 
 The merge starts with an evaluated season. Each seasonal character has a permanent recipient,
@@ -70,4 +71,4 @@ Larger inventories or a missing ranking board can change the cost.
 | boss 64 | 470 | 464 | 907 |
 | boss 40 renewed | 424 | 418 | 595 |
 | boss 64 renewed | 664 | 658 | 1099 |
-| expedition 64 | 1428 | 1425 | 1932 |
+| expedition 64 | 1493 | 1490 | 1932 |
