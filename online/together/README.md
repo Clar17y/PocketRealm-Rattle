@@ -107,6 +107,10 @@ These reasons come from reading the source of the original. Its gaps can make a 
 original plays beside a Rattle server. The results above show which checks failed. Whether two copies open two rounds at the wheel
 depends on the moment. The later version has the same gaps.
 
+Two of the failed checks have no gap of their own. In `faults` the two later checks of the bets count all bets since the beginning.
+In the runs that failed only the round lost with Redis had no result, and every other bet was paid once.
+We read this in the output of the runs, which is not published.
+
 | Check | Reason |
 | --- | --- |
 | Online numbers | Each process [counts only its own connections](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/socket/chatHandlers.ts#L26-L37) and tells everybody |

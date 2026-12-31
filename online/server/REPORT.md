@@ -203,9 +203,10 @@ No recorded cache holds such gear. Two recordings have a win over another player
 achievement and the notice, and `challenge-revenge-b-vs-a` shows only the saved answer. All are named differences.
 
 [Three trials](../../realm/online/trial/repairs.py) look at the caches and the shop. The first works out from the dice of 82 long trips
-which items with which bonuses their caches hold, and compares the answers and the rows. In the second two players, one of them
+what they find and when, and which items with which bonuses their caches hold. It compares all of that with the answers and
+the rows. In the second two players, one of them
 in a season, buy all fifteen items. Names, prices and texts must be the ones that the original recorded, the bonuses those of
-the rows. The third runs the start check. 13 of the runtime faults below belong to these three. Three more belong to the
+the rows. The third runs the start check. 14 of the runtime faults below belong to these three. Three more belong to the
 Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
 (`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)).
 
@@ -260,7 +261,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 136 edits to fail at the intended proof clause,
-93 harmless edits to build and 162 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 13 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 13 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
+93 harmless edits to build and 163 runtime faults to be seen (23 by `beside.py`, 13 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 13 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,

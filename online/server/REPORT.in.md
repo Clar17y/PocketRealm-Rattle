@@ -220,7 +220,8 @@ No recorded cache holds such gear. Two recordings have a win over another player
 achievement and the notice, and `challenge-revenge-b-vs-a` shows only the saved answer. All are named differences.
 
 [Three trials](../../realm/online/trial/repairs.py) look at the caches and the shop. The first works out from the dice of 82 long trips
-which items with which bonuses their caches hold, and compares the answers and the rows. In the second two players, one of them
+what they find and when, and which items with which bonuses their caches hold. It compares all of that with the answers and
+the rows. In the second two players, one of them
 in a season, buy all fifteen items. Names, prices and texts must be the ones that the original recorded, the bonuses those of
 the rows. The third runs the start check. @@REPAIR_FAULTS@@ of the runtime faults below belong to these three. Three more belong to the
 Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
