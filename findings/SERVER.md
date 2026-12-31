@@ -1,6 +1,6 @@
 # Appendix D: the online server
 
-**The original's website runs unchanged on a server written in Rattle, on the original's own database tables. A browser played the same 87<!--=website_steps--> steps on both servers, and both passed the same 80<!--=website_checks--> checks of prices, rewards and balances. The Rattle server calls most of the machine-checked rules of the local game. What surrounds them, namely the database commands, the threads, the network and the order of saving, is tested and for the most part not proved. The proofs and the recordings missed faults that an evening in real browsers and random players found. Nobody has put the server online yet.**
+**The original's website runs unchanged on a server written in Rattle, on the original's own database tables. A browser played the same 87<!--=website_steps--> steps on both servers, and both passed the same 80<!--=website_checks--> checks of prices, rewards and balances. The Rattle server calls most of the machine-checked rules of the local game. What surrounds them, namely the database commands, the threads, the network and the order of saving, is tested and for the most part not proved. The proofs and the recordings missed faults that an evening in real browsers and random players found. Since 31 December 2026 the server is online at [rattle.pocketrealm.gg](https://rattle.pocketrealm.gg), where we tested it with one character only.**
 
 The [overall report](README.md) describes the local game. The server is a second program. Its [own report](../online/server/REPORT.md) lists every check and every named difference, and a [guide](../realm/online/HOSTING.md) says how to host it.
 
@@ -225,6 +225,6 @@ The server is a little larger than the application of the local game with its 41
 
 - **Unproved:** that an action takes every lock it needs, that its database commands do what the rule has decided, that the threads never block each other for good, and that a live message reaches the right person. Trials cover chosen cases of each. Also that a proved statement fits the online game, as the first case above shows.
 - **Trusted without proof:** the PostgreSQL and Redis clients of others with their encryption. An error in it could break any of the guarantees above.
-- **Tried with one character only:** a rented machine at Render with the services Neon, Upstash, Resend and Vercel, and an encrypted connection to a browser.
+- **Tried with one character only:** a rented machine at Render with the services Neon, Upstash, Resend and Vercel, and an encrypted connection to a browser. The logs are unpublished.
 - **Never tried:** real people, real telephones, browsers other than Edge and Chromium, more than thirteen players in browsers at once, expeditions above the first tier in a browser, a mail in a real mailbox, a real payment, the push services of browser makers, the real Discord, and a world with the data of years.
 - **Not compared:** writes that cancel each other within one step, and whatever happens after the lab has stopped looking. The replay runs [without the clock jobs](../online/server/REPORT.md#what-the-checks-establish), which have trials of their own.
