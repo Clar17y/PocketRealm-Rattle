@@ -159,7 +159,7 @@ program or the original. The [rules for a shared world](../../realm/online/SHARE
 original. They fix who may play a round, what others remember of a player and the form of each live message.
 A server without this setting opens no connection to Redis.
 
-A [laboratory](../together/README.md) starts two servers on one empty database and plays up to eleven scenes on both at the same
+A [laboratory](../together/README.md) starts two servers on one empty database and plays up to thirteen scenes on both at the same
 time, among them casino rounds, boss and raid rounds, chat, weekly crowns, a stopped Redis and a killed server.
 Two originals are its measure. The page has the [results](../together/README.md#results), with the commit of the server that
 played. The reasons for what [two originals do not manage](../together/README.md#what-two-originals-do-not-manage) come
@@ -188,12 +188,29 @@ game runs. The strength of a raid monster comes from its row too, as for all oth
 these numbers in its code, asks for no points and knows no such table. So the replay runs without it, and this server then
 uses the original's numbers. The table begins with them too.
 
-[Ten trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
+[Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
 every ambush of 40 roads for each of four chances with the dice, sign up below and at a raised level, and fight raids
-against changed monsters, also with a change in the middle of a raid. Heroes put on each kind of gear with enough points and
+against changed monsters, also with a change in the middle of a raid. In a fight with a monster and in one in the Arena the
+values of a worn belt change while the server prepares the fight. Heroes put on each kind of gear with enough points and
 with one too few. Sixty of them put plate on and take their points back in the same moment, and none may keep it.
 @@NUMBER_FAULTS@@ of the runtime faults below belong to these trials, and @@NUMBER_PROOFS@@ of the proof faults to the
 [rules](../../realm/online/shared/numbers/CONTRACT.md). In the laboratory above the numbers change while two servers play.
+
+### Bonuses of the raid sets
+
+The original sells three sets of armour for raids and promises a bonus for two and for four pieces, but no code gives one.
+This server gives them in guild raids, and since a later version the TypeScript server does too, by the same
+[ten rules](../../realm/online/NUMBERS.md#bonuses-of-a-raid-set). Five percentages are rows of the table above.
+The rules also change raids for everybody whose gear has health: the maximum health follows the gear of each room,
+while in the original the one of the sign-up stays. One recorded walk shows this, as a named difference.
+
+That later version played [a whole raid](../reference/later/README.md) with four heroes in raid sets. This server plays it again, and all
+@@LATER_STEPS@@ steps match completely: every hit and heal in the log, every answer, message and changed row.
+
+[Five trials](../../realm/online/trial/raid_sets.py) read what the shop promises and fight with other percentages, with half a set, with
+broken gear and with gear that comes off or goes on during a raid. Health, mana, heals and the number of hits must be the ones that the rules give.
+@@SET_FAULTS@@ of the runtime faults below belong to these trials, and @@SET_PROOFS@@ of the proof faults to the [counting rules](../../realm/online/shared/sets/CONTRACT.md).
+In the laboratory above two servers fight one raid in turns while the percentages change.
 
 ### Three repairs
 
@@ -203,9 +220,9 @@ player in the Arena ends in an error and counts for nothing. A later version rep
 No recorded cache holds such gear. Two recordings have a win over another player. In `push-matches` the replay shows the
 achievement and the notice, and `challenge-revenge-b-vs-a` shows only the saved answer. All are named differences.
 
-[Three trials](../../realm/online/trial/repairs.py) look at the caches and the shop. The first reads in the answers of 82 long trips
-what they found and when. From the dice it works out which items with which bonuses their caches hold, and compares that with
-the answers and the rows. In the second two players, one of them
+[Three trials](../../realm/online/trial/repairs.py) look at the caches and the shop. The first works out from the dice of 82 long trips
+what they find and when, and which items with which bonuses their caches hold. It compares all of that with the answers and
+the rows. In the second two players, one of them
 in a season, buy all fifteen items. Names, prices and texts must be the ones that the original recorded, the bonuses those of
 the rows. The third runs the start check. @@REPAIR_FAULTS@@ of the runtime faults below belong to these three. Three more belong to the
 Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
@@ -366,7 +383,8 @@ Nine of the 180 walks are published as suites, recorded again. Eight have at lea
 One of them, `walk-odd-limits`, follows a fixed list and no
 dice. We chose walks without a difference, so they do not show how often one differs. For the guilds we made 38 more
 recordings of 150 steps each. Our separate tally shows three without a difference. The original repeats
-one of these, `walk-guild-26`, our tenth published suite. In the other 35 we counted one to 15 differing steps
+one of these, `walk-guild-26`, our tenth published suite. Later repairs gave it, `walk-odd-6` and `walk-trade-2`
+[named differences](differences.json) in one to three steps. In the other 35 we counted one to 15 differing steps
 each for reasons of the same kinds. In three we also found the Death Mark fault.
 
 Four of the `found-*` suites keep short examples of faults from the walks. We saw each of them differ at the affected

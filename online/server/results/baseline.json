@@ -127,7 +127,7 @@
     }
   },
   "capacity": 64,
-  "changed": 107,
+  "changed": 109,
   "client": {
     "commit": "f9cd6f89d1423695806cc7320c71807d98fb471c",
     "files": 77,
@@ -144,8 +144,14 @@
       "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
     }
   },
-  "differences": "f4703c69bbb0149a65d83bc51ff911de4424dae35e556705daae310939202ca9",
-  "fields": 1440,
+  "differences": "239b9bdb099d5f1cc85b5148be932bd6065427ee5565ef00c0097c9b22689b3b",
+  "fields": 1443,
+  "later": {
+    "later-raid-sets": {
+      "sha256": "928a5a36f715ffe5b27abe1d398925d6f8bdc79a4d389a00d8553d72015f13ca",
+      "steps": 53
+    }
+  },
   "observations": "954e4812a058f8fa3d9c1ae03642a27258f862d58fa8665102209007d9b07f3a",
   "plan": {
     "beside.py": {
@@ -296,6 +302,7 @@
       "shared/pools/src/lib.rt",
       "shared/progress/src/lib.rt",
       "shared/progress/trials/src/main.rt",
+      "shared/sets/src/lib.rt",
       "shared/settle/src/lib.rt",
       "shared/settle/trials/src/main.rt",
       "shared/tax/src/lib.rt",
@@ -456,13 +463,16 @@
       "shared/news/pure/chat_rate_limit_ms.bounded",
       "shared/news/pure/rate_limit_cutoff.monotone",
       "shared/numbers/bar.most",
-      "shared/numbers/level.inside",
+      "shared/numbers/whole.inside",
       "shared/numbers/points.within",
       "shared/numbers/road.ambushes",
       "shared/numbers/road.order",
       "shared/numbers/road.word",
       "shared/pools/projected.exact",
       "shared/pools/projected.bounded",
+      "shared/sets/part.exact",
+      "shared/sets/part.bound",
+      "shared/sets/again.exact",
       "turns/known.bound",
       "turns/known.same",
       "turns/known.full",
@@ -481,12 +491,26 @@
       "push_rest": "rest",
       "push_service": "services"
     },
+    "raid_sets.py": {
+      "bare_signup": "health",
+      "broken_sets": "health",
+      "carried_sets": "kept",
+      "full_return": "health",
+      "idle_counter": "taunts",
+      "new_sets": "kept",
+      "no_crit": "fights",
+      "no_mana": "fights",
+      "old_health": "health",
+      "plain_texts": "texts",
+      "program_sets": "fights"
+    },
     "repairs.py": {
       "bare_waiting": "caches",
       "epic_rolls": "caches",
       "first_recipe": "caches",
       "foreign_row": "shop",
       "last_recipe": "caches",
+      "lost_cache": "caches",
       "no_slot": "caches",
       "other_twin": "shop",
       "permanent_first": "shop",
@@ -522,6 +546,7 @@
       "other_share": "gear",
       "program_foes": "blows",
       "program_guards": "called",
+      "second_look": "midway",
       "silent_check": "checked",
       "wide_numbers": "page"
     },
@@ -1385,7 +1410,7 @@
       "steps": 301
     }
   },
-  "template": "79f11bc9d5b9dba3bb46a2db434a55e6938ae534f1969ad8ee7e7155931880ff",
+  "template": "3b65fe143b0271b000f2236a89b239b1fb9e97406d545480e4d06e52778b6863",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000

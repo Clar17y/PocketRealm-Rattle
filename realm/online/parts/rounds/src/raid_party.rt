@@ -150,9 +150,11 @@ pub fn load(tx: &mut Tx<'_>, e: &Run, party: &[Member], foes: &[Foe], first: boo
     let mut fighters = Vec::new();
     let mut bags = Vec::new();
     let mut players = crate::usernames(tx, party.iter().map(|m| m.player_id.clone()).collect())?;
+    let numbers = onlinenumbers::read(tx)?;
     for m in party {
         names.push((m.player_id.clone(), players.remove(&m.player_id).ok_or(Fault::BadRow)?));
-        let (fighter, template, potions) = crate::raid_stats::fighter(tx, &m.player_id, e, first)?;
+        let (fighter, template, potions) = crate::raid_stats::fighter(tx, &m.player_id, e, first, &numbers)?;
+        let hp = (m.current_hp.max(0) as u32).min(fighter.stats.cap);
         let target = foes.iter().find(|f| m.target_mob_id.as_ref() == Some(&raid_log::mob_id(room, f.id)))
             .map(|f| f.id).unwrap_or(raid::NOBODY);
         let ally = party.iter().position(|p| Some(&p.player_id) == m.heal_target_player_id.as_ref())
@@ -162,7 +164,7 @@ pub fn load(tx: &mut Tx<'_>, e: &Run, party: &[Member], foes: &[Foe], first: boo
         let (stock, bag) = onlinefoes::stock(&known)?;
         bags.push(bag);
         fighters.push(raid::Member {
-            fighter, slots: combat::slots(&template), stock, target, ally, hp: (m.current_hp.max(0) as u32).min(900 + outfit::MAX_HEALTH),
+            fighter, slots: combat::slots(&template), stock, target, ally, hp,
             stamina: MaybeNan::new(f64::from(m.current_stamina.clamp(0, 1000))), mana: MaybeNan::new(f64::from(m.current_mana.clamp(0, 1000))),
             threat: if first { 0 } else { ((m.threat_value * 2.0) as i64).clamp(-4_294_967_296, 4_294_967_296) }, taunt: 0, turn: m.template_round.max(1) as u32,
             active: active(json::read(m.active_effects.as_bytes()).as_ref())?, dealt: 0, healed: 0,
@@ -174,7 +176,7 @@ pub fn load(tx: &mut Tx<'_>, e: &Run, party: &[Member], foes: &[Foe], first: boo
 impl Load {
     pub fn save(&self, tx: &mut Tx<'_>, run: &str, theme: &str, killed: &[String], sweep: bool) -> Work<()> {
         for ((id, _), m) in self.names.iter().zip(&self.fighters) {
-            let hp = m.hp as i32;
+            let (hp, most) = (m.hp as i32, m.fighter.stats.cap as i32);
             let stamina = f64::from_bits(m.stamina.to_bits()) as i32;
             let mana = f64::from_bits(m.mana.to_bits()) as i32;
             let dealt = i64::try_from(m.dealt).map_err(|_| Fault::BadRow)?;
@@ -183,9 +185,9 @@ impl Load {
                 total_damage=total_damage+$6::bigint,room_damage=room_damage+$6::bigint,
                 total_healing=total_healing+$7::bigint,room_healing=room_healing+$7::bigint,
                 is_knocked_out=($3::integer=0),target_mob_id=CASE WHEN $3::integer=0 THEN NULL ELSE target_mob_id END,
-                template_round=$8::integer,active_effects=$9::jsonb,threat_value=$10::double precision
+                template_round=$8::integer,active_effects=$9::jsonb,threat_value=$10::double precision,max_hp=$11::integer
                 WHERE expedition_id=$1::text AND player_id=$2::text",
-                &[&run,&id,&hp,&stamina,&mana,&dealt,&m.healed,&turn,&encode(&effects(&m.active)?),&(m.threat as f64 / 2.0)])?;
+                &[&run,&id,&hp,&stamina,&mana,&dealt,&m.healed,&turn,&encode(&effects(&m.active)?),&(m.threat as f64 / 2.0),&most])?;
             if sweep && hp == 0 { continue; }
             let now = tx.now;
             for mob in killed {

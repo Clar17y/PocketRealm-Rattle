@@ -7,6 +7,7 @@ at most the derived cap for the stored amount. The projection specification stat
 Use vitality up to 160 and integral equipment health up to 65,535, including rerolled awards
 above the usual 137. Larger bonuses fail the load with 500. Combat keeps its separate equipment limit.
 Combat skills range from 1 through 100.
+The view of the health carries the gear whose health its maximum counts, so a fight needs no second reading of the gear.
 Use the evasion skill, defaulting to one. The independent resource rules support online rows with
 unrelated point totals, overfull pools and premium entitlement. Estimates use the projected rates.
 

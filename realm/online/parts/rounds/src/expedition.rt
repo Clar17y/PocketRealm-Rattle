@@ -1,5 +1,5 @@
 //! Expedition admission, member commands and history.
-use crate::{Rounds, layout, orders};
+use crate::{Rounds, layout, orders, raid_stats};
 use json::{Json, object};
 use onlinebag::Field;
 use onlineparts::{encode, json, refused};
@@ -274,7 +274,7 @@ pub fn start(tx: &mut Tx<'_>, e: &Run, party: &[Member], forced: bool) -> Work<(
 }
 
 fn abandon(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<Done> {
-    crate::raid_stats::clear(tx, e)?;
+    raid_stats::clear(tx, e)?;
     let mut logs = array(e.expedition_attempt_logs.as_deref());
     let participants = party.iter().map(|m| object! {
         "playerId": m.player_id.as_str(), "totalDamage": m.total_damage as f64, "totalHealing": m.total_healing as f64
@@ -368,7 +368,8 @@ impl Rounds {
         let players = tx.ask("SELECT username,character_level FROM players WHERE id=$1::text", &[&self.player])?;
         let Some(row) = players.get(0) else { return Ok(self.fail(404, "NOT_FOUND", "Player not found")) };
         let name = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-        let minimum = onlinenumbers::read(tx)?.least_level(e.tier as u32);
+        let numbers = onlinenumbers::read(tx)?;
+        let minimum = numbers.least_level(e.tier as u32);
         if rowbase::int(row, 1)?.ok_or(Fault::BadRow)? < minimum as i32 {
             return Ok(self.fail(400, "LEVEL_TOO_LOW", &format!("Character level {minimum} required for tier {}", e.tier)));
         }
@@ -380,8 +381,9 @@ impl Rounds {
         if party.len() >= raidfight::ROSTER { return Ok(self.fail(409, "ROUND_FULL", "Expedition is full")); }
         let (stamina, mana) = pools(tx, &self.player)?;
         if let Err(error) = onlinepools::debit(tx, &self.player, raids::TURNS)? { return Ok(refused(&error, &self.request)); }
+        let most = raid_stats::worn(tx, &self.player, &numbers, hp.max)?.1 as i32;
         let m = Member {
-            expedition_id: e.id.clone(), player_id: self.player.clone(), current_hp: hp.max as i32, max_hp: hp.max as i32,
+            expedition_id: e.id.clone(), player_id: self.player.clone(), current_hp: most, max_hp: most,
             current_stamina: stamina, max_stamina: stamina, current_mana: mana, max_mana: mana, ..Default::default()
         }.create(tx, &[])?;
         updated(tx, &m, &name, &[Field::Resources])
@@ -393,9 +395,12 @@ impl Rounds {
         let names = tx.ask("SELECT username FROM players WHERE id=$1::text", &[&self.player])?;
         let name = rowbase::text(names.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
         if let Err(error) = onlinepools::debit(tx, &self.player, 500)? { return Ok(refused(&error, &self.request)); }
+        let numbers = onlinenumbers::read(tx)?;
         m.is_knocked_out = false;
-        m.current_hp = (f64::from(hp.max) * 0.3).floor() as i32;
-        tx.ask("UPDATE guild_expedition_members SET is_knocked_out=false,current_hp=$2::integer WHERE id=$1::text", &[&m.id, &m.current_hp])?;
+        m.max_hp = raid_stats::worn(tx, &self.player, &numbers, hp.max)?.1 as i32;
+        m.current_hp = (f64::from(m.max_hp) * 0.3).floor() as i32;
+        tx.ask("UPDATE guild_expedition_members SET is_knocked_out=false,current_hp=$2::integer,max_hp=$3::integer WHERE id=$1::text",
+            &[&m.id, &m.current_hp, &m.max_hp])?;
         updated(tx, m, &name, &[Field::Hp, Field::Resources])
     }
 }

@@ -30,15 +30,15 @@ pub fn bar(chance: f64) -> Option<u32>
     if chance >= 0.0 && chance <= 0.15 && up <= MOST { Some(up) } else { None }
 }
 
-/// The level that a raid asks for at sign-up. None if the page does not allow this number.
+/// A whole number between two limits of the page. None for every other number.
 #[total]
-pub fn level(value: f64) -> Option<u32>
-    ensures inside { elim result [ Some n ↦ (1 ≤ n) × (n ≤ 95) | None ↦ ⊤ ] }
+pub fn whole(value: f64, lowest: u32, highest: u32) -> Option<u32>
+    ensures inside { elim result [ Some n ↦ (lowest ≤ n) × (n ≤ highest) | None ↦ ⊤ ] }
 {
     let value = MaybeNan::new(value);
     let whole: u32 = FloatCast::cast(value);
     let back: F = FloatCast::cast(whole);
-    if back == value && 1 <= whole && whole <= 95 { Some(whole) } else { None }
+    if back == value && lowest <= whole && whole <= highest { Some(whole) } else { None }
 }
 
 /// The attribute points that gear of this level asks for: the level times the share of the table, rounded down.

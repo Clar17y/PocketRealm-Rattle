@@ -182,16 +182,17 @@ runtime_faults() {
 }
 
 replay() {
-    local code=0 mode=()
+    local code=0 mode=() lab=online.reference.lab
     check_programs
     case $1 in
+        later-*) lab=online.reference.later.lab ;;
         draining|degraded) mode=(--server-env "REFERENCE_${1^^}=1") ;;
         pay-*|push-*|discord-*) mode=(--services --server-env APP_URL=http://127.0.0.1:3002) ;;
     esac
     # The lab hands its input on to a container, which would empty the caller's list of suites.
     # A summary on stderr must never split a large JSON row on stdout.
     # With RANKING_SECONDS=0 no ranking is answered from the result of an earlier request.
-    (cd "$tree" && python3 -B -m online.reference.lab --game game --server "$box/run/standstill" \
+    (cd "$tree" && python3 -B -m "$lab" --game game --server "$box/run/standstill" \
         --server-env HOME=/nonexistent --server-env RESEND_API_KEY=re_local_fixture --server-env RANKING_SECONDS=0 \
         "${mode[@]}" replay "$@") < /dev/null > "$box/fields" 2> "$box/summary" || code=$?
     cat "$box/summary" "$box/fields" >> "$log"

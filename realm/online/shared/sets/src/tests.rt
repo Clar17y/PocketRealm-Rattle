@@ -1,0 +1,81 @@
+#![dialect(Rust)]
+
+use super::*;
+
+const PAGE: [u32; 5] = [10, 11, 15, 16, 30];
+
+fn wearing(pieces: &[(&str, usize)]) -> Bonuses {
+    let worn: Vec<String> = pieces.iter().flat_map(|&(set, count)| vec![set.to_string(); count]).collect();
+    Bonuses::of(&worn, PAGE)
+}
+
+#[test]
+fn two_pieces_give_the_small_bonus_and_four_give_both() {
+    let none = Bonuses::default();
+    for set in ["vanguard", "sharpshooter", "arcanist"] {
+        for pieces in [0, 1] { assert_eq!(wearing(&[(set, pieces)]), none, "{set}"); }
+        for (few, many) in [(2, 3), (4, 5)] { assert_eq!(wearing(&[(set, few)]), wearing(&[(set, many)]), "{set}"); }
+    }
+    assert_eq!(wearing(&[("vanguard", 2)]), Bonuses { health: 10, ..none });
+    assert_eq!(wearing(&[("vanguard", 4)]), Bonuses { health: 10, taunts: true, ..none });
+    assert_eq!(wearing(&[("sharpshooter", 2)]), Bonuses { critical: 11, ..none });
+    assert_eq!(wearing(&[("sharpshooter", 4)]), Bonuses { critical: 11, double: 15, ..none });
+    assert_eq!(wearing(&[("arcanist", 2)]), Bonuses { mana: 16, ..none });
+    assert_eq!(wearing(&[("arcanist", 4)]), Bonuses { mana: 16, splash: 30, ..none });
+}
+
+#[test]
+fn only_pieces_of_one_set_count_together() {
+    let mixed = wearing(&[("vanguard", 2), ("arcanist", 2), ("sharpshooter", 1)]);
+    assert_eq!(mixed, Bonuses { health: 10, mana: 16, ..Default::default() });
+    assert_eq!(wearing(&[("vanguard", 1), ("Vanguard", 3), ("", 4), ("silk", 4)]), Bonuses::default());
+}
+
+#[test]
+fn each_of_two_sets_gives_what_it_gives_alone() {
+    let sets = ["vanguard", "sharpshooter", "arcanist"];
+    for (one, other) in [(0, 1), (0, 2), (1, 2)] {
+        for few in 0..=5 {
+            for more in 0..=5 - few {
+                let (a, b) = (wearing(&[(sets[one], few)]), wearing(&[(sets[other], more)]));
+                assert_eq!(wearing(&[(sets[other], more), (sets[one], few)]), Bonuses {
+                    health: a.health + b.health, critical: a.critical + b.critical, double: a.double + b.double,
+                    mana: a.mana + b.mana, splash: a.splash + b.splash, taunts: a.taunts || b.taunts,
+                }, "{few} {more}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_part_is_rounded_down() {
+    for (whole, percent, expected) in [(0, 10, 0), (9, 10, 0), (10, 10, 1), (119, 10, 11), (175, 10, 17), (175, 0, 0),
+        (175, 100, 175), (175, 101, 175), (u32::MAX, 99, 4_252_017_622), (u32::MAX, u32::MAX, u32::MAX)]
+    {
+        assert_eq!(part(whole, percent), expected, "{whole} {percent}");
+    }
+    // The other servers calculate with doubles.
+    for whole in (0..3000).chain([65_535, 1_000_000, u32::MAX - 1]) {
+        for percent in 0..=100u32 {
+            assert_eq!(f64::from(part(whole, percent)), (f64::from(whole) * f64::from(percent) / 100.0).floor(), "{whole} {percent}");
+        }
+    }
+}
+
+#[test]
+fn a_hit_lands_twice_below_its_chance() {
+    let mut seed = 27;
+    let mut twice = [0; 3];
+    for _ in 0..20_000 {
+        assert_eq!(again(0, seed), (false, seed));
+        let word = next(seed);
+        assert_eq!(again(100, seed), (true, word));
+        for (count, percent) in twice.iter_mut().zip([1, 15, 50]) {
+            let expected = f64::from(word) / 4_294_967_296.0 < f64::from(percent) / 100.0;
+            assert_eq!(again(percent, seed), (expected, word), "{percent}");
+            *count += u32::from(expected);
+        }
+        seed = word;
+    }
+    assert!((150..250).contains(&twice[0]) && (2850..3150).contains(&twice[1]) && (9800..10_200).contains(&twice[2]), "{twice:?}");
+}

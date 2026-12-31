@@ -1,14 +1,14 @@
 {
-  "checksum": "40b6e2ae240d89e0296fe41fc3d4de1a591319e04c873742ae306b52b79b11fa",
+  "checksum": "e1850b427c7d5079dd3aad7b3253e84a55acc05a03edeab532649238873a917c",
   "failed": [],
   "image": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
-  "input": "a0afe51528e33dab429a3137101382b91773657119697154846cdd38ba1dab4b",
-  "log": "90d8571423322f6fb3927951028f44a20f7ace739859eb2d2fd5eb7157add196",
+  "input": "c3465c56960ec294589386979d148513b34e1265752fa01c1693e1426bebddb8",
+  "log": "77438a84008feb8e4745076bb9ee3a06fd23362863701127d17b59839401fc47",
   "programs": {
     "botstandstill": "a781df8fb0be64171f7c87ab729c8b451e10dcf85957c44951f322d012989ad9",
     "discordbot": "d93361cb1017c4f238e2af067e1baf9ca1f34d42d5caaca497cf1b37fe598d32",
-    "online": "abdb839a8a26b94104e17799cc58303724971f99b2f3b81cf8fa145448c84c23",
-    "standstill": "db84e17d31d23e925495cd042908700d57a1b701eabc4c8abc0054cf7591bebd"
+    "online": "c27a76a7b339b0c6276122aa65fcd5f2fb29823978cd9577e3ae1e9b61a02f9b",
+    "standstill": "898a9651382503c6c4295fc08db28530ed49b1a70419061edd9df410b222f8ed"
   },
   "result": {
     "beside.py": {
@@ -159,6 +159,7 @@
       "shared/pools/src/lib.rt",
       "shared/progress/src/lib.rt",
       "shared/progress/trials/src/main.rt",
+      "shared/sets/src/lib.rt",
       "shared/settle/src/lib.rt",
       "shared/settle/trials/src/main.rt",
       "shared/tax/src/lib.rt",
@@ -319,13 +320,16 @@
       "shared/news/pure/chat_rate_limit_ms.bounded",
       "shared/news/pure/rate_limit_cutoff.monotone",
       "shared/numbers/bar.most",
-      "shared/numbers/level.inside",
+      "shared/numbers/whole.inside",
       "shared/numbers/points.within",
       "shared/numbers/road.ambushes",
       "shared/numbers/road.order",
       "shared/numbers/road.word",
       "shared/pools/projected.exact",
       "shared/pools/projected.bounded",
+      "shared/sets/part.exact",
+      "shared/sets/part.bound",
+      "shared/sets/again.exact",
       "turns/known.bound",
       "turns/known.same",
       "turns/known.full",
@@ -344,12 +348,26 @@
       "push_rest": "rest",
       "push_service": "services"
     },
+    "raid_sets.py": {
+      "bare_signup": "health",
+      "broken_sets": "health",
+      "carried_sets": "kept",
+      "full_return": "health",
+      "idle_counter": "taunts",
+      "new_sets": "kept",
+      "no_crit": "fights",
+      "no_mana": "fights",
+      "old_health": "health",
+      "plain_texts": "texts",
+      "program_sets": "fights"
+    },
     "repairs.py": {
       "bare_waiting": "caches",
       "epic_rolls": "caches",
       "first_recipe": "caches",
       "foreign_row": "shop",
       "last_recipe": "caches",
+      "lost_cache": "caches",
       "no_slot": "caches",
       "other_twin": "shop",
       "permanent_first": "shop",
@@ -385,6 +403,7 @@
       "other_share": "gear",
       "program_foes": "blows",
       "program_guards": "called",
+      "second_look": "midway",
       "silent_check": "checked",
       "wide_numbers": "page"
     },

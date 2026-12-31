@@ -22,9 +22,11 @@ CREATE TABLE game_numbers (
 
 A migration of the original creates it and fills in the original's numbers. The check refuses a mistyped number while
 somebody is still looking at it. For a database that no later original migrates, [numbers.sql](numbers.sql) makes the same table.
-Never use that file where the migration still has to run.
+Never use that file where the migration still has to run. A table that an earlier version of the file made has no rows for newer keys.
+Servers then use the original's numbers for them, and `online check` names the keys. Insert their rows from the new file to change them.
 
-A server only reads the table. Its role needs `SELECT` on it, or roads, raid sign-ups and putting gear on fail. Whoever changes the
+A server only reads the table. Its role needs `SELECT` on it, or roads, raids, the raid shop, putting gear on and the
+[Attribute Reset Scroll](#gear-that-asks-for-an-attribute) fail. Whoever changes the
 [rows that servers keep](#rows-that-servers-keep) also needs `UPDATE` for the triggers. That is a person with SQL,
 but also a server when an administrator creates a season.
 
@@ -36,11 +38,20 @@ but also a server when an administrator creates a season.
 | `EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.3` | 23 | 1 | 95 | yes | The same for tier 3 |
 | `EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL` | 0 | 0 | 1 | no | Points that armour asks for, see [Gear that asks for an attribute](#gear-that-asks-for-an-attribute) |
 | `EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL` | 0 | 0 | 1 | no | The same for weapons |
+| `EXPEDITION_SET_CONSTANTS.VANGUARD_MAX_HP_PERCENT` | 10 | 0 | 100 | yes | Two pieces of Vanguard, see [Bonuses of a raid set](#bonuses-of-a-raid-set) |
+| `EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_CRIT_CHANCE_PERCENT` | 10 | 0 | 100 | yes | Two pieces of Sharpshooter |
+| `EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_DOUBLE_HIT_PERCENT` | 15 | 0 | 100 | yes | Four pieces of Sharpshooter |
+| `EXPEDITION_SET_CONSTANTS.ARCANIST_MANA_REGEN_PERCENT` | 15 | 0 | 100 | yes | Two pieces of Arcanist |
+| `EXPEDITION_SET_CONSTANTS.ARCANIST_HEAL_SPLASH_PERCENT` | 30 | 0 | 100 | yes | Four pieces of Arcanist |
 | `STATIC_DATA_REVISION` | 0 | 0 | 9007199254740991 | yes | Not a number of the game, see [Rows that servers keep](#rows-that-servers-keep) |
 
 A key is the place of the number in the original's `gameConstants.ts`. The last part of a raid's level is the tier, counted from 1.
 The pinned original has no `EQUIPMENT_CONSTANTS`. It asks for no attribute, and that is what 0 means.
+It has no `EXPEDITION_SET_CONSTANTS` either. It shows these percentages in its raid shop, but nobody could buy a piece.
 Bots for testing a raid are five levels above the required level, and nobody is above level 100. So the level ends at 95.
+
+The [balanced version](../../online/balance/README.md) shows what the table is good for. It changes four of these numbers and many rows of gear,
+monsters and loot, and another file takes everything back.
 
 ## Reading
 
@@ -50,7 +61,9 @@ Bots for testing a raid are five levels above the required level, and nobody is 
 4. Read before the first action. After that no action may begin with a reading that is older than ten seconds. If a reading fails, keep the last one and try again within ten seconds. A server with several threads or processes may do this in each of them. Its [answer for the website](#the-answer-for-the-website) can then show a new number up to ten seconds before all its actions use it.
 5. An action uses one reading from its beginning to its end.
 
-With the numbers of the original in the table the game is exactly the original's.
+With the numbers of the original in the table the game is exactly the original's, apart from raids. There the
+[raid sets](#bonuses-of-a-raid-set) give the bonuses that the original only promises, and a member's maximum health follows
+the gear of each room.
 
 ## What has already begun
 
@@ -58,6 +71,9 @@ With the numbers of the original in the table the game is exactly the original's
 - The level counts when a player signs up. Whoever is on the list stays there.
 - An attribute counts when a player puts a piece on. What somebody wears stays on, except after an
   [Attribute Reset Scroll](#gear-that-asks-for-an-attribute).
+- A room of a raid keeps the pieces and the bonuses that every member had when its first round began. The server that played this round
+  remembers them for two hours. A round after that time counts what is worn and what the table says at that moment. So does a round at
+  a [server of another kind](SHARED.md#what-others-keep-in-redis) or after an update to a server that knows more about the fight.
 - The rooms of a raid are made when it is launched, and again after a lost attempt. The monsters in them keep their health and strength until then. A monster that is called during a fight has the strength of that moment.
 
 ## Gear that asks for an attribute
@@ -77,6 +93,27 @@ wear plate. With the two numbers of `EQUIPMENT_CONSTANTS` gear can ask for point
 5. The quest shop sells an Attribute Reset Scroll, which takes all points back. In the same transaction it also takes off every worn piece that asks for at least one point. The pieces are then in the backpack, even if that is full, and the answer stays the original's. Without this a player could put plate on, reset, and keep it without strength. The migration and [numbers.sql](numbers.sql) add this to the scroll's description.
 6. Spending points, putting a piece on and using the scroll exclude each other for one player, on whichever servers they run. Each locks the player's row before it reads the points, and keeps the lock until it has changed them or what the player wears.
 7. The website shows what a piece asks for only if that is more than 0.
+
+## Bonuses of a raid set
+
+The raid shop of the original promises a bonus for two and for four pieces of a set. No rule ever gave one.
+
+| Set | Two pieces | Four pieces |
+| --- | --- | --- |
+| Vanguard | `VANGUARD_MAX_HP_PERCENT` more maximum health | Counter also works like Taunt |
+| Sharpshooter | `SHARPSHOOTER_CRIT_CHANCE_PERCENT` points more chance of a critical hit | `SHARPSHOOTER_DOUBLE_HIT_PERCENT` chance that a hit lands twice |
+| Arcanist | `ARCANIST_MANA_REGEN_PERCENT` more mana back in each round | A heal also gives `ARCANIST_HEAL_SPLASH_PERCENT` of itself to somebody else |
+
+1. The bonuses count in guild raids and nowhere else: not on the road, not in the Arena and not against world bosses.
+2. A piece counts while a player wears it and it is not broken. Its row in `item_templates` says with `set_id` which set it belongs to: `vanguard`, `sharpshooter` or `arcanist`. Four pieces give both bonuses. With two pieces each of two sets a player has both small ones.
+3. Health: whoever has `h` without the bonus has `h + floor(h × percent / 100)`. This counts at sign-up, when somebody comes back from a knock-out, and for every room from its first round to its last. A round and a return write the maximum they used into `guild_expedition_members.max_hp`, and the rest after a room heals up to that. Nobody begins a round with more health than this maximum. So a set that is worn at sign-up only gives nothing. In the original the maximum of the sign-up stayed for all rests, whatever a player took off or put on later. So this changes raids for all gear with health, not only for sets.
+4. Critical hits: `percent / 100` is added to the chance that the worn gear gives.
+5. Mana: whoever gets `r` back in each round without the bonus gets `r + (r × percent) / 100`. `r` can have a fraction, so every server calculates this with doubles and in this order. Then all of them get the same, and 0 percent changes nothing. After a round of the timer mana is stored in whole points, rounded down, as in the original. There the bonus is usually 1 or 2 points.
+6. Counter: somebody with four pieces of Vanguard who uses Counter gets the threat and the two rounds of a Taunt, at the same moment as Taunt. A Counter in place of a refused potion comes too late for this, and so does a Taunt in the original.
+7. Second hit: a hit of somebody with four pieces of Sharpshooter can land twice on an enemy that still stands after it. For each such enemy one more word is drawn, after the whole attack on it. If it is below `percent / 100`, damage and critical hit are drawn once more, against the same armour as before. It always lands, and it leaves no second effect. At 0 percent nobody draws this word.
+8. Splash: Minor Heal and Heal Ally of somebody with four pieces of Arcanist also reach a second member. It is the one with the least health among all who stand and miss some, except the one who was just healed. The healer can be this member. Of two with the same health the first at sign-up gets it. It restores `floor(heal × percent / 100)`, or less if less is missing, where `heal` is what the spell restores without a limit. It counts as healing and as threat of the healer. A heal in place of a refused potion only reaches the healer, as in the original, so it has no splash.
+9. The log of a round has an own line for a second hit and for a splash. They are named after the action, such as `Aimed Shot (double hit)` and `Heal Ally (splash)`. The line of a second hit has no hit roll, because there was none, and no costs.
+10. The shop writes the percentages of the table into the original's texts, such as `+10% max HP`.
 
 ## Rows that servers keep
 
@@ -105,7 +142,7 @@ the same moment. Nothing is lost then, and the aborted one can be repeated.
 3. Read the revision first and the rows after it, never the other way round.
 4. A sum for one player in `equipment:stats:PLAYER` has no revision. After a change of an item it can be old for up to ten minutes, or until the player changes clothes.
 
-The Rattle server keeps no copies. It reads the rows for each action.
+The Rattle server keeps no copies. It reads the rows for each action, and a fight uses one reading of what a hero wears.
 
 ## Monsters of a raid
 
@@ -139,8 +176,11 @@ If the server has no such answer, the website shows its own.
 ## How it is checked
 
 - The scene [`numbers`](../../online/together/scenarios/numbers.mjs) changes the table and the rows while two servers play, for every pair of the Rattle server and a later original. The [laboratory](../../online/together/README.md) has the results.
+- The scene [`sets`](../../online/together/scenarios/sets.mjs) does the same with the bonuses of the raid sets.
+- The later original recorded [a whole raid](../../online/reference/later/README.md) in raid sets. The Rattle server plays it again without a difference.
+- [raid_sets.py](trial/raid_sets.py) fights raids with other percentages, half a set, broken gear and gear that comes off or goes on during a raid.
 - [shared_numbers.py](trial/shared_numbers.py) plays roads, sign-ups, raids and gear on the Rattle server alone: without the table, with each limit, with forbidden and missing values, and with other rows in the middle of a raid.
-- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value on this page: a road has exactly the ambushes of its dice, and chances, levels and points stay within their limits. Tests compare the exact chances, levels and points.
+- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value on this page: a road has exactly the ambushes of its dice, and chances, levels and points stay within their limits. Tests compare the exact chances, levels and points. The parts of a number for the raid sets and the draw for a second hit have [proofs](shared/sets/CONTRACT.md) too.
 
 ## What this does not do
 
@@ -149,5 +189,5 @@ If the server has no such answer, the website shows its own.
 - A new kind of number needs a new version of every server. After that its value can change freely.
 - The rules stay in the programs, only their numbers move.
 - `seasons.constant_overrides` is something else. Administrators can fill it when they create a season, but no rule of the original reads it.
-- `npm run db:seed` is for a new world only, because it deletes everything that players own. It writes all monsters, items and loot with the original's values and does not touch this table.
+- `npm run db:seed` is for a new world only, because it deletes everything that players own. It writes all monsters, items and loot with the values of its version and does not touch this table.
 - The raid tab of the bestiary keeps the numbers of the program. Nobody can see them, because it [counts no victory](../../findings/ORIGINAL.md).

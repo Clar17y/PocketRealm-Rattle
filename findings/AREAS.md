@@ -183,8 +183,8 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/parts/hall` | 0 | 0 | 2,242 | 0 | 0 | 68 |
 | `realm/online/parts/hero` | 0 | 0 | 714 | 0 | 1 | 51 |
 | `realm/online/parts/office` | 3 | 1 | 3,693 | 8 | 1 | 457 |
-| `realm/online/parts/people` | 1 | 1 | 1,757 | 5 | 1 | 173 |
-| `realm/online/parts/rounds` | 2 | 3 | 4,062 | 4 | 1 | 449 |
+| `realm/online/parts/people` | 1 | 1 | 1,760 | 5 | 1 | 173 |
+| `realm/online/parts/rounds` | 2 | 3 | 4,113 | 4 | 1 | 488 |
 | `realm/online/parts` | 0 | 0 | 24 | 0 | 0 | 0 |
 | `realm/online/parts/world` | 2 | 1 | 2,482 | 4 | 1 | 158 |
 | `realm/online/push/pure` | 7 | 4 | 187 | 0 | 1 | 55 |
@@ -204,7 +204,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/shared/champion/pure` | 6 | 4 | 114 | 4 | 1 | 19 |
 | `realm/online/shared/champion` | 0 | 0 | 182 | 0 | 0 | 24 |
 | `realm/online/shared/events` | 0 | 0 | 966 | 0 | 0 | 45 |
-| `realm/online/shared/fighters` | 1 | 2 | 887 | 5 | 1 | 61 |
+| `realm/online/shared/fighters` | 1 | 2 | 889 | 5 | 1 | 61 |
 | `realm/online/shared/foes` | 0 | 0 | 319 | 0 | 1 | 83 |
 | `realm/online/shared/gear` | 2 | 1 | 196 | 4 | 1 | 21 |
 | `realm/online/shared/ground` | 1 | 7 | 446 | 4 | 1 | 44 |
@@ -212,9 +212,10 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/shared/hand` | 4 | 5 | 96 | 0 | 1 | 90 |
 | `realm/online/shared/news/pure` | 3 | 7 | 407 | 0 | 1 | 109 |
 | `realm/online/shared/news` | 0 | 0 | 382 | 0 | 0 | 71 |
-| `realm/online/shared/numbers` | 6 | 4 | 199 | 63 | 75 | 148 |
-| `realm/online/shared/pools` | 2 | 4 | 310 | 5 | 1 | 20 |
+| `realm/online/shared/numbers` | 6 | 4 | 213 | 63 | 75 | 166 |
+| `realm/online/shared/pools` | 2 | 4 | 314 | 5 | 1 | 20 |
 | `realm/online/shared/progress` | 0 | 0 | 575 | 0 | 0 | 50 |
+| `realm/online/shared/sets` | 3 | 2 | 63 | 21 | 12 | 83 |
 | `realm/online/shared/settle` | 0 | 0 | 360 | 0 | 0 | 113 |
 | `realm/online/shared/tax` | 0 | 0 | 313 | 0 | 1 | 58 |
 | `realm/online/triage/pure` | 0 | 0 | 271 | 0 | 1 | 30 |

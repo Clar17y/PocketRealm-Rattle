@@ -1,0 +1,21 @@
+-- A part of a number in percent, and the word that decides whether a hit lands twice.
+
+from Prim.Native.Nat use ℕ, min, ◌+◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false
+from RattleIeee.Arithmetic use div
+from RattleIeee.Compare use lt
+from RattleIeee.Float use binary64
+use Rattle.wilds.specs as W
+
+abbrev pub next : ℕ → ℕ
+next seed = (seed * 1664525 + 1013904223) % 4294967296
+
+abbrev pub part : (whole percent : ℕ) → ℕ
+part whole percent = min (whole * percent / 100) whole
+
+-- The draw is a fraction of 2^32, as everywhere in a fight.
+abbrev pub again : (percent seed : ℕ) → Bool × ℕ
+again percent seed =
+    let word = next seed in
+    cond (eqb percent 0) (false, seed) (lt (W.draw word) (div binary64 (W.fp percent) (W.fp 100)), word)

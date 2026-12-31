@@ -1,0 +1,12 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Nat use mul-le-mul
+
+pub u32_mul_fits_u64 : (a b : ℕ) → a < 4294967296 → b < 4294967296 → a * b ≤ 18446744065119617025
+u32_mul_fits_u64 a b ha hb =
+    let a_le : a ≤ 4294967295 = omega only ha in
+    let b_le : b ≤ 4294967295 = omega only hb in
+    let prod : a * b ≤ 4294967295 * 4294967295 = mul-le-mul a_le b_le in
+    omega only prod
+
+pub ruleset default_tactic = (auto, u32_mul_fits_u64)

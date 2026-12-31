@@ -39,12 +39,14 @@ The clock is the real one, because the casino, boss rounds and sessions of both 
 | [events](scenarios/events.mjs) | Both sites begin world events in the same moment, 25 times for each of three limits |
 | [rooms](scenarios/rooms.mjs) | A room fight by hand that begins on one site and goes on at the other, and a round that is sent to the wrong site |
 | [numbers](scenarios/numbers.mjs) | Somebody changes shared numbers and rows of monsters, places and recipes while both sites play. Ten seconds later every road, sign-up and raid on both must follow, and what has already begun must stay. Gear begins to ask for attribute points. Heroes put plate on at one site and take their points back at the other in the same moment, and nobody may keep plate without strength. The original does not know that table, so it sits this one out |
+| [sets](scenarios/sets.mjs) | Three heroes buy raid sets at one site, put them on at the other and fight a raid at both in turns, while somebody changes what the sets give. Both shops must promise the same bonuses and every round must give exactly those. The site that began a room keeps the ones of its first round, a site of another kind already takes the new ones, and the next room has the new ones on both. The original gives no bonuses, so it sits this one out too |
+| [balance](scenarios/balance.mjs) | The two files of the [better balanced version](../balance/README.md) change all its values and take them back while heroes fight at both sites. Both must show and use the new values within ten seconds, a value that somebody chose must stay, and in the end every row must be as before. The original sits this one out too |
 | [faults](scenarios/faults.mjs) | Redis stands still for 15 seconds, Redis loses everything, a server dies while bets are open, a lock is left behind, a count of sign-ins has no end. Before each of the first three faults both sites accept bets. After each, match all accepted bets to their rows and check payouts and gold since the start for each player separately |
 
 [formats.json](formats.json) holds what two originals say to each other through Redis, byte for byte. [formats.mjs](formats.mjs) recorded it with the original's own libraries.
 
 A scenario makes its own players through the public addresses of the game, and prepares levels, gold and dates in the tables.
-`faults` and `week` ask [lab.py](lab.py) to pause, stop or restart a container with a line that begins with `@`.
+`faults` and `week` ask [lab.py](lab.py) to pause, stop or restart a container with a line that begins with `@`, and `balance` to run a file.
 The original does its weekly job only in the first two minutes of a real Monday. So `week` runs that job of the original
 in its own process and not in one of the two servers, also for two Rattle servers.
 Some checks depend on the pair, so the numbers of checks can differ.
@@ -69,16 +71,17 @@ or a missing final record prevents publication.
 | `raid` | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 | 17 of 17 |
 | `rooms` | 4 of 4 | 6 of 6 | 6 of 6 | 6 of 6 | 4 of 4 | 6 of 6 | 6 of 6 |
 | `week` | 1 of 1 | 6 of 6 | 6 of 6 | 6 of 6 | 1 of 1 | 6 of 6 | 6 of 6 |
-| `wheel` | 5 of 8 | 8 of 8 | 8 of 8 | 8 of 8 | 6 of 8 | 8 of 8 | 8 of 8 |
+| `wheel` | 6 of 8 | 8 of 8 | 8 of 8 | 8 of 8 | 6 of 8 | 8 of 8 | 8 of 8 |
 | `words` | 11 of 14 | 14 of 14 | 13 of 14 | 14 of 14 | 11 of 14 | 14 of 14 | 13 of 14 |
+| `balance` | not played | not played | not played | 13 of 13 | 13 of 13 | 13 of 13 | 13 of 13 |
 | `numbers` | not played | not played | not played | 20 of 20 | 20 of 20 | 20 of 20 | 20 of 20 |
+| `sets` | not played | not played | not played | 8 of 8 | 8 of 8 | 8 of 8 | 8 of 8 |
 
 Checks that failed:
 
 - Two originals, `faults`: bets from before the loss are paid once
 - Two originals, `faults`: bets at a dead server are paid once
 - Two originals, `faults`: nobody has paid a round again until the end
-- Two originals, `wheel`: everybody hears every result once
 - Two originals, `wheel`: bets that open a round in the same moment are all drawn
 - Two originals, `wheel`: no bet is left in a forgotten round
 - Two originals, `words`: everybody sees all people of both sites online
@@ -105,9 +108,8 @@ These reasons come from reading the source of the original. Its gaps can make a 
 original plays beside a Rattle server. The results above show which checks failed. Whether two copies open two rounds at the wheel
 depends on the moment. The later version has the same gaps.
 
-Three of the failed checks have no gap of their own. In `faults` the two later checks of the bets count all bets since the beginning.
-In the runs that failed only the round lost with Redis had no result, and every other bet was paid once. In `wheel` everybody heard
-one result too many. It belonged to a round that was open before the scene began, so there the scene asks for too much.
+Two of the failed checks have no gap of their own. In `faults` the two later checks of the bets count all bets since the beginning.
+In the runs that failed only the round lost with Redis had no result, and every other bet was paid once.
 We read this in the output of the runs, which is not published.
 
 | Check | Reason |

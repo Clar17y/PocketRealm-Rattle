@@ -8,6 +8,8 @@ use raidfight::{self as raid, Line};
 use std::iter::Peekable;
 use std::slice::Iter;
 
+const HIT_ROLL: [&str; 4] = ["hitChance", "hitRollValue", "attackerHitScore", "defenderAvoidScore"];
+
 pub fn mob_id(room: u32, id: u32) -> String {
     if id < raid::SUMMONED { format!("mob-{room}-{}", id / 8) }
     else { format!("mob-summon-{}-{}", id / raid::SUMMONED, id / 8 % 8) }
@@ -41,12 +43,17 @@ fn attack(l: &Line, theme: u32, room: u32, party: &[(String, String)]) -> Work<J
         });
     }
     let foe = raid::enemy(theme, l.whom).ok_or(Fault::BadRow)?;
+    let second = l.mark & raid::SECOND != 0;
+    let label = if second { format!("{} (double hit)", a.name) } else { a.name.into() };
+    let (stamina, mana) = if second { (0, 0) } else { (a.stamina, a.mana) };
     let Json::Object(mut fields) = (object! {
-        "entryType": "attack", "playerId": id, "username": name, "actionId": a.id, "actionLabel": a.name,
+        "entryType": "attack", "playerId": id, "username": name, "actionId": a.id, "actionLabel": label,
         "targetMobId": mob_id(room, l.whom), "targetMobName": foe.name, "hitChance": chance(l), "hitRollValue": roll(l),
-        "attackerHitScore": l.score, "defenderAvoidScore": l.avoid, "staminaCost": a.stamina, "manaCost": a.mana,
-        "hit": l.amount > 0, "crit": l.mark == 1
+        "attackerHitScore": l.score, "defenderAvoidScore": l.avoid, "staminaCost": stamina, "manaCost": mana,
+        "hit": l.amount > 0, "crit": l.mark & raid::CRITICAL != 0
     }) else { return Err(Fault::BadRow) };
+    // Nobody rolls whether a second hit lands on its enemy.
+    if second { fields.retain(|(key, _)| !HIT_ROLL.contains(&key.as_str())); }
     if l.amount > 0 {
         fields.push(("damageRoll".into(), Json::Number(f64::from(l.rolled))));
         fields.push(("totalDamage".into(), Json::Number(f64::from(l.amount))));
@@ -151,7 +158,8 @@ pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(
                     (id, name, potion(l.what, &onlinefoes::take(bag, l.what, before)?.name, &mut lines)?)
                 } else {
                     let (target, other) = player(party, l.whom)?;
-                    (target, other, action(l.what)?.name.into())
+                    let ending = if l.mark == raid::SECOND { " (splash)" } else { "" };
+                    (target, other, format!("{}{ending}", action(l.what)?.name))
                 };
                 phases.healing.push(object! {
                     "playerId": id, "username": name, "actionLabel": label, "amountHealed": l.amount,
@@ -188,6 +196,29 @@ pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(
     }
     if logs.len() != report.rounds as usize { return Err(Fault::BadRow); }
     Ok(logs)
+}
+
+#[test]
+fn a_second_hit_and_a_splash_have_lines_of_their_own() {
+    let line = |kind, what, whom, mark| Line { kind, who: 0, what, whom, amount: 7, rolled: 9, word: 1 << 31, score: 20, avoid: 3, mark };
+    let log = vec![line(raid::ATTACK, 19, 8, raid::CRITICAL), line(raid::ATTACK, 19, 8, raid::SECOND), line(raid::ATTACK, 19, 8, raid::CRITICAL + raid::SECOND),
+        line(raid::HELP, 42, 1, 0), line(raid::HELP, 42, 0, raid::SECOND), line(raid::OUTCOME, 1, 2, 0)];
+    let names = ["Amber", "Birch"].map(|name| (name.to_ascii_lowercase(), name.to_string()));
+    let told = logs(&raid::Report { rounds: 1, seed: 0, log }, 2, 0, 1, &names, &[]).unwrap();
+    let list = |key: &str| match told[0].get("phases").and_then(|p| p.get(key)) { Some(Json::List(list)) => list.clone(), _ => panic!() };
+    let attacks: Vec<_> = list("playerAttacks").iter().map(onlineparts::encode).collect();
+    let name = action(19).unwrap().name;
+    assert!(attacks[0].contains(&format!(r#""actionLabel":"{name}","targetMobId":"mob-0-1","targetMobName":"#)), "{}", attacks[0]);
+    assert!(attacks[0].contains(r#""hitRollValue":0.5,"attackerHitScore":20,"defenderAvoidScore":3,"staminaCost":"#), "{}", attacks[0]);
+    for (told, critical) in attacks[1..].iter().zip([false, true]) {
+        assert!(told.contains(&format!(r#""actionLabel":"{name} (double hit)","targetMobId":"mob-0-1","targetMobName":"#)), "{told}");
+        assert!(told.ends_with(&format!(r#","staminaCost":0,"manaCost":0,"hit":true,"crit":{critical},"damageRoll":9,"totalDamage":7}}"#)), "{told}");
+        assert!(HIT_ROLL.iter().all(|key| !told.contains(key)), "{told}");
+    }
+    let healing: Vec<_> = list("healing").iter().map(onlineparts::encode).collect();
+    assert_eq!(healing, [("Heal Ally", "birch", "Birch"), ("Heal Ally (splash)", "amber", "Amber")].map(|(label, id, name)| {
+        format!(r#"{{"playerId":"amber","username":"Amber","actionLabel":"{label}","amountHealed":7,"targetPlayerId":"{id}","targetUsername":"{name}"}}"#)
+    }));
 }
 
 #[test]

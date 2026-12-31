@@ -25,7 +25,7 @@ Its list also promises bonuses that no worn item counts, such as `defence` and `
 3. A player of a season gets the season's own row, if there is one, and otherwise the permanent one. If two such rows have the same name, the smallest id counts.
 4. The list leaves out an item without a row. Buying it still ends with `TEMPLATE_NOT_FOUND`, and nothing is paid.
 5. A bought item is epic and bound, has twice the durability of its row, and has no bonuses of its own.
-6. The bonuses for two and four pieces of a set are only a text in our server. The original gives them since its pull request 390.
+6. The original only shows the bonuses for two and four pieces of a set. [Both servers give them in raids](NUMBERS.md#bonuses-of-a-raid-set).
 
 Prices, names and sets stay in the programs. A piece needs level 10, the level of the first raids in the original.
 

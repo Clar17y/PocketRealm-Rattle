@@ -18,12 +18,13 @@ such address. So [the application](../../app/src/entry.rt) asks for it after its
 
 - `bar` turns a chance from 0 to 0.15 into a whole number: 2^32 times the chance, rounded up. A draw is a word of 32 bits
   divided by 2^32, so it is below the chance exactly when its word is below the bar. Both steps are exact in binary64.
-- `level` takes a whole number from 1 to 95.
+- `whole` takes a whole number between two limits: a level from 1 to 95 or a percentage from 0 to 100.
 - `road` draws one word for each turn, also after an ambush, and returns the turns with an ambush and the last word.
 - `points` is the level of a piece times its share, as a product of two binary64 numbers, rounded down. No piece asks for
   more points than its level.
 - `Numbers::asks` names the attribute and the points that a piece asks for, or nothing instead of 0 points. The kinds are
   those of [Gear that asks for an attribute](../../NUMBERS.md#gear-that-asks-for-an-attribute).
+- `Numbers::percents` are the five percentages of the raid sets. [`onlinesets`](../sets/CONTRACT.md) says what they do.
 
 ## Proved, for every bar, seed and length
 
@@ -31,7 +32,7 @@ such address. So [the application](../../app/src/entry.rt) asks for it after its
 - The turns rise, begin after 0 and end with the road (`order`).
 - At chance 0 there is no ambush (`quiet`).
 - A lower chance only takes ambushes away. It moves none and adds none (`fewer`).
-- A bar is never above the one for 0.15, and a level is always from 1 to 95.
+- A bar is never above the one for 0.15, and a whole number is never outside its limits.
 - The points of a piece are never above its level.
 
 That a bar parts the draws at its chance is tested and not proved, at both words beside it for about 20,000 chances. At 0.04 the

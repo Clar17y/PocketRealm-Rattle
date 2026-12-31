@@ -1,30 +1,21 @@
 // Numbers and rows that somebody changes in the shared tables while both sites play. Rules: realm/online/NUMBERS.md
-import { both, check, forget, http, one, place, player, sql, wait } from '../world.mjs'
+import { after, both, check, forget, guild, one, page, place, player, sql, tune, wait } from '../world.mjs'
 
 const AMBUSH = 'EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN'
 const LEVEL = 'EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1'
 const [ARMOR, WEAPON] = ['ARMOR', 'WEAPON'].map(kind => `EQUIPMENT_CONSTANTS.${kind}_ATTRIBUTE_PER_LEVEL`)
-const ORIGINAL = { [AMBUSH]: 0.04, [LEVEL]: 10, [LEVEL.replace('.1', '.2')]: 16, [LEVEL.replace('.1', '.3')]: 23, [ARMOR]: 0, [WEAPON]: 0 }
-// No action begins with a reading that is older than ten seconds. The rest is the way there and back.
-const OLDEST = 10_200
+const SETS = { VANGUARD_MAX_HP: 10, SHARPSHOOTER_CRIT_CHANCE: 10, SHARPSHOOTER_DOUBLE_HIT: 15, ARCANIST_MANA_REGEN: 15, ARCANIST_HEAL_SPLASH: 30 }
+const ORIGINAL = { [AMBUSH]: 0.04, [LEVEL]: 10, [LEVEL.replace('.1', '.2')]: 16, [LEVEL.replace('.1', '.3')]: 23, [ARMOR]: 0, [WEAPON]: 0,
+  ...Object.fromEntries(Object.entries(SETS).map(([name, value]) => [`EXPEDITION_SET_CONSTANTS.${name}_PERCENT`, value])) }
 const JOURNEYS = 10
 // So often each hero puts plate on and loses the points for it in the same moment.
 const ROUNDS = 6
 
 const text = value => JSON.stringify(value)
-const page = async site => (await http(site, 'GET', '/game-numbers')).json
 const shows = (pages, numbers) => pages.every(page => text(Object.keys(page ?? {})) === '["numbers"]' &&
   text(Object.entries(page.numbers).sort()) === text(Object.entries({ ...ORIGINAL, ...numbers }).sort()))
-const set = (key, value) => sql('UPDATE game_numbers SET value=$2 WHERE key=$1', key, value)
 const monsters = change => sql(`UPDATE mob_templates SET ${change} WHERE is_expedition_mob AND season_id IS NULL`)
 const kinds = values => [...new Set(values)].sort()
-
-/** Makes a change and gives what both pages show as soon as nobody may use an older reading. */
-async function after(change) {
-  await change()
-  await wait(OLDEST)
-  return both(page)
-}
 
 export default async function () {
   const start = await both(page)
@@ -54,18 +45,13 @@ export default async function () {
   // A guild whose members are just below and just at the level that comes later.
   const people = [await player('a', { name: 'Leader', level: 60, turns: 60000 })]
   for (const [i, level] of [14, 14, 15, 15, 9, 10].entries()) people.push(await player(i % 2 ? 'b' : 'a', { name: 'Member', level, turns: 60000 }))
-  const [leader, ...members] = people, tag = 'N' + leader.username.slice(6)
-  await leader.ask('a', 'POST', '/guild', { name: 'Numbers ' + tag, tag })
-  const { id: guild } = await one('SELECT guild_id id FROM guild_members WHERE player_id=$1', leader.id)
-  await sql('UPDATE guilds SET level=10, xp=6400, treasury_turns=5000000 WHERE id=$1', guild)
-  for (const me of members) await sql("INSERT INTO guild_members (guild_id, player_id, role) VALUES ($1, $2, 'member')", guild, me.id)
-  await forget(...people.map(me => me.id))
+  const [leader, ...members] = people, home = await guild(people)
 
   const mobs = async id => (await one('SELECT room_definitions rooms FROM guild_expeditions WHERE id=$1', id)).rooms.flatMap(room => room.mobs)
   const healths = list => kinds(list.map(mob => mob.maxHp))
   // One raid at a time, so an older one goes.
   const launch = async site => {
-    await sql('DELETE FROM guild_expeditions WHERE guild_id=$1', guild)
+    await sql('DELETE FROM guild_expeditions WHERE guild_id=$1', home)
     await sql('DELETE FROM expedition_cooldowns WHERE player_id = ANY($1)', people.map(me => me.id))
     const { status, json } = await leader.ask(site, 'POST', '/expedition/launch', { tier: 1 })
     const id = json?.expedition?.id
@@ -115,10 +101,10 @@ export default async function () {
   const raid = await launch('a')
 
   const quiet = await after(async () => {
-    await set(AMBUSH, 0)
-    await set(LEVEL, 15)
-    await set(ARMOR, 0.75)
-    await set(WEAPON, 0.5)
+    await tune(AMBUSH, 0)
+    await tune(LEVEL, 15)
+    await tune(ARMOR, 0.75)
+    await tune(WEAPON, 0.5)
     await monsters('hp=777')
     await sql('UPDATE zones SET travel_cost=60 WHERE id=$1', forest)
     await sql('UPDATE crafting_recipes SET turn_cost=77')
@@ -208,8 +194,8 @@ export default async function () {
   const columns = (await sql("SELECT column_name c FROM information_schema.columns WHERE table_name='mob_templates' AND table_schema='public'")).map(row => `"${row.c}"`)
   const values = columns.map(c => ({ '"id"': 'gen_random_uuid()', '"season_id"': `'${season}'`, '"hp"': '555' })[c] ?? c)
   const wild = await after(async () => {
-    await set(AMBUSH, 0.15)
-    await set(LEVEL, 50)
+    await tune(AMBUSH, 0.15)
+    await tune(LEVEL, 50)
     await sql(`INSERT INTO mob_templates (${columns}) SELECT ${values} FROM mob_templates WHERE is_expedition_mob AND season_id IS NULL AND name ~* 'the '`)
     await monsters('hp=888')
   })
@@ -231,11 +217,11 @@ export default async function () {
   check('the attempt after a wipe meets monsters of the changed rows, and never those of a season', attempts.every(([now, list], i) =>
     now.status === 'recruiting' && now.wipes === i + 1 && text(list) === '[888]'), attempts)
 
-  await sql('UPDATE guilds SET season_id=$2 WHERE id=$1', guild, season)
+  await sql('UPDATE guilds SET season_id=$2 WHERE id=$1', home, season)
   const mixed = [await launch('a'), await launch('b')]
   check('a guild of a season meets the monsters of its season, and the permanent ones where the season has none', mixed.every(({ mobs }) =>
     mobs.length > 1 && mobs.every((mob, i) => mob.maxHp === (i === mobs.length - 1 ? 555 : 888))), mixed.map(({ mobs }) => mobs.map(mob => [mob.name, mob.maxHp]).slice(-3)))
-  await sql('UPDATE guilds SET season_id=NULL WHERE id=$1', guild)
+  await sql('UPDATE guilds SET season_id=NULL WHERE id=$1', home)
 
   // A number that the page does not allow, whatever the row's own limits say, one that is gone, and a key that nobody knows.
   const broken = await after(async () => {

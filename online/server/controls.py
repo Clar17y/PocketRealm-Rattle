@@ -127,13 +127,16 @@ EDITS = {
     # Each new exit of `road` has goals of its own, so the hand proofs of the loop stay as they are.
     "shared/numbers": {
         "bar.most": (" && up <= MOST", ""),
-        "level.inside": (" && 1 <= whole", ""),
+        "whole.inside": (" && lowest <= whole", ""),
         "points.within": ("if down <= level { down } else { level }", "down"),
         "road.ambushes": ("let mut hits", "if turns == 1 { return (Vec::new(), next(seed)); }\n    let mut hits"),
         "road.order": ("let mut hits", "if turns == 1 { return (vec![2], next(seed)); }\n    let mut hits"),
         "road.word": ("let mut hits", "if turns == 0 { return (Vec::new(), bar); }\n    let mut hits"),
     },
     "shared/pools": {"projected.exact": ("{ stored }", "{ 0 }"), "projected.bounded": ("{ cap }", "{ stored }")},
+    "shared/sets": {"part.exact": ("/ 100)", "/ 101)"),
+                    "part.bound": (".min(whole as u64)", ".min(4_294_967_295)"),
+                    "again.exact": ("(false, seed)", "(false, next(seed))")},
     "turns": {"known.bound": ("31_535_990_000", "31_536_000_000"),
               "known.same": ("{ elapsed }", "{ 0 }"),
               "known.full": ("31_535_990_000", "31_535_980_000"),
@@ -283,7 +286,7 @@ def trial_edits():
              "parts/entry/src/starter.rt", "parts/office/src/wheel.rt", "parts/rounds/src/raid_stats.rt", "limits/waits/src/lib.rt",
              "parts/rounds/src/boss_resolve.rt", "parts/battle/src/lib.rt", "parts/battle/src/sites.rt",
              "link/src/link.rt", "link/src/listen.rt", "shared/numbers/src/table.rt", "shared/numbers/src/gear.rt",
-             "app/src/check.rt", "parts/goods/src/inventory.rt",
+             "shared/fighters/src/lib.rt", "app/src/check.rt", "parts/goods/src/inventory.rt",
              "parts/world/src/travel.rt", "parts/world/src/cache.rt", "parts/rounds/src/shop.rt", "parts/rounds/src/admin.rt", "parts/rounds/src/layout.rt",
              "parts/rounds/src/raid_party.rt", *helper.REPAIRS, *outside)
     for name in dict.fromkeys(paths):

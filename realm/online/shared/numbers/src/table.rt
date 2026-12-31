@@ -6,14 +6,20 @@ use json::{Json, object};
 use onlinebase::Rows;
 use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 
-/// The ambushes of a road, the levels for the raids of tier 1 to 3, and the points that gear asks for.
-const KEYS: [&str; 6] = [
+/// The ambushes of a road, the levels for the raids of tier 1 to 3, the points that gear asks for, and the percentages
+/// of the raid sets.
+const KEYS: [&str; 11] = [
     "EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN",
     "EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1",
     "EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.2",
     "EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.3",
     "EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL",
     "EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL",
+    "EXPEDITION_SET_CONSTANTS.VANGUARD_MAX_HP_PERCENT",
+    "EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_CRIT_CHANCE_PERCENT",
+    "EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_DOUBLE_HIT_PERCENT",
+    "EXPEDITION_SET_CONSTANTS.ARCANIST_MANA_REGEN_PERCENT",
+    "EXPEDITION_SET_CONSTANTS.ARCANIST_HEAL_SPLASH_PERCENT",
 ];
 pub const THERE: &str = "SELECT 1 WHERE to_regclass('public.game_numbers') IS NOT NULL";
 pub const ROWS: &str = "SELECT key,value FROM public.game_numbers";
@@ -27,12 +33,16 @@ pub struct Numbers {
     levels: [u32; 3],
     pub(crate) armor: f64,
     pub(crate) weapon: f64,
+    percents: [u32; 5],
 }
 
 impl Default for Numbers {
     /// The original's numbers.
     fn default() -> Self {
-        Self { chance: 0.04, bar: 171_798_692, levels: [1, 2, 3].map(raids::least_level), armor: 0.0, weapon: 0.0 }
+        Self {
+            chance: 0.04, bar: 171_798_692, levels: [1, 2, 3].map(raids::least_level), armor: 0.0, weapon: 0.0,
+            percents: [10, 10, 15, 15, 30],
+        }
     }
 }
 
@@ -42,9 +52,10 @@ impl Numbers {
         let share = (0.0..=1.0).contains(&value);
         match KEYS.iter().position(|name| *name == key) {
             Some(0) => bar(value).map(|bar| (self.chance, self.bar) = (value, bar)).is_some(),
-            Some(tier @ 1..=3) => level(value).map(|level| self.levels[tier - 1] = level).is_some(),
+            Some(tier @ 1..=3) => whole(value, 1, 95).map(|level| self.levels[tier - 1] = level).is_some(),
             Some(4) if share => { self.armor = value; true }
             Some(5) if share => { self.weapon = value; true }
+            Some(at @ 6..=10) => whole(value, 0, 100).map(|percent| self.percents[at - 6] = percent).is_some(),
             _ => false,
         }
     }
@@ -54,9 +65,12 @@ impl Numbers {
 
     pub fn least_level(&self, tier: u32) -> u32 { self.levels[tier.clamp(1, 3) as usize - 1] }
 
+    /// The percentages of the raid sets, in the order of the page.
+    pub fn percents(&self) -> [u32; 5] { self.percents }
+
     pub(crate) fn shown(&self) -> Json {
-        let [one, two, three] = self.levels.map(f64::from);
-        let values = [self.chance, one, two, three, self.armor, self.weapon];
+        let values = [self.chance].into_iter().chain(self.levels.map(f64::from)).chain([self.armor, self.weapon])
+            .chain(self.percents.map(f64::from));
         Json::Object(KEYS.iter().zip(values).map(|(key, value)| (key.to_string(), Json::Number(value))).collect())
     }
 }

@@ -283,7 +283,7 @@ class Records(unittest.TestCase):
         self.replay_fixture()
         head = [f"image {IMAGE}", *(f"{value}  {name}" for name, value in PROGRAMS.items())]
         with TemporaryDirectory() as temp, patch.multiple(record, inputs=lambda: "now", expected=lambda: self.groups,
-                                                          catalogue=lambda _: self.suites):
+                                                          catalogue=lambda _: self.suites, later_catalogue=dict):
             log = Path(temp) / "replay-1.log"
 
             def capture(lines):
@@ -546,7 +546,19 @@ class Records(unittest.TestCase):
             "other_share": "AssertionError(('axe', (400, 'INSUFFICIENT_ATTRIBUTE', 'Insufficient strength to equip item (requires 18)')))",
             "kept_gear": "AssertionError(('after the scroll', {'shield', 'plate', 'ring', 'boots', 'hood', 'staff', 'wraps'}))",
             "bare_reset": "AssertionError(('after the scroll', set()))",
+            "second_look": "AssertionError([(500, None, 110), (500, None, 110)])",
             "first_level": "AssertionError(('sign-up at level', 14, 200))",
+            "plain_texts": "AssertionError('other percentages')",
+            "bare_signup": "AssertionError(('sign-up', {'57a944dd': (580, 580), 'b24582f5': (540, 540)}))",
+            "broken_sets": "AssertionError(('sign-up', {'57a944dd': (725, 725), 'b24582f5': (675, 675)}))",
+            "old_health": "AssertionError(('a round', {'57a944dd': (723, 725), 'b24582f5': (538, 540)}))",
+            "full_return": "AssertionError(('the return', (174, 580)))",
+            "new_sets": "AssertionError(('the same room', 4, 0))",
+            "carried_sets": "AssertionError(('the next room', 4, 4))",
+            "idle_counter": "AssertionError(('threat', 140, 0.0))",
+            "program_sets": "AssertionError(('heals', 100, [('Heal Ally', '57a944dd', 150), ('Heal Ally (splash)', 'b24582f5', 45)]))",
+            "no_mana": "AssertionError(('mana', 100, 33))",
+            "no_crit": "AssertionError(('critical', 4, 4, 1))",
             "first_bots": "AssertionError('bots of another level')",
             "any_season": "AssertionError('NULL')",
             "no_season": "AssertionError(\"'frost'\")",
@@ -558,6 +570,7 @@ class Records(unittest.TestCase):
             "last_recipe": "AssertionError('not from these dice')",
             "first_recipe": "AssertionError('not from these dice')",
             "bare_waiting": "AssertionError(('rare', None, True))",
+            "lost_cache": "AssertionError('other finds')",
             "untold_spare": "AssertionError('a spare item without its name')",
             "unlisted": "AssertionError('an item without a row')",
             "foreign_row": "AssertionError(('another row', ['Vanguard Helm', 'Arcanist Robes']))",
@@ -871,7 +884,8 @@ class Records(unittest.TestCase):
     def test_complete_report(self):
         self.assertEqual(self.base["bot"], steps.bot_catalogue())
         groups = expected()
-        replay = {name: dict(steps=item["steps"], fields=0, changed=0) for name, item in self.base["suites"].items()}
+        replay = {name: dict(steps=item["steps"], fields=0, changed=0)
+                  for name, item in (self.base["suites"] | self.base["later"]).items()}
         for group in groups:
             entry = replay[group["suite"]]
             entry["changed"] += bool(group["fields"])
@@ -958,8 +972,15 @@ class Records(unittest.TestCase):
                 with self.subTest(step=step, changes=changes), patch.dict(entries, {step: record.seal(entries[step], **changes)}), \
                         self.assertRaisesRegex(ValueError, "other programs|another PostgreSQL image"):
                     check.validate(entries, self.base, "test")
-        equal = sum(suite["steps"] - suite["changed"] for suite in replay.values())
+        equal = sum(replay[name]["steps"] - replay[name]["changed"] for name in self.base["suites"])
         self.assertIn(f"In the replay {equal} steps match completely.", report)
+        # No difference with a later version has a name.
+        [(name, later)] = self.base["later"].items()
+        self.assertIn(f"all\n{later['steps']} steps match completely", report)
+        with patch.dict(replay, {name: dict(replay[name], fields=1, changed=1)}):
+            seal("replay")
+            with self.assertRaisesRegex(ValueError, "extra difference"):
+                check.validate(entries, self.base, "test")
         # The second race of the casino leaves no difference when the bets are stored in the other order.
         casino = dict(replay["casino"], fields=replay["casino"]["fields"] - 6, changed=1, other_order=["stored bets"])
         with patch.dict(replay, casino=casino):

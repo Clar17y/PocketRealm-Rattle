@@ -113,10 +113,24 @@ CASES = {
         "no_season": ("monsters", r"""AssertionError\("'frost'"\)"""),
         "program_foes": ("blows", r"""AssertionError\("not the room's numbers"\)"""),
         "program_guards": ("called", r"AssertionError\(\[\{.*'mob-summon-.*\}\]\)"),
+        "second_look": ("midway", r"AssertionError\(\[\(500, None, 110\), \(500, None, 110\)\]\)"),
         "free_gear": ("gear", r"AssertionError\(\('axe', 200\)\)"),
         "other_share": ("gear", r"AssertionError\(\('axe', \(400, 'INSUFFICIENT_ATTRIBUTE', '.*\(requires 18\)'\)\)\)"),
         "kept_gear": ("scroll", r"AssertionError\(\('after the scroll', \{.*'plate'.*\}\)\)"),
         "bare_reset": ("scroll", r"AssertionError\(\('after the scroll', set\(\)\)\)"),
+    },
+    "raid_sets.py": {
+        "plain_texts": ("texts", r"AssertionError\('other percentages'\)"),
+        "bare_signup": ("health", r"AssertionError\(\('sign-up', \{.*: \(580, 580\).*\}\)\)"),
+        "broken_sets": ("health", r"AssertionError\(\('sign-up', \{.*: \(675, 675\).*\}\)\)"),
+        "old_health": ("health", r"AssertionError\(\('a round', \{.*: \(7\d\d, 725\).*\}\)\)"),
+        "full_return": ("health", r"AssertionError\(\('the return', \(174, 580\)\)\)"),
+        "new_sets": ("kept", r"AssertionError\(\('the same room', \d+, 0\)\)"),
+        "carried_sets": ("kept", r"AssertionError\(\('the next room', (\d+), \1\)\)"),
+        "program_sets": ("fights", r"AssertionError\(\('heals', 100, \[.*, 45\)\]\)\)"),
+        "no_mana": ("fights", r"AssertionError\(\('mana', 100, 33\)\)"),
+        "no_crit": ("fights", r"AssertionError\(\('critical', \d+, \d+, \d+\)\)"),
+        "idle_counter": ("taunts", r"AssertionError\(\('threat', 140, \d+\.\d+\)\)"),
     },
     "repairs.py": {
         "plain_gear": ("caches", r"AssertionError\(\('(uncommon|rare|epic|legendary)', None, False\)\)"),
@@ -125,6 +139,7 @@ CASES = {
         "last_recipe": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
         "first_recipe": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
         "bare_waiting": ("caches", r"AssertionError\(\('(uncommon|rare|epic|legendary)', None, True\)\)"),
+        "lost_cache": ("caches", r"AssertionError\('other finds'\)"),
         "untold_spare": ("caches", r"AssertionError\('a spare item without its name'\)"),
         "unlisted": ("shop", r"AssertionError\('an item without a row'\)"),
         "foreign_row": ("shop", r"AssertionError\(\('another row', \['Vanguard Helm', 'Arcanist Robes'\]\)\)"),
@@ -192,6 +207,11 @@ def either(text, fault, old, new):
     return replace(text, old, f'(if {switch(fault)} {{ {new} }} else {{ {old} }})')
 
 
+def literal(text, start):
+    """The string of the source that begins like this, with its quotation marks."""
+    return f'"{start}' + text.split(f'"{start}', 1)[1].split('"', 1)[0] + '"'
+
+
 # Default expression changes in the disposable copy. Some faults need coordinated changes below.
 REPAIRS = {
     "link/src/socket.rt": ("surplus_auth", 'word == b"OK" && socket.quiet()', 'word == b"OK"'),
@@ -202,6 +222,7 @@ REPAIRS = {
     "shared/events/src/manage.rt": ("solo_expiry", '!tx.shared() && onlineworks::Failure::of(&error, "").state == "25001"', "false"),
     "app/src/settings.rt": ("release", "VERSION.to_string()", '"old".to_string()'),
     "parts/hall/src/core.rt": ("disband", "onlineworks::log::enabled(onlineworks::log::INFO)", "false"),
+    "parts/world/src/explore.rt": ("lost_cache", "mask & 8 != 0", "mask & 8 != 0 && turn % 2 == 0"),
     "parts/people/src/duel.rt": ("unarmed", "styles::scaling(3, left.melee, left.form.ranged, left.form.magic, false)", "0"),
     "parts/battle/src/rounds.rt": ("tick", "source(t.skill)", "None"),
     "shared/foes/src/lib.rt": ("reward", "row.xp_reward.max(0)", "row.xp_reward.max(10)"),
@@ -228,6 +249,9 @@ def change(path, text):
         return either(text, "solo_setting", '(sharing || *key != "REDIS_URL") && close(&upper, key)', "close(&upper, key)")
     if path == "shared/numbers/src/table.rt":
         return either(text, "wide_numbers", "bar(value)", "Some(bar(value).unwrap_or(u32::MAX))")
+    if path == "shared/fighters/src/lib.rt":
+        start = "    let hand = main_hand(tx, player)?;\n    let attack_skill"
+        return replace(text, start, f'    let equipment = if {switch("second_look")} {{ onlinegear::stats(tx, player)? }} else {{ equipment }};\n{start}')
     if path == "shared/numbers/src/gear.rt":
         return either(text, "other_share", "if weapon { self.weapon } else { self.armor }", "if weapon { self.armor } else { self.weapon }")
     if path == "parts/goods/src/inventory.rt":
@@ -240,9 +264,13 @@ def change(path, text):
         return either(text, "silent_check", "onlinenumbers::numbers(&base.ask(onlinenumbers::ROWS, &[])?)?.1", "Vec::new()")
     if path == "parts/world/src/travel.rt":
         return either(text, "fixed_road", "onlinenumbers::read(tx)?", "Numbers::default()")
-    if path in ("parts/rounds/src/expedition.rt", "parts/rounds/src/admin.rt"):
-        return either(text, "first_level" if path.endswith("expedition.rt") else "first_bots", "onlinenumbers::read(tx)?",
-                      "onlinenumbers::Numbers::default()")
+    if path == "parts/rounds/src/admin.rt":
+        return either(text, "first_bots", "onlinenumbers::read(tx)?", "onlinenumbers::Numbers::default()")
+    if path == "parts/rounds/src/expedition.rt":
+        for fault, place in (("bare_signup", "let most = "), ("full_return", "m.max_hp = ")):
+            most = "raid_stats::worn(tx, &self.player, &numbers, hp.max)?.1 as i32"
+            text = replace(text, place + most, f'{place}if {switch(fault)} {{ hp.max as i32 }} else {{ {most} }}')
+        return either(text, "first_level", "numbers.least_level(e.tier as u32)", "onlinenumbers::Numbers::default().least_level(e.tier as u32)")
     if path == "parts/people/src/duel.rt":
         beaten = "!other.bot && !pvp::credited(fight.outcome)"
         text = replace(text, "let [dealt, received] = fight.damage;",
@@ -256,30 +284,35 @@ def change(path, text):
         rolls = "kind == \"weapon\", slot.as_deref(), &string(row, 5)?, picks"
         text = replace(text, rolls, replace(rolls, "picks", f'if {switch("plain_gear")} {{ 0 }} else if {switch("epic_rolls")} {{ 3 }} else {{ picks }}'))
         text = either(text, "no_slot", "slot.as_deref()", "None")
-        recipes = '"SELECT t.id,t.name,t.item_type' + text.split('"SELECT t.id,t.name,t.item_type', 1)[1].split('"', 1)[0] + '"'
+        recipes = literal(text, "SELECT t.id,t.name,t.item_type")
         text = either(text, "last_recipe", recipes, replace(recipes, "r.ctid", "r.ctid DESC"))
         text = either(text, "first_recipe", recipes, replace(recipes, "f.ctid,", ""))
         text = either(text, "bare_waiting", "self.overflow.push(item)", "self.overflow.push(Pending { bonus_stats: None, ..item })")
         named = "self.granted.new_item_ids.push(onlinebag::keep(tx, self.player, &item)?)"
         return either(text, "untold_spare", named, f"if family.is_some() {{ {named} }} else {{ onlinebag::keep(tx, self.player, &item)?; }}")
     if path == "parts/rounds/src/shop.rt":
-        query = '"SELECT DISTINCT ON' + text.split('"SELECT DISTINCT ON', 1)[1].split('"', 1)[0] + '"'
+        query = literal(text, "SELECT DISTINCT ON")
         text = replace(text, query, f'(if {switch("foreign_row")} {{ {replace(query, "season_id=$2::text", "$2::text IS NULL OR true")} }} '
                                     f'else if {switch("permanent_first")} {{ {replace(query, "BY name,season_id", "BY name,season_id NULLS FIRST")} }} '
                                     f'else if {switch("other_twin")} {{ {replace(query, "season_id,id", "season_id,id DESC")} }} '
                                     f'else {{ {query} }})')
+        text = either(text, "plain_texts", "onlinenumbers::read(tx)?", "onlinenumbers::Numbers::default()")
         found = "found.remove(piece.name)"
         text = replace(text, found, f'{found}.or_else(|| ({switch("unlisted")}).then(|| Template {{ id: String::new(), wear: 0, stats: object! {{}} }}))')
         return replace(text, "is_soulbound: true, ..Default::default()", "is_soulbound: true, "
                        f'bonus_stats: ({switch("twice_counted")}).then(|| onlineparts::encode(&template.stats)), ..Default::default()')
     if path == "parts/rounds/src/layout.rt":
         season = "(season_id IS NULL OR season_id=(SELECT season_id FROM guilds WHERE id=$1::text))"
-        query = '" WHERE is_expedition_mob' + text.split('" WHERE is_expedition_mob', 1)[1].split('"', 1)[0] + '"'
+        query = literal(text, " WHERE is_expedition_mob")
         text = replace(text, query, f'(if {switch("any_season")} {{ {replace(query, season, "$1::text IS NOT NULL")} }} '
                                     f'else if {switch("no_season")} {{ {replace(query, season, "season_id IS NULL AND $1::text IS NOT NULL")} }} '
                                     f'else {{ {query} }})')
         return text
     if path == "parts/rounds/src/raid_party.rt":
+        text = either(text, "program_sets", "onlinenumbers::read(tx)?", "onlinenumbers::Numbers::default()")
+        # The number stays in the statement, which has a place for it.
+        text = replace(text, "&(m.threat as f64 / 2.0),&most]", f'&(m.threat as f64 / 2.0),&if {switch("old_health")} {{ None }} else {{ Some(most) }}]')
+        text = replace(text, "max_hp=$11::integer", "max_hp=COALESCE($11::integer,max_hp)")
         text = either(text, "program_foes", "own(mob, theme, id)?", "raid::enemy(theme, id).ok_or(Fault::BadRow)?")
         return either(text, "program_guards", "own(mob, theme, code)?", "raid::enemy(theme, code).ok_or(Fault::BadRow)?")
     if path == "turns/src/lib.rt":
@@ -326,6 +359,17 @@ def change(path, text):
     if path == "parts/rounds/src/raid_stats.rt":
         attempt = 'data.get("attempt") != attempt'
         text = replace(text, attempt, f'!({switch("old_clothes")}) && {attempt}')
+        # The stats of the first room stay and count for all others.
+        carried, state = switch("carried_sets"), literal(text, "SELECT state::text")
+        text = replace(text, "if !first {", f'if ({carried}) || !({switch("new_sets")}) && !first {{')
+        text = replace(text, state, f'(if {carried} {{ {replace(state, "room=$3::integer", "$3::integer>=0")} }} else {{ {state} }})')
+        end = 'tx.ask("DELETE FROM rattle.expedition_fights WHERE expedition_id=$1::text", &[&e.id])?;'
+        text = replace(text, end, f'if !({carried}) {{ {end} }}')
+        text = either(text, "no_crit", "f64::from(sets.critical) / 100.0", "0.0")
+        text = either(text, "no_mana", "mana * f64::from(sets.mana) / 100.0", "0.0")
+        text = either(text, "idle_counter", "sets.taunts", "false")
+        query = literal(text, "SELECT t.set_id")
+        text = either(text, "broken_sets", query, replace(query, ",1)>0", ",1)>=0"))
         first = "tx.forget(abroad(e, id));"
         text = replace(text, first, f'if !({switch("earlier_clothes")}) {{ {first} }}')
         return replace(text, "abroad(e, id)).collect()", f'abroad(e, id)).filter(|_| !({switch("kept_clothes")})).collect()')

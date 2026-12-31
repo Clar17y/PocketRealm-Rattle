@@ -23,8 +23,8 @@ CRITICAL = {"critChance": (0.03, 0.05), "critDamage": (0.10, 0.20)}
 RARITIES = {"common": 50, "uncommon": 30, "rare": 15, "epic": 5, "legendary": 1}
 SHOP = "/api/v1/expedition/shop"
 TURNS = 2500
-# The chance to find an event in one turn, and that a cache holds something of its own family.
-EVENT, OWN = 0.0001, 0.15
+# The chances to find a node, a cache or an event in one turn, and that a cache holds something of its own family.
+NODE, CACHE, EVENT, OWN = 0.0005, 0.0002, 0.0001, 0.15
 
 
 def den():
@@ -76,26 +76,29 @@ def bonus(stats):
     return stats and tuple(sorted((kind, round(size, 9)) for kind, size in stats.items()))
 
 
-def foretold(number, events):
-    """The items of a trip's caches, from its dice alone, and how many come from the cache's own family.
-    Each turn takes four draws, and a fifth until one finds an event. Then the finds follow in their order: an event or a node takes two,
-    and a cache one for its family, bears or wolves. At the end each cache draws for something of its own family, for the recipe,
-    for the rarity, and twice for each roll. Without such luck and without gems it holds something of any family here."""
+def foretold(number):
+    """What a trip finds and when, the items of its caches, and how many come from the cache's own family, all from its dice alone.
+    Each turn takes four draws, the last two for a node and a cache, and a fifth until one finds an event. Then the finds follow in their
+    order: an event or a node takes two, and a cache one for its family, bears or wolves. At the end each cache draws for something of its
+    own family, for the recipe, for the rarity, and twice for each roll. Without such luck and without gems it holds something of any
+    family here."""
     dealt = dice(int(player(1000 + number)[-8:], 16))
 
     def draw(times):
         return [next(dealt) for _ in range(times)]
 
-    finds = [(event["turn"], event["type"]) for event in events if event["type"] in ("hidden_cache", "resource_node")]
-    waiting = True
+    finds, waiting = [], True
     for turn in range(1, TURNS + 1):
-        draw(4)
+        *_, node, cache = draw(4)
+        if node < NODE:
+            finds.append((turn, "resource_node"))
+        if cache < CACHE:
+            finds.append((turn, "hidden_cache"))
         if waiting and next(dealt) < EVENT:
             waiting = False
             finds.append((turn, "world event"))
-    # Within a turn a node comes before a cache, and an event last.
     families = []
-    for _, kind in sorted(finds, key=lambda find: (find[0], ("resource_node", "hidden_cache", "world event").index(find[1]))):
+    for _, kind in finds:
         if kind == "hidden_cache":
             families.append("bears" if draw(1)[0] < 0.5 else "wolves")
         else:
@@ -107,7 +110,7 @@ def foretold(number, events):
         choice = [name for name, (whose, *_) in GEAR.items() if luck >= OWN or whose == family]
         name, rarity = choice[floor(recipe * len(choice))], rarity_of(rarity)
         found[name, rarity, rolled(name, draw(2 * list(RARITIES).index(rarity)))] += 1
-    return found, own
+    return finds, found, own
 
 
 def told(items):
@@ -115,7 +118,7 @@ def told(items):
 
 
 def caches(program):
-    """The draws of a trip decide which bonuses its items have. The answer names each item, and one that waits keeps them."""
+    """The draws of a trip decide what it finds and which bonuses its items have. The answer names each item, and one that waits keeps them."""
     den()
     seen, own = {False: Counter(), True: Counter()}, 0
     with server(standstill(program), WORKERS=2) as s:
@@ -126,8 +129,12 @@ def caches(program):
                     INSERT INTO items(id,owner_id,template_id) SELECT 'stone'||n,'{A}','stone' FROM generate_series(1,{24 if full else 1}) n""")
             put(A, 10000, last=NOW)
             data = trip(s, number, TURNS)
-            events = data["events"]
+            finds, items, near = foretold(number)
+            # A trip that finds nothing says so in an event of the same type as a cache.
+            shown = [find for find in finds or [(TURNS, "hidden_cache")] if find[1] != "world event"]
+            assert [(event["turn"], event["type"]) for event in data["events"] if event["type"] in ("resource_node", "hidden_cache")] == shown, "other finds"
             held = [(cache["soulboundItem"]["itemTemplateId"], cache["soulboundItem"]["rarity"]) for cache in data["hiddenCaches"]]
+            assert len(held) == items.total(), "a cache without its item"
             if not held:
                 continue
             if full:
@@ -141,7 +148,6 @@ def caches(program):
             for _, rarity, stats in kept.elements():
                 assert (stats is None) == (rarity == "common"), (rarity, stats, full)
                 seen[full][rarity] += 1
-            items, near = foretold(number, events)
             assert kept == items, "not from these dice" + full * " after the wait"
             own += near
             saved = sql(f"""SELECT template_id,rarity,coalesce(bonus_stats::text,'null') FROM items

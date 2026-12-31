@@ -18,6 +18,7 @@ ROOT = HERE.parents[1]
 REALM = ROOT / "realm"
 REFERENCE = Path(os.environ.get("SERVER_REFERENCE", ROOT / "online/reference")).resolve()
 ARCHIVES = REFERENCE / "recordings"
+LATER = REFERENCE / "later"
 RESULTS = HERE / "results"
 STEPS = ("sources", "prove", "compare", "trials", "replay", "bot", "faults")
 # The logs of these begin with the image of PostgreSQL and the program digests in this order.
@@ -202,6 +203,18 @@ def catalogue(groups):
     return result
 
 
+def later_catalogue():
+    """What a later version of the original has recorded. Nobody names a difference for it, so every step has to be equal."""
+    result = {}
+    for path in sorted(LATER.glob("*.json.gz")):
+        with gzip.open(path) as stream:
+            result[path.name.removesuffix(".json.gz")] = {"steps": len(json.load(stream)["steps"]), "sha256": digest(path)}
+    if (not result or result.keys() != {path.stem for path in LATER.glob("*.mjs")}
+            or any(not name.startswith("later-") or not suite["steps"] for name, suite in result.items())):
+        raise ValueError("check the recordings of the later version")
+    return result
+
+
 def bot_catalogue():
     """What the native bot must replay, including its exchanges with the native server."""
     bot = ROOT / "online/bot"
@@ -277,7 +290,7 @@ def assignment(script, name):
 
 
 # These scripts name their cases in a list.
-LISTED = ("check.py", "people.py", "hall.py", "link.py", "shared_world.py", "shared_numbers.py", "repairs.py", "beside.py")
+LISTED = ("check.py", "people.py", "hall.py", "link.py", "shared_world.py", "shared_numbers.py", "raid_sets.py", "repairs.py", "beside.py")
 
 
 def trial_cases():

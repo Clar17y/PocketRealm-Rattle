@@ -23,6 +23,11 @@ export function check(name, good, seen) {
 export const sql = async (text, ...values) => JSON.parse(JSON.stringify(await db.$queryRawUnsafe(text, ...values), plain))
 export const one = async (text, ...values) => (await sql(text, ...values))[0]
 export const both = work => Promise.all(Object.keys(SITES).map(work))
+/** What `work` gives while somebody has begun a change of the database and has not finished it. */
+export const during = (change, work) => db.$transaction(async open => {
+  await open.$executeRawUnsafe(change)
+  return work()
+}, { timeout: 20000 })
 /** What `what` gives as soon as it is enough, or nothing after so many seconds. */
 export async function until(what, seconds = 10, enough = Boolean) {
   for (const last = Date.now() + seconds * 1000; ; await wait(100)) {
@@ -122,6 +127,30 @@ export async function live(me, site) {
   await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('connect_error', reject) })
   me.socket[site] = socket
 }
+/** A guild of these players that can pay for its raids. The first one founds and leads it. */
+export async function guild(people) {
+  const [leader, ...members] = people, tag = 'G' + leader.username.match(/\d+$/)[0]
+  const { status, json } = await leader.ask('a', 'POST', '/guild', { name: 'Guild ' + tag, tag })
+  if (status >= 300) throw Error(`guild: ${status} ${JSON.stringify(json)}`)
+  const { id } = await one('SELECT guild_id id FROM guild_members WHERE player_id=$1', leader.id)
+  await sql('UPDATE guilds SET level=10, xp=6400, treasury_turns=5000000 WHERE id=$1', id)
+  for (const me of members) await sql("INSERT INTO guild_members (guild_id, player_id, role) VALUES ($1, $2, 'member')", id, me.id)
+  await forget(...people.map(me => me.id))
+  return id
+}
+
+// The shared numbers of realm/online/NUMBERS.md.
+export const page = async site => (await http(site, 'GET', '/game-numbers')).json
+export const tune = (key, value) => sql('UPDATE game_numbers SET value=$2 WHERE key=$1', key, value)
+/** No action may begin with an older reading of them: ten seconds and a little for the way. */
+export const OLDEST = 10_200
+/** Makes a change and gives what both pages show as soon as nobody may use an older reading. */
+export async function after(change) {
+  await change()
+  await wait(OLDEST)
+  return both(page)
+}
+
 export const heard = (me, site, event) => me.heard[site].filter(h => h.event === event).map(h => h.body)
 export const leave = me => Object.values(me.socket).forEach(socket => socket.disconnect())
 

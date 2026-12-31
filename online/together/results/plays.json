@@ -1,7 +1,7 @@
 {
- "commit": "f23e71f91b4fbf22cb3446529a90945f4035f69a",
- "program": "abdb839a8a26b94104e17799cc58303724971f99b2f3b81cf8fa145448c84c23",
- "later": "480e2d9622a0d24a49dc837c586c9545fcd144cc",
+ "commit": "531d9afe35c2a50d260e13fa55c33599fc637590",
+ "program": "c27a76a7b339b0c6276122aa65fcd5f2fb29823978cd9577e3ae1e9b61a02f9b",
+ "later": "6f1f06a31dbf1476d23539ad28f830222d954085",
  "pairs": {
   "original-original": {
    "boss": [
@@ -263,7 +263,7 @@
     },
     {
      "check": "everybody hears every result once",
-     "good": false
+     "good": true
     },
     {
      "check": "everybody hears every change of the phase",
@@ -1086,6 +1086,60 @@
    ]
   },
   "rattle-rattle": {
+   "balance": [
+    {
+     "check": "both sites begin with the values of the original",
+     "good": true
+    },
+    {
+     "check": "a value that somebody chose is not overwritten",
+     "good": true
+    },
+    {
+     "check": "a missing row is named first, with the pages that help",
+     "good": true
+    },
+    {
+     "check": "people go on playing while the values change",
+     "good": true
+    },
+    {
+     "check": "a running season and a later one have the new values too",
+     "good": true
+    },
+    {
+     "check": "both sites show the new values within ten seconds",
+     "good": true
+    },
+    {
+     "check": "an ordinary monster drops gear on both sites, and rare gear has bonuses",
+     "good": true
+    },
+    {
+     "check": "raids have the weaker monsters on both sites",
+     "good": true
+    },
+    {
+     "check": "a raid takes members from level 15 on",
+     "good": true
+    },
+    {
+     "check": "plate asks both heroes for strength",
+     "good": true
+    },
+    {
+     "check": "a second run is refused and changes nothing",
+     "good": true
+    },
+    {
+     "check": "the other file brings back every value of the original",
+     "good": true
+    },
+    {
+     "check": "and plate asks for nothing any more",
+     "good": true
+    }
+   ],
    "boss": [
     {
      "check": "fighters of both sites sign up",
@@ -1423,6 +1477,40 @@
     },
     {
      "check": "no room pays twice (rattle first, then rattle)",
+     "good": true
+    }
+   ],
+   "sets": [
+    {
+     "check": "both sites promise 10, 10, 15, 15, 30 percent",
+     "good": true
+    },
+    {
+     "check": "both sites promise 25, 100, 100, 50, 50 percent",
+     "good": true
+    },
+    {
+     "check": "a set that was bought at one site counts at the sign-up on the other",
+     "good": true
+    },
+    {
+     "check": "rounds on both sites give the same bonuses",
+     "good": true
+    },
+    {
+     "check": "both sites promise 10, 0, 0, 0, 100 percent",
+     "good": true
+    },
+    {
+     "check": "the site that began a room keeps its bonuses, and so does another one of the same kind",
+     "good": true
+    },
+    {
+     "check": "the next room has the new bonuses on both sites",
+     "good": true
+    },
+    {
+     "check": "both sites promise 10, 10, 15, 15, 30 percent",
      "good": true
     }
    ],
@@ -1546,6 +1634,60 @@
    ]
   },
   "later-later": {
+   "balance": [
+    {
+     "check": "both sites begin with the values of the original",
+     "good": true
+    },
+    {
+     "check": "a value that somebody chose is not overwritten",
+     "good": true
+    },
+    {
+     "check": "a missing row is named first, with the pages that help",
+     "good": true
+    },
+    {
+     "check": "people go on playing while the values change",
+     "good": true
+    },
+    {
+     "check": "a running season and a later one have the new values too",
+     "good": true
+    },
+    {
+     "check": "both sites show the new values within ten seconds",
+     "good": true
+    },
+    {
+     "check": "an ordinary monster drops gear on both sites, and rare gear has bonuses",
+     "good": true
+    },
+    {
+     "check": "raids have the weaker monsters on both sites",
+     "good": true
+    },
+    {
+     "check": "a raid takes members from level 15 on",
+     "good": true
+    },
+    {
+     "check": "plate asks both heroes for strength",
+     "good": true
+    },
+    {
+     "check": "a second run is refused and changes nothing",
+     "good": true
+    },
+    {
+     "check": "the other file brings back every value of the original",
+     "good": true
+    },
+    {
+     "check": "and plate asks for nothing any more",
+     "good": true
+    }
+   ],
    "boss": [
     {
      "check": "fighters of both sites sign up",
@@ -1866,6 +2008,40 @@
      "good": true
     }
    ],
+   "sets": [
+    {
+     "check": "both sites promise 10, 10, 15, 15, 30 percent",
+     "good": true
+    },
+    {
+     "check": "both sites promise 25, 100, 100, 50, 50 percent",
+     "good": true
+    },
+    {
+     "check": "a set that was bought at one site counts at the sign-up on the other",
+     "good": true
+    },
+    {
+     "check": "rounds on both sites give the same bonuses",
+     "good": true
+    },
+    {
+     "check": "both sites promise 10, 0, 0, 0, 100 percent",
+     "good": true
+    },
+    {
+     "check": "the site that began a room keeps its bonuses, and so does another one of the same kind",
+     "good": true
+    },
+    {
+     "check": "the next room has the new bonuses on both sites",
+     "good": true
+    },
+    {
+     "check": "both sites promise 10, 10, 15, 15, 30 percent",
+     "good": true
+    }
+   ],
    "week": [
     {
      "check": "crowns once: two jobs of the original in the same moment",
@@ -1966,6 +2142,60 @@
    ]
   },
   "later-rattle": {
+   "balance": [
+    {
+     "check": "both sites begin with the values of the original",
+     "good": true
+    },
+    {
+     "check": "a value that somebody chose is not overwritten",
+     "good": true
+    },
+    {
+     "check": "a missing row is named first, with the pages that help",
+     "good": true
+    },
+    {
+     "check": "people go on playing while the values change",
+     "good": true
+    },
+    {
+     "check": "a running season and a later one have the new values too",
+     "good": true
+    },
+    {
+     "check": "both sites show the new values within ten seconds",
+     "good": true
+    },
+    {
+     "check": "an ordinary monster drops gear on both sites, and rare gear has bonuses",
+     "good": true
+    },
+    {
+     "check": "raids have the weaker monsters on both sites",
+     "good": true
+    },
+    {
+     "check": "a raid takes members from level 15 on",
+     "good": true
+    },
+    {
+     "check": "plate asks both heroes for strength",
+     "good": true
+    },
+    {
+     "check": "a second run is refused and changes nothing",
+     "good": true
+    },
+    {
+     "check": "the other file brings back every value of the original",
+     "good": true
+    },
+    {
+     "check": "and plate asks for nothing any more",
+     "good": true
+    }
+   ],
    "boss": [
     {
      "check": "fighters of both sites sign up",
@@ -2302,6 +2532,40 @@
      "good": true
     }
    ],
+   "sets": [
+    {
+     "check": "both sites promise 10, 10, 15, 15, 30 percent",
+     "good": true
+    },
+    {
+     "check": "both sites promise 25, 100, 100, 50, 50 percent",
+     "good": true
+    },
+    {
+     "check": "a set that was bought at one site counts at the sign-up on the other",
+     "good": true
+    },
+    {
+     "check": "rounds on both sites give the same bonuses",
+     "good": true
+    },
+    {
+     "check": "both sites promise 10, 0, 0, 0, 100 percent",
+     "good": true
+    },
+    {
+     "check": "the site that began a room keeps its bonuses, and so does another one of the same kind",
+     "good": true
+    },
+    {
+     "check": "the next room has the new bonuses on both sites",
+     "good": true
+    },
+    {
+     "check": "both sites promise 10, 10, 15, 15, 30 percent",
+     "good": true
+    }
+   ],
    "week": [
     {
      "check": "crowns once: the job of the original first, then our server",
@@ -2422,6 +2686,60 @@
    ]
   },
   "rattle-later": {
+   "balance": [
+    {
+     "check": "both sites begin with the values of the original",
+     "good": true
+    },
+    {
+     "check": "a value that somebody chose is not overwritten",
+     "good": true
+    },
+    {
+     "check": "a missing row is named first, with the pages that help",
+     "good": true
+    },
+    {
+     "check": "people go on playing while the values change",
+     "good": true
+    },
+    {
+     "check": "a running season and a later one have the new values too",
+     "good": true
+    },
+    {
+     "check": "both sites show the new values within ten seconds",
+     "good": true
+    },
+    {
+     "check": "an ordinary monster drops gear on both sites, and rare gear has bonuses",
+     "good": true
+    },
+    {
+     "check": "raids have the weaker monsters on both sites",
+     "good": true
+    },
+    {
+     "check": "a raid takes members from level 15 on",
+     "good": true
+    },
+    {
+     "check": "plate asks both heroes for strength",
+     "good": true
+    },
+    {
+     "check": "a second run is refused and changes nothing",
+     "good": true
+    },
+    {
+     "check": "the other file brings back every value of the original",
+     "good": true
+    },
+    {
+     "check": "and plate asks for nothing any more",
+     "good": true
+    }
+   ],
    "boss": [
     {
      "check": "fighters of both sites sign up",
@@ -2751,6 +3069,40 @@
     },
     {
      "check": "no room pays twice (original first, then rattle)",
+     "good": true
+    }
+   ],
+   "sets": [
+    {
+     "check": "both sites promise 10, 10, 15, 15, 30 percent",
+     "good": true
+    },
+    {
+     "check": "both sites promise 25, 100, 100, 50, 50 percent",
+     "good": true
+    },
+    {
+     "check": "a set that was bought at one site counts at the sign-up on the other",
+     "good": true
+    },
+    {
+     "check": "rounds on both sites give the same bonuses",
+     "good": true
+    },
+    {
+     "check": "both sites promise 10, 0, 0, 0, 100 percent",
+     "good": true
+    },
+    {
+     "check": "the site that began a room keeps its bonuses, and so does another one of the same kind",
+     "good": true
+    },
+    {
+     "check": "the next room has the new bonuses on both sites",
+     "good": true
+    },
+    {
+     "check": "both sites promise 10, 10, 15, 15, 30 percent",
      "good": true
     }
    ],

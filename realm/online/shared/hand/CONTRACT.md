@@ -42,6 +42,14 @@ The rules in `realm/raidfight` know the original's 32 monsters by number. `raidf
 and every room those of the two kinds that a boss can call. The names, the patterns and all formulas stay as they are, with their proofs.
 A last boss with more than a million health is refused, as before.
 
+## Bonuses of raid sets
+
+The [bonuses](../../NUMBERS.md#bonuses-of-a-raid-set) for more health, critical hits and mana are numbers that every fighter has anyway, so
+`../../parts/rounds` raises them before the fight. The other three belong into it: a Counter that taunts, a second hit and the
+splash of a heal. `raidfight/sets.sed` calls them in the rules of `realm/raidfight`, and `raidfight/sets.rt` has the rules for the last two.
+Without a set a fight draws the same words and has the same end and log as before. All tests of the original rules still run and say so.
+A member can now begin a round with up to a million health in place of 1,037, because gear of a database and a set can give more.
+
 ## Tests
 
 Unit tests cover packing, skill selection, an empty hand and invalid inputs. At skill level 100 the tests compare

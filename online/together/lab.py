@@ -21,7 +21,11 @@ from online.reference import lab
 from online.sandbox import PG_IMAGE, REDIS_IMAGE, CommandError, Services, _run, container, local_docker
 
 HERE = Path(__file__).resolve().parent
-NUMBERS = HERE.parents[1] / "realm/online/numbers.sql"
+NUMBERS, SHOP = (HERE.parents[1] / "realm/online" / name for name in ("numbers.sql", "raid_shop.sql"))
+# What a scenario can order with `apply`.
+FILES = {name: HERE.parent / f"balance/{name}.sql" for name in ("balanced", "original")}
+# The original does not know the table that these change.
+NEWER = {"numbers", "sets", "balance"}
 PORTS = {"a": 4000, "b": 4001}
 KINDS = ("original", "later", "rattle")
 # A later version has the original's packages, so its image needs no network.
@@ -40,8 +44,7 @@ def scenarios():
 
 
 def playable(kinds):
-    """The original does not know the table that `numbers` changes."""
-    return [name for name in scenarios() if name != "numbers" or "original" not in kinds]
+    return [name for name in scenarios() if name not in NEWER or "original" not in kinds]
 
 
 def later(docker, game, name):
@@ -77,18 +80,32 @@ def running(docker, cid):
     return _run(*docker, "inspect", "--format", "{{.State.Running}}", cid, timeout=60) == "true"
 
 
-def play(command, docker, containers):
-    """Runs the scenarios. A line like `@b kill` is an order for one of the containers, everything else is for the reader."""
+def applied(service, name):
+    """Runs one of the files. The answer says why, if it does not exist or the database refuses it."""
+    try:
+        service.sql(b"\\set VERBOSITY default\n" + FILES[name].read_bytes(), timeout=60)
+    except (KeyError, CommandError) as error:
+        return "refused " + " ".join(str(error).split())
+    return "done"
+
+
+def play(command, docker, containers, service):
+    """Runs the scenarios. A line like `@b kill` is an order for one of the containers, `@balanced apply` one for the database,
+    everything else is for the reader."""
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", errors="replace") as run:
         for line in run.stdout:
             if not line.startswith("@"):
                 print(line, end="", flush=True)
                 continue
             name, verb = line[1:].split()
-            # A restart must not hide that a server has ended by itself before.
-            done = verb in VERBS and (verb != "restart" or running(docker, containers[name])) and subprocess.run(
-                [*docker, verb, containers[name]], capture_output=True, timeout=60).returncode == 0
-            run.stdin.write("done\n" if done else "refused\n")
+            if verb == "apply":
+                answer = applied(service, name)
+            else:
+                # A restart must not hide that a server has ended by itself before.
+                done = verb in VERBS and (verb != "restart" or running(docker, containers[name])) and subprocess.run(
+                    [*docker, verb, containers[name]], capture_output=True, timeout=60).returncode == 0
+                answer = "done" if done else "refused"
+            run.stdin.write(answer + "\n")
             run.stdin.flush()
     return run.returncode
 
@@ -109,7 +126,7 @@ def main(argv=None):
     if unknown := set(names) - set(scenarios()):
         parser.error("unknown scenario " + ", ".join(sorted(unknown)))
     if not set(names) <= set(playable(kinds.values())):
-        parser.error("the original cannot play `numbers`, `later` can")
+        parser.error("the original cannot play " + " and ".join(f"`{name}`" for name in sorted(NEWER)) + ", `later` can")
     if "rattle" in kinds.values() and not opt.server:
         parser.error("`rattle` needs --server PROGRAM")
     if "later" in kinds.values() and not opt.later:
@@ -136,10 +153,12 @@ def main(argv=None):
         files = {"together/" + path.relative_to(HERE).as_posix(): path.read_bytes() for path in HERE.rglob("*.mjs")}
         _run(*inside, "tar", "-xf", "-", "-C", "/game", data=lab.tar(files), timeout=60)
         _run(*inside, "node", "-r", "tsx/cjs", "packages/database/prisma/seed.ts", timeout=300)
+        # The seed deletes all items and does not know those of the raid shop.
+        service.sql(SHOP.read_bytes(), timeout=60)
         servers = {name: stack.enter_context(server(docker, kind, PORTS[name], network, opt, image)) for name, kind in kinds.items()}
         # The older scenarios expect the same of a later version as of the original.
         code = play([*inside, "env", "KINDS=" + " ".join(kinds.values()).replace("later", "original"), "node", "together/run.mjs", *names],
-                    docker, {"redis": redis, **servers})
+                    docker, {"redis": redis, **servers}, service)
         alive = {}
         for name, cid in servers.items():
             said = subprocess.run([*docker, "logs", cid], capture_output=True, timeout=60)

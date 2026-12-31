@@ -78,6 +78,11 @@ entire change, including rewards, and the board delivers messages after commit.
   [shared number](../../shared/numbers/CONTRACT.md), and bots come five levels above it.
   An empty or unknown expedition status appears as `failed`. Reading it does not change the stored status.
 * The shop sells [fifteen items](../../REPAIRS.md#the-raid-shop-sells-its-fifteen-items) with the bonuses of their rows.
+* Worn pieces of a [raid set](../../NUMBERS.md#bonuses-of-a-raid-set) give their bonuses here and in no other fight.
+  They are counted together with the stats of a room and kept with them. A sign-up counts them for the health alone.
+  A round and a return from a knock-out store the maximum health that they used, and nobody begins a round with more.
+  In the original the maximum of the sign-up stays. There a heal for a member with more health than that takes the surplus
+  away, and the log counts it as a loss.
 * A launch and a wipe make the rooms with the monsters that the [rows](../../NUMBERS.md#monsters-of-a-raid) describe
   at that moment. A round is fought with the numbers in its room.
 * `force-round` plays at most one round. `auto-resolve` clears at most one room.
@@ -197,9 +202,8 @@ An intermediate wipe, failed recruitment and abandonment send no Discord notice.
   If the definition is missing, the original displays `fire_bolt` as `fire bolt`.
 * A boss round with a number above 2,147,483,647 is missing like any other, with 404 `NOT_FOUND`.
   Commit 73026c2c reports a failure in the original above that limit. Unhandled query errors give 500.
-* Both combat kernels accept at most 1,037 current HP on entry, so the server caps the loaded value even
-  when gear raises maximum HP further. The original loads stored HP directly. During `auto-resolve`,
-  healing can carry more than 1,037 HP into a later round.
+* The rules of a boss fight accept at most 1,037 current HP on entry, so the server caps the loaded value even
+  when gear raises maximum HP further. The original loads stored HP directly. The rules of a raid accept a million, more than gear and sets can give.
 * An enemy that dies from its own wound keeps the former number of rounds of that wound in the saved
   room. The original subtracts one round per tick from existing wounds. In automatic play it can
   subtract several rounds or omit a new wound on a dead enemy. Nobody reads the effects of a dead enemy.
@@ -216,4 +220,6 @@ orders, pages or the clock and check rounds, rooms and turn costs. `beside` show
 In `undone_auto`, `undone_force` and `signup_undone` the first order has done its work when the database refuses
 its last lock, and the second one finds everything as it was. In `signup_lost` nobody hears how the first COMMIT
 ended, once with a place saved and once without.
+`raid_sets.py` fights raids in the armour of the raid shop with percentages of its own. A whole raid in such armour comes
+from [a later version of the original](../../../../online/reference/later/README.md), and this server plays it without a difference.
 SQL, network delivery and comparison with the original are runtime checks.

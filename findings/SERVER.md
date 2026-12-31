@@ -20,7 +20,7 @@ Yes, in our tests. One program and one PostgreSQL database take the place of the
 
 ## What is proved, and what is only tested?
 
-The server has 64<!--=server_crates--> packages with 44,967<!--=server_code_lines--> lines of Rattle and 109<!--=server_clauses--> [clauses](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) of its own, which are statements that the compiler checks. For the rules of the game it uses 51<!--=server_rule_crates--> of the local game's 75<!--=game_crates--> rule packages. They hold 1,947<!--=server_rule_clauses--> clauses.
+The server has 65<!--=server_crates--> packages with 45,104<!--=server_code_lines--> lines of Rattle and 112<!--=server_clauses--> [clauses](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) of its own, which are statements that the compiler checks. For the rules of the game it uses 51<!--=server_rule_crates--> of the local game's 75<!--=game_crates--> rule packages. They hold 1,947<!--=server_rule_clauses--> clauses.
 
 | Part | What stands behind it |
 |---|---|
@@ -35,9 +35,9 @@ The server has 64<!--=server_crates--> packages with 44,967<!--=server_code_line
 | The clients for PostgreSQL, Redis and encrypted connections | Written by others: [77<!--=foreign_files--> files](../realm/foreign/openrattle/README.md) with 33,930<!--=foreign_lines--> lines. Their own proofs are switched off in our build. Two independent automated reviews reported no backdoor, and no person read every line. |
 | Agreement with the original | Compared on recordings and with random players, never proved. |
 
-Of the server's own lines 40,391<!--=server_unproved_lines--> are in the [easier dialect](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) that the application of the local game uses too. There the compiler checks the stated conditions of every rule that is called. Beyond that it proves only what a few functions state about themselves: their clauses and, where they are marked as total, that they always return and never stop the program, short of running out of memory.
+Of the server's own lines 40,451<!--=server_unproved_lines--> are in the [easier dialect](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) that the application of the local game uses too. There the compiler checks the stated conditions of every rule that is called. Beyond that it proves only what a few functions state about themselves: their clauses and, where they are marked as total, that they always return and never stop the program, short of running out of memory.
 
-In the last full check 61<!--=server_test_targets--> test programs passed, and both server programs were byte for byte the ones that the proof tool had accepted, without an unproved assumption.
+In the last full check 62<!--=server_test_targets--> test programs passed, and both server programs were byte for byte the ones that the proof tool had accepted, without an unproved assumption.
 
 ## What did each check find?
 
@@ -47,7 +47,7 @@ In the last full check 61<!--=server_test_targets--> test programs passed, and b
 | Recorded suites: the [recorded original](../online/reference/README.md) as the judge | [Lists in the wrong order](https://github.com/Clar17y/PocketRealm-Rattle/commit/fdb6652e88ce732e508118e9e2ba00e8a557b9a3), [missing fields](https://github.com/Clar17y/PocketRealm-Rattle/commit/c00d4189b513e73ef17dc843a24faea77838f16c), and administrators' orders that [answered `404`](https://github.com/Clar17y/PocketRealm-Rattle/commit/72a18b9a40ddb422fdbf0238ede0edba24d8679f). They also showed that the original's database driver [keeps only 16<!--=stored_digits--> significant digits](https://github.com/Clar17y/PocketRealm-Rattle/commit/3de0cb0d6c4485bbd8091ce3a510fa2625d7a5a2) of a number in the history of a fight. | [Fights](../realm/online/parts/battle/CONTRACT.md) |
 | Independent automated readers of the code | Faults that cost players a victory, blocked a whole season or kept everybody else out, see below. | The trials named below, and [one of the repairs](https://github.com/Clar17y/PocketRealm-Rattle/commit/4cac7bb2eb5a36461672ecbd1771952358da28be) |
 | Storms: up to 200<!--=storm_players_many--> simulated players act at once while the server is killed twice | In one run 54<!--=storm_busy_explorations--> explorations and 32<!--=storm_busy_bets--> bets were refused as "busy". At that time all explorations shared one queue, and all bets another. The checks of the database found nothing wrong. The same run passed when it was repeated, and again after both queues had been changed. | [Storm record](../realm/online/trial/STORM.md) |
-| Deliberate faults | The complete check must catch 133<!--=server_proof_faults--> changes at the named clause and 151<!--=server_runtime_faults--> faults in the running server or its data. | [Server report](../online/server/REPORT.md#trials-and-faults) |
+| Deliberate faults | The complete check must catch 136<!--=server_proof_faults--> changes at the named clause and 164<!--=server_runtime_faults--> faults in the running server or its data. | [Server report](../online/server/REPORT.md#trials-and-faults) |
 | The original's website, step by step in a real browser | [Eight addresses](https://github.com/Clar17y/PocketRealm-Rattle/commit/bb1f93db4f543e8a480fb6b21394eefef6e51dda) that the website asks for were missing, and so were the letters for a new or forgotten password. Some answers had their fields in another order. | [Recordings of the eight](../online/reference/verification/README.md), [letters](../realm/online/mail/CONTRACT.md), [order of fields](../realm/online/trial/order.py) |
 | An evening in real browsers | Two kinds of fights that ended with an error, see below. It also showed [what each server does worse](#what-did-each-server-do-worse) when something goes wrong around it. | [Server report](../online/server/REPORT.md#what-each-method-found) |
 | Random players | About twenty faults. Most were small: a word in a log, the order of a list, which of two refusals comes first. One ended every fight of a hero with certain gear, see below. | About half of them in the [server report](../online/server/REPORT.md#what-each-method-found) |
@@ -70,9 +70,9 @@ Before each release independent automated readers went through the last changes 
 
 **How random players work.** A random player is a program. The dice and the original's last answer decide what it asks for next. We [recorded 180<!--=walks_all--> such walks](../online/server/REPORT.md#random-steps) with the original, 49,529<!--=walks_steps--> steps in all, and sent the same requests to our server after its repair. In 95<!--=walks_equal--> walks every step was the same. In the others 717<!--=walks_differing--> steps differed. They showed one more fault, an extra field in the saved record of a wound, and it is repaired now. For every other difference a contract of the server names the reason. For the guilds alone we made 38<!--=walks_guilds--> more walks. Three of them had no difference, and the others differed for reasons of the same kinds.
 
-The [published recordings](../online/reference/README.md#random-walks) hold 10<!--=walks_published--> of all these walks. We chose them because they have no difference, so they do not show how often a walk differs. One of them follows a fixed list and throws no dice. Beside them stand 6<!--=found_suites--> suites with the shortest steps to faults that are repaired. The other recordings and all logs of the walks are unpublished.
+The [published recordings](../online/reference/README.md#random-walks) hold 10<!--=walks_published--> of all these walks. We chose them because they had no difference, so they do not show how often a walk differs. Three of them [have named ones now](../online/server/REPORT.md#random-steps), because of later repairs. One of them follows a fixed list and throws no dice. Beside them stand 6<!--=found_suites--> suites with the shortest steps to faults that are repaired. The other recordings and all logs of the walks are unpublished.
 
-**What a storm can miss.** Later a storm with only 40<!--=storm_players--> players failed again: two of 1,740<!--=storm_failed_requests--> requests, both for the page of an expedition, were refused as busy. The [same storm repeated](../online/server/REPORT.md#trials-and-faults) passed. Both answers came after a little more than three seconds. That fits the time limit for a lock on a round that somebody else is playing. [Since this repair](https://github.com/Clar17y/PocketRealm-Rattle/commit/e8a8c4b7a365665116aac76ccc8c424924cf333f) such a page shows what is saved instead. In the last full check both storms passed: 40<!--=storm_players--> players sent 2,980<!--=storm_requests--> requests and 200<!--=storm_players_many--> players 9,448<!--=storm_requests_many-->. None was refused as busy. A storm that passes says little about such rare refusals.
+**What a storm can miss.** Later a storm with only 40<!--=storm_players--> players failed again: two of 1,740<!--=storm_failed_requests--> requests, both for the page of an expedition, were refused as busy. The [same storm repeated](../online/server/REPORT.md#trials-and-faults) passed. Both answers came after a little more than three seconds. That fits the time limit for a lock on a round that somebody else is playing. [Since this repair](https://github.com/Clar17y/PocketRealm-Rattle/commit/e8a8c4b7a365665116aac76ccc8c424924cf333f) such a page shows what is saved instead. In the last full check both storms passed: 40<!--=storm_players--> players sent 2,820<!--=storm_requests--> requests and 200<!--=storm_players_many--> players 9,848<!--=storm_requests_many-->. None was refused as busy. A storm that passes says little about such rare refusals.
 
 ### What the proofs and the recordings missed
 
@@ -124,7 +124,7 @@ The first version already showed past purchases and existing links and saved pus
 
 ## Where does it differ from the original?
 
-The comparison sends the recorded requests to our server and compares answers, changed rows and live messages with those of the original. In the last full check 7,011<!--=server_steps_equal--> of 7,118<!--=server_steps--> steps were the same. All others are named: the [list](../online/server/differences.json) has 1,440<!--=server_fields--> fields at 107<!--=server_steps_changed--> steps, each with its reason. At four places chance decides which of two right orders comes, so a run can have one of these steps more or less. Any other difference fails the check.
+The comparison sends the recorded requests to our server and compares answers, changed rows and live messages with those of the original. In the last full check 7,009<!--=server_steps_equal--> of 7,118<!--=server_steps--> steps were the same. All others are named: the [list](../online/server/differences.json) has 1,443<!--=server_fields--> fields at 109<!--=server_steps_changed--> steps, each with its reason. At four places chance decides which of two right orders comes, so a run can have one of these steps more or less. Any other difference fails the check.
 
 **Changed on purpose:**
 
@@ -143,6 +143,7 @@ The comparison sends the recorded requests to our server and compares answers, c
 - **A broken entry in Redis stops nothing**, because a server that is alone uses no Redis.
 
 - **Three gaps are closed.** Gear from hidden caches has the bonuses of its rarity, the raid shop sells its fifteen items, and a win over another player in the Arena counts for quests and the guild. A later version of the original [does the same](../realm/online/REPAIRS.md).
+- **The three sets of the raid shop give what the shop promises.** In the original no code does. The bonuses count in guild raids only, and a later version of the original gives [the same ones](../realm/online/NUMBERS.md#bonuses-of-a-raid-set). In a raid the maximum health now follows the gear of each room, so nobody keeps the health of armour that they took off after signing up.
 
 **Left to chance on both.** Where a list has no order, or two rows carry the same time, [the database decides](../realm/online/app/CONTRACT.md). This holds for a bag, for the members of a guild and for [the fighters of a boss round](../realm/online/parts/rounds/CONTRACT.md#boundaries-and-known-differences), and so also for who gets which loot.
 
@@ -159,13 +160,13 @@ The comparison sends the recorded requests to our server and compares answers, c
 
 Yes. Several servers can play in one world with one database and one Redis, and each can be the original or the Rattle server. The original was written to run as several copies. So its source already says who may play a round, who draws the number of the wheel, and how one copy tells the others about a message. We wrote these rules [on one page](../realm/online/SHARED.md), taught them to the Rattle server, and any later version can follow the same page.
 
-Before this work the two did not get on. In a trial that we made once and did not publish, [every winner at the casino was paid twice](../realm/online/SHARED.md#without-these-rules), the original wiped out damage to a boss, and messages stayed on their own website. A [laboratory](../online/together/README.md) now plays up to eleven scenes on two servers at the same moment, also with a Redis that stops and a server that dies. It publishes [which checks failed](../online/together/README.md#results). Some rules are [tested only in part](../realm/online/SHARED.md#how-it-is-checked).
+Before this work the two did not get on. In a trial that we made once and did not publish, [every winner at the casino was paid twice](../realm/online/SHARED.md#without-these-rules), the original wiped out damage to a boss, and messages stayed on their own website. A [laboratory](../online/together/README.md) now plays up to thirteen scenes on two servers at the same moment, also with a Redis that stops and a server that dies. It publishes [which checks failed](../online/together/README.md#results). Some rules are [tested only in part](../realm/online/SHARED.md#how-it-is-checked).
 
 An original beside a Rattle server keeps [its own weaknesses](../online/together/README.md#what-two-originals-do-not-manage). For example, it does not show a note that was pinned on the other website to people who come later. If Redis stays away, the original [gives up retrying after about 26 seconds](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/redis.ts#L6-L20) and needs a restart. [Overlapping requests](../realm/online/SHARED.md#when-two-requests-meet) can spend the same gold twice even on one original. We have not measured the speed of such a pair.
 
 ## Can the balance change while people play?
 
-In part. The chance of an ambush on a road, the levels for raids and the attribute points that gear asks for are now rows of a table in the database. Whoever changes a row there changes the game within ten seconds, on every website that shares the database, without a new program and without a restart. [One page](../realm/online/NUMBERS.md) has the rules for every server that reads the table. The original at `49b2bb4e` does not know it, but the TypeScript server has a later version that does.
+In part. The chance of an ambush on a road, the levels for raids, the attribute points that gear asks for and the bonuses of the raid sets are now rows of a table in the database. Whoever changes a row there changes the game within ten seconds, on every website that shares the database, without a new program and without a restart. [One page](../realm/online/NUMBERS.md) has the rules for every server that reads the table. The original at `49b2bb4e` does not know it, but the TypeScript server has a later version that does.
 
 Each number has a lowest and a highest value. The database refuses anything else, and a server plays with the original's number if it finds something else. [What is proved about roads, levels and points](../realm/online/shared/numbers/CONTRACT.md) holds for all allowed values.
 
@@ -174,6 +175,8 @@ The points are a new rule. In the original everybody can wear every armour of th
 Monsters, items, loot, recipes, places and roads were rows from the start. Only the strength of the monsters in raids was part of the original's program, and its rows had no effect. Both servers now take it from the rows, which hold the same numbers. The original also kept copies of all rows for up to a day, so a change needed patience or a restart. A counter in the new table tells the servers when to forget them.
 
 The formulas stay in the programs. A new kind of number needs a new version of every server.
+
+So there is a second set of values now. By the original's, mages win too many fights in the Arena, monsters never drop gear, and five heroes of level fifteen often lose their first raid, although raids open at level ten. [Two files](../online/balance/README.md) give a world fairer values for gear, monsters, loot, roads and raids, and take them back again. That page shows what we measured with both. Nobody has to use them, and all comparisons with the original here run on its own values.
 
 ## How many people can play at once?
 
@@ -192,8 +195,8 @@ The table shows the largest crowd for which almost every request was answered, a
 - **We did not measure the original on Alpine Linux for this table.** It [had been hosted on Debian](../online/reference/Dockerfile.hosted), and Ubuntu, which [we used for both servers](../online/reference/measurements/README.md#the-system-under-the-servers), has the same C library. Our recordings of the original come from Alpine, which has another one. There the original is much slower, so the comparison would have been unfair to it. With 500<!--=alpine_people--> people on the whole computer, nineteen of twenty answers came within 2,128<!--=alpine_ms--> ms on Alpine and within 55<!--=ubuntu_ms--> ms on Ubuntu. On Alpine it also refused up to 10<!--=alpine_failed_percent-->% of the requests, on Ubuntu 0<!--=ubuntu_failed_percent-->%. A likely cause is how Alpine's library hands out memory: all threads of a program share one lock for it. But the two images also differ in their builds of Node and of the database library, and we did not test each difference alone. The samples that point to this lock are unpublished.
 - For 100<!--=people_original_half--> people on half a processor, half of the answers came from the Rattle server within 3.4<!--=crowd_ms_server--> ms and from the original within 6.4<!--=crowd_ms_original--> ms. The Rattle server needed 3<!--=crowd_cpu_server-->% of one processor and 11<!--=crowd_mib_server--> MiB for them, the original with its Redis 27<!--=crowd_cpu_original-->% and 149<!--=crowd_mib_original--> MiB.
 - PostgreSQL, Redis and the simulated people always had the whole computer. The Rattle server got [more connections](../realm/online/HOSTING.md#how-big-a-machine) than it takes without a setting. We measured its version for the laboratory, built from [these sources](https://github.com/Clar17y/PocketRealm-Rattle/commit/d5ff6c615c3f454e72ea28fcbad5265699b6005b). It runs no periodic jobs, while the original ran its own. Nobody has measured [what these jobs cost](../online/reference/measurements/README.md#what-still-differs). The present version has not been measured again.
-- The distance to the database matters. A boss round with 40<!--=boss_round_fighters--> fighters sends [302<!--=boss_round_statements--> database commands](../realm/online/HOSTING.md#database-distance) one after the other, and more if everybody signs up again by themselves.
-- Large rankings take time. In the [last full check](../online/server/REPORT.md#trials-and-faults) the first summary took 26.5<!--=ranking_ms_small--> ms with 1,000<!--=ranking_characters_small--> characters and 382.5<!--=ranking_ms_large--> ms with 20,000<!--=ranking_characters_large-->. The weekly evaluation of 20,000<!--=ranking_week_characters--> characters took up to 6.187<!--=ranking_week_s--> seconds. The server [keeps a finished ranking](../realm/online/parts/awards/CONTRACT.md#kept-rankings) for a while, so that not every visitor causes this work.
+- The distance to the database matters. A boss round with 40<!--=boss_round_fighters--> fighters sends [262<!--=boss_round_statements--> database commands](../realm/online/HOSTING.md#database-distance) one after the other, and more if everybody signs up again by themselves.
+- Large rankings take time. In the [last full check](../online/server/REPORT.md#trials-and-faults) the first summary took 29.0<!--=ranking_ms_small--> ms with 1,000<!--=ranking_characters_small--> characters and 300.6<!--=ranking_ms_large--> ms with 20,000<!--=ranking_characters_large-->. The weekly evaluation of 20,000<!--=ranking_week_characters--> characters took up to 6.013<!--=ranking_week_s--> seconds. The server [keeps a finished ranking](../realm/online/parts/awards/CONTRACT.md#kept-rankings) for a while, so that not every visitor causes this work.
 
 ### Where the Rattle server is slower
 
@@ -203,11 +206,11 @@ In [another measurement](../online/reference/measurements/README.md#how-much-wor
 
 | Written for the server | Lines |
 |---|---:|
-| The server itself, without tests | 44,967<!--=server_code_lines--> |
-| Its tests in Rattle | 6,394<!--=server_test_lines--> |
-| Its rules, and proofs that were written out | 224<!--=server_spec_lines--> and 326<!--=server_proof_lines--> |
-| Trials, comparison and release check in Python | 24,340<!--=server_driver_lines--> |
-| Programs for the trials in Rattle, no part of the server | 1,989<!--=server_trial_lines--> |
+| The server itself, without tests | 45,104<!--=server_code_lines--> |
+| Its tests in Rattle | 6,534<!--=server_test_lines--> |
+| Its rules, and proofs that were written out | 245<!--=server_spec_lines--> and 338<!--=server_proof_lines--> |
+| Trials, comparison and release check in Python | 24,656<!--=server_driver_lines--> |
+| Programs for the trials in Rattle, no part of the server | 1,990<!--=server_trial_lines--> |
 | [Libraries](../online/base/REPORT.md) for it, most of them released before | 3,907<!--=online_code_lines-->, with 902<!--=online_spec_lines--> of rules and 1,749<!--=online_proof_lines--> of proofs |
 | Taken over from others: the clients for PostgreSQL and Redis with their encryption | 33,930<!--=foreign_lines--> |
 

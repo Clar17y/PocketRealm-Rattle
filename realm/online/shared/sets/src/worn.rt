@@ -1,0 +1,31 @@
+#![dialect(Rust)]
+
+/// What the pieces that somebody wears give. All numbers are percentages.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Bonuses {
+    /// More health.
+    pub health: u32,
+    /// Added to the chance of a critical hit.
+    pub critical: u32,
+    /// The chance that a hit lands twice.
+    pub double: u32,
+    /// More mana back in each round.
+    pub mana: u32,
+    /// The part of a heal that a second member gets.
+    pub splash: u32,
+    /// Counter works like Taunt.
+    pub taunts: bool,
+}
+
+impl Bonuses {
+    /// `worn` holds the set of each piece. The percentages have the order of the page and of the fields.
+    pub fn of(worn: &[String], [health, critical, double, mana, splash]: [u32; 5]) -> Self {
+        let wears = |set: &str, pieces: usize| worn.iter().filter(|name| *name == set).count() >= pieces;
+        let percent = |set: &str, pieces: usize, given: u32| if wears(set, pieces) { given } else { 0 };
+        Self {
+            health: percent("vanguard", 2, health), critical: percent("sharpshooter", 2, critical),
+            double: percent("sharpshooter", 4, double), mana: percent("arcanist", 2, mana),
+            splash: percent("arcanist", 4, splash), taunts: wears("vanguard", 4),
+        }
+    }
+}

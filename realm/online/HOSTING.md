@@ -119,7 +119,9 @@ the last command to fill them once with zones, items and bots.
 
 That commit knows neither the [shared numbers](NUMBERS.md#the-table) nor the
 [items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items). Its later version has migrations for both.
-If you don't use that one, add them once with these two files. A world that is already open needs
+The newest one also changes gear, monsters and four of the numbers to a
+[better balance](../../online/balance/README.md), and that page tells how to bring the original's values back.
+If you use neither of them, add the numbers and the items once with these two files. A world that is already open needs
 [another order](#from-a-version-without-the-shared-numbers).
 
 ```sh
@@ -162,18 +164,18 @@ network time for the whole request at a steady 20 ms per statement.
 
 | Request | Statements | Network time at 20 ms |
 |---|---:|---:|
-| Boss round, 40 fighters | 302 | 6.04 s |
-| Boss round, 64 fighters | 470 | 9.40 s |
-| Boss round, 40 fighters who all sign up again | 424 | 8.48 s |
-| Boss round, 64 fighters who all sign up again | 664 | 13.28 s |
-| Expedition, 64 members clearing room one | 1428 | 28.56 s |
+| Boss round, 40 fighters | 262 | 5.24 s |
+| Boss round, 64 fighters | 406 | 8.12 s |
+| Boss round, 40 fighters who all sign up again | 384 | 7.68 s |
+| Boss round, 64 fighters who all sign up again | 600 | 12.00 s |
+| Expedition, 64 members clearing room one | 1429 | 28.58 s |
 | Season merge, one character | 43 | 0.86 s |
 | Season merge, two characters | 64 | 1.28 s |
 | Season merge, three characters | 85 | 1.70 s |
 
 For that expedition, even **7 ms** per round trip exceeds the budget before COMMIT.
 At 2 ms its network time is about 2.86 seconds, leaving time for queueing, locks, SQL and combat.
-The largest boss round with automatic renewals exceeds the budget at 15 ms. On a local SQL refusal the worker
+The largest boss round with automatic renewals exceeds the budget at 16 ms. On a local SQL refusal the worker
 rolls back the batch and retries each renewal separately. A late refusal can add about 50% more statements.
 A conflict or timeout affects the whole attempt.
 Other fights can cost more. The measured merges added 21 statements per character with an existing
@@ -816,6 +818,17 @@ In a world that is already open:
 ```sql
 SELECT count(DISTINCT name) FROM mob_templates WHERE is_expedition_mob AND season_id IS NULL;
 ```
+
+### From a version with the shared numbers
+
+This version gives the [bonuses of the raid sets](NUMBERS.md#bonuses-of-a-raid-set). It also lets the maximum health of a raid
+member follow the gear of each room. That concerns all gear with health, so it matters even if nobody owns a set.
+
+1. Finish open raids first if you can. In a raid that is under way, the next round counts what everybody wears at that moment.
+2. Update every server of the world together. An earlier one gives no bonuses and keeps the maximum health of the sign-up,
+   so two versions would play one raid by two rules.
+3. Run `online check`. It names the numbers that have no row in the table of an earlier [numbers.sql](numbers.sql).
+   The server then uses the original's. To change one of them, insert its row from the new file.
 
 ### Take over a world with outside services
 

@@ -142,7 +142,7 @@ def totals_for(base, observed=None):
     fields = Counter(g["suite"] for g in groups for _ in g["fields"])
     changed = Counter(g["suite"] for g in groups if g["fields"])
     return {s: dict(steps=v["steps"], fields=fields[s], changed=changed[s],
-                    **({"other_order": turned[s]} if s in turned else {})) for s, v in base["suites"].items()}
+                    **({"other_order": turned[s]} if s in turned else {})) for s, v in (base["suites"] | base["later"]).items()}
 
 
 def table(groups):
@@ -224,6 +224,7 @@ def render(base, records):
               "FAULTS": sum(len(v) for k, v in plan.items() if k.endswith(".py")),
               "SHARED_FAULTS": sum(len(plan[k]) for k in ("link.py", "shared_world.py", "beside.py")),
               "REPAIR_FAULTS": len(plan["repairs.py"]), "NUMBER_FAULTS": len(plan["shared_numbers.py"]),
+              "SET_FAULTS": len(plan["raid_sets.py"]), "SET_PROOFS": sum(name.startswith("shared/sets") for name in plan["proof"]),
               "NUMBER_PROOFS": sum(name.startswith("shared/numbers") for name in plan["proof"]),
               "CONTROLS": ", ".join(f"{len(plan[k])} by `{k}`" for k in sorted(plan) if k.endswith(".py")),
               "STEPS": sum(s["steps"] for s in base["suites"].values()),
@@ -261,7 +262,8 @@ def render(base, records):
                       OTHER=core["other_actions"], SLOWEST=core["slowest_ms"], UNKNOWN=core["unknown_seconds"],
                       ENDED=core["ended"], ASKED=f"{core['asked']:,}", SAVED=f"{core['saved']:,}",
                       BUSY=core["asked"] - core["saved"],
-                      EQUAL=sum(suite["steps"] - suite["changed"] for suite in data["replay"].values()),
+                      EQUAL=sum(data["replay"][name]["steps"] - data["replay"][name]["changed"] for name in base["suites"]),
+                      LATER_STEPS=sum(data["replay"][name]["steps"] for name in base["later"]),
                       STORM=", ".join(f"{s['players']} players made {s['requests']} requests (slowest {s['maximum']} s)"
                                      for s in trial["storm"]),
                       WEEKLY=max(trial["scale"][-2]["weekly_seconds"]), MERGE=max(p["seconds"] for p in trial["merge"]),
