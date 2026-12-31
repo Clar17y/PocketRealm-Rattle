@@ -70,6 +70,7 @@ that uses the same items, money or allowance.
 | Use a reset scroll, pay for a reset or assign points | A second reset can cost turns for an empty tree. Assigning points can erase a badge or level grant. |
 | Forge or repair | Two orders that swap the target and sacrifice can cost both pieces and both fees. Wait for combat wear to settle or it can undo a paid repair. |
 | Fight, gather or rest | One last potion can help two fights, one scroll can boost two harvests and two rests can charge for one refill of stamina or mana. |
+| Ask for a friendship | Two players who ask each other in the same moment both succeed, and each then sees the other twice. Declining one of the two requests repairs it. |
 | Claim a starter weapon, buy raid gear or send mail | Two claims can give two weapons. Two purchases can put the bag over capacity. The inbox can stay over its limit until another delivery. |
 
 An original working from an old list of due bosses can play two rounds back to back and charge the next
