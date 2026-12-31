@@ -180,6 +180,24 @@ def listed(name, columns, types, rows):
     return f"CREATE TEMPORARY TABLE {name} ON COMMIT DROP AS\nSELECT {casts} FROM (VALUES\n{lines}\n) AS listed ({', '.join(columns)});\n"
 
 
+LOCK = """-- Until the COMMIT everybody can read these rows, and nobody else can change them. As long as somebody is changing one,
+-- this waits without holding any of them, so the two cannot block each other.
+DO $$
+BEGIN
+  FOR attempt IN 1..300 LOOP
+    BEGIN
+      LOCK TABLE item_templates, mob_templates, drop_tables, game_numbers IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM pg_sleep(0.1);
+    END;
+  END LOOP;
+  RAISE EXCEPTION 'Nothing was changed. Somebody else has been changing these rows for 30 seconds.';
+END
+$$;
+"""
+
+
 def files():
     items, monsters, recipes = world().values()
     sets = [(name, 4, old, new) for _, _, name, old, new in set_pieces()]
@@ -195,23 +213,7 @@ def files():
         + listed("balanced_gear", ("monster", "level", "item"), ("",) * 3, gear)
     )
     head = "-- The better balanced PocketRealm: {}. README.md explains the values. Made by make.py.\n-- {}\nBEGIN;\n\n"
-    apply = head.format("put it in place", "Nothing changes if a row does not have the original's values. The error then names up to ten of them.") + tables + f"""
--- Until the COMMIT everybody can read these rows, and nobody else can change them. As long as somebody is changing one,
--- this waits without holding any of them, so the two cannot block each other.
-DO $$
-BEGIN
-  FOR attempt IN 1..300 LOOP
-    BEGIN
-      LOCK TABLE item_templates, mob_templates, drop_tables, game_numbers IN SHARE ROW EXCLUSIVE MODE NOWAIT;
-      RETURN;
-    EXCEPTION WHEN lock_not_available THEN
-      PERFORM pg_sleep(0.1);
-    END;
-  END LOOP;
-  RAISE EXCEPTION 'Nothing was changed. Somebody else has been changing these rows for 30 seconds.';
-END
-$$;
-
+    apply = head.format("put it in place", "Nothing changes if a row does not have the original's values. The error then names up to ten of them.") + tables + "\n" + LOCK + f"""
 DO $$
 DECLARE
   many int;
@@ -269,7 +271,7 @@ FROM balanced_gear AS gear
 
 COMMIT;
 """
-    undo = head.format("take it back", "These rows get the original's values whatever they hold now. It can run again at any time.") + tables + f"""
+    undo = head.format("take it back", "These rows get the original's values whatever they hold now. It can run again at any time.") + tables + "\n" + LOCK + f"""
 UPDATE item_templates AS item SET base_stats = listed.old
 FROM balanced_items AS listed WHERE item.name = listed.name AND item.tier = listed.tier;
 

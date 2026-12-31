@@ -55,7 +55,10 @@ export default async function () {
   for (let turn = 0; turn < 3; turn++) {
     // One site opens the round alone. Two openers at the same instant are the original's own weakness.
     await until(async () => (await round('a')).phase === 'betting', 20)
-    older ??= (await wait(300), people.map(me => results(me).length))
+    if (!older) {
+      await wait(300)
+      older = people.map(me => results(me).length)
+    }
     const views = await both(round)
     const before = await purses(people), bets = []
     for (const me of people) for (const stake of STAKES) bets.push(await bet(me, stake))

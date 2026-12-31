@@ -691,6 +691,22 @@ SELECT monster, level, item FROM (VALUES
   ('Naga Queen', 36, 'Ancient Charm')
 ) AS listed (monster, level, item);
 
+-- Until the COMMIT everybody can read these rows, and nobody else can change them. As long as somebody is changing one,
+-- this waits without holding any of them, so the two cannot block each other.
+DO $$
+BEGIN
+  FOR attempt IN 1..300 LOOP
+    BEGIN
+      LOCK TABLE item_templates, mob_templates, drop_tables, game_numbers IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM pg_sleep(0.1);
+    END;
+  END LOOP;
+  RAISE EXCEPTION 'Nothing was changed. Somebody else has been changing these rows for 30 seconds.';
+END
+$$;
+
 UPDATE item_templates AS item SET base_stats = listed.old
 FROM balanced_items AS listed WHERE item.name = listed.name AND item.tier = listed.tier;
 

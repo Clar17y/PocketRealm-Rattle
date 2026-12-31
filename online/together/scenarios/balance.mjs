@@ -37,11 +37,14 @@ const opened = [], guilds = []
 /** The next scene finds the values, the seasons and the raids as they were, whatever happens here.
     What belongs to the zones, monsters and items of a season goes with them. */
 export default () => play().finally(async () => {
-  await sql('DELETE FROM guild_expeditions WHERE guild_id = ANY($1)', guilds)
-  for (const id of opened) for (const rows of ['crafting_recipes WHERE season_id=$1', 'mob_templates WHERE season_id=$1',
-    'world_events WHERE zone_id IN (SELECT id FROM zones WHERE season_id=$1)', 'zones WHERE season_id=$1', 'item_templates WHERE season_id=$1',
-    'seasons WHERE id=$1']) await sql('DELETE FROM ' + rows, id)
-  await order('original apply')
+  try {
+    await sql('DELETE FROM guild_expeditions WHERE guild_id = ANY($1)', guilds)
+    for (const id of opened) for (const rows of ['crafting_recipes WHERE season_id=$1', 'mob_templates WHERE season_id=$1',
+      'world_events WHERE zone_id IN (SELECT id FROM zones WHERE season_id=$1)', 'zones WHERE season_id=$1', 'item_templates WHERE season_id=$1',
+      'seasons WHERE id=$1']) await sql('DELETE FROM ' + rows, id)
+  } finally {
+    await order('original apply')
+  }
 })
 
 async function play() {
@@ -141,7 +144,7 @@ async function play() {
     await order('original apply')
     kept.at(-1).push(await state() === start)
   }
-  check('a value that somebody chose is not overwritten', kept.flat().every(good => good === true), kept)
+  check('a value that somebody chose is not overwritten', kept.flat().every(passed => passed === true), kept)
 
   // Two rows that a database without the last migrations lacks, and a chosen value.
   const lost = `EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL`

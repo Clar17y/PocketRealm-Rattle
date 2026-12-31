@@ -24,8 +24,8 @@ with its migrations everything is balanced already. `balanced.sql` refuses there
 3. `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f balanced.sql`. It takes about a second, and people can go on playing.
    All servers follow within ten seconds, with the two exceptions below.
 
-Each file is one transaction, so it does everything or nothing. `balanced.sql` first waits until nobody else is changing these rows,
-at most 30 seconds. Then it holds back all other changes and compares each row with the original's value.
+Each file is one transaction, so it does everything or nothing. It first waits until nobody else is changing these rows,
+at most 30 seconds, and then holds back all other changes. `balanced.sql` compares each row with the original's value.
 If some are different or missing, it changes nothing and names up to ten of them.
 So it never overwrites a value that somebody chose, and a second run is refused. `original.sql` writes the original's values
 whatever the rows hold now. That discards chosen values too.
