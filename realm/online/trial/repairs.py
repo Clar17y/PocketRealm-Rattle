@@ -12,19 +12,19 @@ from faults import fresh_players
 import rows
 from world import A, NOW, ZONE, trip, wolves
 
-# What the caches hide, in the order in which a draw finds it: the kinds of bonuses for the slot, and what the item has without them.
+# What the caches hide, in the order in which a draw finds it: its family, the kinds of bonuses for the slot, and what the item has without them.
 GEAR = {
-    "belt": (("armor", "magicDefence", "health", "luck", "inventorySlots"), {"armor": 20, "health": 50}),
-    "sword": (("attack", "critChance", "critDamage", "accuracy", "luck"), {"attack": 30}),
-    "boots": (("dodge", "armor", "magicDefence", "luck"), {"dodge": 20, "armor": 10}),
+    "belt": ("wolves", ("armor", "magicDefence", "health", "luck", "inventorySlots"), {"armor": 20, "health": 50}),
+    "sword": ("wolves", ("attack", "critChance", "critDamage", "accuracy", "luck"), {"attack": 30}),
+    "boots": ("bears", ("dodge", "armor", "magicDefence", "luck"), {"dodge": 20, "armor": 10}),
 }
 CRITICAL = {"critChance": (0.03, 0.05), "critDamage": (0.10, 0.20)}
 # The share of each rarity in 101 caches. Its place is its number of rolls.
 RARITIES = {"common": 50, "uncommon": 30, "rare": 15, "epic": 5, "legendary": 1}
 SHOP = "/api/v1/expedition/shop"
 TURNS = 2500
-# The chance to find an event in one turn.
-EVENT = 0.0001
+# The chance to find an event in one turn, and that a cache holds something of its own family.
+EVENT, OWN = 0.0001, 0.15
 
 
 def den():
@@ -41,9 +41,9 @@ def den():
         DELETE FROM crafting_recipes; DELETE FROM item_templates WHERE id='fang';
         INSERT INTO item_templates(id,name,item_type,slot,max_durability,base_stats) VALUES
             ('stone','Stone','resource',NULL,1,'{{}}'),
-            ('boots','Bear Boots','armor','boots',40,'{json.dumps(GEAR["boots"][1])}'),
-            ('belt','Wolf Belt','armor','belt',40,'{json.dumps(GEAR["belt"][1])}'),
-            ('sword','Wolf Sword','weapon','main_hand',40,'{json.dumps(GEAR["sword"][1])}');
+            ('boots','Bear Boots','armor','boots',40,'{json.dumps(GEAR["boots"][2])}'),
+            ('belt','Wolf Belt','armor','belt',40,'{json.dumps(GEAR["belt"][2])}'),
+            ('sword','Wolf Sword','weapon','main_hand',40,'{json.dumps(GEAR["sword"][2])}');
         INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,soulbound,mob_family_id,turn_cost,materials,xp_reward)
             SELECT 'hidden '||item,'weaponsmithing',1,item,true,family,1,'[]',1
                 FROM (VALUES ('boots','bears'),('belt','wolves'),('sword','wolves')) AS hidden(item,family);
@@ -60,7 +60,7 @@ def rarity_of(draw):
 
 def rolled(name, draws):
     """The bonuses of these rolls. Each takes two draws, the kind and the size."""
-    kinds, base = GEAR[name]
+    _, kinds, base = GEAR[name]
     found = Counter()
     for draw, size in zip(draws[::2], draws[1::2]):
         kind = kinds[floor(draw * len(kinds))]
@@ -77,26 +77,37 @@ def bonus(stats):
 
 
 def foretold(number, events):
-    """The items of a trip's caches, from its dice alone. Before them each turn takes four draws, and a fifth until one finds an event.
-    Then the family of a cache takes one, and an event or a node takes two. A cache draws for an item beside its gems,
-    for the recipe, for the rarity, and twice for each roll."""
+    """The items of a trip's caches, from its dice alone, and how many come from the cache's own family.
+    Each turn takes four draws, and a fifth until one finds an event. Then the finds follow in their order: an event or a node takes two,
+    and a cache one for its family, bears or wolves. At the end each cache draws for something of its own family, for the recipe,
+    for the rarity, and twice for each roll. Without such luck and without gems it holds something of any family here."""
     dealt = dice(int(player(1000 + number)[-8:], 16))
 
     def draw(times):
         return [next(dealt) for _ in range(times)]
 
+    finds = [(event["turn"], event["type"]) for event in events if event["type"] in ("hidden_cache", "resource_node")]
     waiting = True
-    for _ in range(TURNS):
+    for turn in range(1, TURNS + 1):
         draw(4)
-        waiting = waiting and next(dealt) >= EVENT
-    kinds = Counter(event["type"] for event in events)
-    draw(kinds["hidden_cache"] + 2 * kinds["resource_node"] + 2 * (not waiting))
-    found = Counter()
-    for _ in range(kinds["hidden_cache"]):
-        _, recipe, rarity = draw(3)
-        name, rarity = list(GEAR)[floor(recipe * len(GEAR))], rarity_of(rarity)
+        if waiting and next(dealt) < EVENT:
+            waiting = False
+            finds.append((turn, "world event"))
+    # Within a turn a node comes before a cache, and an event last.
+    families = []
+    for _, kind in sorted(finds, key=lambda find: (find[0], ("resource_node", "hidden_cache", "world event").index(find[1]))):
+        if kind == "hidden_cache":
+            families.append("bears" if draw(1)[0] < 0.5 else "wolves")
+        else:
+            draw(2)
+    found, own = Counter(), 0
+    for family in families:
+        luck, recipe, rarity = draw(3)
+        own += luck < OWN
+        choice = [name for name, (whose, *_) in GEAR.items() if luck >= OWN or whose == family]
+        name, rarity = choice[floor(recipe * len(choice))], rarity_of(rarity)
         found[name, rarity, rolled(name, draw(2 * list(RARITIES).index(rarity)))] += 1
-    return found
+    return found, own
 
 
 def told(items):
@@ -106,7 +117,7 @@ def told(items):
 def caches(program):
     """The draws of a trip decide which bonuses its items have. The answer names each item, and one that waits keeps them."""
     den()
-    seen = {False: Counter(), True: Counter()}
+    seen, own = {False: Counter(), True: Counter()}, 0
     with server(standstill(program), WORKERS=2) as s:
         # The last two hold a legendary item each.
         for number in (*range(80), 263, 458):
@@ -130,12 +141,14 @@ def caches(program):
             for _, rarity, stats in kept.elements():
                 assert (stats is None) == (rarity == "common"), (rarity, stats, full)
                 seen[full][rarity] += 1
-            assert kept == foretold(number, events), "not from these dice" + full * " after the wait"
+            items, near = foretold(number, events)
+            assert kept == items, "not from these dice" + full * " after the wait"
+            own += near
             saved = sql(f"""SELECT template_id,rarity,coalesce(bonus_stats::text,'null') FROM items
                             WHERE owner_id='{A}' AND template_id<>'stone' AND current_durability=40 AND max_durability=40""")
             assert Counter((name, rarity, bonus(json.loads(stats))) for name, rarity, stats in saved) == kept, saved
-    assert set(seen[False] | seen[True]) == set(RARITIES), ("rarities", seen)
-    print("Items in the backpack and after a wait", *(dict(counts) for counts in seen.values()))
+    assert set(seen[False] | seen[True]) == set(RARITIES) and 0 < own < sum(map(Counter.total, seen.values())), (seen, own)
+    print(own, "items of the cache's own family. In the backpack and after a wait", *(dict(counts) for counts in seen.values()))
 
 
 def shop(program):
