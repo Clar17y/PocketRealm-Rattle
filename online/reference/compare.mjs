@@ -91,8 +91,9 @@ export class Comparator {
         this.fixed.add(this.forward.get(id) ?? id)
       }
     }
-    step = { ...step, responses: arranged(step.responses, id => this.forward.get(id) ?? (this.fixed.has(id) ? id : '')) }
-    result = { ...result, responses: arranged(result.responses, id => this.inverse.has(id) || this.fixed.has(id) ? id : '') }
+    const sorted = (side, known) => ({ ...side, responses: arranged(side.responses, known), rows: arranged(side.rows, known) })
+    step = sorted(step, id => this.forward.get(id) ?? (this.fixed.has(id) ? id : ''))
+    result = sorted(result, id => this.inverse.has(id) || this.fixed.has(id) ? id : '')
     for (const res of step.responses) {
       if (res?.json?.pendingLootSessionId) newIds.add(res.json.pendingLootSessionId)
     }

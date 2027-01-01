@@ -191,10 +191,10 @@ server of the database reads. Somebody can change them while the game runs. The 
 too, as for all other monsters. The original at `49b2bb4e` has these numbers in its code, asks for no points and knows no such
 table. So the replay runs without it, and this server then uses the original's numbers. The table begins with them too.
 
-Later versions of the TypeScript server read the same table. They recorded [seven cases](../reference/later/README.md): one with
+Later versions of the TypeScript server read the same table. They recorded [eight cases](../reference/later/README.md): one with
 other prices, another K-factor and other chances, one with a whole raid, two with [nine attributes and the bonuses of gear](#attributes-and-the-bonuses-of-gear),
-one with [raids for one player](#raids-for-one-player), one with [scenes on the road](#scenes-on-the-road) and one with
-[announced attacks](#announced-attacks). This server plays them again.
+one with [raids for one player](#raids-for-one-player), one with [scenes on the road](#scenes-on-the-road), one with
+[announced attacks](#announced-attacks) and one with the [jewellery sets](../../realm/online/NUMBERS.md#jewellery-sets). This server plays them again.
 Of their @@LATER_STEPS@@ steps @@LATER_EQUAL@@ match completely: every answer, message and changed row.
 The other @@LATER_NAMED@@ are duels of the first and the third case. There this server also
 [names the opponent's gear](../../realm/online/parts/people/CONTRACT.md#sparring-and-arena), as the version of the last case does.
@@ -276,12 +276,15 @@ In the original a point of Vitality is worth more than any other, and Luck does 
 TypeScript server has [14 more numbers](../../realm/online/NUMBERS.md#what-attributes-give) in the table for that, and three attributes that
 the original does not know: Spirit, Speed and Perception. It also rolls [other bonuses](../../realm/online/GEAR.md) for gear. This server does both.
 With the original's numbers a point gives what it gives there, so the replay needs no exception for attributes.
+Eight more numbers say what two and three pieces of a [jewellery set](../../realm/online/NUMBERS.md#jewellery-sets) give. The original has no such sets,
+and with its numbers they give nothing.
 The bonuses have no such number. So the steps of the replay in which a piece gets one are named differences.
 
-[Nine trials](../../realm/online/trial/attributes.py) change the numbers between two actions and work out what each of them must give then: for
+[Ten trials](../../realm/online/trial/attributes.py) change the numbers between two actions and work out what each of them must give then: for
 health and rest, stamina and mana, the finds of a trip, gems and the workshop. Their heroes fight monsters on the road, in training and in
 rooms, duel with others, and meet raids and two world bosses. The trials count critical and second hits, blows that glance and blows that miss.
 A room that is fought by hand must keep the numbers of its start, and a raid those of each room's first round.
+One hero wears two and three pieces of every jewellery set, and their bonus must count in fights, in the Arena, at a rock, at the forge and in the workshop.
 @@ATTRIBUTE_FAULTS@@ of the runtime faults below belong to these trials, and @@STAT_PROOFS@@ of the proof faults to
 [a second hit and a glancing blow](../../realm/online/shared/stats/CONTRACT.md). The bonuses of gear have their trial with the next three.
 

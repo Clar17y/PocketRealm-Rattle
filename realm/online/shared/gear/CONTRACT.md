@@ -5,6 +5,8 @@ All operations use the caller's transaction. The caller holds the player for wri
 - Read occupied slots with the actual item and template. Ignore pieces at nonpositive current durability, using the
   template maximum when current durability is missing. Sum the twelve recognized numeric stats across template and
   item bonuses. A nonfinite total fails the action. This read creates no slots and changes no items.
+- The names of the same pieces decide the [jewellery set](../../NUMBERS.md#jewellery-sets), and `stats` adds its bonus from the
+  caller's numbers to the sum. `ahead` names the question of `stats`, so that it travels with others.
 - Each read recomputes the totals. The original caches them for up to 600 seconds, so database edits may
   appear later. A wear check can clear the cache even if no item changes.
 - Slot initialization creates only missing slots in the original order. Repeating it preserves equipment.
@@ -20,6 +22,7 @@ All operations use the caller's transaction. The caller holds the player for wri
   `Piece::wear` for each fight and `Piece::save` once.
 
 `src/rules.rt` specifies the warning predicate. The database trial in `parts/goods/trials` checks slot initialization,
-real stat totals, wear, broken equipment and missing durability.
+real stat totals, wear, broken equipment and missing durability. What the sets give has a trial in
+[`attributes.py`](../../trial/attributes.py).
 
 The contracts of [`fighters`](../fighters/CONTRACT.md) and [`hand`](../hand/CONTRACT.md) say how these totals reach a fight.

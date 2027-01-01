@@ -51,7 +51,7 @@ impl<'a> Bout<'a> {
         numbers: &Numbers) -> Work<Self>
     {
         let a = fighters::practice(tx, actor, hp.gear, numbers)?;
-        let gear = onlinegear::stats(tx, target)?;
+        let gear = onlinegear::stats(tx, target, numbers)?;
         let b = fighters::practice(tx, target, gear, numbers)?;
         let edges = [a.edge(), b.edge()];
         let left = load::kit(&a)?;
@@ -115,8 +115,8 @@ pub fn spar(tx: &mut Tx<'_>, actor: &str, name: &str, id: &str, req: &str) -> Wo
     }))
 }
 
-fn power(tx: &mut Tx<'_>, player: &str) -> Work<f64> {
-    let g = onlinegear::stats(tx, player)?;
+fn power(tx: &mut Tx<'_>, player: &str, numbers: &Numbers) -> Work<f64> {
+    let g = onlinegear::stats(tx, player, numbers)?;
     let p = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?;
     let a = p.attributes;
     let skill = tx.ask("SELECT COALESCE(sum(level),0)::bigint FROM player_skills
@@ -166,7 +166,7 @@ fn scout(tx: &mut Tx<'_>, actor: &str, name: &str, target: &str, level: u32, num
     onlinenews::notify_player(tx, target, onlinenews::Notice::Scout(name))?;
     Ok(json(200, &object! {
         "combatLevel": level, "attackStyle": style.as_deref().unwrap_or("melee"), "armorClass": armor.as_deref().unwrap_or("none"),
-        "powerRating": power(tx, target)?, "myPowerRating": power(tx, actor)?, "templateInfo": info,
+        "powerRating": power(tx, target, numbers)?, "myPowerRating": power(tx, actor, numbers)?, "templateInfo": info,
         "stateUpdates": onlinebag::updates_at(tx, actor, &[Field::Resources], numbers)?
     }))
 }

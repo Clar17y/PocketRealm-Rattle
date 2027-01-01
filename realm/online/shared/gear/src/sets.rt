@@ -1,0 +1,28 @@
+#![dialect(Rust)]
+
+//! The jewellery sets (jewellerySets.ts), see "Jewellery sets" in GEAR.md. A piece belongs to one by its name.
+use super::*;
+
+/// The place of its set in the order of the shared numbers: Might, Stone, Wind, Fortune.
+pub(super) fn set(name: &str) -> Option<usize> {
+    match name {
+        "Warlord's Signet" | "Death Knight's Ring" | "Wolf Fang Necklace" | "Coven Amulet" | "Storm Crystal Charm" | "Spectral Lantern" => Some(0),
+        "Golem Band" | "Primordial Shard Necklace" | "Crystal Core Charm" => Some(1),
+        "Sprite Dust Ring" | "Naga Queen's Ring" | "Windsong Necklace" | "Fae Crown" | "Windcaller's Charm" => Some(2),
+        "Bandit's Lucky Ring" | "Pixie Dust Ring" | "Clover Pendant" | "Goblin Trinket Charm" => Some(3),
+        _ => None,
+    }
+}
+
+impl Stats {
+    /// Adds the bonus of each set. A player has only three places for jewellery, so at most one of them is above 0.
+    pub(super) fn complete(&mut self, bonuses: [f64; 4]) {
+        let [might, stone, wind, fortune] = bonuses;
+        self.attack += might;
+        self.ranged_power += might;
+        self.magic_power += might;
+        self.health += stone;
+        self.dodge += wind;
+        self.luck += fortune;
+    }
+}

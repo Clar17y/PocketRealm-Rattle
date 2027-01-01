@@ -236,10 +236,17 @@ def shop(program):
     print("Both heroes bought", len(pieces), "items for", price, "tokens")
 
 
+# The pieces that came with the jewellery sets: their places and who makes them.
+NEWER = {"Ancient Staff": ("main_hand", "weaponsmithing"), "Mithril Bulwark": ("off_hand", "armorsmithing"), "Naga Scale Buckler": ("off_hand", "leatherworking"),
+         "Fae Orb": ("off_hand", "tailoring"), "Cursed Grimoire": ("off_hand", "tailoring"), "Spectral Grimoire": ("off_hand", "tailoring"),
+         "Golem Band": ("ring", "jewelcrafting"), "Windsong Necklace": ("neck", "jewelcrafting"), "Clover Pendant": ("neck", "jewelcrafting")}
+
+
 def known(program):
-    """`online check` knows the fifteen items by name and slot, and a crown by the name that the later original gives it."""
+    """`online check` knows the fifteen items by name and slot, a crown by the name that the later original gives it, and the pieces
+    that came with the jewellery sets, also in their recipes."""
     def strange():
-        return [line.split('"')[1] for line in database_check(program)[1] if line.startswith("item_templates.")]
+        return [line.split('"')[1] for line in database_check(program)[1] if line.startswith(("item_templates.", "crafting_recipes.skill"))]
 
     rows.load(rows.tables())
     assert strange() == [], strange()
@@ -250,6 +257,15 @@ def known(program):
     assert strange() == [], strange()
     sql("UPDATE item_templates SET slot='head' WHERE name='Vanguard Cuirass'")
     assert strange() == ["expedition_vanguard_chest"], strange()
+    sql("UPDATE item_templates SET slot='chest' WHERE name='Vanguard Cuirass'")
+    for name, (slot, craft) in NEWER.items():
+        sql(f"""INSERT INTO item_templates(id,name,item_type,slot,required_level) VALUES ('new {name}','{name}','armor','{slot}',20);
+                INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,turn_cost,materials,xp_reward)
+                    VALUES ('making {name}','{craft}',20,'new {name}',1,'[]',1)""")
+    unknown = strange()
+    assert not unknown, f"{len(unknown)} unknown pieces"
+    sql("UPDATE item_templates SET slot='belt' WHERE id LIKE 'new %'; UPDATE crafting_recipes SET skill_type='refining' WHERE id LIKE 'making %'")
+    assert sorted(strange()) == sorted(f"{kind} {name}" for kind in ("new", "making") for name in NEWER), strange()
 
 
 TESTS = caches, shop, known

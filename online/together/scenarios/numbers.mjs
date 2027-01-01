@@ -12,12 +12,13 @@ const COSTS = {
   COMBAT: { ENCOUNTER_TURN_COST: 50 }, GATHERING: { BASE_TURN_COST: 30 }, WORLD_EVENT: { BOSS_SIGNUP_TURN_COST: 200 }, EXPEDITION: { SIGNUP_TURN_COST: 300 },
   SPAR: { TURN_COST: 200 }, PVP: { SCOUT_TURN_COST: 100, CHALLENGE_TURN_COST: 500, REVENGE_TURN_COST: 250, K_FACTOR: 32 },
 }
-// Nobody changes these here. With the values of the original the later attributes do nothing.
+// Nobody changes these here. With the values of the original the later attributes and the jewellery sets do nothing.
 const STATS = {
   HP: { HP_PER_VITALITY: 5, HP_PER_LEVEL: 0, REST_HEAL_SHARE: 0 }, COMBAT: { GLANCING_BLOW_DAMAGE: 1 },
   CHARACTER: { CRIT_CHANCE_PER_LUCK: 0, PROFESSION_LUCK_PER_LUCK: 0, STAMINA_AND_MANA_PER_SPIRIT: 0, REGEN_PER_SPIRIT: 0,
     DOUBLE_HIT_CHANCE_PER_SPEED: 0, INITIATIVE_PER_SPEED: 0, FIND_BONUS_PER_PERCEPTION: 0, MAX_FIND_BONUS: 0.6 },
   WORLD_EVENT: { BOSS_ATTACKS_CAN_MISS: 0, BOSS_DAMAGE_MULTIPLIER: 1 },
+  JEWELLERY_SET: Object.fromEntries(['MIGHT', 'STONE', 'WIND', 'FORTUNE'].flatMap(name => [[`${name}_SMALL_BONUS`, 0], [`${name}_BIG_BONUS`, 0]])),
 }
 const named = groups => Object.entries(groups).flatMap(([group, numbers]) =>
   Object.entries(numbers).map(([name, value]) => [`${group}_CONSTANTS.${name}`, value]))

@@ -43,6 +43,9 @@ VERSIONS = (
             ("GET /api/v1/road-scenes/current", "POST /api/v1/road-scenes/choose"), ("skills",)),
     Version("16803c940ce66e98469706b6fc670f4d9bcc2714", ("later-announced",),
             ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql"), RAIDS, ("skills",)),
+    Version("a3775dd4b2682c8a6976311fc3e47e04290c4401", ("later-jewellery",),
+            ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql"), (),
+            ("skills", "equipment", "durabilityLost", "attacker", "defender")),
 )
 
 

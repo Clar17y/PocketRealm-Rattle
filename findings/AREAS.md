@@ -158,7 +158,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/online/app` | 2 | 1 | 2,593 | 8 | 1 | 343 |
+| `realm/online/app` | 2 | 1 | 2,607 | 8 | 1 | 343 |
 | `realm/online/base` | 0 | 0 | 402 | 0 | 0 | 21 |
 | `realm/online/desk` | 16 | 6 | 166 | 30 | 153 | 32 |
 | `realm/online/door` | 0 | 0 | 1,136 | 0 | 1 | 521 |
@@ -179,14 +179,14 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/parts/discord/member` | 0 | 0 | 573 | 0 | 0 | 8 |
 | `realm/online/parts/discord` | 0 | 0 | 721 | 0 | 0 | 0 |
 | `realm/online/parts/entry` | 2 | 1 | 1,241 | 8 | 1 | 129 |
-| `realm/online/parts/goods` | 4 | 2 | 2,756 | 8 | 1 | 75 |
+| `realm/online/parts/goods` | 4 | 2 | 2,758 | 8 | 1 | 75 |
 | `realm/online/parts/hall` | 0 | 0 | 2,242 | 0 | 0 | 68 |
 | `realm/online/parts/hero` | 0 | 0 | 774 | 0 | 1 | 51 |
 | `realm/online/parts/office` | 3 | 1 | 3,693 | 8 | 1 | 457 |
 | `realm/online/parts/people` | 1 | 1 | 1,792 | 5 | 1 | 188 |
 | `realm/online/parts/rounds` | 2 | 3 | 4,658 | 4 | 1 | 598 |
 | `realm/online/parts` | 0 | 0 | 24 | 0 | 0 | 0 |
-| `realm/online/parts/world` | 2 | 1 | 3,058 | 4 | 1 | 249 |
+| `realm/online/parts/world` | 2 | 1 | 3,068 | 4 | 1 | 249 |
 | `realm/online/push/pure` | 7 | 4 | 187 | 0 | 1 | 55 |
 | `realm/online/push` | 0 | 0 | 323 | 0 | 0 | 147 |
 | `realm/online/rows/accounts` | 0 | 0 | 262 | 0 | 0 | 0 |
@@ -199,20 +199,20 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/rows` | 0 | 0 | 186 | 0 | 0 | 35 |
 | `realm/online/rows/support` | 0 | 0 | 169 | 0 | 0 | 0 |
 | `realm/online/rows/world` | 0 | 0 | 256 | 0 | 0 | 0 |
-| `realm/online/shared/arena` | 0 | 0 | 174 | 0 | 0 | 0 |
+| `realm/online/shared/arena` | 0 | 0 | 176 | 0 | 0 | 0 |
 | `realm/online/shared/bag` | 3 | 1 | 995 | 4 | 1 | 168 |
 | `realm/online/shared/champion/pure` | 6 | 4 | 114 | 4 | 1 | 19 |
 | `realm/online/shared/champion` | 0 | 0 | 182 | 0 | 0 | 24 |
 | `realm/online/shared/events` | 0 | 0 | 1,055 | 0 | 0 | 70 |
 | `realm/online/shared/fighters` | 1 | 2 | 1,197 | 5 | 1 | 169 |
 | `realm/online/shared/foes` | 0 | 0 | 353 | 0 | 1 | 138 |
-| `realm/online/shared/gear` | 2 | 1 | 239 | 4 | 1 | 50 |
+| `realm/online/shared/gear` | 2 | 1 | 281 | 4 | 1 | 74 |
 | `realm/online/shared/ground` | 1 | 7 | 482 | 4 | 1 | 55 |
 | `realm/online/shared/growth` | 2 | 2 | 615 | 5 | 1 | 122 |
 | `realm/online/shared/hand` | 4 | 5 | 102 | 0 | 1 | 108 |
 | `realm/online/shared/news/pure` | 3 | 7 | 407 | 0 | 1 | 109 |
 | `realm/online/shared/news` | 0 | 0 | 382 | 0 | 0 | 71 |
-| `realm/online/shared/numbers` | 12 | 7 | 342 | 85 | 85 | 319 |
+| `realm/online/shared/numbers` | 12 | 7 | 358 | 85 | 85 | 335 |
 | `realm/online/shared/plans/examples` | 0 | 0 | 56 | 0 | 0 | 0 |
 | `realm/online/shared/plans` | 0 | 1 | 224 | 0 | 1 | 151 |
 | `realm/online/shared/pools` | 3 | 6 | 373 | 5 | 1 | 103 |

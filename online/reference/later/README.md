@@ -7,7 +7,7 @@ Later versions of the TypeScript server changed all of that, by the same rules a
 [the bonuses of gear](../../../realm/online/GEAR.md),
 [the raids for one player](../../../realm/online/COMPANIONS.md), [the scenes](../../../realm/online/ROADS.md) and
 [the announced attacks](../../../realm/online/ANNOUNCED.md).
-So here those later versions are the yardstick. They played seven cases, and other servers can play them again with the same clock and the same dice.
+So here those later versions are the yardstick. They played eight cases, and other servers can play them again with the same clock and the same dice.
 
 | Recording | Steps | Version | Play |
 | --- | --- | --- | --- |
@@ -18,6 +18,7 @@ So here those later versions are the yardstick. They played seven cases, and oth
 | [later-companions](later-companions.mjs) | 58 | [`e2bb7535`](https://github.com/Clar17y/PocketRealm/commit/e2bb7535e678e36c16064f05d87127edbab73c94) | An archer begins five raids. Companions help to win two of them, the first round by round and the second room by room, and the third is given up. Alone the archer loses the fourth and gives the fifth up |
 | [later-scenes](later-scenes.mjs) | 71 | [`0266d7ee`](https://github.com/Clar17y/PocketRealm/commit/0266d7eeac597dc4926b7c831b6b3e185e3d66c8) | Explorations and journeys meet scenes, one option brings every kind of outcome, and two players fight and mine in the same zone, one of them under the effects of a scene |
 | [later-announced](later-announced.mjs) | 144 | [`16803c94`](https://github.com/Clar17y/PocketRealm/commit/16803c940ce66e98469706b6fc670f4d9bcc2714) | Four heroes react to announced attacks, choose whom they hit and pick moves by hand: in camps, against single monsters, on trips, in practice, in duels, in three raids and against a world boss |
+| [later-jewellery](later-jewellery.mjs) | 68 | [`a3775dd4`](https://github.com/Clar17y/PocketRealm/commit/a3775dd4b2682c8a6976311fc3e47e04290c4401) | Four heroes wear the four jewellery sets: health, fights, duels, a trip, mining, the workshop, the forge, a world boss and a raid |
 
 [lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and with the tables that each
 version has more: one for the [shared numbers](../../../realm/online/numbers.sql), two for the
@@ -27,9 +28,10 @@ So it compares the same things: answers, live messages and all changed rows. Eve
 numbers count, nobody can hire a companion and nobody meets a scene, until the case adds them.
 [environment.json](environment.json) names the commits and the images that made the recordings.
 
-`57454bf0`, `0266d7ee` and `16803c94` work an action out in memory and read the skills of a player before they change one. The original
-reads them afterwards. None of them asks the database for an order, so in the cases by those three versions their order does not count.
-Neither does the order of a player's gear in the two cases by `57454bf0`.
+`57454bf0`, `0266d7ee`, `16803c94` and `a3775dd4` work an action out in memory and read the skills of a player before they change one. The
+original reads them afterwards. None of them asks the database for an order, so in the cases by those four versions their order does not count.
+Neither does the order of a player's gear in the three cases by `57454bf0` and `a3775dd4`. In the one by `a3775dd4` that includes the gear
+that wears off in a fight, because there the heroes wear more than one piece.
 
 ## Run
 
@@ -38,9 +40,9 @@ Then, from the root of this repository, with `GAME` as a repository that contain
 command also the later commits:
 
 ```
-python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced
-python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced
-python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced
+python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced later-jewellery
+python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced later-jewellery
+python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced later-jewellery
 python -B -m unittest online.reference.later.test_lab
 ```
 
@@ -174,3 +176,17 @@ hero's plan names the moves of the whole party.
 One case with one set of dice cannot show every limit. [announced.py](../../../realm/online/trial/announced.py) and
 [by_hand.py](../../../realm/online/trial/by_hand.py) try them, and the
 [worked examples](../../../realm/online/shared/plans/CONTRACT.md#the-worked-examples) have a case for every rule.
+
+## What the jewellery sets show
+
+All eight numbers have a value, and no two of them are equal. Without them 33 of the 68 steps would end differently.
+
+- Each of the four heroes puts on another set, piece by piece. The second piece of the set for health gives 21 points, and the third one 24 more.
+- Everybody looks at the power of another hero, trains, and fights a beast. Two of them fight in the Arena.
+- The archer's charm breaks in the fight with the beast. From then on the other two pieces give the small bonus: whoever looks at the archer sees a power
+  of 154 instead of 172. So nine ambushes of a trip meet an archer with the small bonus.
+- Luck helps at the rock, in the workshop and at the forge. Without the set the same dice would have made two common swords instead of one.
+- Two rounds of a world boss, and two rooms of a raid: the first one in seven single rounds and the second one at once.
+
+Three of the pieces are as new as the sets, so the case adds them to the original's world.
+The trial [attributes.py](../../../realm/online/trial/attributes.py) tries two and three pieces of each set, a broken one and pieces of several sets.

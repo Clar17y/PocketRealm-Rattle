@@ -649,6 +649,7 @@ class Records(unittest.TestCase):
             "other_twin": "AssertionError(('another row', ['Arcanist Wraps']))",
             "twice_counted": "AssertionError('bonuses beside those of the row')",
             "unknown_gear": "AssertionError('15 unknown items')",
+            "unknown_jewels": "AssertionError('9 unknown pieces')",
             "blind_parts": "AssertionError((500, {'error': {'message': 'Internal server error', 'code': 'INTERNAL_ERROR'}}))",
             "silent_loss": "AssertionError(('lost in silence', 500, {'error': {'code': 'INTERNAL_ERROR'}}))",
             "late_rules": "AssertionError(('a room changed its rules', [{'mobId': 'encounter-mob-0', 'actionId': 'mini_boss_crushing_blow'}]))",
@@ -666,6 +667,14 @@ class Records(unittest.TestCase):
             "blind_estimate": "AssertionError(('the estimate', 1.3))",
             "gear_luck": "AssertionError(('the workshop', 0.51, ['common']))",
             "gear_gems": "AssertionError(('the rock', 0.49, {'gemsFound': 6, 'critChance': 0.03}))",
+            "small_sets": "AssertionError(('a set', (\"Death Knight's Ring\", 'Wolf Fang Necklace', 'Spectral Lantern'), (30, 0, 0, 0)))",
+            "one_set": "AssertionError(('a set', ('Golem Band', 'Primordial Shard Necklace'), (30, 0, 0, 0)))",
+            "broken_jewels": "AssertionError(('a broken piece', ('Golem Band', 'Primordial Shard Necklace'), (70, 0, 0, 0)))",
+            "plain_health": "AssertionError(('the health in a fight', ('Golem Band', 'Primordial Shard Necklace'), 100, 111, 100))",
+            "plain_opponent": "AssertionError(('the blows', (\"Death Knight's Ring\", 'Wolf Fang Necklace'), 30, [5, 2, 0, 2]))",
+            "plain_rock": "AssertionError(('Luck', ('Pixie Dust Ring', 'Clover Pendant'), 0, 4, 'uncommon'))",
+            "plain_forge": "AssertionError(('Luck', ('Pixie Dust Ring', 'Clover Pendant'), 4, 0, 'uncommon'))",
+            "plain_workshop": "AssertionError(('Luck', ('Pixie Dust Ring', 'Clover Pendant'), 4, 4, 'common'))",
             "gear_crit": "AssertionError(('a fight', 8, 7, 2))",
             "plain_training": "AssertionError(('training', 18, 0, 0))",
             "plain_room": "AssertionError(('a room', 9, 0, 9))",
@@ -1099,7 +1108,7 @@ class Records(unittest.TestCase):
         later = self.base["later"]
         self.assertEqual({name: replay[name]["changed"] for name in later},
                          {"later-announced": 0, "later-attributes": 4, "later-bonuses": 0, "later-companions": 0, "later-costs": 3,
-                          "later-raid-sets": 0, "later-scenes": 0})
+                          "later-jewellery": 0, "later-raid-sets": 0, "later-scenes": 0})
         steps_of_later = sum(case["steps"] for case in later.values())
         self.assertIn(f"Of their {steps_of_later} steps {steps_of_later - 7} match completely", report)
         self.assertIn("The other 7 are duels", report)

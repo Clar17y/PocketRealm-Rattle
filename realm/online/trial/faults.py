@@ -200,6 +200,7 @@ CASES = {
         "other_twin": ("shop", r"AssertionError\(\('another row', \['Arcanist Wraps'\]\)\)"),
         "twice_counted": ("shop", r"AssertionError\('bonuses beside those of the row'\)"),
         "unknown_gear": ("known", r"AssertionError\('15 unknown items'\)"),
+        "unknown_jewels": ("known", r"AssertionError\('9 unknown pieces'\)"),
     },
     "scenes.py": {
         "blind_tables": ("without", r"AssertionError\('a scene from nowhere'\)"),
@@ -228,6 +229,14 @@ CASES = {
         "blind_estimate": ("finds", r"AssertionError\(\('the estimate', 1\.3\)\)"),
         "gear_luck": ("work", r"AssertionError\(\('the workshop', 0\.51, \['common'\]\)\)"),
         "gear_gems": ("work", r"AssertionError\(\('the rock', 0\.49, \{.*\}\)\)"),
+        "small_sets": ("jewellery", r"AssertionError\(\('a set', \(.*'Spectral Lantern'\), \(30, 0, 0, 0\)\)\)"),
+        "one_set": ("jewellery", r"AssertionError\(\('a set', \('Golem Band', .*\), \(30, 0, 0, 0\)\)\)"),
+        "broken_jewels": ("jewellery", r"AssertionError\(\('a broken piece', \(.*\), \(70, 0, 0, 0\)\)\)"),
+        "plain_health": ("jewellery", r"AssertionError\(\('the health in a fight', \('Golem Band', .*\), 100, 111, 100\)\)"),
+        "plain_opponent": ("jewellery", r"AssertionError\(\('the blows', \(.*'Wolf Fang Necklace'\), 30, \[\d.*\]\)\)"),
+        "plain_rock": ("jewellery", r"AssertionError\(\('Luck', \('Pixie Dust Ring', .*\), 0, 4, 'uncommon'\)\)"),
+        "plain_forge": ("jewellery", r"AssertionError\(\('Luck', \('Pixie Dust Ring', .*\), 4, 0, 'uncommon'\)\)"),
+        "plain_workshop": ("jewellery", r"AssertionError\(\('Luck', \('Pixie Dust Ring', .*\), 4, 4, 'common'\)\)"),
         "gear_crit": ("blows", r"AssertionError\(\('a fight', \d+, \d+, \d+\)\)"),
         "plain_training": ("blows", r"AssertionError\(\('training', \d+, 0, \d+\)\)"),
         "plain_room": ("blows", r"AssertionError\(\('a room', \d+, 0, \d+\)\)"),
@@ -383,22 +392,31 @@ REPAIRS = {
 }
 
 # Each of these forgets one point, one number or one step of the rules for attributes and for the bonuses of gear.
+BARE = "&onlinenumbers::Numbers::default()"
 RULES = {
     "parts/hero/src/profile.rt": [("open_attributes", "!rules.offers(name)", "false")],
     "shared/growth/src/lib.rt": [("hidden_points", "points > 0 || rules.offers(name)", "rules.offers(name)")],
     "shared/pools/src/lib.rt": [
         ("fixed_health", "rules.maximum(level, vitality, gear)", "100 + 5 * vitality + gear"), ("old_rest", "rules.healing(maximum)", "None"),
-        ("fixed_wells", "numbers.rules().edge(stats.evasion, &extra)", "onlinegrowth::Rules::default().edge(stats.evasion, &extra)")],
+        ("fixed_wells", "numbers.rules().edge(stats.evasion, &extra)", "onlinegrowth::Rules::default().edge(stats.evasion, &extra)"),
+        ("plain_health", "onlinegear::stats(tx, &p.id, numbers)?", f"onlinegear::stats(tx, &p.id, {BARE})?")],
     "shared/fighters/src/load.rt": [("gear_crit", "rules.critical(e.crit_chance, p.attributes.luck, e.luck)", "rules.critical(e.crit_chance, 0, e.luck)")],
     "shared/bag/src/bonus.rt": [("level_one", "t.required_level", "1"), ("twice_rolled", "left.is_empty()", "true")],
     "parts/world/src/explore.rt": [("blind_finds", "prepared.progression.extra.perception", "0")],
     "parts/world/src/estimate.rt": [("blind_estimate", "p.extra.perception", "0")],
-    "parts/world/src/mine.rt": [("gear_gems", "onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes.luck", "0")],
-    "parts/goods/src/make.rt": [("gear_luck", "growth::progression(tx, p)?.ok_or(Fault::BadRow)?.attributes.luck", "0")],
+    "parts/world/src/mine.rt": [
+        ("gear_gems", "onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes.luck", "0"),
+        ("plain_rock", "onlinegear::stats(tx, player, numbers)?", f"onlinegear::stats(tx, player, {BARE})?")],
+    "parts/goods/src/make.rt": [
+        ("gear_luck", "growth::progression(tx, p)?.ok_or(Fault::BadRow)?.attributes.luck", "0"),
+        ("plain_workshop", "gear::stats(tx, p, &numbers)?", f"gear::stats(tx, p, {BARE})?")],
+    "parts/goods/src/temper.rt": [("plain_forge", "gear::stats(tx, p, &numbers)?", f"gear::stats(tx, p, {BARE})?")],
     "parts/battle/src/training.rt": [("plain_training", READ, ORIGINAL)],
     "parts/battle/src/session.rt": [
         ("plain_room", "gifted(&base)?", "(onlinestats::plain(), MaybeNan::new(1.0))"), ("sure_room", "prep.rules.glancing", "1.0")],
-    "parts/people/src/duel.rt": [("one_sided", "[a.edge(), b.edge()]", "[a.edge(), onlinestats::plain()]")],
+    "parts/people/src/duel.rt": [
+        ("one_sided", "[a.edge(), b.edge()]", "[a.edge(), onlinestats::plain()]"),
+        ("plain_opponent", "onlinegear::stats(tx, target, numbers)?", f"onlinegear::stats(tx, target, {BARE})?")],
     "parts/discord/member/src/duels.rt": [("plain_duel", READ, ORIGINAL)],
     "parts/rounds/src/expedition.rt": [("dry_signup", "numbers.rules().edge(p.attributes.evasion, &p.extra).pool", "0")],
     "parts/rounds/src/admin.rt": [("old_helpers", "numbers.rules().maximum(bot_level as u32, 20, 0)", "200")],
@@ -420,10 +438,11 @@ def change(path, text):
     if path == "app/src/settings.rt":
         return either(text, "solo_setting", '(sharing || *key != "REDIS_URL") && close(&upper, key)', "close(&upper, key)")
     if path == "shared/numbers/src/table.rt":
+        text = either(text, "small_sets", "usize::from(pieces > 2)", "0")
         return either(text, "wide_numbers", "bar(value)", "Some(bar(value).unwrap_or(u32::MAX))")
     if path == "shared/fighters/src/lib.rt":
         start = "    let hand = main_hand(tx, player)?;\n    let attack_skill"
-        return replace(text, start, f'    let equipment = if {switch("second_look")} {{ onlinegear::stats(tx, player)? }} else {{ equipment }};\n{start}')
+        return replace(text, start, f'    let equipment = if {switch("second_look")} {{ onlinegear::stats(tx, player, numbers)? }} else {{ equipment }};\n{start}')
     if path == "shared/settle/src/lib.rt":
         text = either(text, "gone_fighter", "dues.guild.is_some() && dues.guild.as_ref() != guild", "false")
         return either(text, "other_guild", "!books.iter().map(|(book, _)| &book.id).eq(ids.iter())", "false")
@@ -435,6 +454,9 @@ def change(path, text):
         text = either(text, "first_drop", "item.quantity.checked_add(more)", "Some(item.quantity)")
         return either(text, "last_drop", "sum.checked_add(more)", "Some(more)")
     if path == "shared/gear/src/lib.rt":
+        query = literal(text, "SELECT t.base_stats::text, i.bonus_stats::text, t.name")
+        text = either(text, "broken_jewels", query, replace(query, ",1)>0", ",1)>=0"))
+        text = either(text, "one_set", "sets::set(&name)", "sets::set(&name).map(|_| 0)")
         return either(text, "last_wear", "self.current.unwrap_or(f64::from(max_dur))", "self.saved.0.unwrap_or(f64::from(max_dur))")
     if path == "shared/growth/src/lib.rt":
         known = "let (saved, before) = (known.saved, known.now);"
@@ -453,6 +475,7 @@ def change(path, text):
         return replace(text, asks, f'({switch("bare_reset")} || !({switch("kept_gear")}) && {asks})')
     if path == "app/src/check.rt":
         text = either(text, "unknown_gear", "onlinerounds::sold(name, &slot)", "false")
+        text = either(text, "unknown_jewels", "newer(name).is_some_and(|(place, _)| slot.as_deref() == Some(place))", "false")
         return either(text, "silent_check", "onlinenumbers::numbers(&base.ask(onlinenumbers::ROWS, &[])?)?.1", "Vec::new()")
     if path == "parts/world/src/travel.rt":
         text = replace(text, '|zone| zone.zone_type == "wild"', f'|zone| {switch("town_scene")} || zone.zone_type == "wild"')
@@ -557,7 +580,8 @@ def change(path, text):
         text = either(text, "ghost_guard", "party.fighters.iter().all(|m| m.hp == 0)", "!raid.party.iter().any(stands)")
         return either(text, "blind_save", "saved.rows_affected() != Some(1)", "false")
     if path == "parts/rounds/src/raid_party.rt":
-        text = either(text, "program_sets", "e, first, numbers", f"e, first, &{ORIGINAL}")
+        worn = "crate::raid_stats::fighter(tx, &m.player_id, e, first, numbers)?"
+        text = either(text, "program_sets", worn, worn.replace("numbers", f"&{ORIGINAL}"))
         # The number stays in the statement, which has a place for it.
         text = replace(text, "&(m.threat as f64 / 2.0),&most]", f'&(m.threat as f64 / 2.0),&if {switch("old_health")} {{ None }} else {{ Some(most) }}]')
         text = replace(text, "max_hp=$11::integer", "max_hp=COALESCE($11::integer,max_hp)")

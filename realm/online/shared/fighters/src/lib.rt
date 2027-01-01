@@ -108,8 +108,8 @@ pub fn main_hand(tx: &mut Tx<'_>, player: &str) -> Work<Option<String>> {
 }
 
 /// combatStatsService.ts:43
-pub fn scaling(tx: &mut Tx<'_>, player: &str, guild_damage: Option<f64>) -> Work<Scaling> {
-    let equipment = onlinegear::stats(tx, player)?;
+pub fn scaling(tx: &mut Tx<'_>, player: &str, guild_damage: Option<f64>, numbers: &Numbers) -> Work<Scaling> {
+    let equipment = onlinegear::stats(tx, player, numbers)?;
     let attributes = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes;
     let hand = main_hand(tx, player)?;
     let mut levels = BySkill { melee: 1.0, ranged: 1.0, magic: 1.0 };
@@ -149,10 +149,10 @@ pub fn prepare_ahead(tx: &mut Tx<'_>, player: &str) {
     onlinegrowth::skill_points_ahead(tx, player);
 }
 
-/// Names the question for the potions, which only a plan with potions asks.
-pub fn potions_ahead(tx: &mut Tx<'_>, player: &str, max_hp: u32) {
+/// Names the question for the potions, which only a plan with potions asks. It is the same for every health.
+pub fn potions_ahead(tx: &mut Tx<'_>, player: &str) {
     tx.soon(|tx| {
-        if active_template(tx, player)?.drinks() { potions(tx, player, max_hp)?; }
+        if active_template(tx, player)?.drinks() { potions(tx, player, 1)?; }
         Ok(())
     });
 }

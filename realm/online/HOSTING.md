@@ -179,8 +179,8 @@ network time for the whole request at a steady 20 ms per wait.
 
 | Request | Waits | Network time at 20 ms |
 |---|---:|---:|
-| Boss round, 40 fighters | 259 | 5.18 s |
-| Boss round, 64 fighters | 403 | 8.06 s |
+| Boss round, 40 fighters | 261 | 5.22 s |
+| Boss round, 64 fighters | 405 | 8.10 s |
 | Boss round, 40 fighters who all sign up again | 342 | 6.84 s |
 | Boss round, 64 fighters who all sign up again | 534 | 10.68 s |
 | Expedition, 64 members clearing room one | 1429 | 28.58 s |
@@ -938,6 +938,28 @@ the targets of the old ones are lost. So in this order:
    request 421 no moves by hand.
 
 If the tables are there already, step 1 is enough.
+
+### From a version without jewellery sets
+
+Later versions count [jewellery sets](NUMBERS.md#jewellery-sets). Eight new numbers say what they give, and they begin at 0.
+
+1. Update every server of the world together. An earlier one doesn't count the sets, and its `online check` calls the nine new pieces unknown.
+2. PocketRealm's migration
+   [`20270101220000_add_jewellery_sets`](https://github.com/Clar17y/PocketRealm/blob/main/packages/database/prisma/migrations/20270101220000_add_jewellery_sets/migration.sql)
+   adds nine pieces of gear with their recipes and drops. Three of them are jewellery, and without these nobody can wear three pieces of Stone, Wind or Fortune.
+   It also adds the rows of the eight numbers and sets them to what PocketRealm plays with.
+3. In a database that no later original migrates, add the rows with the command [above](#from-a-version-with-the-shared-numbers) and set them like this:
+
+```sql
+UPDATE game_numbers SET value = chosen.value FROM (VALUES
+    ('JEWELLERY_SET_CONSTANTS.MIGHT_SMALL_BONUS', 2), ('JEWELLERY_SET_CONSTANTS.MIGHT_BIG_BONUS', 6),
+    ('JEWELLERY_SET_CONSTANTS.STONE_SMALL_BONUS', 6), ('JEWELLERY_SET_CONSTANTS.STONE_BIG_BONUS', 20),
+    ('JEWELLERY_SET_CONSTANTS.WIND_SMALL_BONUS', 1), ('JEWELLERY_SET_CONSTANTS.WIND_BIG_BONUS', 4),
+    ('JEWELLERY_SET_CONSTANTS.FORTUNE_SMALL_BONUS', 2), ('JEWELLERY_SET_CONSTANTS.FORTUNE_BIG_BONUS', 8)
+) AS chosen(key, value) WHERE game_numbers.key = chosen.key;
+```
+
+4. Run `online check`.
 
 ### Take over a world with outside services
 

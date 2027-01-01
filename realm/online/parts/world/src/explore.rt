@@ -37,6 +37,13 @@ pub(super) fn resources(tx: &mut Tx<'_>, zone: &str) -> Work<Vec<(ResourceNode, 
     Ok(nodes)
 }
 
+/// The level of the skill that this resource asks for. None if the zone does not have it.
+fn trade(tx: &mut Tx<'_>, player: &str, zone: &str, id: &str) -> Work<Option<i32>> {
+    let nodes = resources(tx, zone)?;
+    let Some((node, _)) = nodes.iter().find(|p| p.0.id == id) else { return Ok(None) };
+    onlinegrowth::skill_level(tx, player, zones::gathering_skill(&node.skill_required)).map(Some)
+}
+
 /// Whether the player has killed one of this family in this zone.
 fn known(tx: &mut Tx<'_>, player: &str, zone: &str, family: &str) -> Work<bool> {
     Ok(!tx.ask("SELECT 1 FROM player_bestiary b JOIN mob_family_members f ON f.mob_template_id=b.mob_template_id
@@ -219,6 +226,7 @@ impl World {
     pub(super) fn explore_ahead(&self, tx: &mut Tx<'_>, req: &Request) {
         let (player, zone) = (self.player.as_str(), req.zone.as_str());
         tx.soon(|tx| onlineevents::check_activity(tx, player));
+        tx.soon(|tx| onlinenumbers::read(tx));
         onlinepools::ahead(tx, player, true, false);
         onlinebag::state_ahead(tx, player);
         tx.soon(|tx| whereabouts(tx, player));
@@ -245,11 +253,23 @@ impl World {
         tx.soon(|tx| onlineturns::state(tx, player));
         tx.soon(|tx| onlinetax::rate(tx, player));
         tx.soon(|tx| onlinegrowth::premium(tx, player));
-        tx.soon(|tx| onlinenumbers::read(tx));
+    }
+
+    /// Names what needs the time or an answer of the first packet, so that it travels together with the rows of the numbers.
+    fn start_ahead(&self, tx: &mut Tx<'_>, req: &Request) {
+        let (player, zone) = (self.player.as_str(), req.zone.as_str());
+        onlinefighters::prepare_ahead(tx, player);
+        onlinefighters::potions_ahead(tx, player);
+        if let Some(id) = &req.prospect { tx.soon(|tx| trade(tx, player, zone, id)); }
+        tx.soon(|tx| onlineevents::schedule::exploration_due(tx));
+        self.offer_ahead(tx, zone);
+        // Nearly every trip meets somebody.
+        ambush::ahead(tx, player, zone, false);
     }
 
     fn start(&self, tx: &mut Tx<'_>, req: &Request, dues: &mut Dues) -> Work<Done> {
         let player = &self.player;
+        self.start_ahead(tx, req);
         let numbers = onlinenumbers::read(tx)?;
         let Some(hp) = onlinepools::hp(tx, player, &numbers)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
         if hp.recovering { return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering")); }
@@ -270,16 +290,6 @@ impl World {
         }
         let families = site::load(tx, &req.zone)?;
         let nodes = resources(tx, &req.zone)?;
-        // What needs the time or an answer from above.
-        onlinefighters::prepare_ahead(tx, player);
-        onlinefighters::potions_ahead(tx, player, hp.max);
-        if let Some((node, _)) = nodes.iter().find(|p| Some(&p.0.id) == req.prospect.as_ref()) {
-            tx.soon(|tx| onlinegrowth::skill_level(tx, player, zones::gathering_skill(&node.skill_required)));
-        }
-        tx.soon(|tx| onlineevents::schedule::exploration_due(tx));
-        self.offer_ahead(tx, &req.zone);
-        // Nearly every trip meets somebody.
-        ambush::ahead(tx, player, &req.zone, false);
         let prepared = onlinefighters::prepare(tx, player, None, &hp, &numbers)?;
         // Preparation can create skill allocations. The original keeps them even when a later check refuses.
         let reject = |mut answer: Done| { answer.save_refusal = true; answer };

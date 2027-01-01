@@ -254,13 +254,16 @@ In the original a point of Vitality is worth more than any other, and Luck does 
 TypeScript server has [14 more numbers](../../realm/online/NUMBERS.md#what-attributes-give) in the table for that, and three attributes that
 the original does not know: Spirit, Speed and Perception. It also rolls [other bonuses](../../realm/online/GEAR.md) for gear. This server does both.
 With the original's numbers a point gives what it gives there, so the replay needs no exception for attributes.
+Eight more numbers say what two and three pieces of a [jewellery set](../../realm/online/NUMBERS.md#jewellery-sets) give. The original has no such sets,
+and with its numbers they give nothing.
 The bonuses have no such number. So the steps of the replay in which a piece gets one are named differences.
 
-[Nine trials](../../realm/online/trial/attributes.py) change the numbers between two actions and work out what each of them must give then: for
+[Ten trials](../../realm/online/trial/attributes.py) change the numbers between two actions and work out what each of them must give then: for
 health and rest, stamina and mana, the finds of a trip, gems and the workshop. Their heroes fight monsters on the road, in training and in
 rooms, duel with others, and meet raids and two world bosses. The trials count critical and second hits, blows that glance and blows that miss.
 A room that is fought by hand must keep the numbers of its start, and a raid those of each room's first round.
-22 of the runtime faults below belong to these trials, and 4 of the proof faults to
+One hero wears two and three pieces of every jewellery set, and their bonus must count in fights, in the Arena, at a rock, at the forge and in the workshop.
+30 of the runtime faults below belong to these trials, and 4 of the proof faults to
 [a second hit and a glancing blow](../../realm/online/shared/stats/CONTRACT.md). The bonuses of gear have their trial with the next three.
 
 ### Five repairs
@@ -277,7 +280,7 @@ the raid bestiary after a raid. All are named differences.
 what they find and when, and which items with which bonuses their caches hold. It compares all of that with the answers and
 the rows. In the second two players, one of them
 in a season, buy all fifteen items. Names, prices and texts must be the ones that the original recorded, the bonuses those of
-the rows. The third runs the start check. 15 of the runtime faults below belong to these three. Three more belong to the
+the rows. The third runs the start check. 16 of the runtime faults below belong to these three. Three more belong to the
 Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
 (`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)). Two belong to the spar between two accounts (`duel_partners` in `people.py`).
 
@@ -372,7 +375,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 143 edits to fail at the intended proof clause,
-97 harmless edits to build and 283 runtime faults to be seen (8 by `announced.py`, 22 by `attributes.py`, 23 by `beside.py`, 14 by `by_hand.py`, 25 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 15 by `repairs.py`, 9 by `rounds.py`, 15 by `scenes.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
+97 harmless edits to build and 292 runtime faults to be seen (8 by `announced.py`, 30 by `attributes.py`, 23 by `beside.py`, 14 by `by_hand.py`, 25 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 16 by `repairs.py`, 9 by `rounds.py`, 15 by `scenes.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,

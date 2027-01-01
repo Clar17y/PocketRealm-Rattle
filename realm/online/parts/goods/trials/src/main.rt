@@ -42,7 +42,8 @@ impl Act for BagGearCheck {
         tx.ask("UPDATE public.player_equipment SET item_id=$2::text WHERE player_id=$1::text AND slot='backpack'", &[&p, &pack_id])?;
         tx.ask("UPDATE public.player_equipment SET item_id=$2::text WHERE player_id=$1::text AND slot='belt'", &[&p, &belt_id])?;
 
-        let st = onlinegear::stats(tx, p)?;
+        let numbers = onlinenumbers::Numbers::default();
+        let st = onlinegear::stats(tx, p, &numbers)?;
         assert_eq!(st.attack, 12.0);
         assert_eq!(st.armor, 8.0);
         assert_eq!(st.inventory_slots, 4.0);
@@ -77,7 +78,7 @@ impl Act for BagGearCheck {
         assert_eq!(bl_loss.new_durability, 99.78);
 
         // Broken sword contributes zero stats; non-broken armor still contributes.
-        let st_after = onlinegear::stats(tx, p)?;
+        let st_after = onlinegear::stats(tx, p, &numbers)?;
         assert_eq!(st_after.attack, 0.0);
         assert_eq!(st_after.armor, 8.0);
 
