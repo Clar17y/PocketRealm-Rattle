@@ -143,6 +143,8 @@ def main():
     load(names)
     for file in "numbers.sql", "road_scenes.sql":
         sql(Path(file).read_text())
+    # These refer to players and zones, so every load has to empty them too.
+    names += ["player_road_scenes", "player_zone_effects", "road_scenes"]
     with server("./standstill", meter.url, WORKERS=1, log=subprocess.DEVNULL) as s:
         s.tokens[who] = token(who, accountId=actor["accountId"], username=actor["username"])
         # Warm the worker and first visit outside the measured requests.
