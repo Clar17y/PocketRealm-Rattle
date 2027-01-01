@@ -501,13 +501,14 @@ NAMES = {"PocketRealm before": "before", "PocketRealm": "typescript", "Rattle": 
 
 
 def people() -> dict:
-    """The largest crowd that each server bore in both runs, what the newer two needed for the same crowd on half a
+    """The largest crowd that each server bore in both runs, what the newer three needed for the same crowd on half a
     processor, and how quick the original is on Alpine and on Ubuntu."""
     runs = {size: timings.collect([timings.ROOT / "people" / f"{size}-{run}" for run in (1, 2)], "people")[1]["original"]
             for size in ("half", "one", "whole", "alpine")}
     data = {"people_open_end": [], "people_only_refused": []}
     for size in speed.SIZES:
-        for who, reports in {"original": runs[size], **{who: speed.crowds(size, name) for name, who in NAMES.items()}}.items():
+        newer = {who: speed.crowds(size, name) for name, who in NAMES.items()}
+        for who, reports in {"original": runs[size], **newer}.items():
             data[f"people_{who}_{size}"], open_end = timings.highest(reports)
             data["people_open_end"] += [f"{who}_{size}"] * open_end
             if not open_end:  # The true limit lies below the next larger crowd that was tried.
@@ -525,7 +526,7 @@ def people() -> dict:
     data["crowd_people"] = speed.common("half")
     for name, who in NAMES.items():
         trials = speed.trials(speed.crowds("half", name), data["crowd_people"])
-        uses = [[trial["use"][part] for part in ("server", "redis") if trial["use"][part]] for trial in trials]
+        uses = [speed.own(trial) for trial in trials]
         data[f"crowd_ms_{who}"] = round(max(trial["p50Ms"] for trial in trials), 1)
         data[f"crowd_cpu_{who}"] = round(max(100 * sum(use["cpuMs"] for use in part) / trial["useMs"] for trial, part in zip(trials, uses)))
         data[f"crowd_mib_{who}"] = round(max(sum(use["memoryMiB"] for use in part) for part in uses))

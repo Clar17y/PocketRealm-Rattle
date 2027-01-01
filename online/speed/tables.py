@@ -57,23 +57,26 @@ def machine(size):
     return runs(f"{size}-now")[1]
 
 
-def both(trials, text):
+def own(trial):
+    """What a server needed, and its Redis if it has one."""
+    return [use for use in (trial["use"]["server"], trial["use"]["redis"]) if use]
+
+
+def both(tried, text):
     """One value of both runs."""
-    return " and ".join(dict.fromkeys(map(text, trials)))
+    return " and ".join(dict.fromkeys(map(text, tried)))
 
 
-def quick(trials):
-    return both(trials, lambda trial: f"{trial['p95Ms']:,.0f}") + " ms" if all(trial["p95Ms"] for trial in trials) else "–"
+def quick(tried):
+    return both(tried, lambda trial: f"{trial['p95Ms']:,.0f}") + " ms" if all(trial["p95Ms"] for trial in tried) else "–"
 
 
-def needs(trials):
+def needs(tried):
     """How long the answers took, and what the server needed together with its Redis."""
-    def own(trial):
-        return [use for use in (trial["use"]["server"], trial["use"]["redis"]) if use]
-    return [both(trials, lambda trial: f"{trial['p50Ms']:,.1f}") + " ms", quick(trials),
-            both(trials, lambda trial: f"{sum(use['cpuMs'] for use in own(trial)) / trial['useMs']:.0%}"),
-            both(trials, lambda trial: f"{trial['use']['postgresql']['cpuMs'] / trial['useMs']:.0%}"),
-            both(trials, lambda trial: f"{sum(use['memoryMiB'] for use in own(trial)):,.0f}") + " MiB"]
+    return [both(tried, lambda trial: f"{trial['p50Ms']:,.1f}") + " ms", quick(tried),
+            both(tried, lambda trial: f"{sum(use['cpuMs'] for use in own(trial)) / trial['useMs']:.0%}"),
+            both(tried, lambda trial: f"{trial['use']['postgresql']['cpuMs'] / trial['useMs']:.0%}"),
+            both(tried, lambda trial: f"{sum(use['memoryMiB'] for use in own(trial)):,.0f}") + " MiB"]
 
 
 NEEDS = ("Half of the answers", "95% of the answers", "CPU", "CPU of PostgreSQL", "Memory")
@@ -81,7 +84,7 @@ NEEDS = ("Half of the answers", "95% of the answers", "CPU", "CPU of PostgreSQL"
 
 def limits():
     return timings.table(("The server gets", *SERVERS), [
-        [machine(size), *(f"{best:,}{' or more' * (above is None)}" for best, above in (bears(size, name) for name in SERVERS))]
+        [machine(size), *(f"{best:,}{' or more' * (larger is None)}" for best, larger in (bears(size, name) for name in SERVERS))]
         for size in SIZES])
 
 
@@ -100,7 +103,8 @@ def above():
 def costs():
     rows = []
     for size in SIZES:
-        rows += [[f"{common(size):,}", name, *needs(trials(crowds(size, name), common(size)))] for name in SERVERS]
+        people = common(size)
+        rows += [[f"{people:,}", name, *needs(trials(crowds(size, name), people))] for name in SERVERS]
     return timings.table(("People", "Server", *NEEDS), rows)
 
 
