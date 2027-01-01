@@ -1,0 +1,49 @@
+#![dialect(Rust)]
+
+use json::Json;
+
+const TEXT: &str = include_str!("examples.json");
+
+/// What a condition is called, by its number in the rules. Zero is none.
+const CONDITIONS: [&str; 13] = ["", "resource_below", "resource_above", "has_buff", "has_debuff", "no_buff", "no_debuff", "any_debuff",
+    "any_magic_dot", "physical_announced", "magic_announced", "enemies_at_least", "target_hp_below"];
+const AIMS: [&str; 3] = ["weakest", "strongest", "announcing"];
+
+/// One of the lists of the file. An unknown name has nothing.
+pub fn list(name: &str) -> Vec<Json> {
+    json::read(TEXT.as_bytes()).map_or(Vec::new(), |all| items(&all, name).to_vec())
+}
+
+/// A list inside an entry. The file leaves out empty ones.
+pub fn items<'a>(entry: &'a Json, name: &str) -> &'a [Json] { entry.get(name).map_or(&[], rows) }
+
+pub fn rows(value: &Json) -> &[Json] { match value { Json::List(all) => all, _ => &[] } }
+
+pub fn number(value: &Json) -> Option<f64> { match value { Json::Number(n) => Some(*n), _ => None } }
+
+pub fn field(entry: &Json, name: &str) -> Option<f64> { entry.get(name).and_then(number) }
+
+pub fn whole(entry: &Json, name: &str) -> Option<u32> { field(entry, name).map(|n| n as u32) }
+
+pub fn word(value: &Json) -> &str { match value { Json::Text(text) => text, _ => "" } }
+
+pub fn text<'a>(entry: &'a Json, name: &str) -> &'a str { entry.get(name).map_or("", word) }
+
+pub fn numbers(value: &Json) -> Vec<u32> { rows(value).iter().filter_map(number).map(|n| n as u32).collect() }
+
+fn place(names: &[&str], name: &str) -> u32 { names.iter().position(|&known| known == name).map_or(0, |at| at as u32) }
+
+/// The steps (`slots`) or `reactions` of a template, each with its aim.
+pub fn template(entry: &Json, name: &str) -> Vec<(rotations::Slot, u32)> {
+    items(entry, name).iter().map(|step| {
+        let mut slot = rotations::plain(rotations::lookup(text(step, "actionId")));
+        if let Some(condition) = step.get("condition") {
+            slot.condition = place(&CONDITIONS, text(condition, "type"));
+            slot.resource = place(&["hp", "stamina", "mana"], text(condition, "resource"));
+            slot.threshold = whole(condition, "threshold").unwrap_or(0);
+            slot.effect = text(condition, "effectName").to_string();
+        }
+        if step.get("thenActionId").is_some() { slot.then = rotations::lookup(text(step, "thenActionId")); }
+        (slot, place(&AIMS, text(step, "aim")))
+    }).collect()
+}
