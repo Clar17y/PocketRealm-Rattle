@@ -217,7 +217,7 @@ def parallel():
         holder = Session()
         try:
             holder.ask("BEGIN; SELECT pg_advisory_xact_lock(-21::bigint);")
-            # These same rolls discover an event and a boss respectively in found().
+            # With a free slot the first of these rolls starts an event and the second one wakes a boss. See below.
             for seed in (35, 37):
                 data = trip(one, seed, 2500)
                 assert not any(e["type"] == "event_discovery" for e in data["events"])
@@ -240,6 +240,9 @@ def parallel():
         events = sql("SELECT id,status FROM world_events ORDER BY id")
         assert events == [["later", "active"], ["past", "expired"], ["ran", "expired"]], events
         assert sql("SELECT count(*) FROM chat_messages") == [["4"]]
+        sql("DELETE FROM world_events")
+        event, = [e for e in trip(one, 35, 2500, B)["events"] if e["type"] == "event_discovery"]
+        assert sql("SELECT id FROM world_events WHERE type<>'boss'") == [[event["details"]["eventId"]]]
         # Pause the winner after discovering a boss. The same roll for another player must not wait or announce it.
         sql(f"""DELETE FROM world_events; DELETE FROM chat_messages;
             UPDATE accounts SET is_premium=false,premium_expires_at=NULL WHERE id=(SELECT account_id FROM players WHERE id='{B}')""")
@@ -256,8 +259,9 @@ def parallel():
             holder.close()
         boss, = [e for e in winner.result()["events"] if e["type"] == "event_discovery"]
         assert sql("SELECT id FROM boss_encounters") == [[boss["details"]["bossEncounterId"]]]
-        assert sql("SELECT count(*) FROM chat_messages") == [["2"]]
-        assert turns(A) == 2200 and turns(B) == 7400
+        chat = sql("SELECT message FROM chat_messages")
+        assert len(chat) == 2, chat
+        assert turns(A) == 2200 and turns(B) == 4900
     print("Independent trips and events page, busy slot skipped, next trip caught up")
 
 

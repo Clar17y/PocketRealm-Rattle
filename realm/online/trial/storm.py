@@ -590,13 +590,9 @@ class Storm:
         return self.call(a, path, {"amount": 100, "source": source}, label="contribute-" + source)
 
     def boss(self):
-        # The server's own clock can hold the slot for a new event at this moment. Then the admin asks again.
-        for attempt in range(10):
-            spawn = self.call(self.actors[0], "/admin/boss/spawn", {"mobTemplateId": WOLF, "zoneId": FOREST}, required=attempt == 9)
-            if spawn:
-                break
-            assert self.refusals[-1][1:] == (409, "SLOT_CONFLICT"), self.refusals[-1]
-            sleep(0.2)
+        # The server's own clock may have started a boss in the forest already. A zone never has two events with the same effect.
+        database(f"DELETE FROM world_events WHERE zone_id='{FOREST}'")
+        spawn = self.call(self.actors[0], "/admin/boss/spawn", {"mobTemplateId": WOLF, "zoneId": FOREST}, required=True)
         path = "/boss/" + spawn["encounter"]["id"]
         database("UPDATE boss_encounters SET next_round_at=timestamp '2099-01-01',current_hp=1;")
         jobs = [a for a in self.actors for _ in range(1 + int(a.n % 4 == 0))]
