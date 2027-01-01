@@ -1,0 +1,479 @@
+"""The endless dungeon: a run from the entrance to its end, fights by the plan and by hand, and the ranking.
+
+    dungeon.py SERVER [NAME...]
+
+Only for the closed box. The other trials know the original's 87 tables, so each case makes the three new ones with
+dungeon.sql and drops them again.
+"""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import hashlib
+import json
+from pathlib import Path
+import time
+
+from awards import NEXT_DAY, WEEK_END, WEEK_START
+from battle import NOW
+from check import held, ids, player, put, put_many, run_tests, seeded, server, sql, standstill, token, turns, waits
+from faults import fresh_players
+
+BASE, LOGS = "/api/v1/dungeon", "/api/v1/combat/logs"
+# The Monday before the day on which the server's clock stands still.
+WEEK = "2026-06-15"
+# A bank that gains nothing, whatever that clock says.
+LATER = "TIMESTAMP '2099-01-01'"
+OFFER = ["keen_edge", "stout_heart", "treasure_sense"]
+CHANGED = 409, "DUNGEON_CHANGED"
+A, B = player(1), player(3)
+LIGHT = {"actionId": "light_attack", "intendedActionId": "light_attack"}
+
+
+@contextmanager
+def dungeon():
+    sql(Path("dungeon.sql").read_text())
+    try:
+        yield
+    finally:
+        sql("DROP TABLE dungeon_records, dungeon_runs, dungeon_floors")
+
+
+def cellar():
+    """Two players with 1,000 turns and some old wounds, and a family of rats. Some fall at the first hit, some last for a few
+    rounds, and one kills everybody at once. Their chests hold four tails each."""
+    fresh_players()
+    put_many((A, B), 1000, last=LATER)
+    sql(f"""
+        INSERT INTO zones(id,name,travel_cost,zone_type,is_starter) VALUES ('wood','Forest Edge',1,'wild',false),('town','Haven',1,'town',true);
+        INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large) VALUES ('rats','Rats','Nest','Nest','Nest');
+        INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+            VALUES ('weak','Field Mouse','wood',1,1000,0,0,1,1,100),('tough','Forest Rat','wood',10,1000,0,0,1,1,100),
+                ('deadly','Giant Rat','wood',100000,1000,0,0,5000,5000,100);
+        INSERT INTO mob_family_members(mob_family_id,mob_template_id,role) VALUES ('rats','weak','trash'),('rats','tough','trash');
+        INSERT INTO zone_mob_families(zone_id,mob_family_id,min_size,max_size) VALUES ('wood','rats','small','large');
+        INSERT INTO item_templates(id,name,item_type,stackable) VALUES ('tail','Rat Tail','resource',true),('blade','Blade','weapon',false);
+        INSERT INTO chest_drop_tables(id,mob_family_id,zone_id,chest_rarity,item_template_id,drop_chance,min_quantity,max_quantity)
+            SELECT kind,'rats','wood',kind,'tail',1,4,4 FROM unnest(ARRAY['common','uncommon','rare','epic','legendary']) kind;
+        INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at)
+            SELECT 'hand-'||id,id,'melee',{NOW} FROM players WHERE id IN ({ids((A, B))});
+        UPDATE players SET current_zone_id='wood',current_hp=40,attributes='{{"dexterity":1000}}',last_hp_regen_at={NOW},
+            last_stamina_regen_at={NOW},last_mana_regen_at={NOW} WHERE id IN ({ids((A, B))});
+    """)
+
+
+def floor(number, *monsters):
+    """Decides what waits on a floor, instead of leaving it to the dice."""
+    mobs = [{"slot": i, "mobTemplateId": name, "role": "trash", "prefix": None} for i, name in enumerate(monsters)]
+    sql(f"INSERT INTO dungeon_floors VALUES ('{WEEK}',{number},'rats','{json.dumps(mobs)}','{json.dumps(OFFER)}')")
+
+
+def ask(s, step="", body=None, who=A, seed=1):
+    status, answer, _ = s.ask("POST" if step else "GET", f"{BASE}/{step}" if step else BASE, who, body, headers={"x-request-id": seeded(seed)})
+    return status, answer if status == 200 else answer["error"]["code"]
+
+
+def ok(s, step="", body=None, **more):
+    status, answer = ask(s, step, body, **more)
+    assert status == 200, (step, body, status, answer)
+    return answer
+
+
+def tails(quantity, kind="tail"):
+    return [{"itemTemplateId": kind, "name": "Rat Tail", "itemType": "resource", "quantity": quantity}]
+
+
+def give(quantity):
+    """The run has found so many tails."""
+    sql(f"""UPDATE dungeon_runs SET loot='[{{"itemTemplateId":"tail","quantity":{quantity}}}]'""")
+
+
+def bag(who=A):
+    return int(sql(f"SELECT COALESCE(sum(quantity),0) FROM items WHERE owner_id='{who}' AND template_id='tail'")[0][0])
+
+
+def outside(who=A):
+    """What a fight in the dungeon leaves alone."""
+    return sql(f"SELECT current_hp,is_recovering,current_zone_id FROM players WHERE id='{who}'")[0]
+
+
+def log(s, outcome="cleared"):
+    """The newest entry of the history, in the list and in full."""
+    entry = s.ask("GET", f"{LOGS}?source=dungeon_floor&outcome={outcome}", A)[1]["logs"][0]
+    return entry, s.ask("GET", f"{LOGS}/{entry['logId']}", A)[1]["combat"]
+
+
+def descends(program):
+    """From the entrance over a cleared floor and its bonus to the next floor, with the plan in the fight."""
+    cellar()
+    with dungeon(), server(standstill(program)) as s:
+        floor(1, "weak", "weak", "weak")
+        floor(2, "weak")
+        assert ok(s) == {"week": WEEK, "weekEndsAt": "2026-06-22T00:00:00.000Z", "run": None, "ranking": [], "ownRank": None}, ok(s)
+        for step, body in (("fight", None), ("start", None), ("round", {}), ("bonus", {"bonusId": "mending"}), ("leave", None)):
+            assert ask(s, step, body) == (404, "NO_DUNGEON_RUN"), step
+
+        most = s.ask("GET", "/api/v1/hp", A)[1]["maxHp"]
+        mice = [{"mobId": f"encounter-mob-{i}", "slot": i, "name": "Field Mouse", "prefix": None, "role": "trash", "hp": 1, "maxHp": 1} for i in range(3)]
+        run = ok(s, "enter")["run"]
+        own = run.pop("player")
+        assert run == {"week": WEEK, "level": 1, "state": "ready", "depth": 0, "bonuses": [], "bonusOffer": [], "loot": [],
+                       "nextFloor": {"floor": 1, "mobFamilyName": "Rats", "mobs": mice, "turnCost": 150}, "fight": None}, run
+        assert own["hp"] == own["maxHp"] == most and own["stamina"] == own["maxStamina"] > 0 and own["mana"] == own["maxMana"] > 0, own
+        assert ask(s, "enter") == (409, "DUNGEON_RUN_EXISTS")
+
+        won = ok(s, "fight")
+        # Three times 0.4, and half as much again for the plan: one find, and a second one four out of five times.
+        found = won["found"]
+        assert found in (tails(4), tails(8)), found
+        assert (won["outcome"], won["floor"], won["initialMobs"], won["byHand"], won["payout"]) == ("cleared", 1, mice, False, None), won
+        assert [one["roundNumber"] for one in won["rounds"]] == list(range(1, len(won["rounds"]) + 1)), won["rounds"]
+        assert [won["turns"][key] for key in ("previousTurns", "spent", "currentTurns")] == [1000, 150, 850] and turns(A) == 850, won["turns"]
+        assert sum(grant["xpResult"]["xpGained"] for grant in won["skillXpGrants"]) > 0, won["skillXpGrants"]
+        assert "questProgress" not in won and bag() == 0 and outside() == ["40", "f", "wood"], outside()
+        run = won["run"]
+        assert (run["state"], run["depth"], run["bonusOffer"], run["loot"], run["nextFloor"]["floor"], run["fight"]) == (
+            "choosing", 1, OFFER, found, 2, None), run
+
+        assert ask(s, "fight") == ask(s, "start") == ask(s, "round", {}) == CHANGED
+        assert ask(s, "bonus", {"bonusId": "mending"}) == (400, "BONUS_NOT_OFFERED")
+        for body in ({"bonusId": "toString"}, {"bonusId": 1}, {}, None):
+            assert ask(s, "bonus", body) == (400, "VALIDATION_ERROR"), body
+        after = ok(s, "bonus", {"bonusId": "stout_heart"})["run"]
+        raised = (most * 108 + 50) // 100
+        assert after == {**run, "state": "ready", "bonuses": ["stout_heart"], "bonusOffer": [],
+                         "player": {**run["player"], "hp": run["player"]["hp"] + raised - most, "maxHp": raised}}, (run, after)
+        seen = ok(s)
+        level, = sql(f"SELECT character_level FROM players WHERE id='{A}'")[0]
+        assert seen["run"] == after and seen["ranking"] == [seen["ownRank"]] == [
+            {"rank": 1, "playerId": A, "username": "Trial1", "characterLevel": int(level), "isBot": False, "depth": 1}], seen
+
+        entry, fight = log(s)
+        assert [entry[key] for key in ("source", "outcome", "siteName", "zoneName", "mobFamilyName", "siteRoom", "siteMode", "roundCount", "xpGained")] == [
+            "dungeon_floor", "cleared", "Endless Dungeon", "Endless Dungeon", "Rats", 1, "auto", len(won["rounds"]), 180], entry
+        assert (fight["rounds"], fight["initialMobs"], fight["rewards"]["xp"]) == (won["rounds"], mice, 180), fight
+        assert [(loot["itemTemplateId"], loot["itemName"], loot["quantity"]) for loot in fight["rewards"]["loot"]] == [
+            ("tail", "Rat Tail", found[0]["quantity"])], fight["rewards"]
+        assert sql(f"SELECT turns_spent FROM activity_logs WHERE player_id='{A}'") == [["150"]]
+
+
+def by_hand(program):
+    """A fight over several requests, at two servers of this kind. It costs its turns at the start, takes the player's moves and
+    targets, and the plan can end it."""
+    cellar()
+    program = standstill(program)
+    with dungeon(), server(program) as s, server(program) as t:
+        floor(1, "weak", "tough")
+        ok(s, "enter")
+        begun = ok(s, "start")
+        assert begun["turns"]["spent"] == 100 and turns(A) == 900 and begun["run"]["state"] == "fighting", begun
+        assert begun["run"]["fight"] == {"rounds": [], "byHand": False, "nextAction": LIGHT, "potions": {}}, begun["run"]["fight"]
+        assert ask(s, "start") == ask(s, "bonus", {"bonusId": "keen_edge"}) == CHANGED
+
+        before = sql("SELECT * FROM dungeon_runs")
+        for action in ("meteor_strike", "toString"):
+            assert ask(s, "round", {"action": action}) == (400, "UNKNOWN_ACTION"), action
+        for body in ({"action": ""}, {"action": 1}, {"targetMobSlot": -1}, {"targetMobSlot": 0.5}):
+            assert ask(s, "round", body) == (400, "VALIDATION_ERROR"), body
+        assert sql("SELECT * FROM dungeon_runs") == before, "a refused move has changed the run"
+
+        attacks = lambda answer: answer["rounds"][0]["log"]["phases"]["playerAttacks"]
+        first = ok(s, "round", {"action": "defend"}, seed=2)
+        assert (first["outcome"], first["byHand"], first["found"], first["payout"], first["skillXpGrants"]) == ("ongoing", True, [], None, []), first
+        assert "turns" not in first and [one["roundNumber"] for one in first["rounds"]] == [1] and attacks(first) == [], first
+        assert first["run"]["player"]["hp"] < first["run"]["player"]["maxHp"], first["run"]["player"]
+        second = ok(t, "round", {"action": "light_attack", "targetMobSlot": 1}, seed=3)
+        assert [attack["targetMobId"] for attack in attacks(second)] == ["encounter-mob-1"], attacks(second)
+        third = ok(s, "round", {}, seed=4)
+        assert [attack["actionId"] for attack in attacks(third)] == ["light_attack"], attacks(third)
+        assert third["run"]["fight"]["rounds"] == first["rounds"] + second["rounds"] + third["rounds"], third["run"]["fight"]
+        assert ok(t)["run"] == third["run"], "a look at another server changes something"
+
+        rest = ok(t, "fight", seed=5)
+        assert (rest["outcome"], rest["byHand"], rest["rounds"][0]["roundNumber"], rest["run"]["depth"]) == ("cleared", True, 4, 1), rest
+        assert "turns" not in rest and turns(A) == 900
+        entry, fight = log(s)
+        assert (entry["siteMode"], entry["roundCount"]) == ("manual", 3 + len(rest["rounds"])), entry
+        assert fight["rounds"] == third["run"]["fight"]["rounds"] + rest["rounds"], fight["rounds"]
+        assert sql("SELECT state,fight IS NULL FROM dungeon_runs") == [["choosing", "t"]]
+
+
+def potions(program):
+    """A potion leaves the backpack in the round that drinks it."""
+    cellar()
+    sql(f"""INSERT INTO item_templates(id,name,item_type,stackable,consumable_effect)
+                VALUES ('bottle','Bottle','consumable',true,'{{"type":"heal_flat","value":50}}');
+            INSERT INTO items(id,template_id,owner_id,quantity) VALUES ('bottles','bottle','{A}',2);""")
+    with dungeon(), server(standstill(program)) as s:
+        floor(1, "tough")
+        ok(s, "enter")
+        sql("UPDATE dungeon_runs SET hp=20")
+        assert ok(s, "start")["run"]["fight"]["potions"] == {"hp": 2}
+        health = 20
+        for left in (1, 0):
+            answer = ok(s, "round", {"action": "use_hp_potion"}, seed=5 + left)
+            run, updates = answer["run"], answer["stateUpdates"]
+            assert run["fight"]["potions"] == ({"hp": left} if left else {}) and run["player"]["hp"] > health, (left, run)
+            health = run["player"]["hp"]
+            assert sql("SELECT quantity FROM items WHERE id='bottles'") == ([[str(left)]] if left else []), left
+            assert ([item["id"] for item in updates.get("inventoryUpdated", [])], updates.get("inventoryRemoved", [])) == (
+                (["bottles"], []) if left else ([], ["bottles"])), updates
+
+
+def leaves(program):
+    """Whoever leaves takes everything home. Running away from a fight costs half, like a defeat."""
+    cellar()
+    with dungeon(), server(standstill(program)) as s:
+        floor(1, "weak")
+        for state, step, kept in (("ready", None, 9), ("choosing", "fight", 9), ("fighting", "start", 5)):
+            ok(s, "enter")
+            if step:
+                assert ok(s, step)["run"]["state"] == state
+            give(9)
+            before, answer = bag(), ok(s, "leave")
+            assert answer["payout"] == {"loot": tails(kept), "pendingLootSessionId": None} and bag() == before + kept, (state, answer)
+            stack, = answer["stateUpdates"]["inventoryUpdated" if before else "inventoryAdded"]
+            assert stack["quantity"] == before + kept and len(answer["stateUpdates"]) == 1, (state, answer)
+            assert ask(s, "leave") == (404, "NO_DUNGEON_RUN") and ok(s)["run"] is None, state
+        ok(s, "enter")
+        assert ok(s, "leave") == {"payout": {"loot": [], "pendingLootSessionId": None}, "stateUpdates": {}}, "a run without loot"
+        assert turns(A) == 900 and outside() == ["40", "f", "wood"], outside()
+
+
+def full(program):
+    """What has no room in the backpack waits for the player, who makes room and takes it."""
+    cellar()
+    with dungeon(), server(standstill(program)) as s:
+        floor(1, "weak")
+        ok(s, "enter")
+        give(9)
+        sql(f"INSERT INTO items(id,template_id,owner_id) SELECT 'blade-'||i,'blade','{A}' FROM generate_series(1,500) i")
+        answer = ok(s, "leave")
+        session = answer["payout"]["pendingLootSessionId"]
+        assert session and answer["payout"]["loot"] == tails(9) and answer["stateUpdates"] == {} and bag() == 0, answer
+        sql("DELETE FROM items WHERE template_id='blade'")
+        status, body, _ = s.ask("POST", "/api/v1/inventory/loot/claim", A, {"sessionId": session, "selectedIndices": [0]})
+        assert status == 200 and bag() == 9, (status, body, bag())
+
+
+def defeats(program):
+    """A defeat ends the run and costs half of the loot, or less with a safe bag. Outside nothing happens."""
+    cellar()
+    with dungeon(), server(standstill(program)) as s:
+        floor(1, "deadly")
+        for bonuses, kept in ("[]", 5), ('["safe_bag"]', 6):
+            ok(s, "enter")
+            give(9)
+            sql(f"UPDATE dungeon_runs SET bonuses='{bonuses}'")
+            before, lost = bag(), ok(s, "fight")
+            assert (lost["outcome"], lost["run"], lost["found"], lost["skillXpGrants"]) == ("defeated", None, [], []), lost
+            assert lost["payout"] == {"loot": tails(kept), "pendingLootSessionId": None} and bag() == before + kept, lost["payout"]
+            assert outside() == ["40", "f", "wood"], outside()
+        seen = ok(s)
+        assert (seen["run"], seen["ranking"], seen["ownRank"]) == (None, [], None), seen
+        entry, fight = log(s, "defeat")
+        assert (entry["outcome"], entry["xpGained"], fight["rewards"]) == ("defeated", 0, {"xp": 0, "loot": []}), (entry, fight)
+        assert turns(A) == 900 and sql("SELECT count(*) FROM player_stats WHERE total_deaths>0") == [["0"]]
+
+
+def twice(program):
+    """Of two requests at the same moment one counts. The other one changes nothing and costs nothing."""
+    cellar()
+
+    def at_once(step, body):
+        with ThreadPoolExecutor(2) as pool:
+            with held(f"players WHERE id='{A}'"):
+                both = [pool.submit(ask, s, step, body, seed=seed) for seed in (1, 2)]
+                waits()
+                time.sleep(0.2)
+                assert not any(one.done() for one in both), step
+            return sorted((one.result() for one in both), key=lambda answer: answer[0])
+
+    with dungeon(), server(standstill(program)) as s:
+        floor(1, "weak")
+        floor(2, "tough")
+        for step, body in (("enter", None), ("fight", None), ("bonus", {"bonusId": "keen_edge"}), ("start", None), ("round", {}), ("leave", None)):
+            (status, answer), late = at_once(step, body)
+            assert status == 200 and late == ((409, "DUNGEON_RUN_EXISTS") if step == "enter" else CHANGED), (step, answer, late)
+            if step == "round":
+                assert len(answer["run"]["fight"]["rounds"]) == 1 and answer["run"]["bonuses"] == ["keen_edge"], answer["run"]
+        assert turns(A) == 900 and bag() == answer["payout"]["loot"][0]["quantity"], (turns(A), answer)
+        assert sql(f"SELECT count(*) FROM activity_logs WHERE player_id='{A}'") == [["1"]]
+
+
+def elsewhere(program):
+    """A fight that another kind of server began goes on there. Here the player sees the run without it, and can leave."""
+    cellar()
+    with dungeon(), server(standstill(program)) as s:
+        floor(1, "tough")
+        ok(s, "enter")
+        begun = ok(s, "start")["run"]
+        assert sql("SELECT fight->>'server' FROM dungeon_runs") == [["rattle"]]
+        sql("""UPDATE dungeon_runs SET fight='{"server":"typescript","participant":{}}'""")
+        before = sql("SELECT * FROM dungeon_runs")
+        assert ok(s)["run"] == {**begun, "fight": None}, ok(s)["run"]
+        for step, body in (("round", {}), ("round", {"action": "defend"}), ("fight", None)):
+            assert ask(s, step, body) == (409, "DUNGEON_FIGHT_ELSEWHERE"), (step, body)
+        assert sql("SELECT * FROM dungeon_runs") == before, "a refusal has changed the run"
+        give(8)
+        assert ok(s, "leave")["payout"]["loot"] == tails(4) and turns(A) == 950
+
+
+def floors(program):
+    """Whoever gets to a floor first rolls it for everybody, also if two come at the same moment to two servers."""
+    cellar()
+    program, plain, leaders = standstill(program), 0, {5: "elite", 10: "mini_boss", 500: "mini_boss", 9995: "elite"}
+    with dungeon(), server(program) as s, server(program) as t, ThreadPoolExecutor(2) as pool:
+        floor(3, "tough", "weak")
+        for who in (A, B):
+            ok(s, "enter", who=who)
+        for number in (2, 3, 4, 5, 10, 500, 9995):
+            sql(f"UPDATE dungeon_runs SET floor={number}")
+            one, two = pool.map(lambda visit: ok(visit[0], who=visit[1], seed=visit[2])["run"]["nextFloor"], ((s, A, number), (t, B, number + 7)))
+            (mobs, offer), = sql(f"SELECT mobs,bonus_offer FROM dungeon_floors WHERE week='{WEEK}' AND floor={number}")
+            assert one == two and one["floor"] == number and one["turnCost"] == 50 * len(one["mobs"]), (one, two)
+            saved = [(mob["slot"], mob["role"], mob["prefix"]) for mob in json.loads(mobs)]
+            assert [(mob["slot"], mob["role"], mob["prefix"]) for mob in one["mobs"]] == saved and len(set(json.loads(offer))) == 3, (one, mobs, offer)
+            roles = [mob["role"] for mob in one["mobs"]]
+            leader = leaders.get(number)
+            assert len(roles) in ((2, 3) if leader else (2, 3, 4)) and roles == ["trash"] * (len(roles) - bool(leader)) + [leader] * bool(leader), roles
+            percent = 80 + 8 * (number - 1) + (number - 1) ** 2 // 3
+            for mob in one["mobs"]:
+                if mob["role"] == "trash" and not mob["prefix"]:
+                    plain += 1
+                    assert mob["hp"] == mob["maxHp"] == max({"Field Mouse": 1, "Forest Rat": 10}[mob["name"]] * percent // 100, 1), (number, mob)
+        assert [mob["name"] for mob in ok(s)["run"]["nextFloor"]["mobs"]] and plain > 4, plain
+        assert sql("SELECT mobs->0->>'mobTemplateId',jsonb_array_length(mobs) FROM dungeon_floors WHERE floor=3") == [["tough", "2"]]
+        # Nothing is too strong to be fought.
+        lost = ok(s, "fight")
+        assert lost["outcome"] == "defeated" and lost["floor"] == 9995, lost["outcome"]
+
+
+def refused(program):
+    """A recovery, too few turns and a full backpack stop a player before anything changes."""
+    cellar()
+    with dungeon(), server(standstill(program)) as s:
+        assert s.ask("GET", BASE)[0] == s.ask("POST", BASE + "/enter")[0] == 401
+        floor(1, "weak", "weak")
+        weary, healthy = (f"UPDATE players SET current_hp={hp},is_recovering={hp == 0} WHERE id='{A}'" for hp in (0, 40))
+        load = f"INSERT INTO items(id,template_id,owner_id) SELECT 'blade-'||i,'blade','{A}' FROM generate_series(1,500) i"
+        empty = "DELETE FROM items WHERE template_id='blade'"
+
+        def hinders(code, *steps):
+            for step in steps:
+                assert ask(s, step) == (400, code), (step, ask(s, step))
+
+        sql(weary)
+        hinders("IS_RECOVERING", "enter")
+        sql(healthy + ";" + load)
+        hinders("OVER_ENCUMBERED", "enter")
+        sql(empty)
+        ok(s, "enter")
+        put(A, 99, last=LATER)
+        hinders("INSUFFICIENT_TURNS", "fight", "start")
+        put(A, 100, last=LATER)
+        sql(weary)
+        hinders("IS_RECOVERING", "fight", "start")
+        sql(healthy + ";" + load)
+        hinders("OVER_ENCUMBERED", "fight", "start")
+        sql(empty)
+        assert sql("SELECT state,step,fight IS NULL FROM dungeon_runs") == [["ready", "0", "t"]] and turns(A) == 100
+        assert ok(s, "fight")["turns"]["currentTurns"] == 0
+        # Without ordinary monsters there is no floor.
+        sql("DELETE FROM mob_family_members; DELETE FROM dungeon_floors;")
+        assert ask(s, "enter", who=B) == (503, "DUNGEON_EMPTY") and sql(f"SELECT 1 FROM dungeon_runs WHERE player_id='{B}'") == []
+
+
+def earns(program):
+    """A cleared floor counts for skills, quests and the guild's contract and wears the gear, like a room."""
+    cellar()
+    sql(f"""
+        INSERT INTO items(id,template_id,owner_id,current_durability,max_durability) VALUES ('sword','blade','{A}',50,100);
+        INSERT INTO player_equipment(player_id,slot,item_id) VALUES ('{A}','main_hand','sword');
+        INSERT INTO player_quests(id,player_id,quest_key,cadence,target_value,current_value,reward_amount,status,assigned_at,expires_at)
+            VALUES ('quest','{A}','kill_mobs','daily',5,0,4,'active',{NOW},{NEXT_DAY});
+        INSERT INTO guilds(id,name,tag,leader_id,level,xp,treasury_turns,renown) VALUES ('guild','Guild','GLD','{A}',1,0,0,0);
+        INSERT INTO guild_members(guild_id,player_id,role) VALUES ('guild','{A}','leader');
+        INSERT INTO guild_contracts(id,guild_id,contract_key,target_value,current_value,status,reward_guild_xp,reward_treasury_turns,reward_renown,
+            week_started_at,expires_at) VALUES ('contract','guild','kill_count',50,0,'active',500,5000,50,{WEEK_START},{WEEK_END});
+    """)
+    with dungeon(), server(standstill(program)) as s:
+        floor(1, "weak", "weak", "weak")
+        ok(s, "enter")
+        won = ok(s, "fight")
+        quest, = won["questProgress"]
+        assert sql("SELECT current_value,status FROM player_quests") == [["3", "active"]] and quest["current"] == 3, quest
+        assert sql("SELECT current_value FROM guild_contracts") == [["3"]]
+        worn, = sql("SELECT current_durability FROM items WHERE id='sword'")[0]
+        assert float(worn) < 50 and "sword" in [item["id"] for item in won["stateUpdates"]["inventoryUpdated"]], (worn, won["stateUpdates"])
+        gained = sum(grant["xpResult"]["xpGained"] for grant in won["skillXpGrants"])
+        assert int(sql(f"SELECT sum(xp) FROM player_skills WHERE player_id='{A}'")[0][0]) == gained > 0, won["skillXpGrants"]
+
+
+def ranking(program):
+    """Computer players fill the ranking. How deep they are and since when follows from their ID and the week."""
+    cellar()
+
+    def place(who):
+        a, b, c, d, *_ = hashlib.md5(f"{who}:{WEEK}".encode()).digest()
+        return -(4 + (a % 8) * (b % 8) // 2), ((c * 256 + d) / 65536) ** 2, who
+
+    bots = [player(i) for i in range(101, 131)]
+    with dungeon(), server(standstill(program)) as s:
+        sql(f"UPDATE players SET is_bot=true WHERE id IN ({ids(bots)})")
+        order = [(i, who, True, -depth) for i, (depth, _, who) in enumerate(sorted(map(place, bots)), 1)]
+        shown = lambda: [(row["rank"], row["playerId"], row["isBot"], row["depth"]) for row in ok(s)["ranking"]]
+        assert shown() == order[:20] and ok(s)["ownRank"] is None, (shown(), order)
+        sql(f"""INSERT INTO dungeon_records(week,player_id,depth,reached_at) VALUES ('{WEEK}','{A}',3,'2026-06-16'),
+            ('{WEEK}','{B}',99,'2026-06-17'),('2026-06-08','{A}',500,'2026-06-10')""")
+        assert shown() == [(1, B, False, 99)] + [(i + 1, *more) for i, *more in order[:19]], shown()
+        assert (ok(s)["ownRank"]["rank"], ok(s)["ownRank"]["depth"]) == (32, 3), ok(s)["ownRank"]
+        # Of two at the same depth the first one leads, and only a deeper floor moves a player.
+        sql(f"UPDATE dungeon_records SET depth=99,reached_at='2026-06-16' WHERE player_id='{A}' AND week='{WEEK}'")
+        floor(1, "weak")
+        ok(s, "enter")
+        ok(s, "fight")
+        assert shown()[:2] == [(1, A, False, 99), (2, B, False, 99)] and ok(s)["ownRank"]["rank"] == 1, shown()[:2]
+        assert sql(f"SELECT depth,reached_at FROM dungeon_records WHERE player_id='{A}' AND week='{WEEK}'") == [["99", "2026-06-16 00:00:00"]]
+
+
+def seasons(program):
+    """A player of a season fights the same monsters, finds the items of the season and stands in its ranking. When it ends, they
+    can still look."""
+    cellar()
+    sql(f"""
+        INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('winter','Winter','active','2026-06-01','2027-06-01');
+        INSERT INTO zones(id,name,season_id,travel_cost,zone_type) VALUES ('snow','Forest Edge','winter',1,'wild');
+        INSERT INTO zone_mob_families(zone_id,mob_family_id,min_size,max_size) VALUES ('snow','rats','small','large');
+        INSERT INTO item_templates(id,name,season_id,item_type,stackable) VALUES ('white','Rat Tail','winter','resource',true);
+        INSERT INTO chest_drop_tables(id,mob_family_id,zone_id,chest_rarity,item_template_id,drop_chance,min_quantity,max_quantity)
+            VALUES ('cold','rats','snow','common','white',1,4,4);
+        UPDATE players SET season_id='winter',current_zone_id='snow' WHERE id='{A}';
+    """)
+    with dungeon(), server(standstill(program)) as s:
+        s.tokens[A] = token(A, seasonId="winter")
+        floor(1, "weak", "weak", "weak")
+        for who, kind in (A, "white"), (B, "tail"):
+            ok(s, "enter", who=who)
+            assert ok(s, "fight", who=who)["found"] in (tails(4, kind), tails(8, kind)), kind
+            assert [row["playerId"] for row in ok(s, who=who)["ranking"]] == [who], who
+        sql("UPDATE seasons SET status='ended'")
+        assert ok(s)["run"]["state"] == "choosing"
+        for step in ("fight", "leave", "enter"):
+            assert ask(s, step) == (403, "SEASON_ENDED"), step
+        assert ok(s, "leave", who=B)["payout"]["loot"]
+
+
+def absent(program):
+    """A database without the tables. Only the dungeon fails."""
+    cellar()
+    with server(standstill(program)) as s:
+        assert ask(s)[0] == ask(s, "enter")[0] == ask(s, "leave")[0] == 500, (ask(s), ask(s, "enter"))
+        assert s.ask("GET", "/api/v1/turns", A)[0] == s.spend(A, 1)[0] == s.ask("GET", LOGS, A)[0] == 200 and turns(A) == 999
+        with dungeon():
+            assert ok(s, "enter")["run"]["state"] == "ready", "the tables came later"
+
+
+TESTS = descends, by_hand, potions, leaves, full, defeats, twice, elsewhere, floors, refused, earns, ranking, seasons, absent
+
+
+if __name__ == "__main__":
+    run_tests(TESTS)
