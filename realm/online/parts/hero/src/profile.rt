@@ -162,24 +162,6 @@ impl Hero {
         Ok(json(200, &with_attributes(&p, &rules)))
     }
 
-    fn weapon(&self, tx: &mut Tx<'_>, kind: &str) -> Work<Done> {
-        let id = match kind {
-            "melee" => "starter_training_sword", "ranged" => "starter_training_bow", "magic" => "starter_training_staff",
-            _ => return Err(Fault::BadRow),
-        };
-        let prior = tx.ask("SELECT id FROM items WHERE owner_id=$1::text
-            AND template_id IN ('starter_training_sword','starter_training_bow','starter_training_staff') LIMIT 1", &[&self.player])?;
-        if prior.get(0).is_some() { return Ok(self.error(400, "ALREADY_CLAIMED", "Starter weapon already claimed")); }
-        let found = tx.ask("SELECT max_durability FROM item_templates WHERE id=$1::text", &[&id])?;
-        let Some(row) = found.get(0) else { return Ok(self.error(500, "MISSING_TEMPLATE", "Starter weapon template missing")) };
-        let max = rowbase::int(row, 0)?;
-        let item = rows::items::Item {
-            owner_id: self.player.clone(), template_id: id.to_string(), current_durability: max.map(f64::from),
-            max_durability: max, ..Default::default()
-        }.create(tx, &[])?;
-        Ok(json(200, &object! { "success": true, "itemId": item.id, "weaponType": kind }))
-    }
-
     fn tutorial(&self, tx: &mut Tx<'_>, step: i32) -> Work<Done> {
         let Some(p) = load(tx, &self.player)? else { return Ok(self.missing()) };
         let position = |n: i32| -> Work<u32> {

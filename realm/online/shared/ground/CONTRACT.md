@@ -7,6 +7,9 @@ Read valid mob slots in stable slot order, accepting the legacy boss label. Four
 one decayed slot. Already decayed slots count toward the target. Defeated slots never change. Delete sites
 without survivors and select the next living mob by role then slot. Persistence is scoped to the player.
 
+A starter site takes the zone's family with the highest discovery weight and puts the named monsters into one
+room, in this order. If one of them doesn't live in the zone, there is no site.
+
 Use the chests kernel with bonus rooms bounded by total rooms and promoted counts by 1,000 each.
 Draw the material count, then process signature, ordinary and promoted rolls from live tables.
 Prefer zone rows over global rows for each query, including the whole higher-rarity fallback query.
