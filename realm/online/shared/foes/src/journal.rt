@@ -95,7 +95,7 @@ fn drink(row: &mut Json, s: &Step, e: &Event, who: &str, name: &str, details: Ve
     format!("{who} drinks a {name}! +{} {label}", e.gain)
 }
 
-fn entry(e: &Event, s: &Step, player: &str, mob: &str, bottle: Option<&Bottle>) -> Work<Json> {
+fn entry(e: &Event, s: &Step, player: &str, mob: &str, bottle: Option<&Bottle>, named: bool) -> Work<Json> {
     let [hp, enemy] = e.hp;
     let (who, target) = if e.enemy { (mob, player) } else { (player, mob) };
     let action = rotations::action(s.action).ok_or(Fault::BadRow)?;
@@ -115,7 +115,7 @@ fn entry(e: &Event, s: &Step, player: &str, mob: &str, bottle: Option<&Bottle>) 
         _ => "",
     };
     if choice {
-        put(&mut row, "actionName", name);
+        if named { put(&mut row, "actionName", name); }
         put(&mut row, "wasExhausted", !e.enemy && s.exhausted);
         put(&mut row, "interactionResult", interaction(s, &action));
         if !forced.is_empty() { put(&mut row, "forcedActionReason", forced); }
@@ -186,13 +186,14 @@ fn entry(e: &Event, s: &Step, player: &str, mob: &str, bottle: Option<&Bottle>) 
     Ok(row)
 }
 
-/// `drunk` has what each step drinks.
-pub fn render(battle: &Battle, player: &str, mob: &str, drunk: &[Option<&Bottle>]) -> Work<Vec<Json>> {
+/// `drunk` has what each step drinks. The original names only the moves that players have too, a later version (`named`) every
+/// move of a monster.
+pub fn render(battle: &Battle, player: &str, mob: &str, drunk: &[Option<&Bottle>], named: bool) -> Work<Vec<Json>> {
     let mut log = Vec::with_capacity(battle.events.len());
     for e in &battle.events {
         let index = e.round.checked_sub(1).ok_or(Fault::BadRow)? as usize;
         let step = battle.steps.get(index).ok_or(Fault::BadRow)?;
-        log.push(entry(e, step, player, mob, drunk.get(index).copied().flatten())?);
+        log.push(entry(e, step, player, mob, drunk.get(index).copied().flatten(), named)?);
     }
     fighters::map_log(&log)
 }

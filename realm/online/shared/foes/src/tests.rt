@@ -14,7 +14,7 @@ fn journey_journal() {
         0, 0, seed, &[rotations::plain(0)], &talents::EMPTY, &[0; 17], tactics::alone(), true).unwrap();
     assert_eq!(prefix, 6);
     assert_eq!((battle.hp_cap, battle.fight.hp, battle.fight.maximum), (104, 68, 9));
-    let log = render(&battle, "FirstTraveller", "Ferocious Field Mouse", &[]).unwrap();
+    let log = render(&battle, "FirstTraveller", "Ferocious Field Mouse", &[], false).unwrap();
     assert_eq!(log.len(), 24);
     let first = log.first().unwrap();
     assert_eq!(text(first, "message").unwrap(), "Ferocious Field Mouse uses Normal Attack but misses FirstTraveller!");
@@ -33,7 +33,7 @@ fn an_announced_attack_stands_in_the_log_before_it_comes() {
     let wits = onlineplans::Wits { aims: Vec::new(), reactions: vec![counter] };
     let battle = tactics::hunt_announced(&stats, 100, 100, 50, 1, 0, &[0; 12], styles::PLAIN, wolf, 0, 0, 0, 5,
         &[rotations::plain(0)], Some(&wits), &talents::EMPTY, &[0; 17], tactics::alone()).unwrap();
-    let log = render(&battle, "Traveller", "Dire Wolf", &[]).unwrap();
+    let log = render(&battle, "Traveller", "Dire Wolf", &[], true).unwrap();
     let blow = log.iter().position(|row| text(row, "actionName").ok() == Some("Heavy Blow")).unwrap();
     let told = log.get(blow).unwrap();
     assert_eq!(["actor", "actorName", "action", "combatantAAction", "combatantBAction", "message"].map(|key| text(told, key).unwrap()),

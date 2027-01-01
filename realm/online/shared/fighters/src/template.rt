@@ -4,6 +4,7 @@
 //! [template_parts.sql](../../../template_parts.sql) lacks.
 use super::*;
 use onlineplans::{AIMS, CONDITIONS, Reaction, Wits};
+use rowbase::Row;
 use std::sync::atomic::{AtomicBool, Ordering};
 use wire::{put, text};
 
@@ -36,6 +37,16 @@ fn reactions(template: &str) -> String {
         'aim',aim,'isReaction',true)) ORDER BY sort_order),'[]') FROM combat_template_reactions WHERE template_id={template})")
 }
 
+/// A step with more columns after its own. `Slot::read` refuses those.
+fn step(row: &Row) -> Work<Slot> {
+    let word = |i: usize| -> Work<String> { rowbase::text(row, i)?.ok_or(Fault::BadRow) };
+    Ok(Slot {
+        id: word(0)?, template_id: word(1)?, sort_order: rowbase::int(row, 2)?.ok_or(Fault::BadRow)?, action_id: word(3)?,
+        condition_type: rowbase::read_condition_type(row, 4)?, resource: rowbase::read_resource(row, 5)?,
+        threshold: rowbase::int(row, 6)?, effect_name: rowbase::text(row, 7)?, then_action_id: rowbase::text(row, 8)?,
+    })
+}
+
 /// combatTemplateService.ts:102. An active empty template is still a template.
 pub fn active_template(tx: &mut Tx<'_>, player: &str) -> Work<Template> {
     let has_parts = has_parts(tx)?;
@@ -56,7 +67,7 @@ pub fn active_template(tx: &mut Tx<'_>, player: &str) -> Work<Template> {
     let mut template = Template { slots: Vec::new(), aims: Vec::new(), reactions };
     for row in &found {
         if rowbase::text(row, 0)?.is_none() { continue; }
-        template.slots.push(Slot::read(row)?);
+        template.slots.push(step(row)?);
         template.aims.push(rowbase::text(row, at)?);
     }
     Ok(template)
