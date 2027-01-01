@@ -9,5 +9,17 @@
   },
   "postgresql": "16.16",
   "redis": "7.4.12",
-  "node": "v24.22.3"
+  "node": "v24.22.3",
+  "57454bf0dba20f8b2b9f43237ea98d0f1e4be5c4": {
+    "images": {
+      "postgres:16-alpine": "sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93",
+      "redis:7-alpine": "sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
+      "pocketrealm-reference:57454bf0": "sha256:8f229d902ec74375a1c543b66c4de498940063d42c6df51a447a7fa83495f91e",
+      "swift:6.2-noble@sha256:27e5cc21c07d96c69772d5ac5051c96fbb5c0ea4732ffcc598f173d8a29e4670": "sha256:27e5cc21c07d96c69772d5ac5051c96fbb5c0ea4732ffcc598f173d8a29e4670",
+      "node:24-alpine": "sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f"
+    },
+    "postgresql": "16.16",
+    "redis": "7.4.12",
+    "node": "v24.24.0"
+  }
 }

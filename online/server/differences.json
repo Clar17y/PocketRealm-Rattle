@@ -1,5 +1,175 @@
 [
   {
+    "suite": "admin",
+    "step": "admin-items-grant-gear",
+    "reason": "Both rare boots get two other bonuses. `inventoryAdded` is compared in the order of its values, so the pieces change places there.",
+    "reference": "GEAR.md, Each bonus takes two draws, first the kind and then the size.",
+    "fields": [
+      {
+        "path": "/responses/0/json/items/0/bonusStats/armor",
+        "expected": 2,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/0/bonusStats/health",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/items/0/bonusStats/magicDefence",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/items/1/bonusStats/dodge",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/1/bonusStats/magicDefence",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/1/bonusStats/armor",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/items/1/bonusStats/health",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/id",
+        "expected": "710a1efb-0349-4df8-ba40-56edf551ab64",
+        "actual": "c242b36d-aedc-43a7-9a20-708c704513d8"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/bonusStats/armor",
+        "expected": 2,
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/bonusStats/health",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/id",
+        "expected": "c242b36d-aedc-43a7-9a20-708c704513d8",
+        "actual": "710a1efb-0349-4df8-ba40-56edf551ab64"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/bonusStats/dodge",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/bonusStats/health",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/armor",
+        "table": "items",
+        "primaryKey": {
+          "id": "710a1efb-0349-4df8-ba40-56edf551ab64"
+        },
+        "expected": 2,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/health",
+        "table": "items",
+        "primaryKey": {
+          "id": "710a1efb-0349-4df8-ba40-56edf551ab64"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/magicDefence",
+        "table": "items",
+        "primaryKey": {
+          "id": "710a1efb-0349-4df8-ba40-56edf551ab64"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/dodge",
+        "table": "items",
+        "primaryKey": {
+          "id": "c242b36d-aedc-43a7-9a20-708c704513d8"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/magicDefence",
+        "table": "items",
+        "primaryKey": {
+          "id": "c242b36d-aedc-43a7-9a20-708c704513d8"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/armor",
+        "table": "items",
+        "primaryKey": {
+          "id": "c242b36d-aedc-43a7-9a20-708c704513d8"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/health",
+        "table": "items",
+        "primaryKey": {
+          "id": "c242b36d-aedc-43a7-9a20-708c704513d8"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      }
+    ]
+  },
+  {
     "suite": "baglimits",
     "step": "mine-node-race",
     "reason": "Both miners act in sequence after the last potion. Two yields and two payments persist.",
@@ -1085,6 +1255,100 @@
     ]
   },
   {
+    "suite": "brews",
+    "step": "forge-1",
+    "reason": "The upgrade of the sword adds more critical damage, and `addedBonusStats` names it.",
+    "reference": "GEAR.md, The answer and the log name it in `addedBonusStats`, an object like `bonusStats`, because power can be three stats at once.",
+    "fields": [
+      {
+        "path": "/responses/0/json/forge/addedBonusStat",
+        "expected": "critDamage",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/forge/addedBonusValue",
+        "expected": 0.19,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/forge/bonusStats/critDamage",
+        "expected": 0.19,
+        "actual": 0.24
+      },
+      {
+        "path": "/responses/0/json/forge/addedBonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "69c928d5040e636733ae9ef0c3f12fdb2679915aa71d932a34221d75306ecf88"
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryUpdated/0/bonusStats/critDamage",
+        "expected": 0.19,
+        "actual": 0.24
+      },
+      {
+        "path": "/rows/0/after/result/bonusStats/critDamage",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef3471d8-6644-45f4-9f3d-4f3aab933ee2"
+        },
+        "expected": 0.19,
+        "actual": 0.24
+      },
+      {
+        "path": "/rows/0/after/result/addedBonusStat",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef3471d8-6644-45f4-9f3d-4f3aab933ee2"
+        },
+        "expected": "critDamage",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/addedBonusValue",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef3471d8-6644-45f4-9f3d-4f3aab933ee2"
+        },
+        "expected": 0.19,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/addedBonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef3471d8-6644-45f4-9f3d-4f3aab933ee2"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "69c928d5040e636733ae9ef0c3f12fdb2679915aa71d932a34221d75306ecf88"
+        }
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "2c356b25-4b58-4a74-a479-4d59bf20bb01"
+        },
+        "expected": 0.19,
+        "actual": 0.24
+      }
+    ]
+  },
+  {
     "suite": "closed",
     "step": "bad-loot",
     "reason": "The malformed Redis session has no corresponding stored loot.",
@@ -1351,11 +1615,748 @@
     ]
   },
   {
+    "suite": "contracts",
+    "step": "craft-for-rarity-1",
+    "reason": "The original takes two more draws for each sword that is better than a common one. So from the second of them on the swords of this batch have other rarities and bonuses.",
+    "reference": "GEAR.md, One draw decides the rarity of a crafted piece, and the bonuses come after it.",
+    "fields": [
+      {
+        "path": "/responses/0/json/craftedItemDetails/1/bonusStats/critChance",
+        "expected": 0.03,
+        "actual": 0.02
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/1/bonusStats/critDamage",
+        "expected": 0.13,
+        "actual": 0.24
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/bonusStats/critDamage",
+        "expected": 0.16,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/bonusStats/critChance",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.03
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/3/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/3/bonusStats/critChance",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.03
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/5/isCrit",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/5/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/5/bonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "12259b65014f3e10c83fceac24b885b955b09ded38877f97b20abe2123663deb"
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/7/isCrit",
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/7/rarity",
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/7/bonusStats",
+        "expected": {
+          "sha256": "05afb33c48cc22ee6d82d5226750c69526fb066bcce7fa96682dfcf82500aa6d"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/isCrit",
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/rarity",
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/bonusStats",
+        "expected": {
+          "sha256": "12259b65014f3e10c83fceac24b885b955b09ded38877f97b20abe2123663deb"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/9/isCrit",
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/9/rarity",
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/9/bonusStats",
+        "expected": {
+          "sha256": "91ca7fc17b010a51178a3ce9bfb37ff60832cab0738c2f07f55f2d93327e89ed"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/10/isCrit",
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/10/rarity",
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/10/bonusStats",
+        "expected": {
+          "sha256": "adcd468bc5901661f20cfbe66a29afc6843bbac7fba7a7b9892aeb1d78c301c4"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/11/bonusStats/critChance",
+        "expected": 0.03,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/11/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.23
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/id",
+        "expected": "6a931899-791b-4ae1-8be1-c8b30eea6cea",
+        "actual": "a42f17db-db69-44e5-9fcf-42e758797ea3"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/3/id",
+        "expected": "a42f17db-db69-44e5-9fcf-42e758797ea3",
+        "actual": "60801351-a53a-4a69-bdd9-e0b8c0ca995c"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/id",
+        "expected": "aef3065c-af6d-4f57-b9e7-6696c28a73d1",
+        "actual": "723d405a-1492-4e42-8ca0-2f49018be4e7"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/rarity",
+        "expected": "rare",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/bonusStats",
+        "expected": {
+          "sha256": "e0925b777dea2806f432d41fe178408b7d8da51df6d98d12648397cf8b319427"
+        },
+        "actual": null
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/5/rarity",
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/5/bonusStats",
+        "expected": {
+          "sha256": "91ca7fc17b010a51178a3ce9bfb37ff60832cab0738c2f07f55f2d93327e89ed"
+        },
+        "actual": null
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/rarity",
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/bonusStats",
+        "expected": {
+          "sha256": "adcd468bc5901661f20cfbe66a29afc6843bbac7fba7a7b9892aeb1d78c301c4"
+        },
+        "actual": null
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/id",
+        "expected": "91f18d6f-9c67-4290-a957-5222937b44ce",
+        "actual": "aef3065c-af6d-4f57-b9e7-6696c28a73d1"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/rarity",
+        "expected": "uncommon",
+        "actual": "rare"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/bonusStats/critChance",
+        "expected": 0.03,
+        "actual": 0.02
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.24
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/8/id",
+        "expected": "723d405a-1492-4e42-8ca0-2f49018be4e7",
+        "actual": "0edbb8b5-4d21-45fa-9d58-fbb5aef5bad5"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/8/bonusStats/critChance",
+        "expected": 0.04,
+        "actual": 0.03
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/9/id",
+        "expected": "60801351-a53a-4a69-bdd9-e0b8c0ca995c",
+        "actual": "9d8c7762-2c27-43d3-8a6c-c12e23235a51"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/9/bonusStats/critChance",
+        "expected": 0.05,
+        "actual": 0.03
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/10/id",
+        "expected": "0edbb8b5-4d21-45fa-9d58-fbb5aef5bad5",
+        "actual": "6a931899-791b-4ae1-8be1-c8b30eea6cea"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/10/bonusStats/critDamage",
+        "expected": 0.16,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/10/bonusStats/critChance",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.04
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/id",
+        "expected": "9d8c7762-2c27-43d3-8a6c-c12e23235a51",
+        "actual": "91f18d6f-9c67-4290-a957-5222937b44ce"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.23
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/1/bonusStats/critChance",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": 0.03,
+        "actual": 0.02
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/1/bonusStats/critDamage",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": 0.13,
+        "actual": 0.24
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/2/bonusStats/critDamage",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": 0.16,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/2/bonusStats/critChance",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.03
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/3/bonusStats/luck",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/3/bonusStats/critChance",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.03
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/5/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/5/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/5/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "12259b65014f3e10c83fceac24b885b955b09ded38877f97b20abe2123663deb"
+        }
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/7/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/7/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/7/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": {
+          "sha256": "05afb33c48cc22ee6d82d5226750c69526fb066bcce7fa96682dfcf82500aa6d"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/8/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/8/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/8/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": {
+          "sha256": "12259b65014f3e10c83fceac24b885b955b09ded38877f97b20abe2123663deb"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/9/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/9/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/9/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": {
+          "sha256": "91ca7fc17b010a51178a3ce9bfb37ff60832cab0738c2f07f55f2d93327e89ed"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/10/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/10/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/10/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": {
+          "sha256": "adcd468bc5901661f20cfbe66a29afc6843bbac7fba7a7b9892aeb1d78c301c4"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/11/bonusStats/critChance",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": 0.03,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/11/bonusStats/critDamage",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ef5daaeb-d20f-4cfd-8555-6f7b8006e4b6"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.23
+      },
+      {
+        "path": "/rows/12/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "aef3065c-af6d-4f57-b9e7-6696c28a73d1"
+        },
+        "expected": 0.03,
+        "actual": 0.02
+      },
+      {
+        "path": "/rows/12/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "aef3065c-af6d-4f57-b9e7-6696c28a73d1"
+        },
+        "expected": 0.13,
+        "actual": 0.24
+      },
+      {
+        "path": "/rows/13/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "0edbb8b5-4d21-45fa-9d58-fbb5aef5bad5"
+        },
+        "expected": 0.16,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/13/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "0edbb8b5-4d21-45fa-9d58-fbb5aef5bad5"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.03
+      },
+      {
+        "path": "/rows/14/after/bonus_stats/luck",
+        "table": "items",
+        "primaryKey": {
+          "id": "9d8c7762-2c27-43d3-8a6c-c12e23235a51"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/14/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "9d8c7762-2c27-43d3-8a6c-c12e23235a51"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.03
+      },
+      {
+        "path": "/rows/16/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "6a931899-791b-4ae1-8be1-c8b30eea6cea"
+        },
+        "expected": null,
+        "actual": {
+          "sha256": "12259b65014f3e10c83fceac24b885b955b09ded38877f97b20abe2123663deb"
+        }
+      },
+      {
+        "path": "/rows/16/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "6a931899-791b-4ae1-8be1-c8b30eea6cea"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/18/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "60801351-a53a-4a69-bdd9-e0b8c0ca995c"
+        },
+        "expected": {
+          "sha256": "05afb33c48cc22ee6d82d5226750c69526fb066bcce7fa96682dfcf82500aa6d"
+        },
+        "actual": null
+      },
+      {
+        "path": "/rows/18/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "60801351-a53a-4a69-bdd9-e0b8c0ca995c"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/19/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "723d405a-1492-4e42-8ca0-2f49018be4e7"
+        },
+        "expected": {
+          "sha256": "12259b65014f3e10c83fceac24b885b955b09ded38877f97b20abe2123663deb"
+        },
+        "actual": null
+      },
+      {
+        "path": "/rows/19/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "723d405a-1492-4e42-8ca0-2f49018be4e7"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/20/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "5791d183-73d0-482d-ad2b-4e0a5ede393c"
+        },
+        "expected": {
+          "sha256": "91ca7fc17b010a51178a3ce9bfb37ff60832cab0738c2f07f55f2d93327e89ed"
+        },
+        "actual": null
+      },
+      {
+        "path": "/rows/20/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "5791d183-73d0-482d-ad2b-4e0a5ede393c"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/21/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "db16564c-477e-471e-a509-cff26aa8c6a0"
+        },
+        "expected": {
+          "sha256": "adcd468bc5901661f20cfbe66a29afc6843bbac7fba7a7b9892aeb1d78c301c4"
+        },
+        "actual": null
+      },
+      {
+        "path": "/rows/21/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "db16564c-477e-471e-a509-cff26aa8c6a0"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/22/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "91f18d6f-9c67-4290-a957-5222937b44ce"
+        },
+        "expected": 0.03,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/22/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "91f18d6f-9c67-4290-a957-5222937b44ce"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.23
+      }
+    ]
+  },
+  {
     "suite": "craftlimits",
     "step": "forge-reroll-sacrifice-race",
-    "reason": "The second reroll sees the consumed sacrifice missing.",
+    "reason": "The second reroll sees the consumed sacrifice missing. The first one gives critical damage in place of accuracy, by the rule in GEAR.md.",
     "reference": "parts/goods/CONTRACT.md, In `craftlimits` a second attempt to spend the same sacrifice finds it missing, and a second salvage finds no eligible piece.",
     "fields": [
+      {
+        "path": "/responses/0/json/forge/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/forge/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.22
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryUpdated/0/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryUpdated/0/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.22
+      },
       {
         "path": "/responses/1/status",
         "expected": 409,
@@ -1370,6 +2371,50 @@
         "path": "/responses/1/json/error/code",
         "expected": "FORGE_SACRIFICE_UNAVAILABLE",
         "actual": "NOT_FOUND"
+      },
+      {
+        "path": "/rows/0/after/result/bonusStats/accuracy",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "2a7b7998-81fd-4613-8553-6ebc2ae96a33"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/bonusStats/critDamage",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "2a7b7998-81fd-4613-8553-6ebc2ae96a33"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.22
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "10efc6c5-511d-45f2-aa9b-b8fb1a19332a"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "10efc6c5-511d-45f2-aa9b-b8fb1a19332a"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.22
       }
     ]
   },
@@ -2802,6 +3847,3343 @@
         },
         "expected": 1,
         "actual": 2
+      }
+    ]
+  },
+  {
+    "suite": "questing",
+    "step": "craft-swords-1",
+    "reason": "The original takes two more draws for each sword that is better than a common one. So from the second of them on the swords of this batch have other rarities and bonuses.",
+    "reference": "GEAR.md, One draw decides the rarity of a crafted piece, and the bonuses come after it.",
+    "fields": [
+      {
+        "path": "/responses/0/json/craftedItemDetails/0/bonusStats/critChance",
+        "expected": 0.03,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/0/bonusStats/accuracy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/1/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/1/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/isCrit",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/bonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "12259b65014f3e10c83fceac24b885b955b09ded38877f97b20abe2123663deb"
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/3/bonusStats/attack",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/3/bonusStats/accuracy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/4/bonusStats/attack",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/4/bonusStats/critChance",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.02
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/5/bonusStats/critChance",
+        "expected": 0.04,
+        "actual": 0.03
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/6/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/6/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/7/bonusStats/critChance",
+        "expected": 0.03,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/7/bonusStats/accuracy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/isCrit",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/bonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "d0986865a77877c17ff232015918a48e743b24e3d571067a231da14f696aeeae"
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/10/isCrit",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/10/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/10/bonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/11/bonusStats/critChance",
+        "expected": 0.03,
+        "actual": 0.02
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/id",
+        "expected": "1f0b06ad-557c-4e68-a9ec-b6b5f6fc84ba",
+        "actual": "453c0aea-1a41-4277-ad68-51169686fce5"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/id",
+        "expected": "58695016-3691-4d3c-ba8b-f846642d46d2",
+        "actual": "64e6a489-e65d-4c3d-9543-05d845f079fd"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/bonusStats",
+        "expected": null,
+        "actual": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/id",
+        "expected": "453c0aea-1a41-4277-ad68-51169686fce5",
+        "actual": "fbbe7937-ea06-4ffe-b866-39bb785bb656"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/bonusStats",
+        "expected": null,
+        "actual": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/3/id",
+        "expected": "9dd5646b-a6df-4478-9a52-2772e9d6f899",
+        "actual": "607abe9d-9ee5-492a-aaa2-0809f9f2793a"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/3/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/3/bonusStats",
+        "expected": null,
+        "actual": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/id",
+        "expected": "fbbe7937-ea06-4ffe-b866-39bb785bb656",
+        "actual": "9dd5646b-a6df-4478-9a52-2772e9d6f899"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/bonusStats/attack",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/bonusStats/accuracy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/5/id",
+        "expected": "540c1794-be1e-40fb-96e2-766b98300844",
+        "actual": "3fbe37d4-3fde-46f1-a8d3-6d698250eb76"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/id",
+        "expected": "64e6a489-e65d-4c3d-9543-05d845f079fd",
+        "actual": "4bd4378c-4e0d-4ecd-99ec-aa4e106df390"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/bonusStats/critChance",
+        "expected": 0.03,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/id",
+        "expected": "607abe9d-9ee5-492a-aaa2-0809f9f2793a",
+        "actual": "540c1794-be1e-40fb-96e2-766b98300844"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/bonusStats/critChance",
+        "expected": 0.03,
+        "actual": 0.02
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/8/bonusStats/critChance",
+        "expected": 0.03,
+        "actual": 0.02
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/9/bonusStats/critChance",
+        "expected": 0.04,
+        "actual": 0.03
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/10/id",
+        "expected": "3fbe37d4-3fde-46f1-a8d3-6d698250eb76",
+        "actual": "1f0b06ad-557c-4e68-a9ec-b6b5f6fc84ba"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/10/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/10/bonusStats/critChance",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.04
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/id",
+        "expected": "4bd4378c-4e0d-4ecd-99ec-aa4e106df390",
+        "actual": "58695016-3691-4d3c-ba8b-f846642d46d2"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.16
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/0/bonusStats/critChance",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": 0.03,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/0/bonusStats/accuracy",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/1/bonusStats/luck",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/1/bonusStats/attack",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/2/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/2/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/2/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "12259b65014f3e10c83fceac24b885b955b09ded38877f97b20abe2123663deb"
+        }
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/3/bonusStats/attack",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/3/bonusStats/accuracy",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/4/bonusStats/attack",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/4/bonusStats/critChance",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.02
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/5/bonusStats/critChance",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": 0.04,
+        "actual": 0.03
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/6/bonusStats/luck",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/6/bonusStats/attack",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/7/bonusStats/critChance",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": 0.03,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/7/bonusStats/accuracy",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/8/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/8/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/8/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "d0986865a77877c17ff232015918a48e743b24e3d571067a231da14f696aeeae"
+        }
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/10/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/10/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/10/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        }
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/11/bonusStats/critChance",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "09666755-108a-4503-85c3-3630b8ed6d36"
+        },
+        "expected": 0.03,
+        "actual": 0.02
+      },
+      {
+        "path": "/rows/5/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "64e6a489-e65d-4c3d-9543-05d845f079fd"
+        },
+        "expected": 0.03,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/5/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "64e6a489-e65d-4c3d-9543-05d845f079fd"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/6/after/bonus_stats/luck",
+        "table": "items",
+        "primaryKey": {
+          "id": "3fbe37d4-3fde-46f1-a8d3-6d698250eb76"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/6/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "3fbe37d4-3fde-46f1-a8d3-6d698250eb76"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/7/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "1f0b06ad-557c-4e68-a9ec-b6b5f6fc84ba"
+        },
+        "expected": null,
+        "actual": {
+          "sha256": "12259b65014f3e10c83fceac24b885b955b09ded38877f97b20abe2123663deb"
+        }
+      },
+      {
+        "path": "/rows/7/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "1f0b06ad-557c-4e68-a9ec-b6b5f6fc84ba"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/8/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "fbbe7937-ea06-4ffe-b866-39bb785bb656"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/8/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "fbbe7937-ea06-4ffe-b866-39bb785bb656"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/9/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "540c1794-be1e-40fb-96e2-766b98300844"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/9/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "540c1794-be1e-40fb-96e2-766b98300844"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.02
+      },
+      {
+        "path": "/rows/10/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "212bd3cd-ce49-4731-ae15-a1740e4368a8"
+        },
+        "expected": 0.04,
+        "actual": 0.03
+      },
+      {
+        "path": "/rows/11/after/bonus_stats/luck",
+        "table": "items",
+        "primaryKey": {
+          "id": "4bd4378c-4e0d-4ecd-99ec-aa4e106df390"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/11/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "4bd4378c-4e0d-4ecd-99ec-aa4e106df390"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/12/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "607abe9d-9ee5-492a-aaa2-0809f9f2793a"
+        },
+        "expected": 0.03,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/12/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "607abe9d-9ee5-492a-aaa2-0809f9f2793a"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/13/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "58695016-3691-4d3c-ba8b-f846642d46d2"
+        },
+        "expected": null,
+        "actual": {
+          "sha256": "d0986865a77877c17ff232015918a48e743b24e3d571067a231da14f696aeeae"
+        }
+      },
+      {
+        "path": "/rows/13/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "58695016-3691-4d3c-ba8b-f846642d46d2"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/15/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "9dd5646b-a6df-4478-9a52-2772e9d6f899"
+        },
+        "expected": null,
+        "actual": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        }
+      },
+      {
+        "path": "/rows/15/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "9dd5646b-a6df-4478-9a52-2772e9d6f899"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/16/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "306b1aca-f00d-450c-a3b6-67ffda55e364"
+        },
+        "expected": 0.03,
+        "actual": 0.02
+      }
+    ]
+  },
+  {
+    "suite": "questing",
+    "step": "craft-swords-2",
+    "reason": "The original takes two more draws for each sword that is better than a common one. So from the second of them on the swords of this batch have other rarities and bonuses. None of them is rare now, so there is no badge, no announcement and no progress in the quest for good work.",
+    "reference": "GEAR.md, One draw decides the rarity of a crafted piece, and the bonuses come after it.",
+    "fields": [
+      {
+        "path": "/responses/0/json/craftedItemDetails/0/bonusStats/attack",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/0/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.22
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/1/isCrit",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/1/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/1/bonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "adcd468bc5901661f20cfbe66a29afc6843bbac7fba7a7b9892aeb1d78c301c4"
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/3/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/3/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/4/isCrit",
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/4/rarity",
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/4/bonusStats",
+        "expected": {
+          "sha256": "05afb33c48cc22ee6d82d5226750c69526fb066bcce7fa96682dfcf82500aa6d"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/5/isCrit",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/5/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/5/bonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "91ca7fc17b010a51178a3ce9bfb37ff60832cab0738c2f07f55f2d93327e89ed"
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/6/isCrit",
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/6/rarity",
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/6/bonusStats",
+        "expected": {
+          "sha256": "08dbe312c6d0bdd3bac15cc4632c47367af73d003b196ef3ecb2f47c23295d93"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/7/bonusStats/attack",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/7/bonusStats/accuracy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/isCrit",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/bonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/9/isCrit",
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/9/rarity",
+        "expected": "rare",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/9/bonusStats",
+        "expected": {
+          "sha256": "12df5a5cf83c16dfe8714925ef020ad7c4d317db115442b7b3cccefaf242779e"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/11/isCrit",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/11/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/11/bonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        }
+      },
+      {
+        "path": "/responses/0/json/questProgress/1",
+        "expected": {
+          "sha256": "2498d72e711a226f9fd0d829ff6efc1cdeb0ff9bc665f1e99391ec8af98a8d60"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/id",
+        "expected": "2915bbf2-eb7e-4b13-9d82-02c55bde89d6",
+        "actual": "0c935fc9-0409-4a25-84da-65094ec736ff"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/id",
+        "expected": "0c935fc9-0409-4a25-84da-65094ec736ff",
+        "actual": "8c5de1dc-4281-47ad-a92e-ce7d45572d25"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/id",
+        "expected": "c85547d7-4cd5-4a20-93b2-7045bff4bb2e",
+        "actual": "31ea3b14-112a-4bba-ac97-db4b73f8cce6"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/3/id",
+        "expected": "9616dcb4-02ee-4c83-b96c-7be4ee50a6d2",
+        "actual": "31068c3b-2e46-4067-bb43-ffc35c2a6ab9"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/5/id",
+        "expected": "d3ddd30b-5e32-4dd1-bece-4ffb5d7060f0",
+        "actual": "34d73740-3b68-4b70-bdbb-e1d7b8b3d7d4"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/5/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/5/bonusStats",
+        "expected": null,
+        "actual": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/id",
+        "expected": "31068c3b-2e46-4067-bb43-ffc35c2a6ab9",
+        "actual": "9616dcb4-02ee-4c83-b96c-7be4ee50a6d2"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/rarity",
+        "expected": "rare",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/bonusStats/critDamage",
+        "expected": 0.15,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/bonusStats/accuracy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/id",
+        "expected": "527c6125-5aa9-4941-8452-545c68669e56",
+        "actual": "d3ddd30b-5e32-4dd1-bece-4ffb5d7060f0"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/bonusStats/attack",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/bonusStats/accuracy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/8/id",
+        "expected": "34d73740-3b68-4b70-bdbb-e1d7b8b3d7d4",
+        "actual": "705caf0c-984e-4cf2-ba21-a5f48be5ee41"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/9/id",
+        "expected": "8c5de1dc-4281-47ad-a92e-ce7d45572d25",
+        "actual": "c85547d7-4cd5-4a20-93b2-7045bff4bb2e"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/9/bonusStats/critChance",
+        "expected": 0.05,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/9/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/10/id",
+        "expected": "705caf0c-984e-4cf2-ba21-a5f48be5ee41",
+        "actual": "2915bbf2-eb7e-4b13-9d82-02c55bde89d6"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/10/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/10/bonusStats/critChance",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.03
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/id",
+        "expected": "31ea3b14-112a-4bba-ac97-db4b73f8cce6",
+        "actual": "527c6125-5aa9-4941-8452-545c68669e56"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.22
+      },
+      {
+        "path": "/messages/a",
+        "expected": {
+          "sha256": "aa8c36a384ff9daef5736575cec709d273cc8aa3d5dd6aa79eeed01070ba8bcf"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/id",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": "605a404d-444e-4b98-b204-36729039d109",
+        "actual": "ff706390-545a-4c65-a6fd-67153c471af8"
+      },
+      {
+        "path": "/rows/0/after/activity_type",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": "achievement",
+        "actual": "crafting"
+      },
+      {
+        "path": "/rows/0/after/turns_spent",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": 0,
+        "actual": 120
+      },
+      {
+        "path": "/rows/0/after/result/title",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": "Lucky Break",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/achievementId",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": "craft_rare_1",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/xp",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "1e644b01c625f287eb214713cc977a5e62394a89c08a182914298cfe33b4f669"
+        }
+      },
+      {
+        "path": "/rows/0/after/result/quantity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 12
+      },
+      {
+        "path": "/rows/0/after/result/recipeId",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": "49b2bb4e-0000-4000-8000-000000000366"
+      },
+      {
+        "path": "/rows/0/after/result/turnCost",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 10
+      },
+      {
+        "path": "/rows/0/after/result/materials",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "c2b55773c86bbc4b42bc7ca1b61f5a1152be8a6ceeedcca09dbe7736ea65da8f"
+        }
+      },
+      {
+        "path": "/rows/0/after/result/skillType",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": "weaponsmithing"
+      },
+      {
+        "path": "/rows/0/after/result/durability",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "ed8fc0f670cfbf2c1f973931c81207bfada9dc71f42028c94b9a919e69262295"
+        }
+      },
+      {
+        "path": "/rows/0/after/result/requiredLevel",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemIds",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "7b75c13818f44442ac64b8174dbd37da599e7ff380779604d2c70d4cd505a7d9"
+        }
+      },
+      {
+        "path": "/rows/0/after/result/resultTemplateId",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": "49b2bb4e-0000-4000-8000-0000000000b0"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "605a404d-444e-4b98-b204-36729039d109"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "ce8340643e87f94d039ab06e7ff11046e4ecf65fd3de212e1db74122ba83cc59"
+        }
+      },
+      {
+        "path": "/rows/1",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ff706390-545a-4c65-a6fd-67153c471af8"
+        },
+        "expected": {
+          "sha256": "c4d7d337d930be20c19dd6b9819d933ec831bc9cea26c173da645d874b5607c6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/2",
+        "table": "chat_activities",
+        "primaryKey": {
+          "id": "fa2ac55c-671c-4868-936d-2f02ec37022d"
+        },
+        "expected": {
+          "sha256": "6d04f5a1116d6e7112ace62f85bf3030b99925b9d76676f0d3067abfe3c27c44"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/3",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "e00c7b55-9cba-4bf6-a96b-c12031a3952a"
+        },
+        "expected": {
+          "sha256": "614d3224a284943640ee39f5e051c25e8497c38f9db824336e425a7414bec2b2"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/5/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "527c6125-5aa9-4941-8452-545c68669e56"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/5/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "527c6125-5aa9-4941-8452-545c68669e56"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.22
+      },
+      {
+        "path": "/rows/6/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "2915bbf2-eb7e-4b13-9d82-02c55bde89d6"
+        },
+        "expected": null,
+        "actual": {
+          "sha256": "adcd468bc5901661f20cfbe66a29afc6843bbac7fba7a7b9892aeb1d78c301c4"
+        }
+      },
+      {
+        "path": "/rows/6/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "2915bbf2-eb7e-4b13-9d82-02c55bde89d6"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/8/after/bonus_stats/luck",
+        "table": "items",
+        "primaryKey": {
+          "id": "705caf0c-984e-4cf2-ba21-a5f48be5ee41"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/8/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "705caf0c-984e-4cf2-ba21-a5f48be5ee41"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/9/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "8c5de1dc-4281-47ad-a92e-ce7d45572d25"
+        },
+        "expected": {
+          "sha256": "05afb33c48cc22ee6d82d5226750c69526fb066bcce7fa96682dfcf82500aa6d"
+        },
+        "actual": null
+      },
+      {
+        "path": "/rows/9/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "8c5de1dc-4281-47ad-a92e-ce7d45572d25"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/10/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "c85547d7-4cd5-4a20-93b2-7045bff4bb2e"
+        },
+        "expected": null,
+        "actual": {
+          "sha256": "91ca7fc17b010a51178a3ce9bfb37ff60832cab0738c2f07f55f2d93327e89ed"
+        }
+      },
+      {
+        "path": "/rows/10/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "c85547d7-4cd5-4a20-93b2-7045bff4bb2e"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/11/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "31ea3b14-112a-4bba-ac97-db4b73f8cce6"
+        },
+        "expected": {
+          "sha256": "08dbe312c6d0bdd3bac15cc4632c47367af73d003b196ef3ecb2f47c23295d93"
+        },
+        "actual": null
+      },
+      {
+        "path": "/rows/11/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "31ea3b14-112a-4bba-ac97-db4b73f8cce6"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/12/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "34d73740-3b68-4b70-bdbb-e1d7b8b3d7d4"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/12/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "34d73740-3b68-4b70-bdbb-e1d7b8b3d7d4"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/13/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "9616dcb4-02ee-4c83-b96c-7be4ee50a6d2"
+        },
+        "expected": null,
+        "actual": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        }
+      },
+      {
+        "path": "/rows/13/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "9616dcb4-02ee-4c83-b96c-7be4ee50a6d2"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/14/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "31068c3b-2e46-4067-bb43-ffc35c2a6ab9"
+        },
+        "expected": {
+          "sha256": "12df5a5cf83c16dfe8714925ef020ad7c4d317db115442b7b3cccefaf242779e"
+        },
+        "actual": null
+      },
+      {
+        "path": "/rows/14/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "31068c3b-2e46-4067-bb43-ffc35c2a6ab9"
+        },
+        "expected": "rare",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/16/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "d3ddd30b-5e32-4dd1-bece-4ffb5d7060f0"
+        },
+        "expected": null,
+        "actual": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        }
+      },
+      {
+        "path": "/rows/16/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "d3ddd30b-5e32-4dd1-bece-4ffb5d7060f0"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/17",
+        "table": "player_achievements",
+        "primaryKey": {
+          "achievement_id": "craft_rare_1",
+          "player_id": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+        },
+        "expected": {
+          "sha256": "ebaa07bcc5a2e9b2e205bbcca3b475236dc697af8d9d3394a16d0ec502ce8df0"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/18",
+        "table": "player_quests",
+        "primaryKey": {
+          "id": "594e29b9-90ee-4eb5-a2fd-df8a65504c47"
+        },
+        "expected": {
+          "sha256": "a27f8ec6bfdace35a4d1d3f05ed845b82d96eb045ece1db8d4cacb5707b8bd41"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/21/after/total_rares_crafted",
+        "table": "player_stats",
+        "primaryKey": {
+          "player_id": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+        },
+        "expected": 1,
+        "actual": 0
+      }
+    ]
+  },
+  {
+    "suite": "questing",
+    "step": "craft-swords-3",
+    "reason": "The original takes two more draws for each sword that is better than a common one. So from the second of them on the swords of this batch have other rarities and bonuses. One is rare, the first one of this player. So the badge and the announcement come here and not one batch earlier.",
+    "reference": "GEAR.md, One draw decides the rarity of a crafted piece, and the bonuses come after it.",
+    "fields": [
+      {
+        "path": "/responses/0/json/craftedItemDetails/0/bonusStats/critChance",
+        "expected": 0.04,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/0/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/1/bonusStats/critDamage",
+        "expected": 0.2,
+        "actual": 0.15
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/3/isCrit",
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/3/rarity",
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/3/bonusStats",
+        "expected": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/4/bonusStats/critDamage",
+        "expected": 0.1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/4/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/6/isCrit",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/6/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/6/bonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "12259b65014f3e10c83fceac24b885b955b09ded38877f97b20abe2123663deb"
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/7/isCrit",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/7/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/7/bonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "91ee4b2dbf301197901ac5842f56814917e86b267b686dfe5ea929463b0963ff"
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/rarity",
+        "expected": "rare",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/bonusStats/critChance",
+        "expected": 0.05,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/bonusStats/attack",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.23
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/9/isCrit",
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/9/rarity",
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/9/bonusStats",
+        "expected": {
+          "sha256": "b0c873de20e30595999861666e3e8a0af72414162fbb2d2e825081e95b2bc901"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/10/rarity",
+        "expected": "uncommon",
+        "actual": "rare"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/10/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/10/bonusStats/accuracy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/10/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.15
+      },
+      {
+        "path": "/responses/0/json/questProgress/0/current",
+        "expected": 2,
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/id",
+        "expected": "0f641b4a-7c8e-431f-a6a4-fae1fb7decc4",
+        "actual": "c1e79287-dfd0-42bd-9036-3fb29922371c"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/id",
+        "expected": "42dfaccc-cc6a-4771-a4c1-64348ec48c02",
+        "actual": "0f641b4a-7c8e-431f-a6a4-fae1fb7decc4"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/id",
+        "expected": "32cbfeca-e074-4ad8-8fab-de333e954b07",
+        "actual": "0387d37f-d2dd-4338-943d-88137b78f596"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/id",
+        "expected": "06194457-1ec5-41be-9320-585ad190fee7",
+        "actual": "5349aa12-a9af-4e62-b25f-7d2c98ffa698"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/bonusStats/attack",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/bonusStats/critChance",
+        "expected": 0.05,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/bonusStats/accuracy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.15
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/5/id",
+        "expected": "d9492169-cc21-4292-88e1-c72b884b5e41",
+        "actual": "34fe8fd0-4c19-4bc2-ae04-c2ea9bc1e06a"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/5/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/5/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/id",
+        "expected": "c1e79287-dfd0-42bd-9036-3fb29922371c",
+        "actual": "d9492169-cc21-4292-88e1-c72b884b5e41"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/id",
+        "expected": "34fe8fd0-4c19-4bc2-ae04-c2ea9bc1e06a",
+        "actual": "b4149b5c-1771-430f-b931-2d463340bfd4"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/bonusStats/critChance",
+        "expected": 0.04,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/8/id",
+        "expected": "0387d37f-d2dd-4338-943d-88137b78f596",
+        "actual": "42dfaccc-cc6a-4771-a4c1-64348ec48c02"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/8/bonusStats/critDamage",
+        "expected": 0.11,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/8/bonusStats/critChance",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.04
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/9/id",
+        "expected": "b4149b5c-1771-430f-b931-2d463340bfd4",
+        "actual": "3b37c05a-5fc3-43eb-b22d-a97cbccf2aeb"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/9/bonusStats/critDamage",
+        "expected": 0.1,
+        "actual": 0.15
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/10/id",
+        "expected": "3b37c05a-5fc3-43eb-b22d-a97cbccf2aeb",
+        "actual": "32cbfeca-e074-4ad8-8fab-de333e954b07"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/10/bonusStats/critDamage",
+        "expected": 0.2,
+        "actual": 0.22
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/id",
+        "expected": "5349aa12-a9af-4e62-b25f-7d2c98ffa698",
+        "actual": "06194457-1ec5-41be-9320-585ad190fee7"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.23
+      },
+      {
+        "path": "/messages/a",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "aa8c36a384ff9daef5736575cec709d273cc8aa3d5dd6aa79eeed01070ba8bcf"
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/0/bonusStats/critChance",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": 0.04,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/0/bonusStats/attack",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/1/bonusStats/critDamage",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": 0.2,
+        "actual": 0.15
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/2/bonusStats/accuracy",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/2/bonusStats/attack",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/3/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/3/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/3/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/4/bonusStats/critDamage",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": 0.1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/4/bonusStats/attack",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/6/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/6/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/6/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "12259b65014f3e10c83fceac24b885b955b09ded38877f97b20abe2123663deb"
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/7/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/7/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/7/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "91ee4b2dbf301197901ac5842f56814917e86b267b686dfe5ea929463b0963ff"
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/8/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": "rare",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/8/bonusStats/attack",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/8/bonusStats/critChance",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": 0.05,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/8/bonusStats/critDamage",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.23
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/9/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/9/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/9/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": {
+          "sha256": "b0c873de20e30595999861666e3e8a0af72414162fbb2d2e825081e95b2bc901"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/10/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": "uncommon",
+        "actual": "rare"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/10/bonusStats/luck",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/10/bonusStats/accuracy",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/10/bonusStats/critDamage",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "532c150e-32d8-4662-85dc-9101a4a88ad5"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.15
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "34fe8fd0-4c19-4bc2-ae04-c2ea9bc1e06a"
+        },
+        "expected": 0.04,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "34fe8fd0-4c19-4bc2-ae04-c2ea9bc1e06a"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/3/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "3b37c05a-5fc3-43eb-b22d-a97cbccf2aeb"
+        },
+        "expected": 0.2,
+        "actual": 0.15
+      },
+      {
+        "path": "/rows/4/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "d9492169-cc21-4292-88e1-c72b884b5e41"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/4/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "d9492169-cc21-4292-88e1-c72b884b5e41"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/5/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "c1e79287-dfd0-42bd-9036-3fb29922371c"
+        },
+        "expected": {
+          "sha256": "f652f48a693dfc7a94d1077cd012064eb8a4782215b756c09564f3772b041d36"
+        },
+        "actual": null
+      },
+      {
+        "path": "/rows/5/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "c1e79287-dfd0-42bd-9036-3fb29922371c"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/6/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "b4149b5c-1771-430f-b931-2d463340bfd4"
+        },
+        "expected": 0.1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/6/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "b4149b5c-1771-430f-b931-2d463340bfd4"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/8/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "42dfaccc-cc6a-4771-a4c1-64348ec48c02"
+        },
+        "expected": null,
+        "actual": {
+          "sha256": "12259b65014f3e10c83fceac24b885b955b09ded38877f97b20abe2123663deb"
+        }
+      },
+      {
+        "path": "/rows/8/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "42dfaccc-cc6a-4771-a4c1-64348ec48c02"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/9/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "32cbfeca-e074-4ad8-8fab-de333e954b07"
+        },
+        "expected": null,
+        "actual": {
+          "sha256": "91ee4b2dbf301197901ac5842f56814917e86b267b686dfe5ea929463b0963ff"
+        }
+      },
+      {
+        "path": "/rows/9/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "32cbfeca-e074-4ad8-8fab-de333e954b07"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/10/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "06194457-1ec5-41be-9320-585ad190fee7"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/10/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "06194457-1ec5-41be-9320-585ad190fee7"
+        },
+        "expected": 0.05,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/10/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "06194457-1ec5-41be-9320-585ad190fee7"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.23
+      },
+      {
+        "path": "/rows/10/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "06194457-1ec5-41be-9320-585ad190fee7"
+        },
+        "expected": "rare",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/11/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "0387d37f-d2dd-4338-943d-88137b78f596"
+        },
+        "expected": {
+          "sha256": "b0c873de20e30595999861666e3e8a0af72414162fbb2d2e825081e95b2bc901"
+        },
+        "actual": null
+      },
+      {
+        "path": "/rows/11/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "0387d37f-d2dd-4338-943d-88137b78f596"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/12/after/bonus_stats/luck",
+        "table": "items",
+        "primaryKey": {
+          "id": "5349aa12-a9af-4e62-b25f-7d2c98ffa698"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/12/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "5349aa12-a9af-4e62-b25f-7d2c98ffa698"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/12/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "5349aa12-a9af-4e62-b25f-7d2c98ffa698"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.15
+      },
+      {
+        "path": "/rows/12/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "5349aa12-a9af-4e62-b25f-7d2c98ffa698"
+        },
+        "expected": "uncommon",
+        "actual": "rare"
+      },
+      {
+        "path": "/rows/14/before/current_value",
+        "table": "player_quests",
+        "primaryKey": {
+          "id": "594e29b9-90ee-4eb5-a2fd-df8a65504c47"
+        },
+        "expected": 1,
+        "actual": 0
+      },
+      {
+        "path": "/rows/14/after/current_value",
+        "table": "player_quests",
+        "primaryKey": {
+          "id": "594e29b9-90ee-4eb5-a2fd-df8a65504c47"
+        },
+        "expected": 2,
+        "actual": 1
+      },
+      {
+        "path": "/rows/16/before/total_rares_crafted",
+        "table": "player_stats",
+        "primaryKey": {
+          "player_id": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+        },
+        "expected": 1,
+        "actual": 0
+      },
+      {
+        "path": "/rows/16/after/total_rares_crafted",
+        "table": "player_stats",
+        "primaryKey": {
+          "player_id": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+        },
+        "expected": 2,
+        "actual": 1
+      },
+      {
+        "path": "/rows/19",
+        "insert": "activity_logs",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "947d4577f5183dd861b7f93561dc2766d5c6d2f57201654e953fb5ff6f4d8938"
+        }
+      },
+      {
+        "path": "/rows/20",
+        "insert": "chat_activities",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "ebd13fe0e4583354627ac090c1e5a4ae8aee6841b98172e83bfe079e57ff4183"
+        }
+      },
+      {
+        "path": "/rows/21",
+        "insert": "chat_messages",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "a51b4073b88f9f6455e539b60b93f7f5f7ffa14fbd13b3ec3cb92942b6c6c3bc"
+        }
+      },
+      {
+        "path": "/rows/22",
+        "insert": "player_achievements",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "ebaa07bcc5a2e9b2e205bbcca3b475236dc697af8d9d3394a16d0ec502ce8df0"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "questing",
+    "step": "craft-swords-4",
+    "reason": "The original takes two more draws for each sword that is better than a common one. So from the second of them on the swords of this batch have other rarities and bonuses. They bring the quest for good work to three of four.",
+    "reference": "GEAR.md, One draw decides the rarity of a crafted piece, and the bonuses come after it.",
+    "fields": [
+      {
+        "path": "/responses/0/json/craftedItemDetails/0/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/0/bonusStats/accuracy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/1/isCrit",
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/1/rarity",
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/1/bonusStats",
+        "expected": {
+          "sha256": "b914063cd06340a2b33ed53508d7b9f26b0cee1571252f648f45bb97d917c9e4"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/isCrit",
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/rarity",
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/bonusStats",
+        "expected": {
+          "sha256": "91ca7fc17b010a51178a3ce9bfb37ff60832cab0738c2f07f55f2d93327e89ed"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/3/rarity",
+        "expected": "rare",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/3/bonusStats/critDamage",
+        "expected": 0.1,
+        "actual": 0.19
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/3/bonusStats/attack",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/5/isCrit",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/5/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/5/bonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "adcd468bc5901661f20cfbe66a29afc6843bbac7fba7a7b9892aeb1d78c301c4"
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/6/isCrit",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/6/rarity",
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/6/bonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "91ca7fc17b010a51178a3ce9bfb37ff60832cab0738c2f07f55f2d93327e89ed"
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/7/isCrit",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/7/rarity",
+        "expected": "common",
+        "actual": "rare"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/7/bonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "bce716340171a4bf52413ae2eb5adbdde25fa1e7ecb6ef3ff49f0a34f4b12f6a"
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/bonusStats/critChance",
+        "expected": 0.04,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/8/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/10/isCrit",
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/10/rarity",
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/10/bonusStats",
+        "expected": {
+          "sha256": "05afb33c48cc22ee6d82d5226750c69526fb066bcce7fa96682dfcf82500aa6d"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/questProgress/0/current",
+        "expected": 4,
+        "actual": 3
+      },
+      {
+        "path": "/responses/0/json/questProgress/0/completed",
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/id",
+        "expected": "ac7f19bc-ccbf-4e71-9cfb-f76878570038",
+        "actual": "6f07b668-39e7-4afc-acd1-0394a196360b"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/id",
+        "expected": "ac0f713b-3dcf-482a-8264-28133c409476",
+        "actual": "371512fc-0b98-4ac6-9bee-e514ca46a7a1"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/id",
+        "expected": "98e49e12-242f-4624-969a-110e42f47de7",
+        "actual": "ac7f19bc-ccbf-4e71-9cfb-f76878570038"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/3/id",
+        "expected": "43003acf-137a-4dbe-8cf5-cfaf53bee507",
+        "actual": "05641a4a-c74c-41f1-ad01-4c02d3e75d63"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/id",
+        "expected": "05641a4a-c74c-41f1-ad01-4c02d3e75d63",
+        "actual": "9078ee92-c5ae-451b-a365-3ef92a735b82"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/id",
+        "expected": "84e30849-20fa-4bfe-a317-dc4a2a23dd57",
+        "actual": "95da8047-0a23-454f-86da-1a692c3d1866"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/bonusStats/critDamage",
+        "expected": 0.1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/6/bonusStats/accuracy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/id",
+        "expected": "95da8047-0a23-454f-86da-1a692c3d1866",
+        "actual": "43003acf-137a-4dbe-8cf5-cfaf53bee507"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/bonusStats/attack",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/bonusStats/critChance",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.02
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/7/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.21
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/8/id",
+        "expected": "371512fc-0b98-4ac6-9bee-e514ca46a7a1",
+        "actual": "98e49e12-242f-4624-969a-110e42f47de7"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/9/bonusStats/critChance",
+        "expected": 0.04,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/9/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/10/id",
+        "expected": "9078ee92-c5ae-451b-a365-3ef92a735b82",
+        "actual": "ac0f713b-3dcf-482a-8264-28133c409476"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/10/bonusStats/critChance",
+        "expected": 0.05,
+        "actual": 0.03
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/id",
+        "expected": "6f07b668-39e7-4afc-acd1-0394a196360b",
+        "actual": "84e30849-20fa-4bfe-a317-dc4a2a23dd57"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/11/bonusStats/critDamage",
+        "expected": 0.12,
+        "actual": 0.19
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/0/bonusStats/luck",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/0/bonusStats/accuracy",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/1/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/1/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/1/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": {
+          "sha256": "b914063cd06340a2b33ed53508d7b9f26b0cee1571252f648f45bb97d917c9e4"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/2/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/2/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/2/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": {
+          "sha256": "91ca7fc17b010a51178a3ce9bfb37ff60832cab0738c2f07f55f2d93327e89ed"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/3/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": "rare",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/3/bonusStats/attack",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/3/bonusStats/critDamage",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": 0.1,
+        "actual": 0.19
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/5/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/5/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/5/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "adcd468bc5901661f20cfbe66a29afc6843bbac7fba7a7b9892aeb1d78c301c4"
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/6/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/6/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/6/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "91ca7fc17b010a51178a3ce9bfb37ff60832cab0738c2f07f55f2d93327e89ed"
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/7/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/7/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": "common",
+        "actual": "rare"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/7/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "bce716340171a4bf52413ae2eb5adbdde25fa1e7ecb6ef3ff49f0a34f4b12f6a"
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/8/bonusStats/critChance",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": 0.04,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/8/bonusStats/attack",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/10/isCrit",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": true,
+        "actual": false
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/10/rarity",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/10/bonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "90bf2398-61f4-41bf-a0a3-ade3af2bf6a2"
+        },
+        "expected": {
+          "sha256": "05afb33c48cc22ee6d82d5226750c69526fb066bcce7fa96682dfcf82500aa6d"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/luck",
+        "table": "items",
+        "primaryKey": {
+          "id": "95da8047-0a23-454f-86da-1a692c3d1866"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "95da8047-0a23-454f-86da-1a692c3d1866"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/3/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "6f07b668-39e7-4afc-acd1-0394a196360b"
+        },
+        "expected": {
+          "sha256": "b914063cd06340a2b33ed53508d7b9f26b0cee1571252f648f45bb97d917c9e4"
+        },
+        "actual": null
+      },
+      {
+        "path": "/rows/3/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "6f07b668-39e7-4afc-acd1-0394a196360b"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/4/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "371512fc-0b98-4ac6-9bee-e514ca46a7a1"
+        },
+        "expected": {
+          "sha256": "91ca7fc17b010a51178a3ce9bfb37ff60832cab0738c2f07f55f2d93327e89ed"
+        },
+        "actual": null
+      },
+      {
+        "path": "/rows/4/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "371512fc-0b98-4ac6-9bee-e514ca46a7a1"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/5/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "84e30849-20fa-4bfe-a317-dc4a2a23dd57"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/5/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "84e30849-20fa-4bfe-a317-dc4a2a23dd57"
+        },
+        "expected": 0.1,
+        "actual": 0.19
+      },
+      {
+        "path": "/rows/5/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "84e30849-20fa-4bfe-a317-dc4a2a23dd57"
+        },
+        "expected": "rare",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/7/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "ac0f713b-3dcf-482a-8264-28133c409476"
+        },
+        "expected": null,
+        "actual": {
+          "sha256": "adcd468bc5901661f20cfbe66a29afc6843bbac7fba7a7b9892aeb1d78c301c4"
+        }
+      },
+      {
+        "path": "/rows/7/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "ac0f713b-3dcf-482a-8264-28133c409476"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/8/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "98e49e12-242f-4624-969a-110e42f47de7"
+        },
+        "expected": null,
+        "actual": {
+          "sha256": "91ca7fc17b010a51178a3ce9bfb37ff60832cab0738c2f07f55f2d93327e89ed"
+        }
+      },
+      {
+        "path": "/rows/8/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "98e49e12-242f-4624-969a-110e42f47de7"
+        },
+        "expected": "common",
+        "actual": "uncommon"
+      },
+      {
+        "path": "/rows/9/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "43003acf-137a-4dbe-8cf5-cfaf53bee507"
+        },
+        "expected": null,
+        "actual": {
+          "sha256": "bce716340171a4bf52413ae2eb5adbdde25fa1e7ecb6ef3ff49f0a34f4b12f6a"
+        }
+      },
+      {
+        "path": "/rows/9/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "43003acf-137a-4dbe-8cf5-cfaf53bee507"
+        },
+        "expected": "common",
+        "actual": "rare"
+      },
+      {
+        "path": "/rows/10/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "5c2b58dc-58d3-4461-9e2e-30f01c99601a"
+        },
+        "expected": 0.04,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/10/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "5c2b58dc-58d3-4461-9e2e-30f01c99601a"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/12/after/bonus_stats",
+        "table": "items",
+        "primaryKey": {
+          "id": "9078ee92-c5ae-451b-a365-3ef92a735b82"
+        },
+        "expected": {
+          "sha256": "05afb33c48cc22ee6d82d5226750c69526fb066bcce7fa96682dfcf82500aa6d"
+        },
+        "actual": null
+      },
+      {
+        "path": "/rows/12/after/rarity",
+        "table": "items",
+        "primaryKey": {
+          "id": "9078ee92-c5ae-451b-a365-3ef92a735b82"
+        },
+        "expected": "uncommon",
+        "actual": "common"
+      },
+      {
+        "path": "/rows/14/before/current_value",
+        "table": "player_quests",
+        "primaryKey": {
+          "id": "594e29b9-90ee-4eb5-a2fd-df8a65504c47"
+        },
+        "expected": 2,
+        "actual": 1
+      },
+      {
+        "path": "/rows/14/after/current_value",
+        "table": "player_quests",
+        "primaryKey": {
+          "id": "594e29b9-90ee-4eb5-a2fd-df8a65504c47"
+        },
+        "expected": 4,
+        "actual": 3
+      },
+      {
+        "path": "/rows/14/after/status",
+        "table": "player_quests",
+        "primaryKey": {
+          "id": "594e29b9-90ee-4eb5-a2fd-df8a65504c47"
+        },
+        "expected": "completed",
+        "actual": "active"
+      },
+      {
+        "path": "/rows/14/after/completed_at",
+        "table": "player_quests",
+        "primaryKey": {
+          "id": "594e29b9-90ee-4eb5-a2fd-df8a65504c47"
+        },
+        "expected": "2026-06-17T12:00:00",
+        "actual": null
+      },
+      {
+        "path": "/rows/16/before/total_rares_crafted",
+        "table": "player_stats",
+        "primaryKey": {
+          "player_id": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+        },
+        "expected": 2,
+        "actual": 1
+      },
+      {
+        "path": "/rows/16/after/total_rares_crafted",
+        "table": "player_stats",
+        "primaryKey": {
+          "player_id": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+        },
+        "expected": 4,
+        "actual": 3
       }
     ]
   },
@@ -4946,7 +9328,7 @@
   {
     "suite": "versions",
     "step": "crafting-forge-reroll-no-turns-retry-3",
-    "reason": "Forge reroll commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9925.",
+    "reason": "Forge reroll commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9925. The bonus follows the rule in GEAR.md.",
     "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
@@ -4987,7 +9369,7 @@
           "$absent": true
         },
         "actual": {
-          "sha256": "d518ccf20e4831f4a024291883f87b0e66d97c248e45bac53db7f616c1bcb347"
+          "sha256": "0bcfc08d7f1d9cdeae8e717868898395b19a4ffed3076608252679341097f374"
         }
       },
       {
@@ -5003,45 +9385,45 @@
           "$absent": true
         },
         "actual": {
-          "sha256": "952d6b9098022523aac59677f9d6742f48ba0b28a45d5e8b81f34e906c87287a"
+          "sha256": "2dcce1cf49529fdc0ac578dce9ae43b4d803a00d986bb3746ae07a0ffe55e8d8"
         }
       },
       {
         "path": "/rows/0",
+        "insert": "activity_logs",
         "expected": {
           "$absent": true
         },
-        "insert": "activity_logs",
         "actual": {
-          "sha256": "5017f110872b007c4403ac1cce79a9c8307eab4349e45e40cdfa60e06c24231a"
+          "sha256": "38c6b7cbd9de95307acc53f3ee74c974e16ab427d95edeb1a97cc91274eaa8b7"
         }
       },
       {
         "path": "/rows/1",
+        "update": "items",
         "expected": {
           "$absent": true
         },
-        "update": "items",
         "actual": {
-          "sha256": "5c9418c101e9ba34128902e21405f8d1d3e3f37ca6ca63f2809459128b05f4cc"
+          "sha256": "1c098d7a0ec57135bea30c0cbd98e3b851760dd838b8ad24356d9a6aab86eb62"
         }
       },
       {
         "path": "/rows/2",
+        "delete": "items",
         "expected": {
           "$absent": true
         },
-        "delete": "items",
         "actual": {
           "sha256": "7934bfe41063aedb7fd3137b84bd9040a9e599acb3ff028112bfd0629af38060"
         }
       },
       {
         "path": "/rows/3",
+        "update": "turn_banks",
         "expected": {
           "$absent": true
         },
-        "update": "turn_banks",
         "actual": {
           "sha256": "195bc414edb095c010c8328cf89235643a29e1529df7ab8917b0a43169566b08"
         }
@@ -7807,6 +12189,136 @@
     ]
   },
   {
+    "suite": "versions",
+    "step": "crafting-forge-upgrade-no-turns-retry-2",
+    "reason": "The upgrade of the sword adds more critical damage, and `addedBonusStats` names it.",
+    "reference": "GEAR.md, The answer and the log name it in `addedBonusStats`, an object like `bonusStats`, because power can be three stats at once.",
+    "fields": [
+      {
+        "path": "/responses/0/json/forge/addedBonusStat",
+        "expected": "critDamage",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/forge/addedBonusValue",
+        "expected": 0.15,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/forge/bonusStats/critDamage",
+        "expected": 0.15,
+        "actual": 0.2
+      },
+      {
+        "path": "/responses/0/json/forge/addedBonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "abbc4cc2b334d9eb2dfb775ba71711347b6bcf05ad1028ff5a3c889c3dd39fb1"
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryUpdated/0/bonusStats/critDamage",
+        "expected": 0.15,
+        "actual": 0.2
+      },
+      {
+        "path": "/rows/0/after/result/bonusStats/critDamage",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "70812a52-3944-4bec-ab5f-d4de86c575f4"
+        },
+        "expected": 0.15,
+        "actual": 0.2
+      },
+      {
+        "path": "/rows/0/after/result/addedBonusStat",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "70812a52-3944-4bec-ab5f-d4de86c575f4"
+        },
+        "expected": "critDamage",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/addedBonusValue",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "70812a52-3944-4bec-ab5f-d4de86c575f4"
+        },
+        "expected": 0.15,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/addedBonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "70812a52-3944-4bec-ab5f-d4de86c575f4"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "abbc4cc2b334d9eb2dfb775ba71711347b6bcf05ad1028ff5a3c889c3dd39fb1"
+        }
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "081a837f-6c98-4db8-95d5-cbaec0950d35"
+        },
+        "expected": 0.15,
+        "actual": 0.2
+      }
+    ]
+  },
+  {
+    "suite": "versions",
+    "step": "crafting-forge-reroll-no-turns",
+    "reason": "The reroll gives the sword a smaller critical chance.",
+    "reference": "GEAR.md, Each bonus takes two draws, first the kind and then the size.",
+    "fields": [
+      {
+        "path": "/responses/0/json/forge/bonusStats/critChance",
+        "expected": 0.03,
+        "actual": 0.02
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryUpdated/0/bonusStats/critChance",
+        "expected": 0.03,
+        "actual": 0.02
+      },
+      {
+        "path": "/rows/0/after/result/bonusStats/critChance",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "127f1cc0-1ef6-474e-9971-dd4d2bae0751"
+        },
+        "expected": 0.03,
+        "actual": 0.02
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "081a837f-6c98-4db8-95d5-cbaec0950d35"
+        },
+        "expected": 0.03,
+        "actual": 0.02
+      }
+    ]
+  },
+  {
     "suite": "quests",
     "step": "quests-list-b",
     "reason": "Daily quests use consecutive milliseconds to keep their draw order. The reference clock gives all three the same time.",
@@ -9043,6 +13555,210 @@
     ]
   },
   {
+    "suite": "walk-fights-5",
+    "step": "4-fight",
+    "reason": "The uncommon dagger of the monster has critical damage in place of accuracy.",
+    "reference": "GEAR.md, Each bonus takes two draws, first the kind and then the size.",
+    "fields": [
+      {
+        "path": "/rows/2/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "2f5742dd-452f-481a-82d0-3e949ced71d9"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "2f5742dd-452f-481a-82d0-3e949ced71d9"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.17
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-5",
+    "step": "12-fight",
+    "reason": "The uncommon dagger of the monster has critical damage in place of accuracy.",
+    "reference": "GEAR.md, Each bonus takes two draws, first the kind and then the size.",
+    "fields": [
+      {
+        "path": "/rows/4/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "054c8c07-6acd-4fcf-8ee2-4c2e7d76b568"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/4/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "054c8c07-6acd-4fcf-8ee2-4c2e7d76b568"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.16
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-5",
+    "step": "74-pending",
+    "reason": "The legendary dagger that waits has all four bonuses of its slot. In the original critical damage came twice, and the critical chance was missing.",
+    "reference": "GEAR.md, No stat comes twice while the slot still offers another one.",
+    "fields": [
+      {
+        "path": "/responses/0/json/items/1/bonusStats/critDamage",
+        "expected": 0.33999999999999997,
+        "actual": 0.24
+      },
+      {
+        "path": "/responses/0/json/items/1/bonusStats/critChance",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.03
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-5",
+    "step": "183-track",
+    "reason": "The uncommon dagger of the monster has critical damage in place of accuracy.",
+    "reference": "GEAR.md, Each bonus takes two draws, first the kind and then the size.",
+    "fields": [
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.17
+      },
+      {
+        "path": "/rows/8/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "f521bad2-5c2e-435f-827a-4903d7d204b3"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/8/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "f521bad2-5c2e-435f-827a-4903d7d204b3"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.17
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-5",
+    "step": "205-pending",
+    "reason": "The legendary dagger that waits has all four bonuses of its slot. In the original critical damage came twice, and the critical chance was missing.",
+    "reference": "GEAR.md, No stat comes twice while the slot still offers another one.",
+    "fields": [
+      {
+        "path": "/responses/0/json/items/1/bonusStats/critDamage",
+        "expected": 0.33999999999999997,
+        "actual": 0.24
+      },
+      {
+        "path": "/responses/0/json/items/1/bonusStats/critChance",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.03
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-5",
+    "step": "256-discard",
+    "reason": "This is the dagger of step 12 with its critical damage.",
+    "reference": "GEAR.md, Each bonus takes two draws, first the kind and then the size.",
+    "fields": [
+      {
+        "path": "/rows/0/before/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "054c8c07-6acd-4fcf-8ee2-4c2e7d76b568"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/before/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "054c8c07-6acd-4fcf-8ee2-4c2e7d76b568"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.16
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-5",
+    "step": "297-fight",
+    "reason": "The uncommon dagger of the monster has accuracy in place of Luck.",
+    "reference": "GEAR.md, Each bonus takes two draws, first the kind and then the size.",
+    "fields": [
+      {
+        "path": "/rows/2/after/bonus_stats/luck",
+        "table": "items",
+        "primaryKey": {
+          "id": "3a04e756-7ebe-42d2-ba29-2b9f6a684509"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "3a04e756-7ebe-42d2-ba29-2b9f6a684509"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      }
+    ]
+  },
+  {
     "suite": "walk-trade-2",
     "step": "6-outfits",
     "reason": "The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one.",
@@ -9472,6 +14188,524 @@
     ]
   },
   {
+    "suite": "walk-trade-2",
+    "step": "100-craft",
+    "reason": "The uncommon staff has accuracy in place of Luck.",
+    "reference": "GEAR.md, Each bonus takes two draws, first the kind and then the size.",
+    "fields": [
+      {
+        "path": "/responses/0/json/craftedItemDetails/0/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/0/bonusStats/accuracy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/bonusStats/accuracy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/2/after/result/craftedItemDetails/0/bonusStats/luck",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "92853887-e2be-4613-9307-e191cfc9ea9b"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/2/after/result/craftedItemDetails/0/bonusStats/accuracy",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "92853887-e2be-4613-9307-e191cfc9ea9b"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/6/after/bonus_stats/luck",
+        "table": "items",
+        "primaryKey": {
+          "id": "73341a6c-4a20-4a9b-8041-b4e89f2355d1"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/6/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "73341a6c-4a20-4a9b-8041-b4e89f2355d1"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      }
+    ]
+  },
+  {
+    "suite": "walk-trade-2",
+    "step": "107-grant",
+    "reason": "All three rare blades get other bonuses. `inventoryAdded` is compared in the order of its values, so the pieces change places there.",
+    "reference": "GEAR.md, Each bonus takes two draws, first the kind and then the size.",
+    "fields": [
+      {
+        "path": "/responses/0/json/items/0/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/0/bonusStats/critChance",
+        "expected": 0.03,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/0/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/items/0/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.2
+      },
+      {
+        "path": "/responses/0/json/items/1/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/items/1/bonusStats/critDamage",
+        "expected": 0.17,
+        "actual": 0.19
+      },
+      {
+        "path": "/responses/0/json/items/1/bonusStats/critChance",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.03
+      },
+      {
+        "path": "/responses/0/json/items/2/bonusStats/attack",
+        "expected": 3,
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/id",
+        "expected": "1ddc296c-9c68-4b9a-9e8a-3eafa96c4b9f",
+        "actual": "0d211778-2d84-47e3-9480-258f20e10b87"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/bonusStats/critChance",
+        "expected": 0.03,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/id",
+        "expected": "d6ecbc94-a315-4053-a431-c09719615547",
+        "actual": "1ddc296c-9c68-4b9a-9e8a-3eafa96c4b9f"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/bonusStats/critDamage",
+        "expected": 0.17,
+        "actual": 0.2
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/bonusStats/attack",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/id",
+        "expected": "0d211778-2d84-47e3-9480-258f20e10b87",
+        "actual": "d6ecbc94-a315-4053-a431-c09719615547"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/bonusStats/attack",
+        "expected": 3,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/bonusStats/critChance",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.03
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.19
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "1ddc296c-9c68-4b9a-9e8a-3eafa96c4b9f"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "1ddc296c-9c68-4b9a-9e8a-3eafa96c4b9f"
+        },
+        "expected": 0.03,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "1ddc296c-9c68-4b9a-9e8a-3eafa96c4b9f"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "1ddc296c-9c68-4b9a-9e8a-3eafa96c4b9f"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.2
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "d6ecbc94-a315-4053-a431-c09719615547"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "d6ecbc94-a315-4053-a431-c09719615547"
+        },
+        "expected": 0.17,
+        "actual": 0.19
+      },
+      {
+        "path": "/rows/2/after/bonus_stats/critChance",
+        "table": "items",
+        "primaryKey": {
+          "id": "d6ecbc94-a315-4053-a431-c09719615547"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.03
+      },
+      {
+        "path": "/rows/3/after/bonus_stats/attack",
+        "table": "items",
+        "primaryKey": {
+          "id": "0d211778-2d84-47e3-9480-258f20e10b87"
+        },
+        "expected": 3,
+        "actual": 1
+      }
+    ]
+  },
+  {
+    "suite": "walk-trade-2",
+    "step": "138-craft",
+    "reason": "The third staff has magic power in place of accuracy.",
+    "reference": "GEAR.md, Each bonus takes two draws, first the kind and then the size.",
+    "fields": [
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/bonusStats/magicPower",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/bonusStats/magicPower",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/2/bonusStats/accuracy",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "3cca1e61-024f-4ac9-a272-09cb485193ef"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/craftedItemDetails/2/bonusStats/magicPower",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "3cca1e61-024f-4ac9-a272-09cb485193ef"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/4/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "70b6e6e3-2b53-4828-bf12-ae0d192b7f6c"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/4/after/bonus_stats/magicPower",
+        "table": "items",
+        "primaryKey": {
+          "id": "70b6e6e3-2b53-4828-bf12-ae0d192b7f6c"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      }
+    ]
+  },
+  {
+    "suite": "walk-trade-2",
+    "step": "284-upgrade",
+    "reason": "The upgrade gives the dagger critical damage in place of accuracy, and `addedBonusStats` names it.",
+    "reference": "GEAR.md, The answer and the log name it in `addedBonusStats`, an object like `bonusStats`, because power can be three stats at once.",
+    "fields": [
+      {
+        "path": "/responses/0/json/forge/addedBonusStat",
+        "expected": "accuracy",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/forge/addedBonusValue",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/forge/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/forge/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.21
+      },
+      {
+        "path": "/responses/0/json/forge/addedBonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "3ba3994e31e332fa92916e34923a7f0d1d3ba11e51dcf3127c46721af9b42b68"
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryUpdated/0/bonusStats/accuracy",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryUpdated/0/bonusStats/critDamage",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.21
+      },
+      {
+        "path": "/rows/0/after/result/bonusStats/accuracy",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "26bd51d8-e255-44a7-ae52-200d15bfb15c"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/bonusStats/critDamage",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "26bd51d8-e255-44a7-ae52-200d15bfb15c"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.21
+      },
+      {
+        "path": "/rows/0/after/result/addedBonusStat",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "26bd51d8-e255-44a7-ae52-200d15bfb15c"
+        },
+        "expected": "accuracy",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/addedBonusValue",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "26bd51d8-e255-44a7-ae52-200d15bfb15c"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/addedBonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "26bd51d8-e255-44a7-ae52-200d15bfb15c"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "3ba3994e31e332fa92916e34923a7f0d1d3ba11e51dcf3127c46721af9b42b68"
+        }
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/accuracy",
+        "table": "items",
+        "primaryKey": {
+          "id": "33380ed9-1afb-4b01-9a74-f2da3e2d4b97"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/critDamage",
+        "table": "items",
+        "primaryKey": {
+          "id": "33380ed9-1afb-4b01-9a74-f2da3e2d4b97"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.21
+      }
+    ]
+  },
+  {
     "suite": "walk-odd-6",
     "step": "151-sensible",
     "reason": "The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one.",
@@ -9654,6 +14888,466 @@
         },
         "expected": -20,
         "actual": 0
+      }
+    ]
+  },
+  {
+    "suite": "walk-guild-26",
+    "step": "37-forge",
+    "reason": "The upgrade gives the belt space in place of Luck, and `addedBonusStats` names it.",
+    "reference": "GEAR.md, The answer and the log name it in `addedBonusStats`, an object like `bonusStats`, because power can be three stats at once.",
+    "fields": [
+      {
+        "path": "/responses/0/json/forge/addedBonusStat",
+        "expected": "luck",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/forge/addedBonusValue",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/forge/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/forge/bonusStats/inventorySlots",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/forge/addedBonusStats",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "fef611a91fb64a6d98648a0ecd35093dfaa7670512350abea77514c7d9722b84"
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryUpdated/0/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryUpdated/0/bonusStats/inventorySlots",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/0/after/result/bonusStats/luck",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ba2ffb34-3f83-405c-a333-4d02b9a5a68c"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/bonusStats/inventorySlots",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ba2ffb34-3f83-405c-a333-4d02b9a5a68c"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/0/after/result/addedBonusStat",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ba2ffb34-3f83-405c-a333-4d02b9a5a68c"
+        },
+        "expected": "luck",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/addedBonusValue",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ba2ffb34-3f83-405c-a333-4d02b9a5a68c"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/addedBonusStats",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "ba2ffb34-3f83-405c-a333-4d02b9a5a68c"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "fef611a91fb64a6d98648a0ecd35093dfaa7670512350abea77514c7d9722b84"
+        }
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/luck",
+        "table": "items",
+        "primaryKey": {
+          "id": "133394fd-ad26-4337-8b9f-92ca13e250e7"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/inventorySlots",
+        "table": "items",
+        "primaryKey": {
+          "id": "133394fd-ad26-4337-8b9f-92ca13e250e7"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      }
+    ]
+  },
+  {
+    "suite": "walk-guild-26",
+    "step": "38-smith",
+    "reason": "The uncommon greaves have dodge in place of health.",
+    "reference": "GEAR.md, Each bonus takes two draws, first the kind and then the size.",
+    "fields": [
+      {
+        "path": "/responses/0/json/craftedItemDetails/0/bonusStats/health",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/0/bonusStats/dodge",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/bonusStats/health",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/bonusStats/dodge",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/0/bonusStats/health",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "868be0e1-e096-45f2-b103-ad99d092cc00"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/4/after/result/craftedItemDetails/0/bonusStats/dodge",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "868be0e1-e096-45f2-b103-ad99d092cc00"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/9/after/bonus_stats/health",
+        "table": "items",
+        "primaryKey": {
+          "id": "a2579fa4-ccfd-48e2-8adb-873f9097526a"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/9/after/bonus_stats/dodge",
+        "table": "items",
+        "primaryKey": {
+          "id": "a2579fa4-ccfd-48e2-8adb-873f9097526a"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      }
+    ]
+  },
+  {
+    "suite": "walk-guild-26",
+    "step": "58-forge",
+    "reason": "The reroll gives the vest dodge in place of Luck.",
+    "reference": "GEAR.md, Each bonus takes two draws, first the kind and then the size.",
+    "fields": [
+      {
+        "path": "/responses/0/json/forge/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/forge/bonusStats/dodge",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryUpdated/0/bonusStats/luck",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryUpdated/0/bonusStats/dodge",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/0/after/result/bonusStats/luck",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "7883f473-e2f2-4a40-b410-ca36f9c2d080"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0/after/result/bonusStats/dodge",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "7883f473-e2f2-4a40-b410-ca36f9c2d080"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/luck",
+        "table": "items",
+        "primaryKey": {
+          "id": "36adbc48-1309-480f-99ae-0f9f23ba6b12"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/1/after/bonus_stats/dodge",
+        "table": "items",
+        "primaryKey": {
+          "id": "36adbc48-1309-480f-99ae-0f9f23ba6b12"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      }
+    ]
+  },
+  {
+    "suite": "walk-guild-26",
+    "step": "74-smith",
+    "reason": "Both uncommon robes have other bonuses. `inventoryAdded` is compared in the order of its values, so the pieces change places there.",
+    "reference": "GEAR.md, Each bonus takes two draws, first the kind and then the size.",
+    "fields": [
+      {
+        "path": "/responses/0/json/craftedItemDetails/1/bonusStats/armor",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/1/bonusStats/health",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/bonusStats/magicDefence",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/craftedItemDetails/2/bonusStats/dodge",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/id",
+        "expected": "c12bb7c9-36c1-4ada-93a1-951415209c39",
+        "actual": "f84bbb49-48ee-4d48-a136-37d26cb66c3c"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/bonusStats/armor",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/bonusStats/dodge",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/id",
+        "expected": "f84bbb49-48ee-4d48-a136-37d26cb66c3c",
+        "actual": "c12bb7c9-36c1-4ada-93a1-951415209c39"
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/bonusStats/magicDefence",
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/bonusStats/health",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/1/bonusStats/armor",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "2e3df716-8df8-4e4a-925b-e2838e3300fd"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/1/bonusStats/health",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "2e3df716-8df8-4e4a-925b-e2838e3300fd"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/2/bonusStats/magicDefence",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "2e3df716-8df8-4e4a-925b-e2838e3300fd"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/3/after/result/craftedItemDetails/2/bonusStats/dodge",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "2e3df716-8df8-4e4a-925b-e2838e3300fd"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/8/after/bonus_stats/armor",
+        "table": "items",
+        "primaryKey": {
+          "id": "c12bb7c9-36c1-4ada-93a1-951415209c39"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/8/after/bonus_stats/health",
+        "table": "items",
+        "primaryKey": {
+          "id": "c12bb7c9-36c1-4ada-93a1-951415209c39"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/rows/9/after/bonus_stats/magicDefence",
+        "table": "items",
+        "primaryKey": {
+          "id": "f84bbb49-48ee-4d48-a136-37d26cb66c3c"
+        },
+        "expected": 1,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/9/after/bonus_stats/dodge",
+        "table": "items",
+        "primaryKey": {
+          "id": "f84bbb49-48ee-4d48-a136-37d26cb66c3c"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
       }
     ]
   },

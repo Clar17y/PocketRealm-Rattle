@@ -3,9 +3,9 @@
     python -B -m online.reference.later.lab --game REPO record SUITE...
     python -B -m online.reference.later.lab --game REPO [--server PROGRAM] replay SUITE...
 
-It is online.reference.lab with the cases and recordings of this folder, and with the table of the shared numbers in its
-database. Without --server the later version plays its own recordings again. Its image comes from the Git objects of REPO,
-which has to hold that commit.
+It is online.reference.lab with the cases and recordings of this folder, and with the tables in its database that the later
+version has more. Without --server that version plays its own recordings again. Its image comes from the Git objects of REPO,
+which has to hold its commit.
 """
 from __future__ import annotations
 
@@ -15,36 +15,100 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from typing import NamedTuple
 from unittest import mock
 
 from online.reference import lab
 from online.sandbox import _run, local_docker
 
 HERE = Path(__file__).resolve().parent
-COMMIT = "e2cd7987a4bf57dd9d96787b65567ccd16eddcd4"
-NUMBERS = HERE.parents[2] / "realm/online/numbers.sql"
+RULES = HERE.parents[2] / "realm/online"
+
+
+class Version(NamedTuple):
+    """A later version, the cases that it has played, what it has more than the original, and the lists that it gives in any order."""
+    commit: str
+    suites: tuple[str, ...]
+    tables: tuple[str, ...]
+    routes: tuple[str, ...] = ()
+    unordered: tuple[str, ...] = ()
+
+
+VERSIONS = (
+    Version("e2cd7987a4bf57dd9d96787b65567ccd16eddcd4", ("later-costs", "later-raid-sets"), ("numbers.sql",)),
+    Version("57454bf0dba20f8b2b9f43237ea98d0f1e4be5c4", ("later-attributes",), ("numbers.sql",), (), ("skills",)),
+)
 
 
 def suites():
     return sorted(path.stem for path in HERE.glob("*.mjs"))
 
 
-def image(game):
+def image(game, version):
     # A replay of another program needs no later version, and so nothing of the lab with two servers.
     from online.together.lab import later
-    return later(local_docker(), game, COMMIT)[1]
+    return later(local_docker(), game, version.commit)[1]
 
 
-def storage():
-    """The usual laboratory expects the tables of the original. Here is one more, and every suite begins with it empty."""
+def tables(version):
+    return "\n".join((RULES / name).read_text(encoding="utf8") for name in version.tables)
+
+
+def storage(version):
+    """The usual laboratory expects the tables of the original. Here are more, and every suite begins with them empty."""
     before, after = (lab.HERE / "storage.mjs").read_text(encoding="utf8").split("87, 'expected the original 87 tables'")
-    return f"{before}88, 'expected the original 87 tables and the shared numbers'{after}".encode()
+    more = tables(version).count("CREATE TABLE ")
+    return f"{before}{87 + more}, 'expected the original 87 tables and {more} more'{after}".encode()
 
 
-def files():
+def routes(version):
+    """The usual laboratory asks for no other routes than the original's."""
+    known = json.loads((lab.HERE / "recordings/routes.json").read_text(encoding="utf8"))
+    return json.dumps({**known, "included": [*known["included"], *version.routes]}).encode()
+
+
+def comparison(version):
+    """The original reads the skills of a player in the order of the database, after it has changed one. A later version that works
+    an action out in memory has read them before. Neither asks for an order."""
+    before, after = (lab.HERE / "compare.mjs").read_text(encoding="utf8").split("'inventoryUpdated'])")
+    return f"{before}{', '.join(map(repr, ('inventoryUpdated', *version.unordered)))}]){after}".encode()
+
+
+def files(version):
     """Beside the cases and the recordings of the original in the container."""
     found = [("cases", path) for path in HERE.glob("*.mjs")] + [("recordings", path) for path in HERE.glob("*.json.gz")]
-    return {f"reference/{folder}/{path.name}": path.read_bytes() for folder, path in found} | {"reference/storage.mjs": storage()}
+    return {f"reference/{folder}/{path.name}": path.read_bytes() for folder, path in found} | {
+        "reference/storage.mjs": storage(version), "reference/compare.mjs": comparison(version),
+        "reference/recordings/routes.json": routes(version)}
+
+
+def play(opt, version, chosen):
+    usual, checked = lab.copy_code, lab.schema.validation
+
+    def copy_code(docker, node, recordings=False):
+        usual(docker, node, recordings)
+        _run(*docker, "exec", "-i", node, "tar", "-xf", "-", "-C", "/game", data=lab.tar(files(version)), timeout=60)
+
+    def validation():
+        return checked() + b"\n" + tables(version).encode()
+
+    game = ["--game", str(opt.game)]
+    with mock.patch.object(lab, "copy_code", copy_code), mock.patch.object(lab.schema, "validation", validation):
+        if opt.server:
+            more = [word for item in opt.server_env for word in ("--server-env", item)]
+            return lab.main([*game, "--server", str(opt.server), *more, "replay", *chosen])
+        if opt.action == "replay":
+            return lab.main([*game, "--original-image", image(opt.game, version), "replay", *chosen])
+        with mock.patch.object(lab, "IMAGE", image(opt.game, version)), tempfile.TemporaryDirectory() as output:
+            if code := lab.main([*game, "--output", output, "record", *chosen]):
+                return code
+            for suite in chosen:
+                shutil.copy(Path(output) / f"{suite}.json.gz", HERE)
+            made = json.loads((Path(output) / "environment.json").read_text(encoding="utf8"))
+            path = HERE / "environment.json"
+            path.write_text(json.dumps(json.loads(path.read_text(encoding="utf8")) | {version.commit: made}, indent=2) + "\n",
+                            encoding="utf8", newline="\n")
+    return 0
 
 
 def main(argv=None):
@@ -57,30 +121,8 @@ def main(argv=None):
     opt = parser.parse_args(argv)
     if opt.action == "record" and opt.server or opt.server_env and not opt.server:
         parser.error("--server needs a replay, and --server-env needs --server")
-    usual, checked = lab.copy_code, lab.schema.validation
-
-    def copy_code(docker, node, recordings=False):
-        usual(docker, node, recordings)
-        _run(*docker, "exec", "-i", node, "tar", "-xf", "-", "-C", "/game", data=lab.tar(files()), timeout=60)
-
-    def validation():
-        return checked() + b"\n" + NUMBERS.read_bytes()
-
-    game = ["--game", str(opt.game)]
-    with mock.patch.object(lab, "copy_code", copy_code), mock.patch.object(lab.schema, "validation", validation):
-        if opt.server:
-            more = [word for item in opt.server_env for word in ("--server-env", item)]
-            return lab.main([*game, "--server", str(opt.server), *more, "replay", *opt.suite])
-        if opt.action == "replay":
-            return lab.main([*game, "--original-image", image(opt.game), "replay", *opt.suite])
-        with mock.patch.object(lab, "IMAGE", image(opt.game)), tempfile.TemporaryDirectory() as output:
-            if code := lab.main([*game, "--output", output, "record", *opt.suite]):
-                return code
-            for suite in opt.suite:
-                shutil.copy(Path(output) / f"{suite}.json.gz", HERE)
-            made = json.loads((Path(output) / "environment.json").read_text(encoding="utf8"))
-            (HERE / "environment.json").write_text(json.dumps({"commit": COMMIT, **made}, indent=2) + "\n", encoding="utf8", newline="\n")
-    return 0
+    chosen = [(version, [suite for suite in opt.suite if suite in version.suites]) for version in VERSIONS]
+    return max(play(opt, version, names) for version, names in chosen if names)
 
 
 if __name__ == "__main__":
