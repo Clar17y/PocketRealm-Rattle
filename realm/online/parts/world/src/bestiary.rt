@@ -55,9 +55,18 @@ fn bosses(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
 fn expeditions(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
     let mut kills = HashMap::new();
     let mut attempted = HashSet::new();
-    for row in &tx.ask("SELECT mob_template_id,theme,kill_count FROM player_expedition_bestiary WHERE player_id=$1::text", &[&player])? {
-        kills.insert(string(row, 0)?, integer(row, 2)?);
+    // Every season can have a row of its own for the same monster, so its kills add up by its name. REPAIRS.md
+    for row in &tx.ask("SELECT COALESCE(m.name,''),b.theme,b.kill_count FROM player_expedition_bestiary b
+        LEFT JOIN mob_templates m ON m.id=b.mob_template_id WHERE b.player_id=$1::text", &[&player])? {
+        let sum: &mut i32 = kills.entry(string(row, 0)?).or_insert(0);
+        *sum = sum.saturating_add(integer(row, 2)?);
         attempted.insert(string(row, 1)?);
+    }
+    // The strength that a raid of this player finds. Of two rows with the same name the last one counts here.
+    let mut strength = HashMap::new();
+    for row in &tx.ask("SELECT name,hp,accuracy,defence FROM mob_templates WHERE is_expedition_mob AND (season_id IS NULL
+        OR season_id=(SELECT season_id FROM players WHERE id=$1::text)) ORDER BY season_id NULLS FIRST,id DESC", &[&player])? {
+        strength.insert(string(row, 0)?, (integer(row, 1)?, integer(row, 2)?, integer(row, 3)?));
     }
     let mut themes = Vec::new();
     for (index, id) in crate::themes::THEMES.into_iter().enumerate() {
@@ -67,8 +76,10 @@ fn expeditions(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
             (5, "add"), (4, "mini_boss"), (7, "final_boss")] {
             let enemy = raidfight::enemy(theme, member).ok_or(Fault::BadRow)?;
             let (key, actions) = crate::themes::entry(theme, member).ok_or(Fault::BadRow)?;
-            let count = kills.get(key).copied().unwrap_or(0);
-            let stats = (count >= 3).then(|| object! { "hp": enemy.cap, "attack": enemy.accuracy, "defence": enemy.defence });
+            let count = kills.get(enemy.name).copied().unwrap_or(0);
+            let (hp, attack, defence) = strength.get(enemy.name).copied()
+                .unwrap_or((enemy.cap as i32, enemy.accuracy as i32, enemy.defence as i32));
+            let stats = (count >= 3).then(|| object! { "hp": f64::from(hp), "attack": f64::from(attack), "defence": f64::from(defence) });
             let reveal = (count >= 5).then(|| Json::List(actions.iter().enumerate().map(|(i, &(name, area))| {
                 let mode = if area { "aoe" } else { "single_target" };
                 object! { "round": (i as u32).saturating_add(1), "actionName": name, "targetMode": mode }

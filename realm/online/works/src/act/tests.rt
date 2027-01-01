@@ -1,6 +1,6 @@
 //! What an action says to Redis and to the database, in one list and in its order.
 use super::*;
-use onlinebase::Limits;
+use onlinebase::{Limits, ROLLBACK};
 use onlinelink::{Answer, Away, Lock, lock, unlock};
 use std::cell::Cell;
 use std::io::Read;
@@ -53,10 +53,11 @@ pub(crate) fn source(port: u16) -> Source {
     Source::new(&address, Limits { kept: 0, ..Limits::default() }).unwrap()
 }
 
-/// As much of PostgreSQL as an action of these tests needs.
+/// As much of PostgreSQL as an action of these tests needs. Its log has a dot where the program waits for it.
 pub(crate) struct Postgres { log: Log, end: End, commits: AtomicU32 }
 
-struct Session { status: u8, strict: bool, last: String }
+/// `counts` are the two tables a and b with one number each, as this transaction sees them.
+struct Session { status: u8, strict: bool, last: String, counts: [u32; 2] }
 
 impl Postgres {
     pub(crate) fn start(log: &Log, end: End) -> Source {
@@ -77,31 +78,41 @@ impl Postgres {
         let mut out = message(b'R', &[0; 4]);
         out.extend(message(b'Z', b"I"));
         stream.write_all(&out).ok()?;
-        let (mut sql, mut session) = (String::new(), Session { status: b'I', strict: false, last: String::new() });
+        let (mut sql, mut session) = (String::new(), Session { status: b'I', strict: false, last: String::new(), counts: [0; 2] });
+        let (mut out, mut failed) = (Vec::new(), false);
         loop {
             let mut kind = [0];
             stream.read_exact(&mut kind).ok()?;
             let body = part(&mut stream)?;
-            if kind[0] == b'P' { sql = String::from_utf8(body).ok()?.split('\0').nth(1)?.to_string(); }
-            if kind[0] != b'S' { continue; }
-            if !sql.starts_with("SELECT set_config") { note(&self.log, &sql); }
-            let (found, tag) = self.answer(&sql, &mut session)?;
-            let mut out = Vec::new();
-            match found {
-                Ok(rows) => {
-                    out.extend(message(b'1', b""));
-                    out.extend(message(b'2', b""));
-                    out.extend(rows);
-                    out.extend(message(b'C', format!("{tag}\0").as_bytes()));
+            match kind[0] {
+                b'P' => sql = String::from_utf8(body).ok()?.split('\0').nth(1)?.to_string(),
+                // After a failure it skips everything up to the end of the packet.
+                b'E' if !failed => {
+                    if !sql.starts_with("SELECT set_config") { note(&self.log, &sql); }
+                    let (found, tag) = self.answer(&sql, &mut session)?;
+                    match found {
+                        Ok(rows) => {
+                            out.extend(message(b'1', b""));
+                            out.extend(message(b'2', b""));
+                            out.extend(rows);
+                            out.extend(message(b'C', format!("{tag}\0").as_bytes()));
+                        }
+                        Err(code) => {
+                            failed = true;
+                            if session.status == b'T' { session.status = b'E'; }
+                            out.extend(message(b'E', format!("SERROR\0C{code}\0Mno\0\0").as_bytes()));
+                        }
+                    }
+                    session.last = sql.clone();
                 }
-                Err(code) => {
-                    if session.status == b'T' { session.status = b'E'; }
-                    out.extend(message(b'E', format!("SERROR\0C{code}\0Mno\0\0").as_bytes()));
+                b'S' => {
+                    if !sql.starts_with("SELECT set_config") { note(&self.log, "."); }
+                    out.extend(message(b'Z', &[session.status]));
+                    stream.write_all(&std::mem::take(&mut out)).ok()?;
+                    failed = false;
                 }
+                _ => {}
             }
-            out.extend(message(b'Z', &[session.status]));
-            stream.write_all(&out).ok()?;
-            session.last = sql.clone();
         }
     }
 
@@ -128,6 +139,13 @@ impl Postgres {
             FIND => (Ok(table(if self.end == End::AnswerLost { &[] } else { &["free"] })), "INSERT 0 1"),
             MEMBERS => (Ok(table(&["lead", "me"])), "SELECT 2"),
             HOLD => (Ok(table(&["receipt"])), "SELECT 1"),
+            "SELECT a" => (Ok(table(&[&session.counts[0].to_string()])), "SELECT 1"),
+            "SELECT b" => (Ok(table(&[&session.counts[1].to_string()])), "SELECT 1"),
+            "UPDATE a" => { session.counts[0] += 1; (Ok(none), "UPDATE 1") }
+            "UPDATE nobody" => (Ok(none), "UPDATE 0"),
+            "UPDATE wrong" => (Err("23514"), ""),
+            _ if sql.starts_with("WITH hit AS (UPDATE a ") => { session.counts[0] += 1; (Ok(table(&["1"])), "SELECT 1") }
+            _ if sql.starts_with("WITH hit AS (UPDATE nobody ") => (Err("22012"), ""),
             _ => (Ok(none), "SELECT 0"),
         })
     }
@@ -203,16 +221,20 @@ fn play_for(deed: &Deed, end: End, shared: bool, left: Duration) -> (Vec<String>
     let since = Instant::now().checked_sub(BUDGET.saturating_sub(left)).unwrap();
     let world = shared.then_some(&deed.redis as &dyn Store);
     let result = perform_in(world, deed, &mut None, &source, &|| 1_000, since);
-    let log = deed.redis.log.lock().unwrap().iter().map(|line| match line.as_str() {
-        BEGIN => "BEGIN".to_string(),
-        HOLD => "hold".to_string(),
-        GUILDS => "guilds".to_string(),
-        MEMBERS => "members".to_string(),
-        STRICT => "STRICT".to_string(),
-        FIND => "receipt?".to_string(),
-        other => other.to_string(),
-    }).collect();
+    let log = deed.redis.log.lock().unwrap().iter().filter(|line| *line != ".").map(|line| short(line)).collect();
     (log, result.map(|done| done.status).map_err(|failure| failure.why))
+}
+
+fn short(line: &str) -> String {
+    match line {
+        BEGIN => "BEGIN",
+        HOLD => "hold",
+        GUILDS => "guilds",
+        MEMBERS => "members",
+        STRICT => "STRICT",
+        FIND => "receipt?",
+        other => other,
+    }.to_string()
 }
 
 fn play(deed: &Deed, end: End, shared: bool) -> (Vec<String>, Result<u16, Why>) { play_for(deed, end, shared, BUDGET) }
@@ -305,4 +327,165 @@ fn a_strict_transaction_is_strict_from_its_beginning() {
     // Somebody else was first. The next try is strict from the start and sees what they have saved.
     let (log, end) = play(&me(), End::Clash, true);
     assert_eq!((log.join(","), end), (format!("{first},{second},{second},{},told", keys(&["me"])), Ok(200)));
+}
+
+/// An action that is only what it asks ahead and what it does.
+struct Script { ahead: fn(&mut Tx<'_>), run: fn(&mut Tx<'_>) -> Work<Done>, guild: bool, players: Vec<String> }
+
+impl Act for Script {
+    fn players(&self) -> &[String] { &self.players }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 7 }
+    fn guilds(&self, _: &mut Base, _: &[String]) -> Work<Vec<String>> {
+        Ok(if self.guild { vec!["hall".to_string()] } else { Vec::new() })
+    }
+    fn ahead(&self, tx: &mut Tx<'_>) { assert_eq!(tx.now, 0); (self.ahead)(tx) }
+    // The time comes after the one wait for the players.
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> { assert_eq!(tx.now, 1); (self.run)(tx) }
+}
+
+/// The statements with a bar where the program waits, and how it ends. A failure comes with its state and its statement.
+fn script_of(script: &Script) -> (String, String) {
+    let log = Log::default();
+    let source = Postgres::start(&log, End::Saved);
+    let waits = log.clone();
+    // It counts the waits of this transaction.
+    let clock = move || waits.lock().unwrap().iter().rev().take_while(|line| !line.starts_with("BEGIN")).filter(|line| *line == ".").count() as u64;
+    let end = match perform_in(None, script, &mut None, &source, &clock, Instant::now()) {
+        Ok(done) => done.status.to_string(),
+        Err(failure) => format!("{:?} {} {}", failure.why, failure.state, failure.statement),
+    };
+    let said: Vec<String> = log.lock().unwrap().iter().map(|line| short(line)).collect();
+    (said.join(" ").replace(" .", " |"), end)
+}
+
+fn script(ahead: fn(&mut Tx<'_>), run: fn(&mut Tx<'_>) -> Work<Done>) -> (String, String) {
+    script_of(&Script { ahead, run, guild: false, players: vec!["me".to_string()] })
+}
+
+fn same(found: (String, String), said: &str, end: &str) { assert_eq!((found.0.as_str(), found.1.as_str()), (said, end)); }
+
+fn a(tx: &mut Tx<'_>) -> Work<String> { number(tx, "SELECT a") }
+fn b(tx: &mut Tx<'_>) -> Work<String> { number(tx, "SELECT b") }
+fn number(tx: &mut Tx<'_>, statement: &str) -> Work<String> {
+    Ok(tx.ask(statement, &[])?.get(0).and_then(|row| row.get_text(0).ok().flatten()).ok_or(Fault::BadRow)?.to_string())
+}
+fn done(status: u16) -> Work<Done> { Ok(Done { status, ..Done::default() }) }
+fn nothing(_: &mut Tx<'_>) {}
+
+#[test]
+fn questions_travel_with_the_players() {
+    let both = |tx: &mut Tx<'_>| { tx.soon(a); tx.soon(b); tx.soon(a); };
+    same(script(both, |tx| {
+        for _ in 0..2 { assert_eq!((a(tx)?, b(tx)?), ("0".to_string(), "0".to_string())); }
+        done(200)
+    }), "BEGIN hold SELECT a SELECT b | COMMIT |", "200");
+    // Without them the action waits for each answer.
+    same(script(nothing, |tx| { a(tx)?; b(tx)?; done(200) }), "BEGIN hold | SELECT a | SELECT b | COMMIT |", "200");
+}
+
+#[test]
+fn an_own_change_makes_an_answer_untrue() {
+    same(script(|tx| { tx.soon(a); tx.soon(b); }, |tx| {
+        assert_eq!(a(tx)?, "0");
+        tx.tell("UPDATE a", &[])?;
+        // The other one stays true.
+        assert_eq!((b(tx)?, a(tx)?), ("0".to_string(), "1".to_string()));
+        done(200)
+    }), "BEGIN hold SELECT a SELECT b | UPDATE a SELECT a | COMMIT |", "200");
+}
+
+#[test]
+fn a_question_on_its_way_is_taken_back() {
+    same(script(nothing, |tx| {
+        tx.soon(a);
+        tx.soon(b);
+        tx.one("UPDATE a", &[])?;
+        tx.soon(a);
+        assert_eq!((a(tx)?, b(tx)?), ("1".to_string(), "0".to_string()));
+        done(200)
+    }), "BEGIN hold | SELECT b WITH hit AS (UPDATE a RETURNING 1) SELECT 1/(count(*)=1)::int FROM hit SELECT a | COMMIT |", "200");
+}
+
+#[test]
+fn a_lock_makes_every_answer_untrue() {
+    same(script(nothing, |tx| {
+        tx.soon(a);
+        b(tx)?;
+        tx.ask("SELECT b FOR UPDATE", &[])?;
+        a(tx)?;
+        done(200)
+    }), "BEGIN hold | SELECT a SELECT b | SELECT b FOR UPDATE | SELECT a | COMMIT |", "200");
+    let guild = Script { ahead: |tx| tx.soon(a), run: |tx| { a(tx)?; done(200) }, guild: true, players: vec!["me".to_string()] };
+    same(script_of(&guild), "BEGIN hold guilds | SELECT a | COMMIT |", "200");
+}
+
+#[test]
+fn changes_travel_with_the_commit() {
+    same(script(nothing, |tx| {
+        tx.tell("UPDATE a", &[])?;
+        tx.tell("UPDATE nobody", &[])?;
+        done(200)
+    }), "BEGIN hold | UPDATE a UPDATE nobody COMMIT |", "200");
+    // A refusal throws them away.
+    same(script(nothing, |tx| { tx.tell("UPDATE a", &[])?; done(409) }), "BEGIN hold | ROLLBACK |", "409");
+}
+
+#[test]
+fn the_first_failure_ends_the_packet() {
+    same(script(nothing, |tx| {
+        tx.tell("UPDATE a", &[])?;
+        tx.tell("UPDATE wrong", &[])?;
+        tx.tell("UPDATE nobody", &[])?;
+        done(200)
+    }), "BEGIN hold | UPDATE a UPDATE wrong | ROLLBACK |", "Broken 23514 UPDATE wrong");
+    same(script(nothing, |tx| { tx.tell("UPDATE wrong", &[])?; a(tx)?; done(200) }),
+        "BEGIN hold | UPDATE wrong | ROLLBACK |", "Broken 23514 UPDATE wrong");
+}
+
+#[test]
+fn a_row_that_is_not_there_starts_the_action_again() {
+    same(script(nothing, |tx| { tx.one("UPDATE nobody", &[])?; tx.tell("UPDATE a", &[])?; done(200) }),
+        &["BEGIN hold | WITH hit AS (UPDATE nobody RETURNING 1) SELECT 1/(count(*)=1)::int FROM hit | ROLLBACK |"; 3].join(" "),
+        "Busy replan WITH hit AS (UPDATE nobody RETURNING 1) SELECT 1/(count(*)=1)::int FROM hit");
+    // An optional step doesn't hide it.
+    let (_, end) = script(nothing, |tx| { tx.aside(|tx| tx.one("UPDATE nobody", &[]))?; done(200) });
+    assert!(end.starts_with("Busy replan "), "{end}");
+}
+
+#[test]
+fn an_optional_step_has_only_its_own_failures() {
+    same(script(nothing, |tx| {
+        tx.tell("UPDATE a", &[])?;
+        assert!(tx.aside(|tx| tx.tell("UPDATE wrong", &[]))?.is_none());
+        assert_eq!(a(tx)?, "1");
+        done(200)
+    }), "BEGIN hold | UPDATE a SAVEPOINT optional_step | UPDATE wrong | ROLLBACK TO SAVEPOINT optional_step | \
+        RELEASE SAVEPOINT optional_step SELECT a | COMMIT |", "200");
+    same(script(nothing, |tx| {
+        tx.tell("UPDATE wrong", &[])?;
+        let _ = tx.aside(a)?;
+        done(200)
+    }), "BEGIN hold | UPDATE wrong | ROLLBACK |", "Broken 23514 UPDATE wrong");
+}
+
+#[test]
+fn looking_ahead_does_nothing() {
+    same(script(nothing, |tx| {
+        let first = Draw { x: tx.rng.x, count: 0 }.unit();
+        tx.soon(|tx| { tx.rng.unit(); a(tx)?; tx.rng.unit(); b(tx) });
+        // None of these asks, so none of them gets any further.
+        tx.soon(|tx| { tx.tell("UPDATE a", &[])?; b(tx) });
+        tx.soon(|tx| { tx.one("UPDATE a", &[])?; b(tx) });
+        tx.soon(|tx| { tx.after_commit(|| panic!("told"))?; b(tx) });
+        tx.soon(|tx| { tx.if_undone(|| panic!("undone"))?; b(tx) });
+        tx.soon(|tx| { tx.aside(|_| Ok(()))?; b(tx) });
+        tx.soon(|tx| { let _ = tx.ask("UPDATE a", &[]); b(tx) });
+        // A step can look ahead itself. Each look finds one question.
+        tx.soon(|tx| { tx.soon(b); a(tx)?; number(tx, "SELECT other") });
+        assert_eq!((tx.rng.unit(), tx.rng.count), (first, 1));
+        assert_eq!(a(tx)?, "0");
+        b(tx)?;
+        done(200)
+    }), "BEGIN hold | SELECT a SELECT b | COMMIT |", "200");
 }

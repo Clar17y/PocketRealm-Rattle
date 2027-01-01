@@ -11,24 +11,27 @@ from __future__ import annotations
 
 import argparse
 from contextlib import ExitStack
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
+import tempfile
 
 from online.postgres import schema
 from online.reference import lab
 from online.sandbox import PG_IMAGE, REDIS_IMAGE, CommandError, Services, _run, container, local_docker
 
 HERE = Path(__file__).resolve().parent
-NUMBERS, SHOP = (HERE.parents[1] / "realm/online" / name for name in ("numbers.sql", "raid_shop.sql"))
+NUMBERS, SHOP, COMPANIONS = (HERE.parents[1] / "realm/online" / f"{name}.sql" for name in ("numbers", "raid_shop", "companions"))
 # What a scenario can order with `apply`.
 FILES = {name: HERE.parent / f"balance/{name}.sql" for name in ("balanced", "original")}
 # The original does not know the table that these change.
-NEWER = {"numbers", "sets", "costs", "balance"}
+NEWER = {"numbers", "sets", "costs", "balance", "companions"}
 PORTS = {"a": 4000, "b": 4001}
 KINDS = ("original", "later", "rattle")
-# For a later version with the original's packages, so that its image needs no network.
+# A later version with the original's packages needs no network for its image.
 RECIPE = f"""FROM {lab.IMAGE}
 RUN rm -rf apps/api/dist apps/api/src packages/*/dist packages/*/src packages/database/prisma && find apps packages -name '*.tsbuildinfo' -delete
 ADD game.tar /game/
@@ -47,16 +50,26 @@ def playable(kinds):
     return [name for name in scenarios() if name not in NEWER or "original" not in kinds]
 
 
+def with_packages(docker, source, image):
+    """A later version with other packages gets them from the registry, as the original does. Its image is built only once."""
+    if subprocess.run([*docker, "image", "inspect", image], capture_output=True, timeout=60).returncode == 0:
+        return
+    with tempfile.TemporaryDirectory() as folder, tarfile.open(fileobj=io.BytesIO(source)) as archive:
+        archive.extractall(folder, members=[m for m in archive if m.isfile() and not Path(m.name).name.startswith(".")], filter="data")
+        lab.check_lock(json.loads((Path(folder) / "package-lock.json").read_bytes())["packages"])
+        _run(*docker, "build", "--quiet", "--pull=false", "-f", str(lab.HERE / "Dockerfile"), "-t", image, folder, timeout=900)
+
+
 def later(docker, game, name):
     """The full name of a later commit, the image of its server and the migrations that it adds, all from the Git objects."""
     git = ["git", "-C", str(game)]
     commit = _run(*git, "rev-parse", "--verify", name + "^{commit}")
     since = [*git, "diff", "--name-only", "--diff-filter=d", schema.PINNED_COMMIT, commit, "--"]
     image = f"{lab.IMAGE.split(':')[0]}:{commit[:8]}"
+    source = subprocess.check_output([*git, "archive", "--format=tar", commit, *lab.ARCHIVE])
     if _run(*since, "package-lock.json"):
-        lab.build(docker, game, commit, [("Dockerfile", image)])
+        with_packages(docker, source, image)
     else:
-        source = subprocess.check_output([*git, "archive", "--format=tar", commit, *lab.ARCHIVE])
         _run(*docker, "build", "--quiet", "--pull=false", "--network", "none", "-t", image, "-",
              data=lab.tar({"Dockerfile": RECIPE.encode(), "game.tar": source}), timeout=900)
     added = _run(*since, "packages/database/prisma/migrations").splitlines()
@@ -134,7 +147,7 @@ def main(argv=None):
     if "later" in kinds.values() and not opt.later:
         parser.error("`later` needs --later COMMIT")
     docker = local_docker()
-    commit, image, tables = None, None, NUMBERS.read_bytes()
+    commit, image, tables = None, None, NUMBERS.read_bytes() + COMPANIONS.read_bytes()
     if "later" in kinds.values():
         commit, image, tables = later(docker, opt.game, opt.later)
     with ExitStack() as stack:

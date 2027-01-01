@@ -23,7 +23,7 @@ fn error(checked: Result<Input, Refusal>) -> Option<Refusal> {
 fn no_route_hides_another()
     panics_only_if { ⊤ }
 {
-    assert_eq!(ROUTES.len(), 278);
+    assert_eq!(ROUTES.len(), 282);
     for route in ROUTES {
         let path = route.path.replace(':', "");
         let (found, _) = find(route.method, &path).unwrap();
@@ -197,6 +197,29 @@ fn pagination_and_filter_order()
         "resourceType: Invalid; skillRequired: Invalid gathering skill; pageSize: Number must be greater than or equal to 1");
     let nodes = request(Method::Get, "gathering/nodes", r#"{"skillRequired":" MINING ","resourceType":" Ore "}"#, "{}");
     assert!(matches!(nodes, Ok(Input::Nodes { resource_type: Some(a), skill_required: Some(b), .. }) if a == "ore" && b == "mining"));
+}
+
+#[test]
+fn a_raid_names_each_companion_once_and_an_order_its_round()
+    panics_only_if { ⊤ }
+{
+    use Method::*;
+    let start = request(Post, "raids", "{}", r#"{"themeId":"wolf_pack","companionIds":["torvin","ysolde"]}"#);
+    assert!(matches!(start, Ok(Input::NewRaid { theme_id, companion_ids })
+        if theme_id == "wolf_pack" && companion_ids == ["torvin", "ysolde"]));
+    invalid(Post, "raids", "{}", r#"{"themeId":"wolf_pack","companionIds":["nim","ragna","nim"]}"#,
+        "companionIds: A companion can only join once");
+    invalid(Post, "raids", "{}", r#"{"companionIds":["a","b","c","d","e"]}"#,
+        "themeId: Required; companionIds: Array must contain at most 4 element(s)");
+    let order = request(Post, "raids/fight", "{}", r#"{"mode":"room","id":"r","attempt":1,"currentRoom":2,"roundNumber":3,"targetMobId":"m"}"#);
+    assert!(matches!(order, Ok(Input::RaidFight {
+        mode, id, attempt: 1.0, current_room: 2.0, round_number: 3.0, target_mob_id: Some(mob), heal_target_id: None
+    }) if mode == "room" && id == "r" && mob == "m"));
+    invalid(Post, "raids/fight", "{}", r#"{"mode":"raid","attempt":1.5,"currentRoom":0}"#,
+        "mode: Invalid enum value. Expected 'round' | 'room', received 'raid'; id: Required; attempt: Expected integer, received float; \
+         roundNumber: Required");
+    assert!(matches!(request(Post, "raids/abandon", "{}", r#"{"id":"r"}"#), Ok(Input::Id { id }) if id == "r"));
+    invalid(Post, "raids/abandon", "{}", "{}", "id: Required");
 }
 
 #[test]

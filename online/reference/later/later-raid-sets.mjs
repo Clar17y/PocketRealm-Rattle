@@ -43,17 +43,21 @@ const HEROES = {
     plan: [{ actionId: 'fire_bolt' }, { actionId: 'heal_ally' }, { actionId: 'minor_heal' }, or('use_mana_potion', 'minor_heal')] },
 }
 
-/** Four heroes in raid sets conquer the five rooms of a raid. */
-export default async function ({ db, users, call }) {
-  const { findTemplate, giveItem } = itemFixtures(db)
-  const { a, d } = users
-  const ok = (name, who, route, body) => call(name, who, route, body, { expected: '200' })
+export async function createRaidGear(db) {
   for (const [setId, { weightClass, pieces }] of Object.entries(SETS))
     for (const [slot, [name, baseStats]] of Object.entries(pieces))
       await db.itemTemplate.create({ data: {
         id: `expedition_${setId}_${slot}`, name: `${setId[0].toUpperCase()}${setId.slice(1)} ${name}`, itemType: 'armor',
         weightClass, setId, slot, tier: 4, baseStats, requiredLevel: 10, maxDurability: 140, sellPrice: 0,
       } })
+}
+
+/** Four heroes in raid sets conquer the five rooms of a raid. */
+export default async function ({ db, users, call }) {
+  const { findTemplate, giveItem } = itemFixtures(db)
+  const { a, d } = users
+  const ok = (name, who, route, body) => call(name, who, route, body, { expected: '200' })
+  await createRaidGear(db)
   const place = (playerId, slot) => ({ playerId_slot: { playerId, slot } })
   for (const [who, { weapon, worn, broken, plan, ...points }] of Object.entries(HEROES)) {
     const { id: playerId } = users[who]

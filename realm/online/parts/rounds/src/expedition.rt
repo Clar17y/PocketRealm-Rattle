@@ -29,7 +29,21 @@ pub fn mobs(room: &Json) -> &[Json] {
     match room.get("mobs") { Some(Json::List(list)) => list, _ => &[] }
 }
 
-fn alive(mob: &Json) -> bool { matches!(mob.get("hp"), Some(Json::Number(n)) if *n > 0.0) }
+pub fn alive(mob: &Json) -> bool { matches!(mob.get("hp"), Some(Json::Number(n)) if *n > 0.0) }
+
+/// The enemies that still stand, as a page shows them.
+pub fn enemies(list: &[Json]) -> Vec<Json> {
+    let mut enemies = Vec::new();
+    for mob in list.iter().filter(|m| alive(m)) {
+        let mut fields = Vec::new();
+        for key in ["id", "name", "prefix", "hp", "maxHp", "activeEffects"] {
+            if let Some(v) = mob.get(key) { fields.push((key.into(), v.clone())); }
+            else if key == "activeEffects" { fields.push((key.into(), Json::List(Vec::new()))); }
+        }
+        enemies.push(Json::Object(fields));
+    }
+    enemies
+}
 
 pub fn status(e: &Run) -> &str {
     match e.status.as_str() {
@@ -41,17 +55,7 @@ pub fn status(e: &Run) -> &str {
 pub fn view(e: &Run, count: u32) -> Work<Json> {
     let rooms = array(Some(&e.room_definitions));
     let room = rooms.get(e.current_room as usize);
-    let mut enemies = Vec::new();
-    if let Some(r) = room {
-        for mob in mobs(r).iter().filter(|m| alive(m)) {
-            let mut fields = Vec::new();
-            for key in ["id", "name", "prefix", "hp", "maxHp", "activeEffects"] {
-                if let Some(v) = mob.get(key) { fields.push((key.into(), v.clone())); }
-                else if key == "activeEffects" { fields.push((key.into(), Json::List(Vec::new()))); }
-            }
-            enemies.push(Json::Object(fields));
-        }
-    }
+    let enemies = match room { Some(r) => enemies(mobs(r)), None => Vec::new() };
     Ok(object! {
         "id": e.id.as_str(), "guildId": e.guild_id.as_str(), "tier": f64::from(e.tier), "status": status(e),
         "currentRoom": f64::from(e.current_room), "totalRooms": f64::from(e.total_rooms),

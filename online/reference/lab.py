@@ -84,22 +84,23 @@ def check_lock(packages):
 
 
 @contextmanager
-def original_files(game, commit=schema.PINNED_COMMIT):
-    """Read a commit, never a live working tree. The images get these files of it."""
-    data = subprocess.check_output(["git", "-C", game, "archive", "--format=tar", commit, *ARCHIVE])
+def original_files(game):
+    """Read the pinned commit, never a live working tree. The images get these files of it."""
+    data = subprocess.check_output(["git", "-C", game, "archive", "--format=tar",
+                                    schema.PINNED_COMMIT, *ARCHIVE])
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         yield archive, [m for m in archive if m.isfile() and not Path(m.name).name.startswith(".")]
 
 
-def build(docker, game, commit=schema.PINNED_COMMIT, images=(("Dockerfile", IMAGE), ("Dockerfile.hosted", HOSTED))):
+def build(docker, game):
     """Only this step has package-registry access."""
     with tempfile.TemporaryDirectory() as folder:
-        with original_files(game, commit) as (archive, files):
+        with original_files(game) as (archive, files):
             archive.extractall(folder, members=files, filter="data")
         lock = json.loads((Path(folder) / "package-lock.json").read_bytes())
         check_lock(lock["packages"])
         # The second image takes its files from the first.
-        for recipe, image in images:
+        for recipe, image in [("Dockerfile", IMAGE), ("Dockerfile.hosted", HOSTED)]:
             subprocess.run([*docker, "build", "--pull=false", "-f", HERE / recipe, "-t", image, folder], check=True)
 
 

@@ -2,7 +2,8 @@
 
 Use scripts/verify-server.sh faults on Linux. Its controls.py runtime RUN_DIRECTORY
 builds the copy with every caller linked to the same modified worker.
-Run python3 -B faults.py check in the trial database with the copies in bin/faulty, bin/standstill and bin/faulty_link.
+Run python3 -B faults.py check in the trial database with the copies in bin/standstill and bin/faulty, and
+those of single crates in bin/faulty_link, bin/faulty_exercise and bin/faulty_packets.
 """
 import os
 import re
@@ -27,6 +28,18 @@ CASES = {
         "stop": ("farewell", r"(RemoteDisconnected|ConnectionResetError)\(.*\)"),
         "left_behind": ("farewell", r"AssertionError\('what waited for the database is lost'\)"),
         "visit": ("traces", r"AssertionError\(\[\['f'\]\]\)"),
+        # A name that the record has closed, and answers behind a failure.
+        "kept_names": ("packets", r"AssertionError\(\[.*'assertion `left == right` failed: [13] \d+'\]\)"),
+        "one_part": ("packets", r"AssertionError\(\['panicked at .*', 'called `Result::unwrap\(\)` on an `Err` value: Timeout'\]\)"),
+        "later_answers": ("packets", r"AssertionError\(\[.*'assertion `left == right` failed: 0 \d+'\]\)"),
+        "kept_answer": ("packed", r"AssertionError\(\('packet', .*left: 0.*right: 5.*\)\)"),
+        "first_question": ("packed", r"AssertionError\(\['run packet .*'error Broken unsent WITH hit AS .*'\]\)"),
+        "missed_refusal": ("packed", r"AssertionError\(\[.*'error Broken 22012 WITH hit AS .*'\]\)"),
+        "kept_question": ("packed", r"AssertionError\(\('random', .*\)\)"),
+        "kept_lock": ("packed", r"AssertionError\(\('random', .*\)\)"),
+        "late_failure": ("packed", r"AssertionError\(\('random', .*\)\)"),
+        "kept_draws": ("packed", r"AssertionError\(\('random', .*\)\)"),
+        "late_page": ("view", r"AssertionError\(\[.*'error Busy 55P03 SELECT pg_advisory_xact_lock\(.*'\]\)"),
     },
     "faults.py": {
         "unarmed": ("unarmed", r"AssertionError\(\('ranged', 'damageByScalingStat', .*\)\)"),
@@ -85,6 +98,7 @@ CASES = {
         "optional": ("refused_event", r"AssertionError\('silent'\)"),
         "deadline": ("broken_run", r"AssertionError\(\('broken run', 200, .*'status': 'in_progress'.*\)\)"),
         "status": ("expedition_status", r"AssertionError\(\('saved status', 200, .*'status': ''.*\)\)"),
+        "gone_fighter": ("signup_kicked", r"AssertionError\(\('points', \[\['0'\], \['0'\]\]\)\)"),
         "signup": ("refused_renewal", r"AssertionError\(\(500, .*'INTERNAL_ERROR'.*\)\)"),
         "undone": ("undone_auto", r"AssertionError\(\(409, \{.*'CONCURRENT_MODIFICATION'.*\}\)\)"),
     },
@@ -160,6 +174,16 @@ CASES = {
         "no_crit": ("fights", r"AssertionError\(\('critical', \d+, \d+, \d+\)\)"),
         "idle_counter": ("taunts", r"AssertionError\(\('threat', 140, \d+\.\d+\)\)"),
     },
+    "companions.py": {
+        "no_companions": ("absent", r"AssertionError\(\('without the tables', ''\)\)"),
+        "free_companions": ("twice", r"AssertionError\(\('the price', \(30000, 0\)\)\)"),
+        "blind_order": ("twice", r"AssertionError\('fought twice'\)"),
+        "full_pay": ("twice", r"AssertionError\(\('the pay', 6, \(20000, 6\)\)\)"),
+        "any_raid": ("outdated", r"AssertionError\('fought in a newer raid'\)"),
+        "open_raid": ("twice", r"AssertionError\(\('open again', 201\)\)"),
+        "blind_save": ("overtaken", r"AssertionError\(\('paid for a raid that was over', \(20000, 2\)\)\)"),
+        "ghost_guard": ("dismissed", r"AssertionError\(\('who has gone holds the room', 200, 'undecided'\)\)"),
+    },
     "repairs.py": {
         "plain_gear": ("caches", r"AssertionError\(\('(uncommon|rare|epic|legendary)', None, False\)\)"),
         "epic_rolls": ("caches", r"AssertionError\(\('common', \(\(.*\)\), False\)\)"),
@@ -175,6 +199,20 @@ CASES = {
         "other_twin": ("shop", r"AssertionError\(\('another row', \['Arcanist Wraps'\]\)\)"),
         "twice_counted": ("shop", r"AssertionError\('bonuses beside those of the row'\)"),
         "unknown_gear": ("known", r"AssertionError\('15 unknown items'\)"),
+    },
+    # What a trip keeps in memory, as if no fight before had changed it.
+    "trips.py": {
+        "old_places": ("fights", r"AssertionError\('other rows in .*\bitems\b.*'\)"),
+        "second_stack": ("fights", r"AssertionError\('other rows in .*\bitems\b.*'\)"),
+        "first_drop": ("fights", r"AssertionError\('other rows in .*\bitems\b.*'\)"),
+        "last_drop": ("fights", r"AssertionError\('other rows in .*\bitems\b.*'\)"),
+        "last_wear": ("fights", r"AssertionError\('other rows in .*\bitems\b.*'\)"),
+        "last_xp": ("fights", r"AssertionError\('other rows in .*\bplayer_skills\b.*'\)"),
+        "endless_scroll": ("fights", r"AssertionError\('other rows in .*\bplayer_skills\b.*'\)"),
+        "one_charge": ("fights", r"AssertionError\('other rows in .*\bplayer_buffs\b.*'\)"),
+        "last_kill": ("fights", r"AssertionError\('other rows in .*\bplayer_bestiary\b.*'\)"),
+        "last_step": ("fights", r"AssertionError\('other rows in .*\bplayer_quests\b.*'\)"),
+        "done_quest": ("fights", r"AssertionError\('other answers in .*\bquestProgress\b.*'\)"),
     },
     "announced.py": {
         "blind_parts": ("update", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}\)\)"),
@@ -298,6 +336,26 @@ def change(path, text):
     if path == "shared/fighters/src/lib.rt":
         start = "    let hand = main_hand(tx, player)?;\n    let attack_skill"
         return replace(text, start, f'    let equipment = if {switch("second_look")} {{ onlinegear::stats(tx, player)? }} else {{ equipment }};\n{start}')
+    if path == "shared/settle/src/lib.rt":
+        text = either(text, "gone_fighter", "dues.guild.is_some() && dues.guild.as_ref() != guild", "false")
+        return either(text, "other_guild", "!books.iter().map(|(book, _)| &book.id).eq(ids.iter())", "false")
+    if path == "shared/fighters/src/hunt.rt":
+        text = either(text, "old_places", "self.free = Some(free)", "self.free = Some(room)")
+        text = either(text, "second_stack", "stacks.insert(item.template_id.clone(), id.clone())", "None")
+        return either(text, "last_kill", "before.saturating_add(1)", "1")
+    if path == "shared/bag/src/lib.rt":
+        text = either(text, "first_drop", "item.quantity.checked_add(more)", "Some(item.quantity)")
+        return either(text, "last_drop", "sum.checked_add(more)", "Some(more)")
+    if path == "shared/gear/src/lib.rt":
+        return either(text, "last_wear", "self.current.unwrap_or(f64::from(max_dur))", "self.saved.0.unwrap_or(f64::from(max_dur))")
+    if path == "shared/growth/src/lib.rt":
+        known = "let (saved, before) = (known.saved, known.now);"
+        text = replace(text, known, f'{known}\n        let before = if {switch("last_xp")} {{ saved.clone() }} else {{ before }};')
+        text = either(text, "endless_scroll", "b.uses > 1", "true")
+        return either(text, "one_charge", "old.uses.saturating_sub(new.uses)", "old.uses.saturating_sub(new.uses).min(1)")
+    if path == "shared/progress/src/lib.rt":
+        text = either(text, "last_step", "quest.current.checked_add(delta)", "quest.saved.checked_add(delta)")
+        return replace(text, "quest.completed ||", f'(quest.completed && !({switch("done_quest")})) ||')
     if path == "shared/numbers/src/gear.rt":
         return either(text, "other_share", "if weapon { self.weapon } else { self.armor }", "if weapon { self.armor } else { self.weapon }")
     if path == "parts/goods/src/inventory.rt":
@@ -360,8 +418,8 @@ def change(path, text):
         text = either(text, "last_recipe", recipes, replace(recipes, "r.ctid", "r.ctid DESC"))
         text = either(text, "first_recipe", recipes, replace(recipes, "f.ctid,", ""))
         text = either(text, "bare_waiting", "self.overflow.push(item)", "self.overflow.push(Pending { bonus_stats: None, ..item })")
-        named = "self.granted.new_item_ids.push(onlinebag::keep(tx, self.player, &item)?)"
-        return either(text, "untold_spare", named, f"if family.is_some() {{ {named} }} else {{ onlinebag::keep(tx, self.player, &item)?; }}")
+        named = "self.granted.new_item_ids.push(self.haul.keep(self.player, &item)?)"
+        return either(text, "untold_spare", named, f"if family.is_some() {{ {named} }} else {{ self.haul.keep(self.player, &item)?; }}")
     if path == "parts/rounds/src/shop.rt":
         query = literal(text, "SELECT DISTINCT ON")
         text = replace(text, query, f'(if {switch("foreign_row")} {{ {replace(query, "season_id=$2::text", "$2::text IS NULL OR true")} }} '
@@ -374,12 +432,22 @@ def change(path, text):
         return replace(text, "is_soulbound: true, ..Default::default()", "is_soulbound: true, "
                        f'bonus_stats: ({switch("twice_counted")}).then(|| onlineparts::encode(&template.stats)), ..Default::default()')
     if path == "parts/rounds/src/layout.rt":
-        season = "(season_id IS NULL OR season_id=(SELECT season_id FROM guilds WHERE id=$1::text))"
+        season = """(season_id IS NULL OR season_id=(SELECT season_id FROM guilds WHERE id=$1::text
+            UNION ALL SELECT season_id FROM players WHERE id=$1::text))"""
         query = literal(text, " WHERE is_expedition_mob")
         text = replace(text, query, f'(if {switch("any_season")} {{ {replace(query, season, "$1::text IS NOT NULL")} }} '
                                     f'else if {switch("no_season")} {{ {replace(query, season, "season_id IS NULL AND $1::text IS NOT NULL")} }} '
                                     f'else {{ {query} }})')
         return text
+    if path == "parts/rounds/src/solo.rt":
+        text = either(text, "no_companions", "tx.ask(THERE, &[])?.is_empty()", "false")
+        text = either(text, "free_companions", "hired.iter().map(|c| c.price).sum()", "0")
+        text = either(text, "open_raid", "opens_at(&past, theme, tx.now).is_some()", "false")
+        text = either(text, "blind_order", "orders.seen != seen.map(f64::from)", "false")
+        text = either(text, "full_pay", "(normal + bonus + completion + SHARE / 2) / SHARE", "normal + bonus + completion")
+        text = either(text, "any_raid", "orders.raid != raid.id", "false")
+        text = either(text, "ghost_guard", "party.fighters.iter().all(|m| m.hp == 0)", "!raid.party.iter().any(stands)")
+        return either(text, "blind_save", "saved.rows_affected() != Some(1)", "false")
     if path == "parts/rounds/src/raid_party.rt":
         text = either(text, "program_sets", READ, ORIGINAL)
         # The number stays in the statement, which has a place for it.
@@ -497,7 +565,25 @@ def change(path, text):
         text = either(text, "repeat_phase", "last == Some(phase.as_bytes())", "false")
         lock = "take(store, &round.id)? { Seat::Ours"
         return replace(text, lock, f'{switch("any_draw")} || {lock}')
+    if path == "../foreign/openrattle/postgres/src/batch.rs":
+        text = replace(text, "parsed.clear();", "if !(" + switch("kept_names") + ") { parsed.clear(); }")
+        text = either(text, "one_part", "filled + takes(long) > FITS", "false")
+        last = "if answers.failed.is_some()"
+        return replace(text, last, f'{last} && !({switch("later_answers")})')
+    if path == "base/src/line.rt":
+        text = either(text, "kept_answer", "!answer.statement.contains(table)", "true")
+        text = either(text, "kept_question", "one.role != Role::Question || !one.statement.contains(table)", "true")
+        return replace(text, 'Effect::Anything => ""', "Effect::Anything => if " + switch("kept_lock") + ' { return } else { "" }')
+    if path == "base/src/lib.rt":
+        text = either(text, "missed_refusal", 'error.sqlstate == "22012"', "false")
+        question = "asked.map(|(sql, values)| Order { sql, values, short: false })"
+        last = f"orders.extend({question});"
+        first = f"if let Some(question) = {question} {{ orders.insert(0, question); }}"
+        return replace(text, last, f'if {switch("first_question")} {{ {first} }} else {{ {last} }}')
     if path == "works/src/act.rt":
+        text = either(text, "late_failure", "step(self).and_then(|value| { self.base.send()?; Ok(value) })", "step(self)")
+        text = replace(text, "self.rng = Draw { x, count };", "if !(" + switch("kept_draws") + ") { self.rng = Draw { x, count }; }")
+        text = replace(text, "if saves && act.mode() == Mode::View", "if saves && act.mode() == Mode::View && !(" + switch("late_page") + ")")
         text = either(text, "stale_membership", "COPIES.iter()", '["equipment:stats", "guild:modifiers"].iter()')
         text = replace(text, "if keys.is_empty() { return; }", "if " + switch("old_values") + " || keys.is_empty() { return; }")
         text = replace(text, "if local_refusal(&error) =>", "if local_refusal(&error) && !(" + switch("signup") + ") =>")
@@ -507,7 +593,7 @@ def change(path, text):
         unlocked = hold.replace(" FOR NO KEY UPDATE", "")
         bank = hold.replace(r'player_id COLLATE \"C\" FOR NO KEY UPDATE', r'player_id COLLATE \"C\"')
         assert unlocked != bank != hold and "FOR NO KEY UPDATE" not in unlocked
-        text = replace(text, "base.ask(HOLD,", "base.ask(if " + switch("unlocked") + " { " + unlocked +
+        text = replace(text, "base.keep(HOLD,", "base.keep(if " + switch("unlocked") + " { " + unlocked +
                        " } else if " + switch("bank") + " { " + bank + " } else { HOLD },")
         settle = "settle(source, &number, tries, end)"
         text = replace(text, settle, "if " + switch("repeat") + " { Next::Again } else if " + switch("assume") +
@@ -626,7 +712,8 @@ if __name__ == "__main__":
         raise SystemExit
     if sys.argv[1:] == ["check"]:
         check()
-    elif sys.argv[1:] in (["order"], ["letter"], ["settlement", "clean"], ["settlement", "twice"], ["settlement", "reverse"]):
+    elif sys.argv[1:] in (["order"], ["letter"], ["settlement", "clean"], ["settlement", "twice"], ["settlement", "reverse"],
+                          ["settlement", "other_guild"]):
         # In a standalone database trial the release runner is in the read-only source tree.
         from pathlib import Path
         sys.path.append(str(Path.cwd().parent / "tree/online/server"))

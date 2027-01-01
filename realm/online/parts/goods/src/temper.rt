@@ -159,7 +159,7 @@ impl Goods {
             "logId": log.id, "turns": turns(&spent), "forge": answer, "tax": tax::info(&spent.tax)?, "stateUpdates": state,
         });
         done.live = live;
-        let dues = onlinesettle::Dues { tax: Some(spent.tax), xp: 0, contracts: Vec::new(), joined: false };
+        let dues = onlinesettle::Dues { tax: Some(spent.tax), ..Default::default() };
         onlinesettle::settle(tx, p, &dues, &mut done.live)?;
         Ok(done)
     }

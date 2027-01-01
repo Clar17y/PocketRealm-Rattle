@@ -50,6 +50,10 @@ splash of a heal. `raidfight/sets.sed` calls them in the rules of `realm/raidfig
 Without a set a fight draws the same words and has the same end and log as before. All tests of the original rules still run and say so.
 A member can now begin a round with up to a million health in place of 1,037, because gear of a database and a set can give more.
 
+## Raids of one player
+
+`raidfight/solo.rt` adds one function to the rules. `resume` fights on behind the last round of a room, for one round or until one side
+is down. It differs from a round on the clock and from a room at once only in the taunts, which the caller keeps from call to call.
 ## Announced attacks
 
 For [announced attacks](../../ANNOUNCED.md) and templates with reactions, a file `.sed` puts calls into the rules of `realm/`, and the file

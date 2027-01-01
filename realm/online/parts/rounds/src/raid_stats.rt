@@ -65,24 +65,10 @@ pub fn worn(tx: &mut Tx<'_>, id: &str, numbers: &Numbers, most: u32) -> Work<(Bo
     Ok((bonuses, most.saturating_add(onlinesets::part(most, bonuses.health))))
 }
 
-/// Reuse the plan and supplies loaded with fresh stats. Only the stats survive a round.
-pub fn fighter(tx: &mut Tx<'_>, id: &str, e: &Run, first: bool, numbers: &Numbers)
+/// A fighter at this moment, with plan and supplies.
+pub fn fresh(tx: &mut Tx<'_>, id: &str, numbers: &Numbers)
     -> Work<(Fighter, onlinefighters::Template, Vec<Json>)>
 {
-    let (now, run, room) = (tx.now, &e.id, e.current_room as u32);
-    // An original that ends an attempt leaves our row. So in a shared world a row names its attempt and counts only for that one.
-    let attempt = tx.shared().then(|| Json::Number(f64::from(e.wipe_count)));
-    if !first {
-        let rows = tx.ask("SELECT state::text FROM rattle.expedition_fights
-            WHERE expedition_id=$1::text AND player_id=$2::text AND room=$3::integer AND expires_ms>$4::bigint",
-            &[&run, &id, &room, &now])?;
-        if let Some(row) = rows.get(0) {
-            if let Some(f) = rowbase::text(row, 0)?.as_deref().and_then(|raw| unpack(raw, attempt.as_ref())) {
-                let current = onlinefighters::fresh(tx, id, f.stats.cap)?;
-                return Ok((f, current.template, current.potions));
-            }
-        }
-    }
     let mut whole = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?;
     let (sets, hp) = worn(tx, id, numbers, whole.max)?;
     whole.max = hp;
@@ -105,6 +91,28 @@ pub fn fighter(tx: &mut Tx<'_>, id: &str, e: &Run, first: bool, numbers: &Number
         magic: MaybeNan::new(mana + mana * f64::from(sets.mana) / 100.0),
         taunts: sets.taunts, double: sets.double, splash: sets.splash,
     };
+    Ok((f, p.template, p.potions))
+}
+
+/// Reuse the plan and supplies loaded with fresh stats. Only the stats survive a round.
+pub fn fighter(tx: &mut Tx<'_>, id: &str, e: &Run, first: bool, numbers: &Numbers)
+    -> Work<(Fighter, onlinefighters::Template, Vec<Json>)>
+{
+    let (now, run, room) = (tx.now, &e.id, e.current_room as u32);
+    // An original that ends an attempt leaves our row. So in a shared world a row names its attempt and counts only for that one.
+    let attempt = tx.shared().then(|| Json::Number(f64::from(e.wipe_count)));
+    if !first {
+        let rows = tx.ask("SELECT state::text FROM rattle.expedition_fights
+            WHERE expedition_id=$1::text AND player_id=$2::text AND room=$3::integer AND expires_ms>$4::bigint",
+            &[&run, &id, &room, &now])?;
+        if let Some(row) = rows.get(0) {
+            if let Some(f) = rowbase::text(row, 0)?.as_deref().and_then(|raw| unpack(raw, attempt.as_ref())) {
+                let current = onlinefighters::fresh(tx, id, f.stats.cap)?;
+                return Ok((f, current.template, current.potions));
+            }
+        }
+    }
+    let (f, template, potions) = fresh(tx, id, numbers)?;
     if first {
         // No original has played a round of this attempt, so what one keeps is from an earlier attempt. The key can
         // outlive that one if a server stopped before it was deleted.
@@ -117,7 +125,7 @@ pub fn fighter(tx: &mut Tx<'_>, id: &str, e: &Run, first: bool, numbers: &Number
             ON CONFLICT(expedition_id,player_id) DO UPDATE SET room=EXCLUDED.room,expires_ms=EXCLUDED.expires_ms,state=EXCLUDED.state",
             &[&run, &id, &room, &now.saturating_add(7_200_000), &state])?;
     }
-    Ok((f, p.template, p.potions))
+    Ok((f, template, potions))
 }
 
 #[test]

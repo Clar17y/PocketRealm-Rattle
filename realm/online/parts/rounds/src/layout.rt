@@ -3,7 +3,7 @@ use json::{Json, object};
 use onlineworks::{Fault, Tx, Work};
 use rows::{Record, mob_templates::MobTemplate};
 
-const THEMES: [&str; 4] = ["spider_nest", "wolf_pack", "bandit_camp", "corrupted_grove"];
+pub const THEMES: [&str; 4] = ["spider_nest", "wolf_pack", "bandit_camp", "corrupted_grove"];
 
 pub fn theme(id: Option<&str>) -> Option<u32> {
     THEMES.iter().position(|s| Some(*s) == id).map(|i| i as u32)
@@ -134,17 +134,18 @@ pub fn choose(tx: &mut Tx<'_>) -> Work<&'static str> {
     THEMES.get(raids::theme(tx.rng.x) as usize).copied().ok_or(Fault::BadRow)
 }
 
-/// The raid monsters that this guild meets. Of two with the same name the first one counts: that of the guild's season,
-/// or the permanent one if the season has none.
-pub fn templates(tx: &mut Tx<'_>, guild: &str) -> Work<Vec<MobTemplate>> {
+/// The raid monsters that this guild meets, or a player who fights with companions. Of two with the same name the first
+/// one counts: that of the owner's season, or the permanent one if the season has none.
+pub fn templates(tx: &mut Tx<'_>, owner: &str) -> Work<Vec<MobTemplate>> {
     let sql = rows::mob_templates::TABLE.select() + " WHERE is_expedition_mob
-        AND (season_id IS NULL OR season_id=(SELECT season_id FROM guilds WHERE id=$1::text)) ORDER BY season_id NULLS LAST,id";
-    tx.ask(&sql, &[&guild])?.iter().map(MobTemplate::read).collect()
+        AND (season_id IS NULL OR season_id=(SELECT season_id FROM guilds WHERE id=$1::text
+            UNION ALL SELECT season_id FROM players WHERE id=$1::text)) ORDER BY season_id NULLS LAST,id";
+    tx.ask(&sql, &[&owner])?.iter().map(MobTemplate::read).collect()
 }
 
-pub fn generate(tx: &mut Tx<'_>, guild: &str, theme: u32, tier: u32) -> Work<Vec<Json>> {
+pub fn generate(tx: &mut Tx<'_>, owner: &str, theme: u32, tier: u32) -> Work<Vec<Json>> {
     if tier < 1 || tier > 3 || raids::themes(tier) == 0 { return Err(Fault::BadRow); }
-    let templates = templates(tx, guild)?;
+    let templates = templates(tx, owner)?;
     let mut frames = [Default::default(); 8];
     let (count, seed) = raids::generate(tier, tx.rng.x, &mut frames);
     tx.rng.x = seed;

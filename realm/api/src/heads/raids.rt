@@ -1,0 +1,39 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+const COMPANIONS: usize = 4;
+
+pub fn post_raids(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let theme_id = body.at("themeId").text().get();
+    let companion_ids = body.at("companionIds").list(0, COMPANIONS, |it| it.text().get());
+    let (mut seen, mut is_double) = (Vec::new(), false);
+    for id in &companion_ids {
+        is_double = is_double || seen.contains(&id.as_str());
+        seen.push(id.as_str());
+    }
+    body.refuse_if(is_double, "companionIds", "A companion can only join once");
+    body.end()?;
+    Ok(Input::NewRaid { theme_id, companion_ids })
+}
+
+pub fn post_raids_fight(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let mode = body.at("mode").one_of(&["round", "room"]);
+    let id = body.at("id").text().get();
+    let attempt = body.at("attempt").whole().get();
+    let current_room = body.at("currentRoom").whole().get();
+    let round_number = body.at("roundNumber").whole().get();
+    let target_mob_id = body.at("targetMobId").given().map(|it| it.text().get());
+    let heal_target_id = body.at("healTargetId").given().map(|it| it.text().get());
+    body.end()?;
+    Ok(Input::RaidFight { mode, id, attempt, current_room, round_number, target_mob_id, heal_target_id })
+}
+
+pub fn post_raids_abandon(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let id = body.at("id").text().get();
+    body.end()?;
+    Ok(Input::Id { id })
+}

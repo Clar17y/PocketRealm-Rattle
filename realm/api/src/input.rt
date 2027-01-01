@@ -246,6 +246,16 @@ pub enum Input {
     EditTemplate { id: String, name: Option<String>, slots: Option<Vec<Slot>>, reactions: Option<Vec<Reaction>> },
     Training { mob_template_id: String, prefix: Option<String> },
     Vex { exchange_key: String, target_item_id: Option<String> },
+    NewRaid { theme_id: String, companion_ids: Vec<String> },
+    RaidFight {
+        mode: String,
+        id: String,
+        attempt: f64,
+        current_room: f64,
+        round_number: f64,
+        target_mob_id: Option<String>,
+        heal_target_id: Option<String>,
+    },
 }
 
 #[derive(Clone, Default, Drop)]

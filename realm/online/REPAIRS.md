@@ -1,6 +1,6 @@
-# Four repairs that both servers share
+# Five repairs that both servers share
 
-This server keeps the rules of the original, also the odd ones. On this page are four gaps that nobody wanted.
+This server keeps the rules of the original, also the odd ones. On this page are five gaps that nobody wanted.
 A later version of the original closes them, and this server closes them in the same way. Everything else stays as it was.
 
 ## Gear from hidden caches has its bonuses
@@ -39,6 +39,17 @@ but everything that comes after a fight is missing. A win against a bot or as th
 1. The attacker gets the answer with the saved fight, as after every other fight.
 2. The win counts for achievements, for quests and for the contract of the winner's guild. The damage of each side counts for its quests.
 3. The defender gets the notices about the attack.
+
+## The raid bestiary counts its kills
+
+In the original every raid monster stays undiscovered, whoever has defeated it. The kills are saved for the id of a row in
+`mob_templates`, but the page looks for the name that the monster has in the code.
+
+1. The page adds up all kills of monsters with the same name. So kills of the permanent realm and of every season count together.
+2. Three kills still show the strength of a monster, and five show its moves. The strength is the one that a raid of this player
+   finds now in `mob_templates`, while the original shows the one in its code.
+
+Kills from before the repair count, too.
 
 ## Friends can spar
 

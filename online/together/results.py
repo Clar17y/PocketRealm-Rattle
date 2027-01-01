@@ -1,8 +1,9 @@
 """Publish what the scenarios found. Every FILE holds the lines that the laboratory printed for one pair, or for a part of it.
 
-    python -B -m online.together.results COMMIT PROGRAM LATER original-rattle=FILE[,FILE] [later-rattle=FILE] [...]
+    python -B -m online.together.results [--add] COMMIT PROGRAM LATER original-rattle=FILE[,FILE] [later-rattle=FILE] [...]
 
-LATER is the commit of every `later`. Writes results/plays.json and the table in README.md.
+LATER is the commit of every `later`. Writes results/plays.json and the table in README.md. With `--add` the plays that are
+there stay, and scenarios that they lack come beside them, with the commits and the program of their own.
 """
 import hashlib
 import json
@@ -53,14 +54,27 @@ def read(pair, files, later):
     return checks
 
 
+def together(plays):
+    """Every pair with its scenarios, also with those that came later."""
+    pairs = {}
+    for part in plays, *plays.get("added", []):
+        for pair, scenes in part["pairs"].items():
+            known = pairs.setdefault(pair, {})
+            if known.keys() & scenes.keys():
+                raise ValueError(f"{pair} has a scenario twice")
+            known.update(scenes)
+    return pairs
+
+
 def table(plays):
-    pairs = [pair for pair in NAMES if pair in plays["pairs"]]
+    found = together(plays)
+    pairs = [pair for pair in NAMES if pair in found]
     rows = ["| Scenario | " + " | ".join(NAMES[pair] for pair in pairs) + " |", "| --- |" + " --- |" * len(pairs)]
-    for scenario in dict.fromkeys(name for pair in pairs for name in plays["pairs"][pair]):
-        found = [[c["good"] for c in plays["pairs"][pair].get(scenario, [])] for pair in pairs]
-        rows.append(f"| `{scenario}` | " + " | ".join(f"{sum(f)} of {len(f)}" if f else "not played" for f in found) + " |")
+    for scenario in dict.fromkeys(name for pair in pairs for name in found[pair]):
+        good = [[c["good"] for c in found[pair].get(scenario, [])] for pair in pairs]
+        rows.append(f"| `{scenario}` | " + " | ".join(f"{sum(g)} of {len(g)}" if g else "not played" for g in good) + " |")
     failed = [f"- {NAMES[pair]}, `{scenario}`: {c['check']}" for pair in pairs
-              for scenario, checks in plays["pairs"][pair].items() for c in checks if not c["good"]]
+              for scenario, checks in found[pair].items() for c in checks if not c["good"]]
     return "\n".join(rows + ["", "Checks that failed:", "", *(failed or ["- none"])]) + "\n"
 
 
@@ -69,11 +83,16 @@ def filled(page, plays):
     return before + MARKS[0] + table(plays) + MARKS[1] + rest.split(MARKS[1])[1]
 
 
-def main(commit, program, later, *pairs):
+def main(*words):
+    add = words[0] == "--add"
+    commit, program, later, *pairs = words[add:]
     plays = {"commit": commit, "program": digest(program), "later": later,
              "pairs": {name: read(name, files, later) for name, files in (pair.split("=", 1) for pair in pairs)}}
     if not set(plays["pairs"]) <= set(NAMES) or not all(plays["pairs"].values()):
         raise ValueError("an unknown pair or an empty file")
+    if add:
+        known = json.loads(PLAYS.read_text(encoding="utf8"))
+        plays = known | {"added": [*known.get("added", []), plays]}
     PLAYS.parent.mkdir(exist_ok=True)
     PLAYS.write_text(json.dumps(plays, indent=1, ensure_ascii=False) + "\n", encoding="utf8", newline="\n")
     PAGE.write_text(filled(PAGE.read_text(encoding="utf8"), plays), encoding="utf8", newline="\n")

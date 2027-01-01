@@ -9,15 +9,15 @@ use rows::{guild_expeditions::GuildExpedition as Run, guild_expedition_members::
 
 const CALLED: [u32; 2] = [5, 6];
 
-fn text<'a>(obj: &'a Json, key: &str) -> Work<&'a str> {
+pub fn text<'a>(obj: &'a Json, key: &str) -> Work<&'a str> {
     match obj.get(key) { Some(Json::Text(s)) => Ok(s), _ => Err(Fault::BadRow) }
 }
 
-fn number(obj: &Json, key: &str) -> u32 {
+pub fn number(obj: &Json, key: &str) -> u32 {
     match obj.get(key) { Some(Json::Number(n)) => *n as u32, _ => 0 }
 }
 
-fn active(value: Option<&Json>) -> Work<Vec<Active>> {
+pub fn active(value: Option<&Json>) -> Work<Vec<Active>> {
     let Some(Json::List(list)) = value else { return Ok(Vec::new()) };
     list.iter().map(|entry| {
         let name = text(entry, "name")?;
@@ -30,7 +30,7 @@ fn active(value: Option<&Json>) -> Work<Vec<Active>> {
     }).collect()
 }
 
-fn effects(items: &[Active]) -> Work<Json> {
+pub fn effects(items: &[Active]) -> Work<Json> {
     let list = items.iter().map(|item| {
         let e = raid::nature(item.origin).ok_or(Fault::BadRow)?;
         Ok(onlinefighters::active_effect(e.name, e.stat, f64::from(e.modifier), item.left, item.bite, e.physical,
@@ -39,7 +39,7 @@ fn effects(items: &[Active]) -> Work<Json> {
     Ok(Json::List(list.collect::<Work<_>>()?))
 }
 
-fn put(obj: &mut Json, key: &str, value: Json) -> Work<()> {
+pub fn put(obj: &mut Json, key: &str, value: Json) -> Work<()> {
     let Json::Object(fields) = obj else { return Err(Fault::BadRow) };
     if let Some((_, old)) = fields.iter_mut().find(|(k, _)| k == key) { *old = value; }
     else { fields.push((key.into(), value)); }
@@ -88,9 +88,9 @@ pub fn enemies(room: &Json, theme: u32) -> Work<Vec<Foe>> {
 
 /// The two kinds that a boss can call, with the strength that they have now. The ranks 4 and 7 are the bosses, and
 /// without one nobody is called.
-pub fn callable(tx: &mut Tx<'_>, guild: &str, theme: u32, foes: &[Foe]) -> Work<Vec<Json>> {
+pub fn callable(tx: &mut Tx<'_>, owner: &str, theme: u32, foes: &[Foe]) -> Work<Vec<Json>> {
     if !foes.iter().any(|f| f.id % 8 == 4 || f.id % 8 == 7) { return Ok(Vec::new()); }
-    let templates = layout::templates(tx, guild)?;
+    let templates = layout::templates(tx, owner)?;
     CALLED.iter().map(|&code| layout::enemy(&templates, String::new(), theme, code)).collect()
 }
 
@@ -104,6 +104,12 @@ pub fn area(room: &Json, theme: u32, callable: &[Json]) -> Work<raid::Room> {
     }
     let hazard = matches!(room.get("environmentalDotPercent"), Some(Json::Number(n)) if *n > 0.0);
     Ok(raid::Room { theme, hazard, calls: calls.try_into().map_err(|_| Fault::BadRow)? })
+}
+
+/// The row of somebody whom a boss has called.
+pub fn summoned(id: u32, callable: &[Json]) -> Work<&Json> {
+    let at = CALLED.iter().position(|&code| code == id % 8).ok_or(Fault::BadRow)?;
+    callable.get(at).ok_or(Fault::BadRow)
 }
 
 pub fn update_room(room: &mut Json, theme: u32, foes: &[Foe], callable: &[Json]) -> Work<Vec<String>> {
@@ -127,8 +133,7 @@ pub fn update_room(room: &mut Json, theme: u32, foes: &[Foe], callable: &[Json])
     for f in foes.iter().filter(|f| f.id >= raid::SUMMONED) {
         let id = raid_log::mob_id(0, f.id);
         if list.iter().any(|m| text(m, "id").ok() == Some(id.as_str())) { continue; }
-        let at = CALLED.iter().position(|&code| code == f.id % 8).ok_or(Fault::BadRow)?;
-        let mut mob = callable.get(at).ok_or(Fault::BadRow)?.clone();
+        let mut mob = summoned(f.id, callable)?.clone();
         put(&mut mob, "id", Json::Text(id))?;
         put(&mut mob, "hp", Json::Number(f64::from(f.hp)))?;
         put(&mut mob, "activeEffects", effects(&f.active)?)?;
@@ -136,6 +141,34 @@ pub fn update_room(room: &mut Json, theme: u32, foes: &[Foe], callable: &[Json])
     }
     put(room, "mobs", Json::List(list))?;
     Ok(killed)
+}
+
+/// The potions that the rules know.
+pub fn supplies(potions: Vec<Json>) -> Work<([u32; 17], Vec<onlinefoes::Bottle>)> {
+    let mut known = Vec::new();
+    for potion in potions { if onlinefoes::kind(&potion)?.is_some() { known.push(potion); } }
+    onlinefoes::stock(&known)
+}
+
+/// Takes what a member drank out of the bag.
+pub fn empty(tx: &mut Tx<'_>, id: &str, m: &raid::Member, bag: &[onlinefoes::Bottle]) -> Work<onlinebag::Consumed> {
+    let mut used = Vec::new();
+    for (kind, left) in (0..).zip(m.stock) {
+        let held = bag.iter().filter(|b| b.index == kind).fold(0u32, |sum, b| sum.saturating_add(b.count));
+        for drunk in 0..held.saturating_sub(left) { used.push(onlinefoes::dose(bag, kind, drunk)?.id.clone()); }
+    }
+    onlinebag::deduct_potions(tx, id, &used)
+}
+
+pub fn count_kills(tx: &mut Tx<'_>, player: &str, theme: &str, killed: &[String]) -> Work<()> {
+    let now = tx.now;
+    for mob in killed {
+        tx.ask("INSERT INTO player_expedition_bestiary(player_id,mob_template_id,theme,kill_count,first_encountered_at)
+            VALUES($1::text,$2::text,$3::text,1,TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms')
+            ON CONFLICT(player_id,mob_template_id) DO UPDATE SET kill_count=player_expedition_bestiary.kill_count+1",
+            &[&player,&mob,&theme,&now])?;
+    }
+    Ok(())
 }
 
 pub struct Load {
@@ -159,9 +192,7 @@ pub fn load(tx: &mut Tx<'_>, e: &Run, party: &[Member], foes: &[Foe], first: boo
             .map(|f| f.id).unwrap_or(raid::NOBODY);
         let ally = party.iter().position(|p| Some(&p.player_id) == m.heal_target_player_id.as_ref())
             .map(|i| i as u32).unwrap_or(raid::NOBODY);
-        let mut known = Vec::new();
-        for potion in potions { if onlinefoes::kind(&potion)?.is_some() { known.push(potion); } }
-        let (stock, bag) = onlinefoes::stock(&known)?;
+        let (stock, bag) = supplies(potions)?;
         bags.push(bag);
         fighters.push(raid::Member {
             fighter, slots: combat::slots(&template.slots), wits: template.wits(), aim: onlineplans::WEAKEST, stock, target, ally, hp,
@@ -188,23 +219,9 @@ impl Load {
                 template_round=$8::integer,active_effects=$9::jsonb,threat_value=$10::double precision,max_hp=$11::integer
                 WHERE expedition_id=$1::text AND player_id=$2::text",
                 &[&run,&id,&hp,&stamina,&mana,&dealt,&m.healed,&turn,&encode(&effects(&m.active)?),&(m.threat as f64 / 2.0),&most])?;
-            if sweep && hp == 0 { continue; }
-            let now = tx.now;
-            for mob in killed {
-                tx.ask("INSERT INTO player_expedition_bestiary(player_id,mob_template_id,theme,kill_count,first_encountered_at)
-                    VALUES($1::text,$2::text,$3::text,1,TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms')
-                    ON CONFLICT(player_id,mob_template_id) DO UPDATE SET kill_count=player_expedition_bestiary.kill_count+1",
-                    &[&id,&mob,&theme,&now])?;
-            }
+            if !sweep || hp > 0 { count_kills(tx, id, theme, killed)?; }
         }
-        for (((id, _), m), bag) in self.names.iter().zip(&self.fighters).zip(&self.bags) {
-            let mut used = Vec::new();
-            for (kind, left) in (0..).zip(m.stock) {
-                let held = bag.iter().filter(|b| b.index == kind).fold(0u32, |sum, b| sum.saturating_add(b.count));
-                for drunk in 0..held.saturating_sub(left) { used.push(onlinefoes::dose(bag, kind, drunk)?.id.clone()); }
-            }
-            if !used.is_empty() { onlinebag::deduct_potions(tx, id, &used)?; }
-        }
+        for (((id, _), m), bag) in self.names.iter().zip(&self.fighters).zip(&self.bags) { empty(tx, id, m, bag)?; }
         Ok(())
     }
 }

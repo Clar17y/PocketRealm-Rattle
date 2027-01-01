@@ -1,7 +1,8 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 # The expedition fights of //realm/raidfight, built once more for the potions that an older world keeps, for raid
-# monsters whose numbers the database can change, for the bonuses of the raid sets and for templates that react and aim.
+# monsters whose numbers the database can change, for the bonuses of the raid sets, for the raids of one player and for
+# templates that react and aim.
 genrule(
     name = "sources",
     srcs = [
@@ -12,6 +13,8 @@ genrule(
         "sets.rt",
         "sets.sed",
         "sets_tests.rt",
+        "solo.rt",
+        "solo_tests.rt",
         "//realm/online/shared/hand:bottles.sed",
         "//realm/raidfight:raidfight_files",
     ],
@@ -30,8 +33,8 @@ genrule(
                 -e 's/tactics::/onlinetactics::/g;s/Rattle[.]tactics[.]/Rattle.onlinetactics./' \\
                 "realm/raidfight/$${file#$(RULEDIR)/}" > "$$file"
         done
-        cat $(location rows.rt) $(location sets_tests.rt) >> $(location src/tests.rt)
-        cat $(location sets.rt) $(location announced.rt) >> $(location src/lib.rt)
+        cat $(location rows.rt) $(location sets_tests.rt) $(location solo_tests.rt) >> $(location src/tests.rt)
+        cat $(location sets.rt) $(location solo.rt) $(location announced.rt) >> $(location src/lib.rt)
         grep -Fq 'pub stock: [u32; 17]' $(location src/lib.rt)
         grep -Fq 'pub own: Enemy,' $(location src/lib.rt)
         ! grep -Fq 'known(' $(location src/lib.rt)

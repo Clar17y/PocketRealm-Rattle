@@ -587,6 +587,8 @@ class Storm:
         return self.call(a, path, {"amount": 100, "source": source}, label="contribute-" + source)
 
     def boss(self):
+        # The server's own clock may have started a boss in the forest already. A zone never has two events with the same effect.
+        database(f"DELETE FROM world_events WHERE zone_id='{FOREST}'")
         spawn = self.call(self.actors[0], "/admin/boss/spawn", {"mobTemplateId": WOLF, "zoneId": FOREST}, required=True)
         path = "/boss/" + spawn["encounter"]["id"]
         database("UPDATE boss_encounters SET next_round_at=timestamp '2099-01-01',current_hp=1;")

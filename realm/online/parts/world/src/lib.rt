@@ -13,6 +13,7 @@ use onlinesettle::Dues;
 use onlinetactics as tactics;
 use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 use rows::{Record, zones::Zone};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 mod action;
 mod admin;
@@ -30,6 +31,10 @@ mod site;
 mod cache;
 mod gathering;
 mod mine;
+
+/// Saves each fight and each cache of a trip before the next one begins. It has to leave the same as saving all of them at the
+/// end. Only the comparison program switches it on.
+pub static SINGLY: AtomicBool = AtomicBool::new(false);
 
 enum Action {
     Zones,
@@ -109,6 +114,9 @@ impl Act for World {
         }
     }
     fn seed(&self) -> u32 { self.seed }
+    fn ahead(&self, tx: &mut Tx<'_>) {
+        if let Action::Explore(req) = &self.action { self.explore_ahead(tx, req); }
+    }
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let mut dues = Dues::default();
         let mut done = match &self.action {

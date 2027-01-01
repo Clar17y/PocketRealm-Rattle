@@ -36,7 +36,10 @@ class Version(NamedTuple):
 
 VERSIONS = (
     Version("e2cd7987a4bf57dd9d96787b65567ccd16eddcd4", ("later-costs", "later-raid-sets"), ("numbers.sql",)),
-    Version("16803c940ce66e98469706b6fc670f4d9bcc2714", ("later-announced",), ("numbers.sql", "template_parts.sql", "road_scenes.sql", "companions.sql"), (), ("skills",)),
+    Version("e2bb7535e678e36c16064f05d87127edbab73c94", ("later-companions",), ("numbers.sql", "companions.sql"),
+            ("GET /api/v1/raids", "POST /api/v1/raids", "POST /api/v1/raids/fight", "POST /api/v1/raids/abandon")),
+    Version("16803c940ce66e98469706b6fc670f4d9bcc2714", ("later-announced",),
+            ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql"), (), ("skills",)),
 )
 
 

@@ -25,7 +25,8 @@ The actor and the guards come from the authenticated route. The eight admin rout
   A draw chooses among the zone's families in the order in which `zone_mob_families` stores them. The original names no
   order there, and PostgreSQL gives it this one. The trial `families` shows it for encounter sites. An event
   about a family and the administrator's list of a zone follow the same order without a trial of their own. The cut
-  gems of a cache stand in the stored order of their recipes.
+  gems of a cache stand in the stored order of their recipes. Each of these recipes has to give something that stacks, or a
+  trip that finds a cache fails as a whole.
   Roll cache equipment rarity with the character's Luck attribute. Mining still uses equipment luck for gems.
   The [bonuses of that rarity](../../REPAIRS.md#gear-from-hidden-caches-has-its-bonuses) follow. The original forgets them.
 - Ambushes retain fractional stamina and mana, HP and the remaining potions. Stop on defeat and refund the unused
@@ -38,6 +39,9 @@ The actor and the guards come from the authenticated route. The eight admin rout
   Each fight costs zero additional turns. Exploration still returns each fight's log ID in its event.
   Under the player lock, exploration saves wounds by player, monster template and zone.
   It updates one matching row or inserts one. Full health removes all matches.
+- An exploration names what it will ask as early as it can, the first questions behind the lock of the player. All its fights
+  share one [`Hunt`](../../shared/fighters/CONTRACT.md), and what they change is saved once after the last one. The guild
+  comes last.
 - Gathering lists apply decay before pagination. Mining uses one transaction and timestamp for decay and payment.
   The existing-stack exemption applies only outside the stash. Plan the batch with the gather kernel, gross up
   its actual cost, and charge, grant and log once. Empty nodes are removed even when depletion refuses the action.
