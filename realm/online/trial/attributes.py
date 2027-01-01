@@ -202,56 +202,77 @@ def party(phases, who):
     return len(mine) - second, second, sum(line["crit"] for line in mine)
 
 
+def wilds():
+    """The recorded world with two friends who wear nothing, and the wolf that they hunt: its zone, its name and its pack."""
+    (hero, _), (rival, _) = rounds.expedition_fixture()
+    sql(f"""UPDATE player_equipment SET item_id=NULL;
+            UPDATE accounts SET id=p.id,active_player_id=p.id FROM players p WHERE p.account_id=accounts.id AND p.id IN ('{hero}','{rival}')""")
+    wolf, = sql("""SELECT m.zone_id,m.id,f.mob_family_id FROM mob_templates m JOIN mob_family_members f ON f.mob_template_id=m.id
+                   WHERE m.name='Pack Alpha' AND NOT m.is_expedition_mob""")
+    return hero, rival, wolf
+
+
+def den(hero, wolf, *roles):
+    """A new site of this hero with one room, and its address."""
+    place, (zone, beast, pack) = str(uuid4()), wolf
+    mobs = [{"slot": n, "room": 1, "mobTemplateId": beast, "role": role, "status": "alive", "prefix": None} for n, role in enumerate(roles, 1)]
+    sql(f"""DELETE FROM encounter_sites WHERE player_id='{hero}';
+            INSERT INTO encounter_sites(id,player_id,zone_id,mob_family_id,name,size,mobs,discovered_at)
+            VALUES ('{place}','{hero}','{zone}','{pack}','Den','small','{json.dumps({"mobs": mobs})}',{NOW})""")
+    return f"combat/sites/{place}/"
+
+
+def by_hand(ask, path, hero, begun=lambda: None):
+    """What happens in each round of a room until somebody has fallen."""
+    status, body, _ = ask(path + "start-room", hero, {})
+    assert status == 200, body
+    begun()
+    while True:
+        status, body, _ = ask(path + "round", hero, {})
+        assert status == 200, body
+        yield body["roundLog"]["phases"]
+        if body["outcome"] != "ongoing":
+            return
+
+
 def blows(program):
     """Luck makes hits critical and Speed makes them land twice, wherever somebody fights. With the numbers at 0 neither does."""
-    (hero, first), (rival, second) = rounds.expedition_fixture()
-    wild, beast = sql("SELECT zone_id,id FROM mob_templates WHERE name='Pack Alpha' AND NOT is_expedition_mob")[0]
-    [[pack]] = sql(f"SELECT mob_family_id FROM mob_family_members WHERE mob_template_id='{beast}'")
+    hero, rival, wolf = wilds()
+    wild, beast, _ = wolf
     forest, town = (sql(f"SELECT id FROM zones WHERE name='{name}'")[0][0] for name in ("Deep Forest", "Thornwall"))
-    friends, den, duel = (str(uuid4()) for _ in range(3))
-    sql(f"""UPDATE player_equipment SET item_id=NULL;
-            UPDATE accounts SET id=p.id,active_player_id=p.id FROM players p WHERE p.account_id=accounts.id AND p.id IN ('{hero}','{rival}');
-            INSERT INTO friendships(id,sender_id,receiver_id,status,accepted_at) VALUES ('{friends}','{hero}','{rival}','accepted',now());
+    friends, duel = str(uuid4()), str(uuid4())
+    sql(f"""INSERT INTO friendships(id,sender_id,receiver_id,status,accepted_at) VALUES ('{friends}','{hero}','{rival}','accepted',now());
             INSERT INTO player_zone_discoveries(id,player_id,zone_id) VALUES ('seen','{hero}','{forest}') ON CONFLICT DO NOTHING;
             INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at)
                 SELECT who,'{beast}',1,{NOW} FROM unnest(ARRAY['{hero}','{rival}']) who ON CONFLICT DO NOTHING""")
-    mobs = [{"slot": n, "room": 1, "mobTemplateId": beast, "role": role, "status": "alive", "prefix": None} for n, role in ((1, "trash"), (2, "elite"))]
 
     with server(standstill(program), WORKERS=2, DISCORD_INTERNAL_API_KEY=discord_links.KEY) as s, table():
         ask = asker(s)
         for who in (hero, rival):
             member(s, who, who)
 
-        def post(path, body, zone=wild, by=hero):
+        def ready(zone=wild):
             for who in (hero, rival):
                 give(who, **QUICK)
                 put(who, 10000, last=LATER)
             sql(f"""UPDATE players SET current_zone_id='{zone}',last_travelled_from_zone_id=NULL,tutorial_step=0 WHERE id IN ('{hero}','{rival}');
                     DELETE FROM pvp_cooldowns""")
+
+        def post(path, body, zone=wild, by=hero):
+            ready(zone)
             status, body, _ = ask(path, by, body)
             assert status == 200, (path, status, body)
             return body
-
-        def site():
-            sql(f"""DELETE FROM encounter_sites WHERE player_id='{hero}';
-                    INSERT INTO encounter_sites(id,player_id,zone_id,mob_family_id,name,size,mobs,discovered_at)
-                    VALUES ('{den}','{hero}','{wild}','{pack}','Den','small','{json.dumps({"mobs": mobs})}',{NOW})""")
-            return f"combat/sites/{den}/"
 
         def both(log):
             return [single(log), single(log, "combatantB")]
 
         def room():
-            return [party(one["log"]["phases"], hero) for one in post(site() + "auto-resolve", {})["rounds"]]
+            return [party(one["log"]["phases"], hero) for one in post(den(hero, wolf, "trash", "elite") + "auto-resolve", {})["rounds"]]
 
-        def by_hand():
-            path, seen = site(), []
-            post(path + "start-room", {})
-            while True:
-                _, body, _ = ask(path + "round", hero, {})
-                seen.append(party(body["roundLog"]["phases"], hero))
-                if body["outcome"] != "ongoing":
-                    return seen
+        def room_by_hand():
+            ready()
+            return [party(phases, hero) for phases in by_hand(ask, den(hero, wolf, "trash", "elite"), hero)]
 
         def trip():
             sql(f"DELETE FROM activity_logs WHERE player_id='{hero}'")
@@ -274,7 +295,7 @@ def blows(program):
             "a fight": lambda: [single(post("combat/start", {"zoneId": wild, "mobTemplateId": beast})["combat"]["log"])],
             # Who has trained waits a minute, so the other one does it the second time.
             "training": lambda: [single(post("training/fight", {"mobTemplateId": beast}, town, rival if number else hero)["combat"]["log"])],
-            "a room": room, "a room by hand": by_hand, "a trip": trip, "a journey": journey,
+            "a room": room, "a room by hand": room_by_hand, "a trip": trip, "a journey": journey,
             "a friend": lambda: both(post(f"friends/{friends}/spar", {}, town)["combat"]["log"]),
             "the Arena": lambda: both(post("pvp/challenge", {"targetId": rival}, town)["combat"]["log"]),
             "Discord": discord,
@@ -293,6 +314,41 @@ def blows(program):
                 else:
                     # One hit in twenty is critical for everybody.
                     assert second == 0 and critical < first / 3, (place, first, second, critical)
+
+
+def glancing(program):
+    """The crushing blow of an elite always hits. What is left of it for a nimble hero, and whether hits land twice, follows the
+    numbers from the start of a room that somebody fights by hand. One from before these rules goes on without them."""
+    hero, _, wolf = wilds()
+    with server(standstill(program), WORKERS=2) as s, table():
+        ask = asker(s)
+        member(s, hero, hero)
+
+        def numbers(share, double):
+            change(GLANCING, share)
+            change(DOUBLE, double)
+
+        def fight(begun=lambda: None):
+            """The damage of the blows that hit in full, the damage of those that glanced, and the second hits of the hero."""
+            give(hero, vitality=40, speed=20, evasion=100)
+            put(hero, 10000, last=LATER)
+            sql(f"UPDATE players SET current_zone_id='{wolf[0]}',tutorial_step=0 WHERE id='{hero}'")
+            told = list(by_hand(ask, den(hero, wolf, "elite"), hero, begun))
+            crushed = [target for phases in told for deed in phases["mobActions"] if deed["actionId"] == "elite_crushing_blow" for target in deed["targets"]]
+            return *([target["damageTaken"] for target in crushed if target.get("glanced", False) == glanced] for glanced in (False, True)), \
+                sum(party(phases, hero)[1] for phases in told)
+
+        def plain(name, *begun):
+            whole, weak, second = fight(*begun)
+            assert whole and not weak and not second, (name, whole, weak, second)
+
+        plain("without the numbers")
+        numbers(0, 0.05)
+        whole, weak, second = fight(lambda: numbers(1, 0))
+        assert second and set(weak) == {1}, ("the numbers of its start", whole, weak, second)
+        plain("the next room")
+        numbers(0, 0.05)
+        plain("a room from before", lambda: sql("UPDATE rattle.room_fights SET state=state #- '{base,edge}'"))
 
 
 def raids(program):
@@ -356,7 +412,63 @@ def raids(program):
         assert second == 0 and critical < first, ("the next room", first, second, critical)
 
 
-TESTS = names, health, wells, finds, work, blows, raids
+def bosses(program):
+    """Against a world boss Luck and Speed count as anywhere else. Its own attacks miss whoever is nimble and hurt as much as their
+    number says. A storm can't be dodged, only weakened. Sign-up fills the pools of that moment."""
+    path = rounds.signup_path()
+    with server(standstill(program)) as s, table():
+        hero = rounds.login(s)[0]
+        number = iter(range(1, 65536))
+
+        def play(seed, turn=1, boss="Alpha Wolf"):
+            """One round of this hero alone, always from the same start: the pools, the damage done, the critical hits and the damage taken."""
+            sql(f"""DELETE FROM boss_participants;
+                    UPDATE boss_encounters SET mob_template_id=(SELECT id FROM mob_templates WHERE name='{boss}' AND is_boss),status='in_progress',
+                        current_hp=100000,max_hp=100000,boss_effects='[]',round_number={turn - 1},next_round_at=TIMESTAMP '2099-01-01'""")
+            put(hero, 10000, last=LATER)
+            n = next(number)
+            address = {"x-forwarded-for": f"192.0.{n >> 8}.{n & 255}"}
+            status, body, _ = s.ask("POST", path, hero, {}, headers=address)
+            assert status == 200 and body["participant"]["roundNumber"] == turn, (status, body)
+            sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01'")
+            status, after, _ = s.ask("GET", path.removesuffix("/signup"), hero, headers=address | {"x-request-id": seeded(seed * 99_991)})
+            assert status == 200, after
+            mine, = after["participants"]
+            return body["participant"]["currentStamina"], body["participant"]["currentMana"], mine["totalDamage"], mine["crits"], mine["damageAbsorbed"]
+
+        def some(*where):
+            """The same six rounds each time, so that only the numbers make a difference."""
+            return [play(seed, *where) for seed in range(1, 7)]
+
+        give(hero, vitality=80, luck=20, speed=20, spirit=10)
+        usual = some()
+        assert any(dealt for _, _, dealt, _, _ in usual) and not any(critical for *_, critical, _ in usual), usual
+        for name, key, value, right in (
+                ("the pools", WELLS, 6, lambda a, b: b == (a[0] + 60, a[1] + 60, *a[2:])),
+                ("critical hits", CRITICAL, 0.05, lambda a, b: b[3] == (a[2] > 0) and (b[2] > a[2] or a[2] == 0)),
+                ("second hits", DOUBLE, 0.05, lambda a, b: b[3] == 0 and (b[2] > a[2] or a[2] == 0)),
+                ("its strength", FURY, 10, lambda a, b: b[:4] == a[:4] and abs(b[4] - 10 * a[4]) <= 10),
+                ("no strength", FURY, 0, lambda a, b: b == (*a[:4], 1))):
+            change(key, value)
+            now = some()
+            assert all(map(right, usual, now)), (name, usual, now)
+            change(key, WORTH[key][0])
+
+        give(hero, vitality=20, evasion=140)
+        hurt = lambda *where: [taken for *_, taken in some(*where)]
+        storm = 3, "Ancient Spirit"
+        assert all(hurt()), "a boss missed"
+        change(MISSES, 1)
+        assert not all(hurt()), "no blow missed"
+        whole = hurt(*storm)
+        for share in (0.5, 0):
+            change(GLANCING, share)
+            left = [max(1, floor(blow * share)) for blow in whole]
+            now = hurt(*storm)
+            assert now != whole and all(blow in both for blow, both in zip(now, zip(whole, left))), ("the storm", share, whole, now)
+
+
+TESTS = names, health, wells, finds, work, blows, glancing, raids, bosses
 
 
 if __name__ == "__main__":

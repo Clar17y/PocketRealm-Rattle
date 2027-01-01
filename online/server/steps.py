@@ -290,8 +290,8 @@ def assignment(script, name):
 
 
 # These scripts name their cases in a list.
-LISTED = ("check.py", "people.py", "hall.py", "link.py", "shared_world.py", "shared_numbers.py", "shared_costs.py", "raid_sets.py", "repairs.py",
-          "beside.py")
+LISTED = ("check.py", "people.py", "hall.py", "link.py", "shared_world.py", "shared_numbers.py", "shared_costs.py", "raid_sets.py", "attributes.py",
+          "repairs.py", "beside.py")
 
 
 def trial_cases():

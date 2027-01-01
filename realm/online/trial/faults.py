@@ -172,6 +172,30 @@ CASES = {
         "twice_counted": ("shop", r"AssertionError\('bonuses beside those of the row'\)"),
         "unknown_gear": ("known", r"AssertionError\('15 unknown items'\)"),
     },
+    "attributes.py": {
+        "open_attributes": ("names", r"AssertionError\('a closed attribute took points'\)"),
+        "hidden_points": ("names", r"AssertionError\(\('the names', .*\)\)"),
+        "fixed_health": ("health", r"AssertionError\(\('the recovery', \{.*\}\)\)"),
+        "old_rest": ("health", r"AssertionError\(\('the health', 240, \d+, \{.*\}\)\)"),
+        "fixed_wells": ("wells", r"AssertionError\(\('the wells', 5, 0\.3, .*\)\)"),
+        "blind_finds": ("finds", r"AssertionError\(\('the finds', 1\.3\)\)"),
+        "blind_estimate": ("finds", r"AssertionError\(\('the estimate', 1\.3\)\)"),
+        "gear_luck": ("work", r"AssertionError\(\('the workshop', 0\.51, \['common'\]\)\)"),
+        "gear_gems": ("work", r"AssertionError\(\('the rock', 0\.49, \{.*\}\)\)"),
+        "gear_crit": ("blows", r"AssertionError\(\('a fight', \d+, \d+, \d+\)\)"),
+        "plain_training": ("blows", r"AssertionError\(\('training', \d+, 0, \d+\)\)"),
+        "plain_room": ("blows", r"AssertionError\(\('a room', \d+, 0, \d+\)\)"),
+        "one_sided": ("blows", r"AssertionError\(\('a friend', \d+, \d+, \d+\)\)"),
+        "plain_duel": ("blows", r"AssertionError\(\('Discord', \d+, 0, \d+\)\)"),
+        "sure_room": ("glancing", r"AssertionError\(\('the numbers of its start', \[.*\], \[\], \d+\)\)"),
+        "dry_signup": ("raids", r"AssertionError\(\('sign-up', \[\[340, \d+, \d+\]\]\)\)"),
+        "old_helpers": ("raids", r"AssertionError\(\('the helpers', \[\[200, 130, 80\]\]\)\)"),
+        "plain_raid": ("raids", r"AssertionError\(\('the first room', 0\.05, \d+, 0, \d+\)\)"),
+        "sure_raid": ("raids", r"AssertionError\(\('the spray', 0\.5, \d+, \{\(False, \d+\)\}\)\)"),
+        "plain_boss": ("bosses", r"AssertionError\(\('second hits', .*\)\)"),
+        "calm_boss": ("bosses", r"AssertionError\(\('its strength', .*\)\)"),
+        "sure_boss": ("bosses", r"AssertionError\('no blow missed'\)"),
+    },
     "beside.py": {
         "unchecked_seat": ("unanswered", r"AssertionError\(\('unchecked seat', 200, 800\)\)"),
         "wait_expiry": ("expiry", r"AssertionError\('kill waits behind expiry'\)"),
@@ -272,10 +296,40 @@ REPAIRS = {
     "parts/rounds/src/boss.rt": ("fixed_boss", READ, ORIGINAL),
 }
 
+# Each of these forgets one point, one number or one step of the rules for attributes and for the bonuses of gear.
+RULES = {
+    "parts/hero/src/profile.rt": [("open_attributes", "!rules.offers(name)", "false")],
+    "shared/growth/src/lib.rt": [("hidden_points", "points > 0 || rules.offers(name)", "rules.offers(name)")],
+    "shared/pools/src/lib.rt": [
+        ("fixed_health", "rules.maximum(level, vitality, gear)", "100 + 5 * vitality + gear"), ("old_rest", "rules.healing(maximum)", "None"),
+        ("fixed_wells", "numbers.rules().edge(stats.evasion, &extra)", "onlinegrowth::Rules::default().edge(stats.evasion, &extra)")],
+    "shared/fighters/src/load.rt": [("gear_crit", "rules.critical(e.crit_chance, p.attributes.luck, e.luck)", "rules.critical(e.crit_chance, 0, e.luck)")],
+    "shared/bag/src/bonus.rt": [("level_one", "t.required_level", "1"), ("twice_rolled", "left.is_empty()", "true")],
+    "parts/world/src/explore.rt": [("blind_finds", "prepared.progression.extra.perception", "0")],
+    "parts/world/src/estimate.rt": [("blind_estimate", "p.extra.perception", "0")],
+    "parts/world/src/mine.rt": [("gear_gems", "onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes.luck", "0")],
+    "parts/goods/src/make.rt": [("gear_luck", "growth::progression(tx, p)?.ok_or(Fault::BadRow)?.attributes.luck", "0")],
+    "parts/battle/src/training.rt": [("plain_training", READ, ORIGINAL)],
+    "parts/battle/src/session.rt": [
+        ("plain_room", "gifted(&base)?", "(onlinestats::plain(), MaybeNan::new(1.0))"), ("sure_room", "prep.rules.glancing", "1.0")],
+    "parts/people/src/duel.rt": [("one_sided", "[a.edge(), b.edge()]", "[a.edge(), onlinestats::plain()]")],
+    "parts/discord/member/src/duels.rt": [("plain_duel", READ, ORIGINAL)],
+    "parts/rounds/src/expedition.rt": [("dry_signup", "numbers.rules().edge(p.attributes.evasion, &p.extra).pool", "0")],
+    "parts/rounds/src/admin.rt": [("old_helpers", "numbers.rules().maximum(bot_level as u32, 20, 0)", "200")],
+    "parts/rounds/src/raid_stats.rt": [
+        ("plain_raid", "MaybeNan::new(f64::from(sets.double) / 100.0) + p.edge().double", "MaybeNan::new(f64::from(sets.double) / 100.0)")],
+    "parts/rounds/src/raid.rt": [("sure_raid", "numbers.rules().glancing", "1.0")],
+    "parts/rounds/src/boss_resolve.rt": [
+        ("plain_boss", "fighter.gifted(rules.edge(pools.evasion, &profile.extra))", "fighter"), ("calm_boss", "rules.bossed(foe.low)", "foe.low"),
+        ("sure_boss", "rules.boss_misses", "false")],
+}
+
 
 def change(path, text):
     if path in REPAIRS:
         fault, old, new = REPAIRS[path]
+        text = either(text, fault, old, new)
+    for fault, old, new in RULES.get(path, ()):
         text = either(text, fault, old, new)
     if path == "app/src/settings.rt":
         return either(text, "solo_setting", '(sharing || *key != "REDIS_URL") && close(&upper, key)', "close(&upper, key)")
@@ -330,9 +384,6 @@ def change(path, text):
             text = replace(text, quest, f'if !({switch("idle_quests")} && {beaten}) {{ {quest} }}')
         notice = "onlinenews::notify_player(tx, target, onlinenews::Notice::Attack(bout.name))?;"
         return replace(text, notice, f'if !({switch("unheard_loser")} && {beaten}) {{ {notice} }}')
-    if path == "shared/bag/src/bonus.rt":
-        text = either(text, "level_one", "t.required_level", "1")
-        return replace(text, "if left.is_empty()", f'if left.is_empty() || {switch("twice_rolled")}')
     if path == "parts/world/src/cache.rt":
         text = replace(text, "&t, picks,", f'&t, if {switch("plain_gear")} {{ 0 }} else if {switch("epic_rolls")} {{ 3 }} else {{ picks }},')
         text = replace(text, "tx.ask(&sql,", f'tx.ask(&(if {switch("last_recipe")} {{ sql.replace("r.ctid", "r.ctid DESC") }} '
