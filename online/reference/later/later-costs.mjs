@@ -39,9 +39,12 @@ export default async function ({ db, users, call, refuse, now }) {
   // The server keeps what it reads for ten seconds, and here the clock stands still. So the numbers come first.
   await db.gameNumber.createMany({ data: Object.entries(NUMBERS).map(([key, value]) =>
     ({ key, value, lowest: 0, highest: 10000, whole: value >= 1, note: 'Trial' })) })
-  // The original's spar looks for the player's id in the columns of the accounts. So both get such an account.
+  // This version's spar looks for the player's id in the columns of the accounts, and a later one for the player who is active in
+  // the friend's account. So both get an account that fits both.
   for (const user of [a, b]) {
-    await db.account.create({ data: { id: user.id, email: user.username + '@example.invalid', passwordHash: 'synthetic', emailVerified: true } })
+    await db.account.update({ where: { id: user.accountId }, data: { activePlayerId: null } })
+    await db.account.create({ data: { id: user.id, email: user.username + '@example.invalid', passwordHash: 'synthetic', emailVerified: true,
+      activePlayerId: user.id } })
     await db.player.update({ where: { id: user.id }, data: { accountId: user.id } })
   }
   await db.player.updateMany({ where: { id: { in: [a.id, b.id, d.id] } }, data: {

@@ -37,6 +37,11 @@ CASES = {
         "link": ("registration", r"AssertionError\(500\)"),
         "unpaid_win": ("guild_credit", r"AssertionError\(\[\['0'\], \['1'\]\]\)"),
         "idle_quests": ("guild_credit", r"AssertionError\(\('quests', 2, .*\)\)"),
+        "player_friend": ("duel_partners", r"AssertionError\(\('recovering', \(404, 'NOT_FOUND', 'Friendship not found'\)\)\)"),
+        "bare_gear": ("duel_partners", r"AssertionError\(\('a broken item', \('Trial144', \{\}\)\)\)"),
+        "unplanned_friend": ("duel_partners", r"AssertionError\(\[\['0'\]\]\)"),
+        "stored_order": ("ranks", r"AssertionError\(\('the list', \[0, 1, 2\]\)\)"),
+        "own_target": ("ranks", r"AssertionError\(\('the jump', 'encounter-mob-1'\)\)"),
     },
     "payments.py": {
         "lost_grant": ("farewell", r"AssertionError\('lost grant during shutdown'\)"),
@@ -314,7 +319,15 @@ def change(path, text):
             text = replace(text, place + most, f'{place}if {switch(fault)} {{ hp.max as i32 }} else {{ {most} }}')
         text = either(text, "fixed_raid", "numbers.cost(onlinenumbers::Cost::Raid)", f"{ORIGINAL}.cost(onlinenumbers::Cost::Raid)")
         return either(text, "first_level", "numbers.least_level(e.tier as u32)", f"{ORIGINAL}.least_level(e.tier as u32)")
+    if path == "parts/people/src/friends.rt":
+        # Before the repair a spar looked for the player's own ID among the accounts of the friendship.
+        ask = "let rows = tx.ask(SELECT_FRIEND,"
+        text = replace(text, ask, f'let actor_acc = if {switch("player_friend")} {{ actor_id.to_string() }} else {{ actor_acc }};\n    {ask}')
+        query = text.split("const SELECT_PLAYER_EQUIPMENT: &str = ", 1)[1].split(";", 1)[0]
+        whole = replace(query, "i.id = pe.item_id", "i.id = pe.item_id AND i.current_durability > 0")
+        return replace(text, "tx.ask(SELECT_PLAYER_EQUIPMENT,", f'tx.ask(if {switch("bare_gear")} {{ {whole} }} else {{ SELECT_PLAYER_EQUIPMENT }},')
     if path == "parts/people/src/duel.rt":
+        text = either(text, "unplanned_friend", "!tx.players.contains(&friend.id)", "false")
         for fault, deed in (("fixed_spar", "Spar"), ("fixed_scout", "Scout")):
             text = either(text, fault, f"{READ}.cost(Cost::{deed})", f"{ORIGINAL}.cost(Cost::{deed})")
         text = replace(text, f"let numbers = {READ};", f'let numbers = if {switch("fixed_challenge")} {{ {ORIGINAL} }} else {{ {READ} }};')
@@ -382,8 +395,12 @@ def change(path, text):
     if path == "parts/battle/src/lib.rt":
         return either(text, "whole_fight", "onlinelink::sample(store, &key)",
                       'store.ask(&[b"GET", key.as_bytes()], onlinelink::PATIENCE)')
+    if path == "parts/battle/src/rounds.rt":
+        return either(text, "own_target", 'text(target, "mobId")?', 'text(m, "mobId")?')
     if path == "parts/battle/src/sites.rt":
         text = either(text, "fixed_list", READ, ORIGINAL)
+        text = either(text, "stored_order", "onlineground::living(&state.mobs, row.current_room)",
+                      "state.mobs.iter().filter(|m| m.room == row.current_room && m.status == Status::Alive).collect::<Vec<_>>()")
         return either(text, "abandon_other", "release(tx, player, id)?", "lockout(tx, player, None)?")
     if path == "parts/battle/src/rooms.rt":
         text = either(text, "fixed_room", READ, ORIGINAL)
@@ -532,16 +549,19 @@ def repairs():
         awards_kept.seed()
         awards_kept.fallback(program)
 
-    def tick_sources(program):
-        battle.prepare()
-        with server(standstill(program)) as s:
-            battle.tick_sources(s)
+    def fight(test):
+        def run(program):
+            battle.prepare()
+            with server(standstill(program)) as s:
+                test(s)
+        return fresh(run)
 
     def saved_balance(program):
         with server(standstill(program)) as s:
             hero.saved_balance(s)
 
-    run_tests({"unarmed": fresh(people.unarmed), "guild_credit": fresh(people.guild_credit), "tick_sources": fresh(tick_sources),
+    run_tests({"unarmed": fresh(people.unarmed), "guild_credit": fresh(people.guild_credit), "duel_partners": fresh(people.duel_partners),
+               "tick_sources": fight(battle.tick_sources), "ranks": fight(battle.ranks),
                "negative_xp": fresh(lambda p: world.negative_xp(standstill(p))),
                "saved_balance": fresh(saved_balance), "fallback": fresh(fallback), "registration": fresh(entry.refused_letter)})
 

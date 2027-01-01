@@ -38,8 +38,9 @@ The immediate reply keeps full precision.
 List sites after decay. Each filter keeps the first occurrence of each ID, then sorts by name.
 Filters and results scan sites separately. Each scan fetches labels per surviving site.
 Sites appear newest first with ties in database order. The `danger` sort then puts sites with more living enemies first.
-Decay and the room preview keep slot order. The next enemy and the party entering combat use role order
-(ordinary, elite, mini-boss), then slot. A target still names its original slot. After a chest grant the
+Decay keeps slot order. The next enemy, the room preview and the party entering combat use role order
+(ordinary, elite, mini-boss), then slot. So the website shows the enemies where they will stand. The original lists the preview
+in slot order, and a later version of it like here. A target still names its original slot. After a chest grant the
 locked site is deleted by player and site ID, even if decay changed its occupants.
 Starting manual play resumes a stored room or snapshots its party,
 equipment, guild combat bonuses, pools, supplies and the price of each enemy (`turnCost`). A room that an older version
@@ -133,6 +134,9 @@ Expedition monsters use roster entry `0` with their own stats. Room sessions sav
 included keep the catalogue values and event marks they started with.
 The kernel must support the gear, effects and consumables.
 The log of a room names the shortage behind an exhausted action and what a potion without healing does.
+If a blow misses, each enemy that it jumps to has its ID in `targetMobId`, like the first target. Several enemies can have
+the same name. The original leaves the ID out, and a later version has it. It is stored with the fight and with its history.
+A room that an older server has stored keeps its first rounds without it, and an older server can go on with a room that has it.
 In ordinary combat the defence scroll is applied
 after the guild bonus rounds. The kernel shares one multiplier for physical and magical defence. While
 a scroll raises armour this can also raise magical defence, unlike the original. Practice has no scrolls.

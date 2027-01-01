@@ -1,7 +1,7 @@
 """Check full replay logs against a closed list of exact differences."""
 
 import argparse
-from collections import Counter, defaultdict
+from collections import ChainMap, Counter, defaultdict
 import hashlib
 import json
 from pathlib import Path
@@ -84,6 +84,7 @@ def references(value, ids):
 
 
 def observation(row, generated=None):
+    """Under the name of a suite `generated` has the rows of its earlier steps. A later one can show them, for example a letter."""
     field = {key: row[key] for key in ("table", "primaryKey") if key in row}
     for key in ("expected", "actual"):
         if key not in row:
@@ -98,7 +99,7 @@ def observation(row, generated=None):
             operation = "insert" if before is None else "delete" if after is None else "update"
             field[operation] = value["table"]
         if key == "actual" and generated:
-            value = references(value, generated.get((row["suite"], row["case"]), {}))
+            value = references(value, ChainMap(generated.get((row["suite"], row["case"]), {}), generated.get(row["suite"], {})))
         field[key] = compact(value)
     return field
 
@@ -164,11 +165,15 @@ def add(result, group, field):
 ROW = re.compile(r"^(/(?:late/)?rows/)\d+(?=/|$)")
 
 
+def root(step):
+    return "/" + step.replace("~", "~0").replace("/", "~1")
+
+
 def difference(row, generated=None, target=None):
     if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k] for k in ("suite", "case", "path")):
         raise ValueError("missing suite, case or path in replay")
     step = row["case"]
-    prefix = "/" + step.replace("~", "~0").replace("/", "~1")
+    prefix = root(step)
     # The initial socket messages have no step prefix. Late changes still use /opening/late.
     path = row["path"]
     if path.startswith(prefix + "/") and not connection(step, path[len(prefix):]):
@@ -182,10 +187,11 @@ def difference(row, generated=None, target=None):
     return signature(row["suite"], step, field)
 
 
-def match_rows(step, rows, expected, ids):
-    """Try a bijection of whole row positions within one step, phase and table."""
+def match_rows(step, rows, expected, generated):
+    """Try a bijection of whole row positions within one step, phase and table. It gives the named place of each new ID."""
+    ids = generated.get(step, {})
     if len(rows) != len(expected):
-        return False
+        return None
     blocks = defaultdict(list)
     pools = {}
     slots = defaultdict(set)
@@ -200,7 +206,7 @@ def match_rows(step, rows, expected, ids):
         source = match[0]
         pool = match[1], table
         if pools.setdefault(source, pool) != pool:
-            return False
+            return None
         slots[pool].add(source)
         blocks[source].append(row)
 
@@ -208,12 +214,13 @@ def match_rows(step, rows, expected, ids):
     # is valid only if all references (including replies) agree with it.
     inserts = {path: identity for identity, path in ids.items()}
     if len(inserts) != len(ids):
-        return False
+        return None
     # Check independent inserts immediately to prune the search.
     dependencies = {source: ids.keys() & set(UUID4.findall(json.dumps(blocks[source])))
                     for source in inserts}
     order = sorted(blocks, key=lambda source: len(dependencies[source]) if source in inserts else len(ids) + 1)
     bound = {}
+    places = ChainMap({step: bound}, generated)
 
     def assign(index, pending, remaining):
         if index == len(order):
@@ -230,7 +237,7 @@ def match_rows(step, rows, expected, ids):
                 ready, deferred = fields, pending
             else:
                 ready, deferred = [], pending + fields
-            items = {difference(row, {step: bound}, dest) for row, dest in ready}
+            items = {difference(row, places, dest) for row, dest in ready}
             choices.remove(target)
             if len(items) == len(ready) and items <= remaining and assign(index + 1, deferred, remaining - items):
                 return True
@@ -239,7 +246,7 @@ def match_rows(step, rows, expected, ids):
             choices.add(target)
         return False
 
-    return assign(0, fixed, expected)
+    return bound if assign(0, fixed, expected) else None
 
 
 def check(lines, groups):
@@ -264,10 +271,9 @@ def check(lines, groups):
     generated = generated_ids(rows)
     by_step = defaultdict(list)
     for row in rows:
-        item = difference(row, generated)
-        by_step[item[:2]].append((row, item))
-        counts[item[0]] += 1
-        cases.setdefault(item[0], set()).add(item[1])
+        by_step[row["suite"], row["case"]].append(row)
+        counts[row["suite"]] += 1
+        cases.setdefault(row["suite"], set()).add(row["case"])
     if not totals or counts.keys() - totals.keys():
         raise ValueError("missing replay summary")
     for suite, (steps, fields, changed) in totals.items():
@@ -277,12 +283,17 @@ def check(lines, groups):
             raise ValueError(f"incomplete or inconsistent results for {suite}")
     needed = {item for item in expected if item[0] in totals}
     for step, fields in by_step.items():
+        fields = [(row, difference(row, generated)) for row in fields]
         items = [item for _, item in fields]
+        places = generated.get(step, {})
         if any(item not in needed for item in items):
             wanted = {item for item in needed if item[:2] == step}
-            if match_rows(step, fields, wanted, generated.get(step, {})):
-                items = wanted
+            matched = match_rows(step, fields, wanted, generated)
+            if matched is not None:
+                items, places = wanted, matched
         found.update(items)
+        for identity, place in places.items():
+            generated.setdefault(step[0], {}).setdefault(identity, root(step[1]) + place)
     errors = []
     for item, count in found.items():
         if item not in needed:

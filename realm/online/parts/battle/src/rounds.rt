@@ -220,8 +220,8 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
             let mut cascade = Vec::new();
             for jump in row.strikes.iter().filter(|s| s.jumped) {
                 let target = member(base, jump.foe)?;
-                let mut attempt = object! { "targetMobName": text(target, "display")?, "hit": jump.landed,
-                    "attackerHitScore": jump.aim.score, "defenderAvoidScore": jump.aim.avoid,
+                let mut attempt = object! { "targetMobId": text(target, "mobId")?, "targetMobName": text(target, "display")?,
+                    "hit": jump.landed, "attackerHitScore": jump.aim.score, "defenderAvoidScore": jump.aim.avoid,
                     "hitChance": real(jump.aim.chance()), "hitRollValue": real(wilds::draw(jump.aim.word.ok_or(Fault::BadRow)?)) };
                 if jump.landed {
                     for entry in [&mut attack, &mut attempt] {
@@ -379,6 +379,30 @@ mod tests {
         }
         let flag = |value| Some(Json::Flag(value));
         assert_eq!(moves, [("trash_heavy_blow".to_string(), flag(true), flag(true)), ("staggered".to_string(), flag(false), None)]);
+    }
+
+    #[test]
+    fn a_missed_blow_names_every_enemy_that_it_jumps_to() {
+        let mut base = fixture(0);
+        let party = (0..3u32).map(|slot| {
+            let mut mouse = list(&base, "party").unwrap().first().unwrap().clone();
+            put(&mut mouse, "mobId", format!("encounter-mob-{slot}"));
+            mouse
+        }).collect::<Vec<_>>();
+        put(&mut base, "party", party);
+        // All three have the same name, so only the id tells which one was hit. Most blows hit, so two misses are rare.
+        let jumps = (0..4000).find_map(|seed| {
+            let mut room = Room::open(base.clone(), seed, true).unwrap();
+            siteplay::round(&mut room.fight, &rotations::plain(0), 2).unwrap();
+            let log = journal(&room.base, &room.fight, room.fight.log.first().unwrap(), 3, "").unwrap();
+            let attack = list(log.get("phases").unwrap(), "playerAttacks").unwrap().first().unwrap().clone();
+            assert_eq!(text(&attack, "targetMobId").unwrap(), "encounter-mob-1");
+            let jumps = attack.get("splashCascade").map(|_| list(&attack, "splashCascade").unwrap().to_vec())?;
+            (jumps.len() == 2).then_some(jumps)
+        }).unwrap();
+        let named = |key| jumps.iter().map(|j| text(j, key).unwrap()).collect::<Vec<_>>();
+        assert_eq!(named("targetMobId"), ["encounter-mob-0", "encounter-mob-2"]);
+        assert_eq!(named("targetMobName"), ["Tough Elite Field Mouse"; 2]);
     }
 
     #[test]

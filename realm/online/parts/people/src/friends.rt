@@ -7,7 +7,7 @@ use friends as rules;
 pub(crate) use rules::{ACCEPT, DECLINE, REMOVE};
 use json::{Json, object};
 use onlinenews::{escape_like, fresh_uuid, is_online, player_account};
-use onlineparts::json;
+use onlineparts::{json, refused};
 use onlineturns::iso;
 use onlineworks::{Done, Fault, Tx, Work};
 use std::collections::BTreeMap;
@@ -59,7 +59,7 @@ const LIST_OUTGOING_SQL: &str = "SELECT f.id, p.id, p.username, p.character_leve
     WHERE f.sender_id = $1::text AND f.status = 'pending' \
     ORDER BY f.created_at DESC";
 
-const SELECT_FRIEND_PROFILE: &str = "SELECT p.id, p.username, p.character_level \
+const SELECT_FRIEND: &str = "SELECT p.id, p.username, p.character_level \
     FROM friendships f \
     JOIN accounts a ON a.id = CASE WHEN f.sender_id = $2::text THEN f.receiver_id ELSE f.sender_id END \
     JOIN players p ON p.id = a.active_player_id \
@@ -248,25 +248,38 @@ pub(crate) fn outgoing_requests(tx: &mut Tx<'_>, actor_id: &str, req: &str) -> W
     list_requests(tx, actor_id, LIST_OUTGOING_SQL, req)
 }
 
-pub(crate) fn friend_profile(tx: &mut Tx<'_>, actor_id: &str, friendship_id: &str, req: &str) -> Work<Done> {
-    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
-    let rows = tx.ask(SELECT_FRIEND_PROFILE, &[&friendship_id, &actor_acc])?;
-    let Some(row) = rows.get(0) else {
-        return Ok(err_done(req, 404, "NOT_FOUND", "Friendship not found"));
-    };
-    let friend_id = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?.to_string();
-    let username = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?.to_string();
-    let level = row.get_i32(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+/// The character that a friend plays. The friendship itself is between the two accounts.
+pub(crate) struct Friend { pub id: String, pub name: String, pub level: i32 }
 
-    let eq_rows = tx.ask(SELECT_PLAYER_EQUIPMENT, &[&friend_id])?;
-    let mut equipped: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
-    for i in 0..eq_rows.len() {
-        let eq = eq_rows.get(i).ok_or(Fault::BadRow)?;
-        let slot = eq.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?.to_string();
-        let name = eq.get_text(1).map_err(|_| Fault::BadRow)?.map(String::from);
-        let rarity = eq.get_text(2).map_err(|_| Fault::BadRow)?.map(String::from);
-        equipped.insert(slot, (name, rarity));
+pub(crate) fn friend(tx: &mut Tx<'_>, actor_id: &str, friendship_id: &str) -> Work<Result<Friend, api::Refusal>> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else {
+        return Ok(Err(api::refusal(404, "NOT_FOUND", "Player not found")));
+    };
+    let rows = tx.ask(SELECT_FRIEND, &[&friendship_id, &actor_acc])?;
+    let Some(row) = rows.get(0) else {
+        return Ok(Err(api::refusal(404, "NOT_FOUND", "Friendship not found")));
+    };
+    Ok(Ok(Friend {
+        id: rowbase::text(row, 0)?.ok_or(Fault::BadRow)?,
+        name: rowbase::text(row, 1)?.ok_or(Fault::BadRow)?,
+        level: rowbase::int(row, 2)?.ok_or(Fault::BadRow)?,
+    }))
+}
+
+/// The name and the rarity of the item in each slot. An empty slot has neither.
+pub(crate) fn worn(tx: &mut Tx<'_>, player: &str) -> Work<BTreeMap<String, (Option<String>, Option<String>)>> {
+    let rows = tx.ask(SELECT_PLAYER_EQUIPMENT, &[&player])?;
+    let mut worn = BTreeMap::new();
+    for i in 0..rows.len() {
+        let row = rows.get(i).ok_or(Fault::BadRow)?;
+        worn.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, (rowbase::text(row, 1)?, rowbase::text(row, 2)?));
     }
+    Ok(worn)
+}
+
+pub(crate) fn friend_profile(tx: &mut Tx<'_>, actor_id: &str, friendship_id: &str, req: &str) -> Work<Done> {
+    let friend = match friend(tx, actor_id, friendship_id)? { Ok(f) => f, Err(r) => return Ok(refused(&r, req)) };
+    let equipped = worn(tx, &friend.id)?;
     let mut slots = Vec::new();
     for slot in onlinegear::ALL_SLOTS.into_iter().filter(|&s| s != "backpack") {
         let (name, rarity) = equipped.get(slot).cloned().unwrap_or((None, None));
@@ -278,10 +291,10 @@ pub(crate) fn friend_profile(tx: &mut Tx<'_>, actor_id: &str, friendship_id: &st
     }
     Ok(json(200, &object! {
         "profile": object! {
-            "playerId": friend_id.as_str(),
-            "username": username,
-            "characterLevel": f64::from(level),
-            "isOnline": is_online(&friend_id),
+            "playerId": friend.id.as_str(),
+            "username": friend.name.as_str(),
+            "characterLevel": f64::from(friend.level),
+            "isOnline": is_online(&friend.id),
             "equipment": Json::List(slots)
         }
     }))

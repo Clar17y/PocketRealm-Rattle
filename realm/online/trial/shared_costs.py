@@ -9,7 +9,7 @@ import time
 from uuid import uuid4
 
 import battle
-from check import dice, player, put, run_tests, seeded, server, sql, standstill, token, turns
+from check import dice, player, put, run_tests, seeded, server, sql, standstill, turns
 from faults import fresh_players
 import rounds
 from shared_numbers import COSTS, change, launch, member, refusal, table
@@ -134,12 +134,11 @@ def duels(program):
     a, b = player(141), player(142)
     friends = str(uuid4())
     opponents(a, b)
-    sql(f"""UPDATE accounts SET id=p.id FROM players p WHERE p.account_id=accounts.id AND p.id IN ('{a}','{b}');
-            INSERT INTO friendships(id,sender_id,receiver_id,status,accepted_at) VALUES ('{friends}','{a}','{b}','accepted',now())""")
+    sql(f"""UPDATE accounts SET active_player_id='{b}' WHERE id='account-142';
+            INSERT INTO friendships(id,sender_id,receiver_id,status,accepted_at)
+                VALUES ('{friends}','account-141','account-142','accepted',now())""")
     with server(standstill(program)) as s, table():
         post = ask_arena(s)
-        for who in (a, b):
-            s.tokens[who] = token(who, accountId=who)
         for prices in ((210, 120, 620, 310), (1, 1, 1, 1), (10000, 10000, 10000, 10000)):
             for key, price in zip((SPAR, SCOUT, CHALLENGE, REVENGE), prices):
                 change(key, price)

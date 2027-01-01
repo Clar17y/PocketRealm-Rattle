@@ -230,6 +230,7 @@ def render(base, records):
               "CONTROLS": ", ".join(f"{len(plan[k])} by `{k}`" for k in sorted(plan) if k.endswith(".py")),
               "STEPS": sum(s["steps"] for s in base["suites"].values()),
               "FIELDS": base["fields"], "CHANGED": base["changed"],
+              "LATER_FIELDS": sum(len(g["fields"]) for g in expected() if g["suite"] in base["later"]),
               "NAMES": table(expected()), "CAPACITY": base["capacity"],
               "WORLD": f"{base['world']:,}", "SEASON": f"{base['season']:,}",
               "SCALE": ", ".join(f"{r['summary_ms']:,} ms at {r['characters']:,}" for r in base["scale"]),
@@ -265,6 +266,8 @@ def render(base, records):
                       BUSY=core["asked"] - core["saved"],
                       EQUAL=sum(data["replay"][name]["steps"] - data["replay"][name]["changed"] for name in base["suites"]),
                       LATER_STEPS=sum(data["replay"][name]["steps"] for name in base["later"]),
+                      LATER_EQUAL=sum(data["replay"][name]["steps"] - data["replay"][name]["changed"] for name in base["later"]),
+                      LATER_NAMED=sum(data["replay"][name]["changed"] for name in base["later"]),
                       STORM=", ".join(f"{s['players']} players made {s['requests']} requests (slowest {s['maximum']} s)"
                                      for s in trial["storm"]),
                       WEEKLY=max(trial["scale"][-2]["weekly_seconds"]), MERGE=max(p["seconds"] for p in trial["merge"]),

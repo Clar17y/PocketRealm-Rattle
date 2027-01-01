@@ -134,7 +134,7 @@ No request writes such rows. They can come from an import or from a host's own S
   [auth:315](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/auth.test.ts#L315)
 - **Rattle.** 38. If the XP of one fighter can't be saved, both stop paying. The original keeps the defeat and the rewards given so far. Here everything is undone and the round is tried again.
   [bossLootService:206](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/bossLootService.test.ts#L206)
-- **Rattle.** 39. If the letter about a friendly fight can't be saved, the original keeps the 200 turns. Here the player gets them back with a 500. Such a fight only starts if the IDs of the players are also those of accounts.
+- **Rattle.** 39. If the letter about a friendly fight can't be saved, the original keeps the 200 turns. Here the player gets them back with a 500. In this version such a fight only started if the IDs of the players were also those of accounts. [Now all friends can spar](../../realm/online/REPAIRS.md#friends-can-spar).
   [sparService:137](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/sparService.test.ts#L137), [sparService:148](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/sparService.test.ts#L148), [friendMailService:417](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/friendMailService.test.ts#L417)
 
 ### Only in logs and statistics of the host
