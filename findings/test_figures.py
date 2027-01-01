@@ -89,8 +89,22 @@ class Report(unittest.TestCase):
         with mock.patch.object(figures, "last_server_release", return_value={**saved, **dict.fromkeys(names, 7), "ranking_week_s": 8}):
             found = figures.cited()
             self.assertEqual({found[name] for name in names}, {7})
-            self.assertEqual(found["bot_steps"] + found["routes"], 7 + saved["routes"])
+            self.assertEqual((found["bot_steps"], found["routes"]), (7, saved["routes"]))
             self.assertEqual(figures.rankings()["ranking_week_s"], 8)
+
+    def test_only_a_draft_keeps_them(self):
+        check = (figures.ROOT / "online/server/check.py").read_text(encoding="utf-8")
+        for status, keeps in (("Draft. The release check has not run.", True), ("The complete run matched the listed exceptions.", False)):
+            self.assertIn(status, check, "the report begins with other words now")
+            with tempfile.TemporaryDirectory() as folder, mock.patch.object(figures, "ROOT", Path(folder)):
+                report = Path(folder) / figures.SERVER_REPORT
+                report.parent.mkdir(parents=True)
+                report.write_text(f"# Title\n\n**{status}**\n", encoding="utf-8")
+                self.assertEqual(bool(figures.last_server_release()), keeps, status)
+
+    def test_the_page_says_when_it_keeps_them(self):
+        text = (HERE / "SERVER.md").read_text(encoding="utf-8")
+        self.assertEqual("**The report is a draft at the moment.**" in text, bool(figures.last_server_release()))
 
     def test_missing_numbers_are_filled_in(self):
         text = figures.fill("?<!--=releases--> releases, 1<!--=game_clauses--> clauses, 5 more", {"releases": 30, "game_clauses": 1569})
