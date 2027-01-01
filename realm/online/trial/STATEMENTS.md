@@ -10,6 +10,9 @@ one HP in the recorded danger zone. The rounds add seeded bots in ID order.
 The boss survives the first round. Chat measures a send through receipt of the live message.
 The database also has the [shared numbers](../numbers.sql). Two statements read them, for a fight, a room, a trip, gathering, a journey,
 putting gear on, a place at a boss and a round of a raid.
+It has the two tables for the [reactions and targets of templates](../ANNOUNCED.md), too. The server looks for them with one statement
+before the first measured request. From then on they cost none, because it reads a template with both at once. Without these tables
+it would look again for every template.
 
 The server connection requests PostgreSQL's statement log with parameter values disabled.
 Count executions, including transaction control, and check against completions. A rejected
@@ -27,18 +30,18 @@ to find the viewer's place and reads the viewer's crown counts separately.
 | Request | Statements | After lock | Rows read |
 |---|---:|---:|---:|
 | bootstrap | 32 | 0 | 619 |
-| explore | 90 | 88 | 227 |
-| won fight | 61 | 59 | 91 |
-| lost fight | 64 | 62 | 92 |
-| room | 48 | 46 | 78 |
-| clear site | 64 | 62 | 96 |
+| explore | 89 | 87 | 222 |
+| won fight | 59 | 57 | 88 |
+| lost fight | 63 | 61 | 91 |
+| room | 54 | 52 | 84 |
+| clear site | 67 | 65 | 101 |
 | gather | 60 | 58 | 202 |
 | craft | 60 | 58 | 58 |
 | repair | 12 | 10 | 6 |
 | equip | 17 | 15 | 57 |
 | buy | 11 | 9 | 9 |
 | quest board | 4 | 0 | 5 |
-| travel | 76 | 74 | 189 |
+| travel | 78 | 76 | 197 |
 | guild | 5 | 0 | 3 |
 | contribute | 14 | 12 | 23 |
 | boss signup | 22 | 20 | 38 |
@@ -56,7 +59,7 @@ The [hosting trial](../../../online/server/near.py) runs in another fresh databa
 Nagle's algorithm on both sides of the measuring proxy. It repeats boss 40 as a cross-check.
 In the renewed rounds every fighter survives and automatically pays for a place in the next round.
 The 64-member expedition clears the first room in one forced round, including its rewards.
-The rounds and the expedition find the shared numbers in their database, the merge does not need them.
+The rounds and the expedition find the shared numbers and the tables of the templates in their database, the merge needs neither.
 These are samples of particular fights. The counts depend on the outcome.
 
 The merge starts with an evaluated season. Each seasonal character has a permanent recipient,

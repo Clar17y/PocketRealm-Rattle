@@ -127,7 +127,7 @@
     }
   },
   "capacity": 64,
-  "changed": 109,
+  "changed": 187,
   "client": {
     "commit": "f9cd6f89d1423695806cc7320c71807d98fb471c",
     "files": 77,
@@ -144,20 +144,34 @@
       "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
     }
   },
-  "differences": "239b9bdb099d5f1cc85b5148be932bd6065427ee5565ef00c0097c9b22689b3b",
-  "fields": 1443,
+  "differences": "7fc01ab4e695644723faa154cb15fabebf583de00cd8dd4507419cc854469ebc",
+  "fields": 1637,
   "later": {
+    "later-announced": {
+      "sha256": "8339930cd42656c7aab74ded6f5a309b871acd0643dc0918e0728fb63bc621d5",
+      "steps": 146
+    },
     "later-costs": {
-      "sha256": "7718ac7c73fd25df05493d6ed7f72e80e10e77a89f984bcb3560a1c94869d3ed",
+      "sha256": "15400084ec7dc3da8eb250d6fe46e1462bab38ca1f60e21ede9133c388d19610",
       "steps": 42
     },
     "later-raid-sets": {
-      "sha256": "9045ba3fefd89f386fe471dbefddc9fee327d76c40d8a0cb3064ca18f3b0908c",
+      "sha256": "c988117db20220947fb7548e89f4fbfe303e21dc63bb959871d50a1da87160d1",
       "steps": 53
     }
   },
   "observations": "954e4812a058f8fa3d9c1ae03642a27258f862d58fa8665102209007d9b07f3a",
   "plan": {
+    "announced.py": {
+      "blind_parts": "update",
+      "deaf_hand": "rooms",
+      "high_threshold": "rooms",
+      "late_rules": "update",
+      "lost_reactions": "saved",
+      "old_hunt": "single",
+      "one_part_right": "rights",
+      "silent_loss": "update"
+    },
     "beside.py": {
       "abandon_other": "stray_site",
       "any_round": "boss",
@@ -216,13 +230,18 @@
     },
     "faults.py": {
       "balance": "saved_balance",
+      "bare_gear": "duel_partners",
       "expired": "fallback",
       "idle_quests": "guild_credit",
       "link": "registration",
+      "own_target": "ranks",
+      "player_friend": "duel_partners",
       "reward": "negative_xp",
+      "stored_order": "ranks",
       "tick": "tick_sources",
       "unarmed": "unarmed",
-      "unpaid_win": "guild_credit"
+      "unpaid_win": "guild_credit",
+      "unplanned_friend": "duel_partners"
     },
     "harmless": [
       "app/src/lib.rt",
@@ -304,6 +323,8 @@
       "shared/news/pure/src/lib.rt",
       "shared/news/src/lib.rt",
       "shared/numbers/src/lib.rt",
+      "shared/plans/examples/src/lib.rt",
+      "shared/plans/src/lib.rt",
       "shared/pools/src/lib.rt",
       "shared/progress/src/lib.rt",
       "shared/progress/trials/src/main.rt",
@@ -1405,7 +1426,7 @@
     },
     "walk-fights-1": {
       "requests": 300,
-      "sha256": "a39a60fba7c4afb61240f2702cf0090c3df0400980384fb6ccfff2179fa1df42",
+      "sha256": "e03a13d9724801dec02e3b76704a4f1ea9d8c96049602c89a9df136639e61cc6",
       "steps": 300
     },
     "walk-fights-5": {
@@ -1444,7 +1465,7 @@
       "steps": 301
     }
   },
-  "template": "ae9508778fb31dcfdb8d8503941f9ad2885e78d157b5e16e5282cd2839a43619",
+  "template": "644eb103aa976cdf3fa1608568411ab842e95f16d12913945c5971eaeb4ab5a0",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000
