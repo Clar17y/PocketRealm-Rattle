@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import { createCopperNode, draws, stateFixtures } from '../fixtures.mjs'
 
-const option = (key, outcomes, more) => ({ key, label: key, ...more, outcomes: [outcomes].flat().map((outcome, n, all) =>
-  ({ chance: 100 / all.length, text: `${key} ${n}`, ...outcome })) })
+const option = (key, outcomes, more) => ({ key, label: key, ...more, outcomes: [outcomes].flat().map((outcome, n) =>
+  ({ chance: 100, text: `${key} ${n}`, ...outcome })) })
 const TOLL = [
   option('gold', { gold: 200 }, { cost: { gold: 60 } }),
   option('turns', { turns: 70 }, { cost: { turns: 30 }, later: true }),
   option('hurt', { health: -0.35 }), option('dying', { health: -1 }), option('healed', { health: 1 }),
   option('hoard', { cache: true }), option('camp', { camp: 'Spiders' }), option('nobody', { camp: 'Wolves' }),
-  option('coin', [{ gold: 1 }, { turns: 2 }, { health: -0.01 }, { cache: true }]),
+  option('coin', [{ chance: 15, gold: 1 }, { chance: 20, turns: 2 }, { chance: 30, health: -0.01 }, { chance: 35, cache: true }]),
   option('able', { gold: 1 }, { needs: { skill: 'mining', level: 20 } }), option('strong', { gold: 1 }, { needs: { skill: 'mining', level: 21 } }),
   option('rich', { gold: 1 }, { cost: { gold: 1000000 } }), option('slow', { gold: 1 }, { cost: { gold: 10, turns: 300000 } }),
   option('fog', { effect: { title: 'Fog', type: 'spawn_rate_up', value: 1, hours: 24 } }),

@@ -141,7 +141,8 @@ def main():
     meter = Meter()
     meter.reset()
     load(names)
-    sql(Path("numbers.sql").read_text())
+    for file in "numbers.sql", "road_scenes.sql":
+        sql(Path(file).read_text())
     with server("./standstill", meter.url, WORKERS=1, log=subprocess.DEVNULL) as s:
         s.tokens[who] = token(who, accountId=actor["accountId"], username=actor["username"])
         # Warm the worker and first visit outside the measured requests.

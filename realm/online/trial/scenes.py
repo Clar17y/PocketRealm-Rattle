@@ -105,7 +105,7 @@ def without(program):
     with server(standstill(program)) as s:
         def quiet():
             assert "roadScene" not in explore(s, A), "a scene without a chance"
-            assert s.ask("GET", CURRENT, A)[:2] == (200, {"scene": None})
+            assert s.ask("GET", CURRENT, A)[:2] == (200, {"scene": None}), "a scene from nowhere"
             assert choose(s, A, "toll", "go") == (409, "SCENE_IS_OVER")
 
         quiet()
@@ -222,7 +222,7 @@ def outcomes(program):
     with server(standstill(program)) as s, scenes():
         scene("toll", option("gold", {"gold": 200}), option("turns", {"turns": 70}, cost={"turns": 30}), option("hurt", {"health": -0.5}),
               option("dying", {"health": -1}), option("healed", {"health": 1}), option("hoard", {"cache": True}), option("camp", {"camp": "Mice"}),
-              option("nobody", {"camp": "Dragons"}), option("coin", *({"gold": n} for n in (1, 2, 3, 4))))
+              option("nobody", {"camp": "Dragons"}), option("coin", *({"gold": n, "chance": 10 * n} for n in (1, 2, 3, 4))))
 
         def pick(name, seed=1):
             wait(A, "toll")
@@ -249,7 +249,7 @@ def outcomes(program):
         assert site == [camp["encounterSiteId"], MICE, camp["siteName"], camp["size"], ZONE] and camp["totalMobs"] > 0, (camp, site)
         assert pick("nobody")["camp"] is None
         for seed in range(0, 2**32, 2**28):
-            assert pick("coin", seed)["gold"] == int(next(dice(seed)) * 4) + 1, ("the coin", seed)
+            assert pick("coin", seed)["gold"] == 1 + sum(next(dice(seed)) >= edge for edge in (0.1, 0.3, 0.6)), ("the coin", seed)
 
 
 def alone(program):
@@ -317,7 +317,7 @@ def newer(program):
             assert choose(s, A, "moon", "fly") == (409, "SCENE_IS_OVER")
             assert explore(s, A)["roadScene"]["key"] == "toll"
         log.seek(0)
-        assert "does not understand the road scene moon" in log.read()
+        assert "does not understand the road scene moon" in log.read(), "left out in silence"
 
 
 TESTS = without, meets, roads, refusals, outcomes, alone, stories, newer
