@@ -100,9 +100,9 @@ impl Battle {
 
 /// What stops a player everywhere: a recovery, or a backpack that is too heavy.
 fn able(act: &Battle, tx: &mut Tx<'_>) -> Step<onlinepools::Hp> {
-    let hp = onlinepools::hp(tx, &act.player)?.ok_or(Fault::BadRow)?;
+    let hp = onlinepools::hp(tx, &act.player)?.ok_or(Stop::Failed(Fault::BadRow))?;
     if hp.recovering { return refuse(400, "IS_RECOVERING", "Cannot perform action while recovering"); }
-    onlinebag::assert_not_over_encumbered(tx, &act.player)??;
+    if let Err(refusal) = onlinebag::assert_not_over_encumbered(tx, &act.player)? { return Err(Stop::Refused(refusal)); }
     Ok(hp)
 }
 
@@ -125,7 +125,7 @@ fn look(act: &Battle, tx: &mut Tx<'_>, season: Option<&str>) -> Step<Json> {
 fn enter(act: &Battle, tx: &mut Tx<'_>) -> Step<Json> {
     let player = act.player.as_str();
     able(act, tx)?;
-    let level = onlinepools::load(tx, player)?.ok_or(Fault::BadRow)?.character_level;
+    let level = onlinepools::load(tx, player)?.ok_or(Stop::Failed(Fault::BadRow))?.character_level;
     let most = run::maximums(tx, player)?;
     let (week, _) = week(tx.now);
     let begun = tx.ask("INSERT INTO dungeon_runs(player_id,week,level,hp,stamina,mana)

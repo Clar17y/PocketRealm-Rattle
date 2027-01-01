@@ -113,7 +113,10 @@ fn begun(act: &Battle, tx: &mut Tx<'_>, run: &Run) -> Step<Fight> {
 }
 
 fn pay(act: &Battle, tx: &mut Tx<'_>, cost: u32) -> Step<Json> {
-    let step = onlineturns::checked_change(tx, &act.player, cost, false)??;
+    let step = match onlineturns::checked_change(tx, &act.player, cost, false)? {
+        Ok(step) => step,
+        Err(refusal) => return Err(Stop::Refused(refusal)),
+    };
     Ok(object! { "previousTurns": step.previous, "spent": cost, "currentTurns": step.balance, "lastRegenAt": iso(tx.now),
         "timeToCapMs": step.wait })
 }
@@ -172,8 +175,8 @@ fn settle(act: &Battle, tx: &mut Tx<'_>, mut run: Run, mut fight: Fight, rounds:
     let outcome = if cleared { "cleared" } else if over { "defeated" } else { "ongoing" };
     let party = list(base, "party")?;
     let mobs = floors::healthy(party)?;
-    let floor = run.floor;
-    let ranks = party.iter().map(|m| uint(m, "rank")).collect::<Work<Vec<_>>>()?;
+    let (floor, cost) = (run.floor, fight.cost()?);
+    let (family, skill, ranks) = (text(base, "mobFamilyName")?, text(base, "attackSkill")?, floors::ranks(party)?);
     let found = if cleared { loot::finds(tx, &run, &ranks, fight.by_hand, season)? } else { Vec::new() };
     let xp = if cleared { f.foes.iter().fold(0u32, |all, m| all.saturating_add(m.xp)) } else { 0 };
 
@@ -199,9 +202,9 @@ fn settle(act: &Battle, tx: &mut Tx<'_>, mut run: Run, mut fight: Fight, rounds:
         run::save(tx, player, &run)?;
     }
     if over {
-        settle::log(tx, player, fight.cost()?, object! {
+        settle::log(tx, player, cost, object! {
             "source": "dungeon_floor", "siteName": "Endless Dungeon", "zoneName": "Endless Dungeon",
-            "mobFamilyName": text(base, "mobFamilyName")?, "room": floor, "outcome": outcome,
+            "mobFamilyName": family, "room": floor, "outcome": outcome,
             "mode": if fight.by_hand { "manual" } else { "auto" }, "roundsResolved": f.rounds, "rounds": logs.clone(),
             "initialMobs": mobs.clone(), "rewards": object! { "xp": xp, "loot": loot::write(&found) }
         })?;
@@ -212,8 +215,8 @@ fn settle(act: &Battle, tx: &mut Tx<'_>, mut run: Run, mut fight: Fight, rounds:
 
     let (mut grants, mut quests) = (Vec::new(), Vec::new());
     if cleared {
-        for (skill, amount) in fighters::split(xp, text(base, "attackSkill")?, f.damage, f.cost)? {
-            let boost = session::number(base, "boost")?;
+        let boost = session::number(base, "boost")?;
+        for (skill, amount) in fighters::split(xp, skill, f.damage, f.cost)? {
             grants.push(settle::xp(&onlinegrowth::grant_skill_xp(tx, player, skill, amount, Some(boost))?));
         }
         let kills: Vec<Option<String>> = party.iter().map(|m| text(m, "prefix").ok().map(String::from)).collect();

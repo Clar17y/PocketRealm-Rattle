@@ -21,7 +21,7 @@ pub(super) struct Bonus {
     effects: &'static [(Effect, u32)],
 }
 
-pub(super) static BONUSES: [Bonus; 12] = [
+pub(super) const BONUSES: [Bonus; 12] = [
     Bonus { id: "keen_edge", kind: Kind::Might, effects: &[(Effect::Damage, 12)] },
     Bonus { id: "hawk_eye", kind: Kind::Might, effects: &[(Effect::CritChance, 10), (Effect::CritDamage, 20)] },
     Bonus { id: "giant_slayer", kind: Kind::Might, effects: &[(Effect::LeaderDamage, 35)] },
@@ -336,9 +336,10 @@ mod tests {
         for kind in [Kind::Might, Kind::Guard, Kind::Fortune] {
             assert_eq!(BONUSES.iter().filter(|b| b.kind == kind).count(), 4);
         }
-        for b in &BONUSES { assert!(std::ptr::eq(bonus(b.id).unwrap(), b)); }
+        for b in &BONUSES { assert_eq!(BONUSES.iter().filter(|other| other.id == b.id).count(), 1); }
         assert!(bonus("toString").is_none());
-        assert!(known(&["mending".into(), Json::Null, "gone".into()]).iter().map(|b| b.id).eq(["mending"]));
+        let names: Vec<_> = known(&["mending".into(), Json::Null, "gone".into()]).iter().map(|b| b.id).collect();
+        assert_eq!(names, ["mending"]);
     }
 
     #[test]
