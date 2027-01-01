@@ -17,7 +17,7 @@ So here those later versions are the yardstick. They played seven cases, and oth
 | [later-bonuses](later-bonuses.mjs) | 46 | The same | Every way to a piece of gear with bonuses: a monster's loot, caches, the workshop, the forge and a gift from the office |
 | [later-companions](later-companions.mjs) | 58 | [`e2bb7535`](https://github.com/Clar17y/PocketRealm/commit/e2bb7535e678e36c16064f05d87127edbab73c94) | An archer begins five raids. Companions help to win two of them, the first round by round and the second room by room, and the third is given up. Alone the archer loses the fourth and gives the fifth up |
 | [later-scenes](later-scenes.mjs) | 71 | [`0266d7ee`](https://github.com/Clar17y/PocketRealm/commit/0266d7eeac597dc4926b7c831b6b3e185e3d66c8) | Explorations and journeys meet scenes, one option brings every kind of outcome, and two players fight and mine in the same zone, one of them under the effects of a scene |
-| [later-announced](later-announced.mjs) | 133 | [`16803c94`](https://github.com/Clar17y/PocketRealm/commit/16803c940ce66e98469706b6fc670f4d9bcc2714) | Four heroes react to announced attacks and choose whom they hit: in camps, against single monsters, on trips, in practice, in duels, in two raids and against a world boss |
+| [later-announced](later-announced.mjs) | 144 | [`16803c94`](https://github.com/Clar17y/PocketRealm/commit/16803c940ce66e98469706b6fc670f4d9bcc2714) | Four heroes react to announced attacks, choose whom they hit and pick moves by hand: in camps, against single monsters, on trips, in practice, in duels, in three raids and against a world boss |
 
 [lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and with the tables that each
 version has more: one for the [shared numbers](../../../realm/online/numbers.sql), two for the
@@ -151,18 +151,26 @@ One case with one set of dice cannot show every limit. [scenes.py](../../../real
 
 - A template is created with targets and reactions and then changed: another name, other steps, no reactions, and all as before.
   A reaction without its threshold, with an unknown move and with one that was not learned is refused and changes nothing.
-- Two heroes play the three rooms of a camp round by round, two others with Auto-Resolve. The rooms have ordinary monsters with blows and
-  with magic, one with a prefix, an elite and a mini-boss. In every third round by hand the player points at a monster.
-- A counter or a ward costs a monster its next move 25 times in the camps and 30 times in the fights with one monster.
+- Each hero plays the three rooms of a camp. They have ordinary monsters with blows and with magic, one with a prefix, an elite and a
+  mini-boss. Two heroes leave all of it to Auto-Resolve, one of them after a room that is lost by hand.
+- Who watches the template round by round, or lets Auto-Resolve play the rest, keeps the bonus of the room. That holds if the same
+  template is saved again in the middle. One move, one target or another template costs the bonus.
+- By hand the heroes drink a potion that no step of their template drinks, and another one too early after it. They ward, strike at a monster that
+  has fallen already, and sweep until they are too tired and defend. A move that they have not learned is refused.
+- After a defeat the monster that has fallen stays down, and the next fight is against the other two.
+- A counter or a ward costs a monster its next move 23 times in the camps and 22 times in the fights with one monster.
 - One template drinks without having a potion. Its reaction then leaves the step alone, and if that is a potion too, its other move comes.
 - Five fights with one monster, two trips with ambushes, two practice fights, a duel with a friend and one in the Arena. Nobody announces
   anything in the duels, but the reactions to health and to the number of enemies count.
-- In the raid of one player the log says how hard an announced attack is going to strike. In the one with three it leaves that out.
+- In the raid of one player the log says how hard an announced attack is going to strike. In the one with three, and beside hired companions,
+  it leaves that out until only one of them still stands. Beside the companions only the player's template reacts and aims.
 - A world boss with three fighters, for four rounds.
 
-The raids begin with a round for everybody in the first room and then jump to a room whose monsters announce something. All monsters of a raid begin with
-fewer health points, because the parties are small. The log of a raid takes the names of all moves from the plan of the first member, so that
+The two raids of a guild begin with a round for everybody in the first room and then jump to a room whose monsters announce something. The one
+with companions begins there, and then once more with companions who have one health point left. All monsters of a guild's raid begin with
+fewer health points, because the parties are small. Its log takes the names of all moves from the plan of the first member, so that
 hero's plan names the moves of the whole party.
 
-One case with one set of dice cannot show every limit. [announced.py](../../../realm/online/trial/announced.py) tries them, and the
+One case with one set of dice cannot show every limit. [announced.py](../../../realm/online/trial/announced.py) and
+[by_hand.py](../../../realm/online/trial/by_hand.py) try them, and the
 [worked examples](../../../realm/online/shared/plans/CONTRACT.md#the-worked-examples) have a case for every rule.

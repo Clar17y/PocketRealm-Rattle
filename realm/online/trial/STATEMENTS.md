@@ -34,18 +34,18 @@ to find the viewer's place and reads the viewer's crown counts separately.
 | Request | Statements | Waits | After lock | Rows read |
 |---|---:|---:|---:|---:|
 | bootstrap | 33 | 32 | 0 | 620 |
-| explore | 72 | 4 | 70 | 250 |
-| won fight | 62 | 42 | 60 | 98 |
-| lost fight | 65 | 48 | 63 | 99 |
-| room | 46 | 36 | 44 | 83 |
-| clear site | 62 | 47 | 60 | 102 |
+| explore | 70 | 4 | 68 | 246 |
+| won fight | 56 | 39 | 54 | 94 |
+| lost fight | 64 | 47 | 62 | 98 |
+| room | 52 | 37 | 50 | 90 |
+| clear site | 65 | 50 | 63 | 107 |
 | gather | 57 | 43 | 55 | 205 |
 | craft | 57 | 41 | 55 | 61 |
 | repair | 12 | 8 | 10 | 7 |
 | equip | 17 | 14 | 15 | 59 |
 | buy | 11 | 10 | 9 | 9 |
 | quest board | 4 | 3 | 0 | 5 |
-| travel | 76 | 44 | 74 | 229 |
+| travel | 78 | 44 | 76 | 235 |
 | guild | 5 | 4 | 0 | 3 |
 | contribute | 14 | 10 | 12 | 24 |
 | boss signup | 22 | 20 | 20 | 41 |

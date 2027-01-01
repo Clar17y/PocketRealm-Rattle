@@ -772,6 +772,8 @@ docker rm realm
 Finish manual room fights before an update or a return to an earlier version. A fight that an earlier version saved,
 or continues, takes equal potions of two templates from the first one only. An earlier version cannot continue a fight
 saved here if it does not know the [numbers for attributes](NUMBERS.md#what-attributes-give), or if the hero carries a stamina potion of 30 or 60.
+It shows the first rounds of a fight in another form if that began here with the tables of the [announced attacks](ANNOUNCED.md), and the
+website does not understand them.
 
 Check whether your host starts the replacement before stopping the old process. Pause player requests and
 drain the old process before routing traffic to the new one. Two processes can accept the same automatic room
@@ -932,7 +934,8 @@ the targets of the old ones are lost. So in this order:
 2. Make the tables with PocketRealm's own migration, `add_template_reactions_and_aims`. Without it use [template_parts.sql](template_parts.sql).
 3. Repeat the `GRANT` commands of [Roles and tables](#roles-and-tables). From then on monsters announce their strong attacks.
    No server needs a restart.
-4. Update the website. One from before PocketRealm's pull request 417 offers neither reactions nor targets.
+4. Update the website. One from before PocketRealm's pull request 417 offers neither reactions nor targets, and one from before pull
+   request 421 no moves by hand.
 
 If the tables are there already, step 1 is enough.
 

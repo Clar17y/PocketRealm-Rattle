@@ -27,11 +27,11 @@ def tables():
         sql(f'DROP TABLE {REACTIONS}, {AIMS}; DROP TYPE "ReactionConditionType", "Aim"')
 
 
-def world():
+def world(hp=900, damage=20):
     """A zone with a mouse that strikes hard and always alike, and lasts long."""
     fresh_players()
     battle.prepare()
-    sql("UPDATE mob_templates SET hp=900,damage_min=20,damage_max=20,accuracy=60")
+    sql(f"UPDATE mob_templates SET hp={hp},damage_min={damage},damage_max={damage},accuracy=60")
 
 
 def steps(*moves):
