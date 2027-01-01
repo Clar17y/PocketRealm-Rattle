@@ -41,7 +41,7 @@ LOCK = re.compile(rb"\b(?:FOR\s+(?:(?:NO\s+KEY\s+)?UPDATE|(?:KEY\s+)?SHARE)|PG_(
 class Meter(Proxy):
     """Ask PostgreSQL to send its statement log to this connection. Never log parameter values."""
     def reset(self):
-        self.total = self.held = self.rows = self.completed = 0
+        self.total = self.waits = self.held = self.rows = self.completed = 0
         self.first_completion = Event()
 
     def up(self, near, far):
@@ -100,11 +100,19 @@ class Meter(Proxy):
                     self.completed += 1
                     if self.completed == 1:
                         self.first_completion.set()
-                elif kind == b"Z" and buf[5:6] == b"I":
-                    locked = False
+                elif kind == b"Z":
+                    # The end of a packet, for which the server has waited once.
+                    self.waits += 1
+                    locked &= buf[5:6] != b"I"
                 del buf[:end]
             self.write(near, data)
         self.cut(near, far)
+
+
+def report(label, meter):
+    assert meter.total == meter.completed >= meter.waits > 0, (label, meter.total, meter.completed, meter.waits)
+    print(f"| {label} | {meter.total} | {meter.waits} | {meter.held} | {meter.rows} |", flush=True)
+    return meter.total
 
 
 def prepare(names, label, suite, step, who):
@@ -150,7 +158,7 @@ def main():
         # Warm the worker and first visit outside the measured requests.
         assert s.ask("GET", "/api/v1/turns", who)[0] == 200
         assert s.ask("GET", "/api/v1/turns", who)[0] == 200
-        print("| Request | Statements | After lock | Rows read |\n|---|---:|---:|---:|")
+        print("| Request | Statements | Waits | After lock | Rows read |\n|---|---:|---:|---:|---:|")
         for label, suite, step in CASES:
             request, expected = prepare(names, label, suite, step, who)
             if label == "chat":
@@ -174,8 +182,7 @@ def main():
                     assert result["encounter"]["roundNumber"] == 1 and len(result["participants"]) == int(label.split()[1])
                 elif label == "expedition 5":
                     assert result["roundNumber"] == 1 and sql("SELECT count(*) FROM guild_expedition_members") == [["5"]]
-            assert meter.total == meter.completed > 0, (label, meter.total, meter.completed)
-            print(f"| {label} | {meter.total} | {meter.held} | {meter.rows} |", flush=True)
+            report(label, meter)
 
 
 if __name__ == "__main__":

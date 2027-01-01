@@ -39,9 +39,8 @@ fn bind(args: &mut Vec<Arg>, col: &Column, value: Arg) -> Work<String> {
     })
 }
 
-fn ask(t: &mut dyn Session, sql: &str, args: &[Arg]) -> Work<Rows> {
-    let params: Vec<&dyn ToParam> = args.iter().map(|a| a as &dyn ToParam).collect();
-    t.ask(sql, &params)
+fn params(args: &[Arg]) -> Vec<&dyn ToParam> {
+    args.iter().map(|a| a as &dyn ToParam).collect()
 }
 
 fn validate(table: &Table, values: &[Arg], mask: &[&str], patch: bool) -> Work<()> {
@@ -52,42 +51,66 @@ fn validate(table: &Table, values: &[Arg], mask: &[&str], patch: bool) -> Work<(
     Ok(())
 }
 
+/// One row on its way into its table.
+struct Line {
+    sql: String,
+    args: Vec<Arg>,
+    /// The column whose ID was made here.
+    made: Option<&'static str>,
+    /// What stands in the key.
+    id: Arg,
+}
+
+fn compose(now: u64, table: &Table, values: &[Arg], overrides: Option<&[&str]>) -> Work<Line> {
+    let mut names = Vec::new();
+    let mut places = Vec::new();
+    let mut args = Vec::new();
+    let mut made = None;
+    let mut id = None;
+    for (col, value) in table.columns.iter().zip(values) {
+        let fill = if overrides.is_some_and(|names| !names.contains(&col.name)) { col.fill } else { Fill::Required };
+        let arg = match fill {
+            Fill::Database => continue,
+            Fill::Required => value.clone(),
+            Fill::Now | Fill::Updated => Some(now.to_string()),
+            Fill::Uuid | Fill::Cuid => {
+                made = Some(col.name);
+                Some(if fill == Fill::Uuid {
+                    super::pure::uuid(crypto::random::array::<16>().map_err(|_| Fault::BadRow)?)
+                } else {
+                    cuid(now)?
+                })
+            }
+        };
+        if col.key == 1 { id = arg.clone(); }
+        names.push(col.name);
+        places.push(bind(&mut args, col, arg)?);
+    }
+    let sql = format!("INSERT INTO public.{} ({}) VALUES ({})", table.name, names.join(","), places.join(","));
+    Ok(Line { sql, args, made, id })
+}
+
 pub fn insert(t: &mut dyn Session, table: &Table, values: Vec<Arg>, overrides: Option<&[&str]>) -> Work<Rows> {
     validate(table, &values, overrides.unwrap_or(&[]), false)?;
     for _ in 0..4 {
-        let mut names = Vec::new();
-        let mut params = Vec::new();
-        let mut args = Vec::new();
-        let mut conflict = String::new();
-        for (col, value) in table.columns.iter().zip(values.iter()) {
-            let fill = if overrides.is_some_and(|names| !names.contains(&col.name)) { col.fill } else { Fill::Required };
-            let arg = match fill {
-                Fill::Database => continue,
-                Fill::Required => value.clone(),
-                Fill::Now | Fill::Updated => Some(t.now().to_string()),
-                Fill::Uuid | Fill::Cuid => {
-                    conflict = format!(" ON CONFLICT ({}) DO NOTHING", col.name);
-                    Some(if fill == Fill::Uuid {
-                        super::pure::uuid(crypto::random::array::<16>().map_err(|_| Fault::BadRow)?)
-                    } else {
-                        cuid(t.now())?
-                    })
-                }
-            };
-            names.push(col.name);
-            params.push(bind(&mut args, col, arg)?);
-        }
-        let sql = format!("INSERT INTO public.{} ({}) VALUES ({}){} RETURNING {}",
-                          table.name, names.join(","), params.join(","), conflict, table.projection);
-        let rows = ask(t, &sql, &args)?;
+        let line = compose(t.now(), table, &values, overrides)?;
+        let conflict = line.made.map(|name| format!(" ON CONFLICT ({name}) DO NOTHING")).unwrap_or_default();
+        let rows = t.ask(&format!("{}{} RETURNING {}", line.sql, conflict, table.projection), &params(&line.args))?;
         if rows.len() == 1 { return Ok(rows); }
-        if !rows.is_empty() || conflict.is_empty() { return Err(Fault::BadRow); }
+        if !rows.is_empty() || line.made.is_none() { return Err(Fault::BadRow); }
     }
     Err(Fault::Replan)
 }
 
+pub fn place(t: &mut dyn Session, table: &Table, values: Vec<Arg>, overrides: &[&str]) -> Work<String> {
+    validate(table, &values, overrides, false)?;
+    let line = compose(t.now(), table, &values, Some(overrides))?;
+    t.tell(&line.sql, &params(&line.args))?;
+    line.id.ok_or(Fault::BadRow)
+}
+
 // Guard the key and all old values, including the sign of zero.
-fn guarded(t: &mut dyn Session, table: &Table, sql: String, old: Vec<Arg>, mut args: Vec<Arg>) -> Work<()> {
+fn guarded(table: &Table, sql: String, old: Vec<Arg>, mut args: Vec<Arg>) -> Work<(String, Vec<Arg>)> {
     let mut tests = Vec::new();
     for (col, value) in table.columns.iter().zip(old) {
         let param = bind(&mut args, col, value)?;
@@ -103,8 +126,11 @@ fn guarded(t: &mut dyn Session, table: &Table, sql: String, old: Vec<Arg>, mut a
             format!("{name} IS NOT DISTINCT FROM {param}")
         });
     }
-    let rows = ask(t, &format!("{} WHERE {}", sql, tests.join(" AND ")), &args)?;
-    match rows.rows_affected() {
+    Ok((format!("{} WHERE {}", sql, tests.join(" AND ")), args))
+}
+
+fn hit(t: &mut dyn Session, sql: &str, args: &[Arg]) -> Work<()> {
+    match t.ask(sql, &params(args))?.rows_affected() {
         Some(1) => Ok(()),
         Some(0) => Err(Fault::Replan),
         _ => Err(Fault::BadRow),
@@ -113,10 +139,22 @@ fn guarded(t: &mut dyn Session, table: &Table, sql: String, old: Vec<Arg>, mut a
 
 pub fn delete(t: &mut dyn Session, table: &Table, old: Vec<Arg>) -> Work<()> {
     validate(table, &old, &[], false)?;
-    guarded(t, table, format!("DELETE FROM public.{}", table.name), old, Vec::new())
+    let (sql, args) = guarded(table, format!("DELETE FROM public.{}", table.name), old, Vec::new())?;
+    hit(t, &sql, &args)
 }
 
 pub fn patch(t: &mut dyn Session, table: &Table, old: Vec<Arg>, next: Vec<Arg>, mask: &[&str], force: bool) -> Work<()> {
+    let Some((sql, args)) = change(t.now(), table, old, next, mask, force)? else { return Ok(()) };
+    hit(t, &sql, &args)
+}
+
+pub fn amend(t: &mut dyn Session, table: &Table, old: Vec<Arg>, next: Vec<Arg>, mask: &[&str], force: bool) -> Work<()> {
+    let Some((sql, args)) = change(t.now(), table, old, next, mask, force)? else { return Ok(()) };
+    t.one(&sql, &params(&args))
+}
+
+/// The guarded UPDATE, or nothing if all listed fields stay as they are.
+fn change(now: u64, table: &Table, old: Vec<Arg>, next: Vec<Arg>, mask: &[&str], force: bool) -> Work<Option<(String, Vec<Arg>)>> {
     validate(table, &old, mask, true)?;
     if next.len() != old.len() { return Err(Fault::BadRow); }
     let mut sets = Vec::new();
@@ -127,12 +165,12 @@ pub fn patch(t: &mut dyn Session, table: &Table, old: Vec<Arg>, next: Vec<Arg>, 
             sets.push(format!("{}={}", col.name, bind(&mut args, col, value)?));
         }
     }
-    if sets.is_empty() { return Ok(()); }
+    if sets.is_empty() { return Ok(None); }
     for col in table.columns {
         if col.fill == Fill::Updated && !mask.contains(&col.name) {
-            let param = bind(&mut args, col, Some(t.now().to_string()))?;
+            let param = bind(&mut args, col, Some(now.to_string()))?;
             sets.push(format!("{}={}", col.name, param));
         }
     }
-    guarded(t, table, format!("UPDATE public.{} SET {}", table.name, sets.join(",")), old, args)
+    Ok(Some(guarded(table, format!("UPDATE public.{} SET {}", table.name, sets.join(",")), old, args)?))
 }

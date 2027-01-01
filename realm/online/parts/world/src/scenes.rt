@@ -260,7 +260,7 @@ impl World {
         let options = possible(&scenes, &met, place, &zone.name);
         let Some(scene) = pick(&mut tx.rng, &options, |_| 1.0).and_then(|i| options.get(i)) else { return Ok(None) };
         let now = tx.now;
-        tx.ask("INSERT INTO player_road_scenes(player_id,scene_key,zone_id,met_at)
+        tx.tell("INSERT INTO player_road_scenes(player_id,scene_key,zone_id,met_at)
             VALUES($1::text,$2::text,$3::text,TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms')
             ON CONFLICT(player_id,scene_key) DO UPDATE SET zone_id=excluded.zone_id,times=player_road_scenes.times+1,
                 met_at=excluded.met_at,choice=NULL,chosen_at=NULL", &[&self.player, &scene.key, &zone.id, &now])?;
@@ -333,8 +333,9 @@ impl World {
             let luck = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes.luck;
             let premium = onlinegrowth::premium(tx, player)?;
             let mut events = [Json::Null];
-            cache::open(tx, player, &zone, f64::from(luck), premium, &[Cache { turn: 0, family: Some(family.id.clone()), index: 0 }],
-                &mut events, &mut granted, &mut sessions)?;
+            let nodes = explore::resources(tx, &zone)?;
+            cache::open(tx, player, &zone, &nodes, f64::from(luck), premium,
+                &[Cache { turn: 0, family: Some(family.id.clone()), index: 0 }], &mut events, &mut granted, &mut sessions)?;
             loot = events.iter().find_map(|event| event.get("details").cloned()).ok_or(Fault::BadRow)?;
             quests = onlineprogress::track(tx, player, "chest_open", 1, &Default::default())?;
         }

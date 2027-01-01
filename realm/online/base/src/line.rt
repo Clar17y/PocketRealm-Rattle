@@ -1,0 +1,117 @@
+//! What waits for the next packet, and the answers that came ahead.
+//!
+//! An answer may be used as long as nothing that was said after its question can have changed it. This looks only at
+//! the texts, and in doubt it forgets.
+
+use postgres::Rows;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role { Tell, One, Question, Keep }
+
+pub(crate) struct Waiting { pub statement: String, pub values: Vec<Option<String>>, pub role: Role }
+
+struct Answer { statement: String, values: Vec<Option<String>>, rows: Rows }
+
+#[derive(Default)]
+pub(crate) struct Line { pub waiting: Vec<Waiting>, known: Vec<Answer>, pub kept: Option<Rows> }
+
+/// What a statement can do to the answers of earlier questions.
+#[derive(Debug, PartialEq, Eq)]
+enum Effect<'a> {
+    Nothing,
+    /// It writes only into this table.
+    Changes(&'a str),
+    /// It deletes, which can empty other tables too, it takes a lock, or nobody has thought about it.
+    Anything,
+}
+
+/// A SELECT with one of these, or with the word FOR, can wait for somebody else or change something.
+const MORE: [&str; 3] = ["pg_", "set_config", "nextval"];
+
+fn effect(statement: &str) -> Effect<'_> {
+    let mut words = statement.split_ascii_whitespace();
+    let table = match words.next() {
+        Some("SELECT") if !words.clone().any(|word| word == "FOR") && !MORE.iter().any(|more| statement.contains(more)) =>
+            return Effect::Nothing,
+        Some("INSERT") => words.nth(1),
+        Some("UPDATE") => words.next(),
+        _ => None,
+    };
+    // Another statement can say the name without the schema.
+    let name = table.and_then(|word| word.split('(').next()).and_then(|word| word.rsplit('.').next()).unwrap_or("");
+    if name.is_empty() || name == "ONLY" { Effect::Anything } else { Effect::Changes(name) }
+}
+
+/// Whether this only asks. Then it can be asked ahead.
+pub(crate) fn asks(statement: &str) -> bool { effect(statement) == Effect::Nothing }
+
+impl Waiting {
+    /// Whether its answer says only that it is done, or has one number.
+    pub(crate) fn is_short(&self) -> bool {
+        match self.role {
+            Role::One => true,
+            Role::Tell => matches!(effect(&self.statement), Effect::Changes(_)) && !self.statement.contains("RETURNING"),
+            Role::Question | Role::Keep => false,
+        }
+    }
+}
+
+impl Line {
+    pub(crate) fn is_empty(&self) -> bool { self.waiting.is_empty() && self.known.is_empty() }
+
+    /// Forgets every answer, here or on its way, that this statement can make untrue.
+    pub(crate) fn said(&mut self, statement: &str) {
+        let table = match effect(statement) {
+            Effect::Nothing => return,
+            // Every text contains the empty one.
+            Effect::Anything => "",
+            Effect::Changes(table) => table,
+        };
+        self.known.retain(|answer| !answer.statement.contains(table));
+        self.waiting.retain(|one| one.role != Role::Question || !one.statement.contains(table));
+    }
+
+    pub(crate) fn put(&mut self, statement: &str, values: Vec<Option<String>>, role: Role) {
+        // The text of `One` is ours. Its caller has said what is inside.
+        if role != Role::One { self.said(statement); }
+        self.waiting.push(Waiting { statement: statement.to_string(), values, role });
+    }
+
+    pub(crate) fn waits(&self, statement: &str, values: &[Option<String>]) -> bool {
+        self.waiting.iter().any(|one| one.role == Role::Question && one.statement == statement && one.values == values)
+    }
+
+    pub(crate) fn find(&self, statement: &str, values: &[Option<String>]) -> Option<&Rows> {
+        self.known.iter().find(|answer| answer.statement == statement && answer.values == values).map(|answer| &answer.rows)
+    }
+
+    pub(crate) fn answered(&mut self, one: Waiting, rows: Rows) {
+        match one.role {
+            Role::Question => self.known.push(Answer { statement: one.statement, values: one.values, rows }),
+            Role::Keep => self.kept = Some(rows),
+            Role::Tell | Role::One => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_tells_what_it_can_change() {
+        // Two questions of the rules begin with a line break. Taken for something else, they only cost waits.
+        for question in ["SELECT 1", "SELECT\n    a FROM b", "SELECT FORCE FROM b", "SELECT a FROM b WHERE c='UPDATE'"] {
+            assert!(asks(question), "{question}");
+        }
+        for (change, table) in [("UPDATE items SET a=1", "items"), ("UPDATE\n    public.items\n    SET a=1", "items"),
+            ("INSERT INTO rattle.pending_loot (a) VALUES (1)", "pending_loot"), ("INSERT INTO items(a) SELECT 1", "items")] {
+            assert_eq!(effect(change), Effect::Changes(table), "{change}");
+        }
+        for other in ["", "DELETE FROM items", "SELECT 1 FROM b FOR UPDATE", "SELECT 1 FROM b\nFOR\nSHARE", "SELECT pg_advisory_xact_lock(1)",
+            "SELECT set_config('a','b',true)", "SELECT nextval('a')", "WITH b AS (SELECT 1) SELECT 1 FROM b", "UPDATE ONLY items SET a=1",
+            "LOCK TABLE items", "SAVEPOINT a", "select 1"] {
+            assert_eq!(effect(other), Effect::Anything, "{other}");
+        }
+    }
+}

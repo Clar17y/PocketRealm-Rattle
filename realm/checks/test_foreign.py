@@ -5,6 +5,7 @@ import os
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import foreign
@@ -49,7 +50,7 @@ class ForeignTests(unittest.TestCase):
     def accept(self):
         """What a reader does after reading: write down the present state."""
         names = foreign.present(self.folder)
-        listed = dict(files={name: foreign.digest(self.folder / name) for name in names},
+        listed = dict(files={name: foreign.digest(self.folder / name) for name in names}, ours={},
                       **foreign.lists(self.folder, names))
         (self.folder / "SOURCES.json").write_text(json.dumps(listed))
         return listed
@@ -85,6 +86,29 @@ class ForeignTests(unittest.TestCase):
         if hasattr(os, "symlink") and os.name == "posix":
             os.symlink("lib.rs", self.folder / "src/wire.rs")
             self.refuse("a link")
+
+    def test_what_we_have_added(self):
+        """Our lines are taken out before the comparison. Our file has its own hash, and its words count like all others."""
+        path = self.folder / "SOURCES.json"
+        self.write("src/ours.rs", WIRE)
+        listed = json.loads(path.read_text())
+        listed["ours"] = {"src/ours.rs": foreign.digest(self.folder / "src/ours.rs")}
+        path.write_text(json.dumps(listed))
+        mine = "mod ours;\n"
+        with patch.dict(foreign.ADDED, {"src/lib.rs": (mine.encode(),)}):
+            self.refuse("src/lib.rs: changed")
+            for text, right in ((mine + LIB, True), (mine + LIB + mine, False), (mine + LIB + "mod more;\n", False)):
+                self.write("src/lib.rs", text)
+                if right:
+                    self.assertEqual(foreign.check(self.folder), 2)
+                else:
+                    self.refuse("src/lib.rs: changed")
+            self.write("src/lib.rs", mine + LIB)
+            self.write("src/ours.rs", WIRE + "use std::thread;\n")
+            self.refuse("src/ours.rs: changed")
+            listed["ours"]["src/ours.rs"] = foreign.digest(self.folder / "src/ours.rs")
+            path.write_text(json.dumps(listed))
+            self.refuse("std::thread")
 
     def test_new_places_that_reach_out(self):
         for code, part in {

@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
 //! Exercise actual workers without adding test-only actions to either HTTP server.
-use onlinebase::{Base, Limits, Source};
+use onlinebase::{Base, Limits, Source, ToParam};
 use onlineworks::{Act, Clock, Done, Failure, Fault, Live, Locks, Mode, Root, Settings, Target, Tx, Work, start};
 use std::env;
 use std::sync::{Arc, mpsc};
@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 use storageclient::Address;
+
+mod random;
 
 const ALICE: &str = "49b2bb4e-beef-4000-8000-000000000001";
 const BOB: &str = "49b2bb4e-beef-4000-8000-000000000002";
@@ -27,7 +29,7 @@ impl Act for Example {
             "aside-one" => Mode::One,
             "aside-view" => Mode::View,
             "snapshot" => Mode::Snapshot,
-            "view" | "change" | "kept" | "kept-late" | "kept-bad" => Mode::View,
+            "view" | "change" | "kept" | "kept-late" | "kept-bad" | "kept-told" | "packet-view" => Mode::View,
             _ => Mode::Write,
         }
     }
@@ -35,6 +37,7 @@ impl Act for Example {
     fn seed(&self) -> u32 { 0 }
     fn shared_keys(&self) -> Vec<String> { vec!["slot/example".to_string()] }
     fn locks(&self, _: &mut Base, _: u64) -> Work<Locks> {
+        if self.name.starts_with("packet") || self.name == "kept-told" { return Ok(Locks::default()); }
         if matches!(self.name.as_str(), "single" | "batch" | "due") {
             let mut roots = vec![Root::Season("host-b".to_string())];
             if self.name != "single" {
@@ -62,6 +65,11 @@ impl Act for Example {
         Ok(vec!["trial".to_string(), "trial".to_string()])
     }
 
+    fn ahead(&self, tx: &mut Tx<'_>) {
+        assert_eq!(tx.now, 0);
+        if self.name.starts_with("packet") { tx.soon(number); }
+    }
+
     fn as_saved(&self) -> bool { self.name.starts_with("kept") && !self.saved.swap(true, Ordering::SeqCst) }
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
@@ -70,12 +78,16 @@ impl Act for Example {
         let _ = tx.rng.unit();
         println!("run {} {} {} {}", self.name, tx.now, tx.rng.x, tx.rng.count);
         if self.name.starts_with("aside") { return self.aside(tx, attempt); }
+        if self.name.starts_with("packet") { return self.packet(tx); }
         if matches!(self.name.as_str(), "snapshot" | "view") || self.saved.load(Ordering::SeqCst) {
             let a = tx.ask("SHOW transaction_isolation", &[])?;
             let b = tx.ask("SHOW transaction_read_only", &[])?;
             assert_eq!(a.get(0).unwrap().get_text(0).unwrap(), Some("repeatable read"));
             assert_eq!(b.get(0).unwrap().get_text(0).unwrap(), Some("on"));
             if self.name == "kept-bad" { return Err(Fault::BadRow); }
+        } else if self.name == "kept-told" {
+            tx.tell(ADD, &[&1, &1])?;
+            tx.tell("SELECT pg_advisory_xact_lock(42::bigint)", &[])?;
         } else {
             if self.name == "roster" {
                 assert_eq!(tx.roots, vec![Root::Slot(42), Root::Season("trial".to_string()), Root::Boss("boss".to_string()),
@@ -104,7 +116,52 @@ impl Act for Example {
     }
 }
 
+/// A small generator, so that every run takes the same steps.
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, end: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) % end
+    }
+}
+
+const ADD: &str = "UPDATE rattle.example SET n = n + $1::int WHERE id = $2::int";
+
+fn number(tx: &mut Tx<'_>) -> Work<i64> {
+    let rows = tx.ask("SELECT n FROM rattle.example WHERE id = $1::int", &[&1])?;
+    Ok(rows.get(0).and_then(|row| row.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?)
+}
+
 impl Example {
+    /// Its first question came with the locks. At the end the number is one.
+    fn packet(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let first = number(tx)?;
+        println!("first {first}");
+        tx.tell(ADD, &[&(5 - first), &1])?;
+        match self.name.as_str() {
+            "packet-refused" => tx.tell("INSERT INTO rattle.example(id, n) VALUES(1, 0)", &[])?,
+            "packet-missed" => tx.one(ADD, &[&1, &2])?,
+            // Far more than one part, and more different texts than are kept.
+            "packet-long" => for i in 0..300 {
+                let text = format!("UPDATE rattle.example SET n = n + length($1::text) - {} WHERE id = 1", 2_000 + i % 9);
+                tx.tell(&text, &[&"x".repeat(2_000 + i % 9)])?;
+            },
+            // The text says nothing of the table that the function changes.
+            "packet-hidden" => {
+                number(tx)?;
+                tx.soon(number);
+                tx.ask("SELECT rattle.add_one()", &[])?;
+                println!("old {}", number(tx)?);
+            }
+            _ => {}
+        }
+        tx.soon(number);
+        assert_eq!(number(tx)?, 5);
+        tx.one(ADD, &[&if self.name == "packet-hidden" { -5 } else { -4 }, &1])?;
+        Ok(Done { status: 200, body: self.name.clone(), ..Done::default() })
+    }
+
     fn aside(&self, tx: &mut Tx<'_>, attempt: u64) -> Work<Done> {
         if self.name == "aside-one" {
             return tx.aside(|_| Ok(Done::default()))?.ok_or(Fault::Replan);
@@ -168,7 +225,9 @@ fn main() {
     let name = env::args().nth(1).unwrap();
     let address = Address::read(&env::var("DATABASE_URL").unwrap()).unwrap();
     assert!(address.database == "pocketrealm_parity");
-    let source = Source::new(&address, Limits { kept: 0, ..Limits::default() }).unwrap();
+    let kept = env::var("KEPT").map_or(0, |kept| kept.parse().unwrap());
+    onlinebase::AGAIN.store(env::var_os("ASK_AGAIN").is_some(), Ordering::Relaxed);
+    let source = Source::new(&address, Limits { kept, ..Limits::default() }).unwrap();
     let ticks = AtomicU64::new(10);
     let clock: Arc<Clock> = Arc::new(move || ticks.fetch_add(1, Ordering::SeqCst));
     let (board, workers) = start(&source, Settings { workers: 2, ..Settings::default() }, clock.clone());
@@ -187,12 +246,24 @@ fn main() {
         board.close();
         timer.join().unwrap();
     } else {
-        if name == "pair" {
+        if name == "random" {
+            let (mut whole, mut failed) = (0, 0);
+            for seed in 0..200 {
+                let [plain, packed] = [true, false].map(|plain| {
+                    let (send, receive) = mpsc::channel();
+                    board.put(Box::new(random::Steps { seed: seed * 7919, plain }), move |result| send.send(result).unwrap()).unwrap();
+                    receive.recv_timeout(Duration::from_secs(20)).unwrap().map(|done| done.body).map_err(|failure| (failure.why, failure.state))
+                });
+                assert_eq!(plain, packed, "{seed}");
+                if plain.is_ok() { whole += 1; } else { failed += 1; }
+            }
+            println!("random {whole} {failed}");
+        } else if name == "pair" {
             for (player, id) in [("alice", ALICE), ("bob", BOB)] {
                 board.put(Box::new(Example::new(player, vec![id.to_string()])), report).unwrap();
             }
         } else {
-            let known = if name == "roster" { vec![BOB.to_string()] } else { vec![] };
+            let known = match name.as_str() { "roster" => vec![BOB.to_string()], "packet-wait" => vec![ALICE.to_string()], _ => vec![] };
             // It has almost used up its time in the queue.
             let queued = Duration::from_millis(if name == "kept-late" { 6_600 } else { 0 });
             let since = Instant::now().checked_sub(queued).unwrap();

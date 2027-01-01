@@ -7,7 +7,13 @@ use onlineworks::{Fault, Tx, Work};
 use json::Json;
 
 pub enum ZoneKey<'a> { Id(&'a str), Name { name: &'a str, season: Option<&'a str> } }
-pub struct Exploration { pub turns_explored: i32, pub percent: f64, pub turns_to_explore: Option<i32> }
+pub struct Exploration {
+    pub turns_explored: i32,
+    pub percent: f64,
+    pub turns_to_explore: Option<i32>,
+    /// False as long as the player has no row for this zone.
+    pub begun: bool,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Status { Alive, Defeated, Decayed }
@@ -69,10 +75,11 @@ pub fn exploration(tx: &mut Tx<'_>, player: &str, zone: &str) -> Work<Exploratio
         (SELECT turns_explored FROM player_zone_explorations WHERE player_id=$1::text AND zone_id=$2::text),
         (SELECT turns_to_explore FROM zones WHERE id=$2::text)", &[&player, &zone])?;
     let row = found.get(0).ok_or(Fault::BadRow)?;
-    let turns_explored = rowbase::int(row, 0)?.unwrap_or(0);
+    let stored = rowbase::int(row, 0)?;
+    let turns_explored = stored.unwrap_or(0);
     let turns_to_explore = rowbase::int(row, 1)?;
     let percent = percent(turns_explored, turns_to_explore);
-    Ok(Exploration { turns_explored, percent, turns_to_explore })
+    Ok(Exploration { turns_explored, percent, turns_to_explore, begun: stored.is_some() })
 }
 
 pub fn percent(turns_explored: i32, turns_to_explore: Option<i32>) -> f64 {

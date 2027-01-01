@@ -32,8 +32,8 @@ class Hosting(unittest.TestCase):
         }
         for name, label in cases.items():
             row, = (line for line in results.splitlines() if line.startswith(f"| {name} |"))
-            count = int(row.split("|")[2])
-            self.assertIn(f"| {label} | {count} | {count * .020:.2f} s |", guide.splitlines())
+            waits = int(row.split("|")[3])
+            self.assertIn(f"| {label} | {waits} | {waits * .020:.2f} s |", guide.splitlines())
         for phrase in ("same region", "9.5", "Alpha Wolf", "Ancient Spirit", "theme"):
             self.assertIn(phrase, guide)
 

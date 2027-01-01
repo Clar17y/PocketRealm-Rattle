@@ -42,8 +42,10 @@ class Laboratory(unittest.TestCase):
         plays = json.loads(results.PLAYS.read_text(encoding="utf8"))
         page = results.PAGE.read_text(encoding="utf8")
         self.assertEqual(results.filled(page, plays), page)
-        for pair, scenes in plays["pairs"].items():
+        for pair, scenes in results.together(plays).items():
             self.assertEqual(sorted(scenes), lab.playable(pair.split("-")), pair)
+        with self.assertRaisesRegex(ValueError, "twice"):
+            results.together(plays | {"added": [plays]})
 
     def test_every_scenario_is_explained(self):
         page = (HERE / "README.md").read_text(encoding="utf-8")

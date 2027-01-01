@@ -25,7 +25,8 @@ The actor and the guards come from the authenticated route. The eight admin rout
   A draw chooses among the zone's families in the order in which `zone_mob_families` stores them. The original names no
   order there, and PostgreSQL gives it this one. The trial `families` shows it for encounter sites. An event
   about a family and the administrator's list of a zone follow the same order without a trial of their own. The cut
-  gems of a cache stand in the stored order of their recipes.
+  gems of a cache stand in the stored order of their recipes. Each of these recipes has to give something that stacks, or a
+  trip that finds a cache fails as a whole.
   Roll cache equipment rarity with the character's Luck attribute. Mining still uses equipment luck for gems.
   The [bonuses of that rarity](../../REPAIRS.md#gear-from-hidden-caches-has-its-bonuses) follow. The original forgets them.
 - Ambushes retain fractional stamina and mana, HP and the remaining potions. Stop on defeat and refund the unused
@@ -42,6 +43,9 @@ The actor and the guards come from the authenticated route. The eight admin rout
   the same trip with and without it. Ask for it last of all reads, in the same transaction. A scene with an unknown field or value
   is left out and named in the log. At a chance of 0 or without the three tables nothing is drawn or asked.
 - A choice reads and checks everything before its first write, because a cleared site reference is saved even with a refusal.
+- An exploration names what it will ask as early as it can, the first questions behind the lock of the player. All its fights
+  share one [`Hunt`](../../shared/fighters/CONTRACT.md), and what they change is saved once after the last one. The guild
+  comes last.
 - Gathering lists apply decay before pagination. Mining uses one transaction and timestamp for decay and payment.
   The existing-stack exemption applies only outside the stash. Plan the batch with the gather kernel, gross up
   its actual cost, and charge, grant and log once. Empty nodes are removed even when depletion refuses the action.

@@ -5,6 +5,7 @@ use super::*;
 use core::num::MaybeNan as F;
 use onlineground::{Mob, Status};
 use onlineworks::Draw;
+use rowbase::Rows;
 
 pub(super) struct Member {
     pub id: String,
@@ -37,10 +38,9 @@ impl Site {
     /// Returns its id.
     pub(super) fn save(&self, tx: &mut Tx<'_>, player: &str, zone: &str) -> Work<String> {
         let rooms = self.mobs.iter().map(|m| m.room).max().unwrap_or(1);
-        let row = rows::encounter_sites::EncounterSite { player_id: player.into(), zone_id: zone.into(),
+        rows::encounter_sites::EncounterSite { player_id: player.into(), zone_id: zone.into(),
             mob_family_id: self.family.clone(), name: self.name.clone(), size: self.size.into(), total_rooms: rooms,
-            mobs: onlineparts::encode(&onlineground::serialize(&self.mobs)), ..Default::default() }.create(tx, &["total_rooms"])?;
-        Ok(row.id)
+            mobs: onlineparts::encode(&onlineground::serialize(&self.mobs)), ..Default::default() }.place(tx, &["total_rooms"])
     }
 }
 
@@ -88,13 +88,27 @@ fn size(key: &str, fallback: u32) -> u32 {
     match key { "small" => 0, "medium" => 1, "large" => 2, _ => fallback }
 }
 
+// The original names no order. PostgreSQL answers it as stored, so with this order the same draw means the same family.
+fn families(tx: &mut Tx<'_>, zone: &str) -> Work<Rows> {
+    tx.ask("SELECT z.mob_family_id,f.name,z.discovery_weight,z.min_size,z.max_size,
+            f.site_noun_small,f.site_noun_medium,f.site_noun_large
+        FROM zone_mob_families z JOIN mob_families f ON f.id=z.mob_family_id WHERE z.zone_id=$1::text ORDER BY z.ctid", &[&zone])
+}
+
+fn members(tx: &mut Tx<'_>, zone: &str) -> Work<Rows> {
+    tx.ask("SELECT f.mob_family_id,f.mob_template_id,f.role,m.exploration_tier
+        FROM mob_family_members f JOIN mob_templates m ON m.id=f.mob_template_id WHERE m.zone_id=$1::text", &[&zone])
+}
+
+/// Names the questions of `load`, so that they travel together.
+pub(super) fn ahead(tx: &mut Tx<'_>, zone: &str) {
+    tx.soon(|tx| families(tx, zone));
+    tx.soon(|tx| members(tx, zone));
+}
+
 pub(super) fn load(tx: &mut Tx<'_>, zone: &str) -> Work<Vec<Family>> {
     let mut result = Vec::new();
-    // The original names no order. PostgreSQL answers it as stored, so with this order the same draw means the same family.
-    let rows = tx.ask("SELECT z.mob_family_id,f.name,z.discovery_weight,z.min_size,z.max_size,
-            f.site_noun_small,f.site_noun_medium,f.site_noun_large
-        FROM zone_mob_families z JOIN mob_families f ON f.id=z.mob_family_id WHERE z.zone_id=$1::text ORDER BY z.ctid", &[&zone])?;
-    for row in &rows {
+    for row in &families(tx, zone)? {
         let low = size(&string(row, 3)?, 0);
         let high = size(&string(row, 4)?, 2);
         let weight = f64::from(integer(row, 2)?);
@@ -102,8 +116,7 @@ pub(super) fn load(tx: &mut Tx<'_>, zone: &str) -> Work<Vec<Family>> {
             low: low.min(high), high: low.max(high), small: string(row, 5)?, medium: string(row, 6)?,
             large: string(row, 7)?, members: Vec::new() });
     }
-    for row in &tx.ask("SELECT f.mob_family_id,f.mob_template_id,f.role,m.exploration_tier
-        FROM mob_family_members f JOIN mob_templates m ON m.id=f.mob_template_id WHERE m.zone_id=$1::text", &[&zone])? {
+    for row in &members(tx, zone)? {
         let id = string(row, 0)?;
         if let Some(family) = result.iter_mut().find(|f| f.id == id) {
             family.members.push(Member { id: string(row, 1)?, role: string(row, 2)?,

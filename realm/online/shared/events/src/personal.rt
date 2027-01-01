@@ -46,6 +46,8 @@ pub fn noticed(tx: &mut Tx<'_>, player: &str, zone: &str) -> Work<Vec<Event>> {
     for row in &tx.ask(&select, &[&zone])? {
         if rowbase::text(row, 0)?.is_some() { found.push(WorldEvent::read(row)?); } else { has = true; }
     }
+    // Both questions that can follow travel together.
+    if has { tx.soon(|tx| own(tx, player, Some(zone))); }
     let mut events = named(tx, Some(zone), found)?;
     if has { events.extend(own(tx, player, Some(zone))?); }
     Ok(events)

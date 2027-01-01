@@ -134,9 +134,11 @@ earlier version had any.
 
 ### Where PocketRealm's server is quicker
 
-* **Explorations.** PocketRealm's server loads one once, works it out in memory and saves it once. The Rattle server
-  sends [91 commands](../../realm/online/trial/STATEMENTS.md) to the database for the exploration that we counted, one
-  after the other. With 100 players and the data on disk, 95% of the explorations took up to 119 ms on PocketRealm's server and
+* **Explorations.** PocketRealm's server loads one once, works it out in memory and saves it once. This Rattle server
+  sends [90 commands](https://github.com/Clar17y/PocketRealm-Rattle/blob/d85e9e5014a3d02cba13b70ca720daf719ffb547/realm/online/trial/STATEMENTS.md)
+  to the database for the exploration that we counted, one after the other. The version after it does the same as
+  PocketRealm's. It sends [72](../../realm/online/trial/STATEMENTS.md) and waits four times. We have not measured it here yet.
+  With 100 players and the data on disk, 95% of the explorations took up to 119 ms on PocketRealm's server and
   231 ms on the Rattle server. Before, PocketRealm's server needed 462 ms. The farther the database is away, the more this counts.
   When people pause, it depends on how full the server is. For 1,200 people on one processor, 95% of the explorations took
   up to 18 ms on PocketRealm's server and 26 ms on the Rattle server. 600 people on half a processor are close to the limit of

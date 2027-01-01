@@ -1,6 +1,7 @@
 # SQL per request
 
-The two tables below count the statements of single requests.
+The two tables below count the statements of single requests, and how often the server waits for the database.
+[Statements that travel together](../works/CONTRACT.md#packets-of-an-action) have one wait.
 The [release trials](../../../scripts/verify-server.sh) run [statements.py](statements.py)
 in a fresh PostgreSQL 16 database. A release needs exactly the counts of this page, because the
 [hosting guide](../HOSTING.md) builds on them. Whoever changes the statements of a request
@@ -16,6 +17,7 @@ reads the player's own effects in the zone, for the start of the website, a figh
 The server connection requests PostgreSQL's statement log with parameter values disabled.
 Count executions, including transaction control, and check against completions. A rejected
 read-only write can return 25006 before the execution notice. Count that attempt once.
+A wait ends with PostgreSQL's ReadyForQuery message.
 After lock counts later statements through commit or rollback in the same transaction,
 excluding the first explicit row or advisory lock itself. Rows read counts DataRow messages
 including RETURNING, independent of the database query plan. Fixture loading, startup,
@@ -26,30 +28,30 @@ asynchronous room lookup to finish before counting the send's own lookup. The tr
 uncached `character_level` leaderboard. Even with the page cached, the server ranks the players
 to find the viewer's place and reads the viewer's crown counts separately.
 
-| Request | Statements | After lock | Rows read |
-|---|---:|---:|---:|
-| bootstrap | 33 | 0 | 620 |
-| explore | 91 | 89 | 230 |
-| won fight | 62 | 60 | 94 |
-| lost fight | 65 | 63 | 95 |
-| room | 49 | 47 | 81 |
-| clear site | 65 | 63 | 99 |
-| gather | 61 | 59 | 205 |
-| craft | 60 | 58 | 58 |
-| repair | 12 | 10 | 6 |
-| equip | 17 | 15 | 59 |
-| buy | 11 | 9 | 9 |
-| quest board | 4 | 0 | 5 |
-| travel | 77 | 75 | 192 |
-| guild | 5 | 0 | 3 |
-| contribute | 14 | 12 | 23 |
-| boss signup | 22 | 20 | 40 |
-| boss 5 | 52 | 46 | 47 |
-| boss 40 | 262 | 256 | 381 |
-| expedition 5 | 97 | 94 | 156 |
-| chat | 7 | 4 | 4 |
-| leaderboard | 6 | 0 | 5 |
-| bet | 15 | 13 | 10 |
+| Request | Statements | Waits | After lock | Rows read |
+|---|---:|---:|---:|---:|
+| bootstrap | 33 | 32 | 0 | 620 |
+| explore | 72 | 4 | 70 | 250 |
+| won fight | 62 | 42 | 60 | 98 |
+| lost fight | 65 | 48 | 63 | 99 |
+| room | 46 | 36 | 44 | 83 |
+| clear site | 62 | 47 | 60 | 102 |
+| gather | 57 | 43 | 55 | 205 |
+| craft | 57 | 41 | 55 | 61 |
+| repair | 12 | 8 | 10 | 7 |
+| equip | 17 | 14 | 15 | 59 |
+| buy | 11 | 10 | 9 | 9 |
+| quest board | 4 | 3 | 0 | 5 |
+| travel | 76 | 44 | 74 | 229 |
+| guild | 5 | 4 | 0 | 3 |
+| contribute | 14 | 10 | 12 | 24 |
+| boss signup | 22 | 20 | 20 | 41 |
+| boss 5 | 52 | 49 | 46 | 47 |
+| boss 40 | 262 | 259 | 256 | 381 |
+| expedition 5 | 97 | 96 | 94 | 156 |
+| chat | 7 | 6 | 4 | 4 |
+| leaderboard | 6 | 5 | 0 | 5 |
+| bet | 15 | 13 | 13 | 10 |
 
 ## Full rosters and season transfers
 
@@ -66,12 +68,12 @@ three gold and no items. Each request finishes the season. The differences betwe
 totals give 21 statements per additional character, with 22 for the rest of the request.
 Larger inventories or a missing ranking board can change the cost.
 
-| Request | Statements | After lock | Rows read |
-|---|---:|---:|---:|
-| merge 1 | 43 | 36 | 11 |
-| merge 2 | 64 | 55 | 15 |
-| merge 3 | 85 | 74 | 19 |
-| boss 64 | 406 | 400 | 681 |
-| boss 40 renewed | 386 | 380 | 529 |
-| boss 64 renewed | 602 | 596 | 901 |
-| expedition 64 | 1430 | 1427 | 1734 |
+| Request | Statements | Waits | After lock | Rows read |
+|---|---:|---:|---:|---:|
+| merge 1 | 43 | 43 | 36 | 11 |
+| merge 2 | 64 | 64 | 55 | 15 |
+| merge 3 | 85 | 85 | 74 | 19 |
+| boss 64 | 406 | 403 | 400 | 681 |
+| boss 40 renewed | 386 | 342 | 380 | 569 |
+| boss 64 renewed | 602 | 534 | 596 | 965 |
+| expedition 64 | 1430 | 1429 | 1427 | 1734 |

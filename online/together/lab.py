@@ -21,11 +21,11 @@ from online.reference import lab
 from online.sandbox import PG_IMAGE, REDIS_IMAGE, CommandError, Services, _run, container, local_docker
 
 HERE = Path(__file__).resolve().parent
-NUMBERS, SHOP = (HERE.parents[1] / "realm/online" / name for name in ("numbers.sql", "raid_shop.sql"))
+NUMBERS, SHOP, COMPANIONS = (HERE.parents[1] / "realm/online" / f"{name}.sql" for name in ("numbers", "raid_shop", "companions"))
 # What a scenario can order with `apply`.
 FILES = {name: HERE.parent / f"balance/{name}.sql" for name in ("balanced", "original")}
 # The original does not know the table that these change.
-NEWER = {"numbers", "sets", "costs", "balance"}
+NEWER = {"numbers", "sets", "costs", "balance", "companions"}
 PORTS = {"a": 4000, "b": 4001}
 KINDS = ("original", "later", "rattle")
 # For a later version with the original's packages, so that its image needs no network.
@@ -134,7 +134,7 @@ def main(argv=None):
     if "later" in kinds.values() and not opt.later:
         parser.error("`later` needs --later COMMIT")
     docker = local_docker()
-    commit, image, tables = None, None, NUMBERS.read_bytes()
+    commit, image, tables = None, None, NUMBERS.read_bytes() + COMPANIONS.read_bytes()
     if "later" in kinds.values():
         commit, image, tables = later(docker, opt.game, opt.later)
     with ExitStack() as stack:

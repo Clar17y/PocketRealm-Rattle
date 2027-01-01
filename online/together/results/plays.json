@@ -1,6 +1,6 @@
 {
- "commit": "52db285c279c10d9afa426334a81cd2a12a3992a",
- "program": "a55c57afe8663e879205dfa4a33b3b802acb6bfd6b6538650c3ef74369869139",
+ "commit": "71f4fd5fe62f0f0baf96cd15546bb9c530c23210",
+ "program": "7f03579b517e48f815662aa769c0f427dd0a6a1513cb93804abd0643570adbfa",
  "later": "e2cd7987a4bf57dd9d96787b65567ccd16eddcd4",
  "pairs": {
   "original-original": {
@@ -2139,7 +2139,7 @@
     },
     {
      "check": "bets that open a round in the same moment are all drawn",
-     "good": false
+     "good": true
     },
     {
      "check": "everybody hears every bet once",
@@ -3361,5 +3361,350 @@
     }
    ]
   }
- }
+ },
+ "added": [
+  {
+   "commit": "6814d2c55fed6fc48c4b1793281960cc7eba05db",
+   "program": "1b8adbc6f39870a8bd524559e153d999125a56dcc943f20744d4fe18e0e5fe2f",
+   "later": "e2bb7535e678e36c16064f05d87127edbab73c94",
+   "pairs": {
+    "rattle-rattle": {
+     "companions": [
+      {
+       "check": "both sites offer the same companions and raids",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "a raid goes on at the other site",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a raid that is over is closed on both sites",
+       "good": true
+      }
+     ]
+    },
+    "later-later": {
+     "companions": [
+      {
+       "check": "both sites offer the same companions and raids",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "a raid goes on at the other site",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a raid that is over is closed on both sites",
+       "good": true
+      }
+     ]
+    },
+    "later-rattle": {
+     "companions": [
+      {
+       "check": "both sites offer the same companions and raids",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "a raid goes on at the other site",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a raid that is over is closed on both sites",
+       "good": true
+      }
+     ]
+    },
+    "rattle-later": {
+     "companions": [
+      {
+       "check": "both sites offer the same companions and raids",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "of two starts in the same moment one is paid",
+       "good": true
+      },
+      {
+       "check": "a raid goes on at the other site",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a round that is ordered twice is fought once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a room that is ordered twice is paid once",
+       "good": true
+      },
+      {
+       "check": "a raid that is over is closed on both sites",
+       "good": true
+      }
+     ]
+    }
+   }
+  }
+ ]
 }

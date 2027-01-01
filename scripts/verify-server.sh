@@ -146,7 +146,7 @@ prepare_trials() {
     container=
     mkdir -p "$box/postgres"/{dev,proc,tmp,run,var/lib/postgresql/data}
     # The checkout can have changed since the start.
-    cp "$tree"/realm/online/{trial/*.{py,sql,rs},numbers.sql,raid_shop.sql,road_scenes.sql} "$tree/$server"/{exercise.py,near.py,psql} \
+    cp "$tree"/realm/online/{trial/*.{py,sql,rs},numbers.sql,raid_shop.sql,companions.sql,road_scenes.sql} "$tree/$server"/{exercise.py,near.py,psql} \
         "$tree/online/postgres/validate.sql" "$box/run/"
     python3 -B -c 'from online.postgres.schema import bootstrap; from pathlib import Path
 import sys
@@ -282,6 +282,7 @@ step_faults() {
     trial settlement clean
     trial settlement twice
     trial settlement reverse
+    trial settlement other_guild
     trial storm.py ./online players=40 seconds=2 seed=51 mutations
 }
 

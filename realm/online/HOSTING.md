@@ -128,15 +128,16 @@ the last command to fill them once with zones, items and bots.
 ```
 
 That commit knows neither the [shared numbers](NUMBERS.md#the-table) nor the
-[items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items) nor the [scenes on the road](ROADS.md#the-tables).
+[items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items), the [raids for one player](COMPANIONS.md) nor the
+[scenes on the road](ROADS.md#the-tables).
 Its later version has migrations for all of them.
 One of them also changes gear, monsters and four of the numbers to a
 [better balance](../../online/balance/README.md), and that page tells how to bring the original's values back.
-If you use no later version, add the items, the numbers and the tables of the scenes once with these three files. A world that
+If you use no later version, add the items, the numbers, the companions and the tables of the scenes once with these four files. A world that
 is already open needs [another order](#from-a-version-without-the-shared-numbers).
 
 ```sh
-psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sql -f realm/online/road_scenes.sql \
+psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sql -f realm/online/companions.sql -f realm/online/road_scenes.sql \
   'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
 ```
 
@@ -169,24 +170,26 @@ echo 'SELECT 1;' | pgbench -n -T 10 -f - 'postgresql://realm_game:GAME_PASS@db.e
 
 A worker normally refuses a job eight seconds after admission if it is still waiting. The usual work deadline is
 15 seconds from admission. The worker reserves 5.5 seconds for each database call,
-including COMMIT, so the last call must start within about **9.5 seconds**. Queries run in sequence.
+including COMMIT, so the last call must start within about **9.5 seconds**. The calls run one after the other.
+One call can carry [several statements](works/CONTRACT.md#packets-of-an-action), and the worker waits once for all of them.
+Together they have the 5.5 seconds of one call, so on a slow database two changes of three seconds each can fail.
 These [measurements](trial/STATEMENTS.md) include transaction control. The estimates count only
-network time for the whole request at a steady 20 ms per statement.
+network time for the whole request at a steady 20 ms per wait.
 
-| Request | Statements | Network time at 20 ms |
+| Request | Waits | Network time at 20 ms |
 |---|---:|---:|
-| Boss round, 40 fighters | 262 | 5.24 s |
-| Boss round, 64 fighters | 406 | 8.12 s |
-| Boss round, 40 fighters who all sign up again | 386 | 7.72 s |
-| Boss round, 64 fighters who all sign up again | 602 | 12.04 s |
-| Expedition, 64 members clearing room one | 1430 | 28.60 s |
+| Boss round, 40 fighters | 259 | 5.18 s |
+| Boss round, 64 fighters | 403 | 8.06 s |
+| Boss round, 40 fighters who all sign up again | 342 | 6.84 s |
+| Boss round, 64 fighters who all sign up again | 534 | 10.68 s |
+| Expedition, 64 members clearing room one | 1429 | 28.58 s |
 | Season merge, one character | 43 | 0.86 s |
 | Season merge, two characters | 64 | 1.28 s |
 | Season merge, three characters | 85 | 1.70 s |
 
 For that expedition, even **7 ms** per round trip exceeds the budget before COMMIT.
 At 2 ms its network time is about 2.86 seconds, leaving time for queueing, locks, SQL and combat.
-The largest boss round with automatic renewals exceeds the budget at 16 ms. On a local SQL refusal the worker
+The largest boss round with automatic renewals exceeds the budget at 18 ms. On a local SQL refusal the worker
 rolls back the batch and retries each renewal separately. A late refusal can add about 50% more statements.
 A conflict or timeout affects the whole attempt.
 Other fights can cost more. The measured merges added 21 statements per character with an existing
@@ -864,6 +867,13 @@ sed -n '/^INSERT INTO "game_numbers"/,/;$/p' realm/online/numbers.sql | sed '$ s
 5. Update the website if the server sends mail or if somebody changes a price. The
    [letters](mail/CONTRACT.md#what-the-letters-say) show pictures that a website from before PocketRealm's pull request 396
    does not have, and a website from before its pull request 392 goes on showing the prices that it was built with.
+
+### From a version without the raids for one player
+
+1. Make the [two tables](COMPANIONS.md#the-two-tables), with the migration of the TypeScript server or else with
+   [companions.sql](companions.sql). Servers that are running do not mind new tables.
+2. Repeat the `GRANT` commands of [Roles and tables](#roles-and-tables).
+3. Update the servers in any order. One that does not know these raids yet answers with 404, and the website then says so.
 
 ### From a version without scenes on the road
 

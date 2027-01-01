@@ -16,7 +16,8 @@ pub use stats::{
 use json::{Json, object};
 use onlineparts::encode;
 use onlineworks::{Fault, Live, Tx, Work};
-use rows::Record;
+use rowbase::Rows;
+use rows::{Record, activity_logs::ActivityLog};
 use std::collections::{HashMap, HashSet};
 
 /// The counters of player_stats by the original's names. The peak of gold is a maximum, so it is not among them.
@@ -66,63 +67,112 @@ fn quest_template(key: &str) -> Option<(&'static str, &'static str, bool)> {
     }
 }
 
-/// progressService.ts:13. Quests only. The same call for a contract goes into `onlinesettle::Dues`.
-pub fn track(tx: &mut Tx<'_>, player: &str, kind: &str, amount: u32, metadata: &Metadata) -> Work<Vec<Json>> {
-    if amount == 0 {
-        return Ok(Vec::new());
-    }
-    let delta = i32::try_from(amount).map_err(|_| Fault::BadRow)?;
+struct Quest {
+    id: String,
+    kind: &'static str,
+    name: &'static str,
+    /// Only this prefix counts.
+    prefix: Option<String>,
+    target: i32,
+    saved: i32,
+    current: i32,
+    completed: bool,
+}
 
-    let active = tx.ask(
-        "SELECT id,quest_key,target_value,filter_value \
+/// The active quests of one player between their only reading and their only write.
+#[derive(Default)]
+pub struct Quests {
+    /// None as long as nobody has asked for them. The last change stands at the end, as in the table.
+    list: Option<Vec<Quest>>,
+}
+
+fn active(tx: &mut Tx<'_>, player: &str) -> Work<Vec<Quest>> {
+    let rows = tx.ask(
+        "SELECT id,quest_key,target_value,filter_value,current_value \
          FROM player_quests WHERE player_id=$1::text AND status='active'",
         &[&player],
     )?;
-    let now = now_ms(tx)?;
-    let mut updates = Vec::new();
-
-    for row in &active {
-        let quest_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-        let quest_key = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
-        let target_value = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?;
-        let filter_value = rowbase::text(row, 3)?;
-
-        let Some((progress_type, quest_name, has_prefix_filter)) = quest_template(&quest_key) else {
+    let mut list = Vec::new();
+    for row in &rows {
+        let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let key = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let target = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?;
+        let filter = rowbase::text(row, 3)?;
+        let saved = rowbase::int(row, 4)?.ok_or(Fault::BadRow)?;
+        let Some((kind, name, filtered)) = quest_template(&key) else {
             continue;
         };
-        if progress_type != kind {
-            continue;
-        }
-        if has_prefix_filter {
-            if let Some(ref expected) = filter_value {
-                if !expected.is_empty() && metadata.prefix.as_deref() != Some(expected.as_str()) {
-                    continue;
-                }
-            }
-        }
+        let prefix = filter.filter(|word| filtered && !word.is_empty());
+        list.push(Quest { id, kind, name, prefix, target, saved, current: saved, completed: false });
+    }
+    Ok(list)
+}
 
-        let changed = tx.ask(
-            "UPDATE player_quests SET current_value=LEAST(current_value+$2::integer,target_value),
-                status=CASE WHEN current_value+$2::integer>=target_value THEN 'completed' ELSE status END,
-                completed_at=CASE WHEN current_value+$2::integer>=target_value THEN
-                    TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms'
-                    ELSE completed_at END
-             WHERE id=$1::text AND status='active' RETURNING current_value,status='completed'",
-            &[&quest_id, &delta, &now],
-        )?;
-        let saved = changed.get(0).ok_or(Fault::BadRow)?;
-        let new_value = rowbase::int(saved, 0)?.ok_or(Fault::BadRow)?;
-        let completed = rowbase::flag(saved, 1)?.ok_or(Fault::BadRow)?;
+impl Quests {
+    pub fn ahead(tx: &mut Tx<'_>, player: &str) { tx.soon(|tx| active(tx, player)); }
 
-        updates.push(object! {
-            "questId": quest_id,
-            "questName": quest_name,
-            "current": new_value as f64,
-            "target": target_value as f64,
-            "completed": completed
-        });
+    /// progressService.ts:13. Quests only. The same call for a contract goes into `onlinesettle::Dues`.
+    pub fn track(&mut self, tx: &mut Tx<'_>, player: &str, kind: &str, amount: u32, metadata: &Metadata) -> Work<Vec<Json>> {
+        if amount == 0 {
+            return Ok(Vec::new());
+        }
+        if self.list.is_none() { self.list = Some(active(tx, player)?); }
+        self.step(kind, amount, metadata)
     }
 
+    /// The same once the quests are read.
+    fn step(&mut self, kind: &str, amount: u32, metadata: &Metadata) -> Work<Vec<Json>> {
+        let delta = i32::try_from(amount).map_err(|_| Fault::BadRow)?;
+        let mut rest = Vec::new();
+        let mut counted = Vec::new();
+        let mut updates = Vec::new();
+        for mut quest in self.list.take().ok_or(Fault::BadRow)? {
+            let fits = quest.prefix.is_none() || quest.prefix == metadata.prefix;
+            if quest.completed || quest.kind != kind || !fits {
+                rest.push(quest);
+                continue;
+            }
+            let sum = quest.current.checked_add(delta).ok_or(Fault::BadRow)?;
+            quest.current = sum.min(quest.target);
+            quest.completed = sum >= quest.target;
+            updates.push(object! {
+                "questId": quest.id.as_str(),
+                "questName": quest.name,
+                "current": f64::from(quest.current),
+                "target": f64::from(quest.target),
+                "completed": quest.completed
+            });
+            counted.push(quest);
+        }
+        rest.extend(counted);
+        self.list = Some(rest);
+        Ok(updates)
+    }
+
+    pub fn save(&self, tx: &mut Tx<'_>) -> Work<()> {
+        let Some(list) = &self.list else { return Ok(()) };
+        let now = now_ms(tx)?;
+        for quest in list {
+            if quest.current == quest.saved && !quest.completed { continue; }
+            tx.one(
+                "UPDATE player_quests SET current_value=$2::integer,
+                    status=CASE WHEN $3::boolean THEN 'completed' ELSE status END,
+                    completed_at=CASE WHEN $3::boolean THEN
+                        TIMESTAMP 'epoch'+($4::bigint/86400000)*INTERVAL '1 day'+($4::bigint%86400000)*INTERVAL '1 ms'
+                        ELSE completed_at END
+                 WHERE id=$1::text AND status='active' AND current_value=$5::integer",
+                &[&quest.id, &quest.current, &quest.completed, &now, &quest.saved],
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// One step of progress, saved at once.
+pub fn track(tx: &mut Tx<'_>, player: &str, kind: &str, amount: u32, metadata: &Metadata) -> Work<Vec<Json>> {
+    let mut quests = Quests::default();
+    let updates = quests.track(tx, player, kind, amount, metadata)?;
+    quests.save(tx)?;
     Ok(updates)
 }
 
@@ -142,7 +192,7 @@ pub fn count(tx: &mut Tx<'_>, player: &str, counters: &[(&str, u32)]) -> Work<()
     if sums.iter().all(|sum| *sum == 0) { return Ok(()); }
     let [crafts, rares, epics, legendaries, salvages, upgrades, gathered, spent, deaths, tutorial, bets, wagered, exchanged] = sums;
     let now = now_ms(tx)?;
-    tx.ask(
+    tx.tell(
         "INSERT INTO player_stats AS s (player_id,total_crafts,total_rares_crafted,total_epics_crafted,\
          total_legendaries_crafted,total_salvages,total_forge_upgrades,total_gathering_actions,total_turns_spent,\
          total_deaths,tutorial_completed,total_bets_placed,total_gold_wagered,total_turns_exchanged,updated_at) \
@@ -164,8 +214,7 @@ pub fn count(tx: &mut Tx<'_>, player: &str, counters: &[(&str, u32)]) -> Work<()
          total_turns_exchanged=s.total_turns_exchanged+EXCLUDED.total_turns_exchanged,updated_at=EXCLUDED.updated_at",
         &[&player, &crafts, &rares, &epics, &legendaries, &salvages, &upgrades, &gathered, &spent,
             &deaths, &tutorial, &bets, &wagered, &exchanged, &now],
-    )?;
-    Ok(())
+    )
 }
 
 /// utils/routeHelpers.ts:119. Count, check, then announce everything together. Without `stat_keys` the names of the
@@ -190,18 +239,39 @@ pub fn check(tx: &mut Tx<'_>, player: &str, stat_keys: &[&str], family_id: Optio
     check_many(tx, player, stat_keys, &families)
 }
 
+fn earned(tx: &mut Tx<'_>, player: &str) -> Work<HashSet<String>> {
+    let mut ids = HashSet::new();
+    for row in &tx.ask("SELECT achievement_id FROM player_achievements WHERE player_id=$1::text", &[&player])? {
+        ids.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?);
+    }
+    Ok(ids)
+}
+
+/// Names the first question of `achieve`. Its other questions depend on the answer.
+pub fn achieve_ahead(tx: &mut Tx<'_>, player: &str) { tx.soon(|tx| earned(tx, player)); }
+
+fn slain(tx: &mut Tx<'_>, player: &str, families: &[String]) -> Work<Rows> {
+    let ids = families.to_vec();
+    tx.ask("SELECT f.name,COALESCE(sum(b.kills)::bigint,0)
+        FROM unnest($2::text[]) WITH ORDINALITY AS input(id,place)
+        JOIN mob_families f ON f.id=input.id
+        LEFT JOIN mob_family_members m ON m.mob_family_id=f.id
+        LEFT JOIN player_bestiary b ON b.mob_template_id=m.mob_template_id AND b.player_id=$1::text
+        GROUP BY input.place,f.name ORDER BY input.place", &[&player, &ids])
+}
+
 fn check_many(tx: &mut Tx<'_>, player: &str, stat_keys: &[&str], families: &[String]) -> Work<Vec<Achievement>> {
     let mut metrics: Vec<u32> = stat_keys.iter().filter_map(|key| stats::stat_metric(key)).collect();
     if metrics.is_empty() && families.is_empty() { return Ok(Vec::new()); }
 
-    let mut unlocked = HashSet::new();
-    for row in &tx.ask("SELECT achievement_id FROM player_achievements WHERE player_id=$1::text", &[&player])? {
-        unlocked.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?);
-    }
+    let mut unlocked = earned(tx, player)?;
     // Shop titles and the link badge have no metric. They cannot require a family lookup.
     let locked: Vec<_> = (0..badges::COUNT).filter_map(badges::definition)
         .filter(|def| def.metric < badges::METRICS as u32 && !unlocked.contains(def.id)).collect();
     metrics.retain(|m| locked.iter().any(|def| def.metric == *m));
+    let hunting = !families.is_empty() && locked.iter().any(|def| def.metric >= 36);
+    stats::ahead(tx, player, &metrics);
+    if hunting { tx.soon(|tx| slain(tx, player, families)); }
     let mut values = stats::selected(tx, player, Some(&metrics))?;
     // Caller order, then catalogue order. Report only rows actually inserted, even on conflicts.
     let mut grants = Vec::new();
@@ -213,15 +283,8 @@ fn check_many(tx: &mut Tx<'_>, player: &str, stat_keys: &[&str], families: &[Str
         }
     };
     for metric in metrics { consider(metric, &values); }
-    if !families.is_empty() && locked.iter().any(|def| def.metric >= 36) {
-        let ids = families.to_vec();
-        let rows = tx.ask("SELECT f.name,COALESCE(sum(b.kills)::bigint,0)
-            FROM unnest($2::text[]) WITH ORDINALITY AS input(id,place)
-            JOIN mob_families f ON f.id=input.id
-            LEFT JOIN mob_family_members m ON m.mob_family_id=f.id
-            LEFT JOIN player_bestiary b ON b.mob_template_id=m.mob_template_id AND b.player_id=$1::text
-            GROUP BY input.place,f.name ORDER BY input.place", &[&player, &ids])?;
-        for row in &rows {
+    if hunting {
+        for row in &slain(tx, player, families)? {
             let name = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
             let Some(metric) = stats::family_metric_by_name(&name) else { continue };
             let kills = rowbase::big(row, 1)?.ok_or(Fault::BadRow)?.max(0) as u64;
@@ -311,16 +374,24 @@ pub fn stored(result: &Json) -> Work<String> {
     Ok(encode(&copy))
 }
 
-/// activityLogService.ts:22
-pub fn log(tx: &mut Tx<'_>, player: &str, kind: &str, turns: u32, result: &Json) -> Work<rows::activity_logs::ActivityLog> {
-    let row = rows::activity_logs::ActivityLog {
+fn entry(player: &str, kind: &str, turns: u32, result: &Json) -> Work<ActivityLog> {
+    Ok(ActivityLog {
         player_id: player.to_string(),
         activity_type: kind.to_string(),
         turns_spent: i32::try_from(turns).map_err(|_| Fault::BadRow)?,
         result: stored(result)?,
         ..Default::default()
-    };
-    row.create(tx, &[])
+    })
+}
+
+/// activityLogService.ts:22
+pub fn log(tx: &mut Tx<'_>, player: &str, kind: &str, turns: u32, result: &Json) -> Work<ActivityLog> {
+    entry(player, kind, turns, result)?.create(tx, &[])
+}
+
+/// The same log, but nobody waits for the database. Gives its ID.
+pub fn note(tx: &mut Tx<'_>, player: &str, kind: &str, turns: u32, result: &Json) -> Work<String> {
+    entry(player, kind, turns, result)?.place(tx, &[])
 }
 
 /// admin/adminAuditService.ts:4
@@ -374,6 +445,49 @@ mod tests {
             let (_, name, _) = quest_template(key).unwrap();
             assert_eq!(name, quests::title(kind));
         }
+    }
+
+    fn quest(key: &str, prefix: Option<&str>, target: i32, current: i32) -> Quest {
+        let (kind, name, _) = quest_template(key).unwrap();
+        Quest { id: key.to_string(), kind, name, prefix: prefix.map(|word| word.to_string()), target, saved: current, current,
+            completed: false }
+    }
+
+    /// What the next action reads once this is saved.
+    fn read_again(quests: Quests) -> Vec<Quest> {
+        let mut list = Vec::new();
+        for quest in quests.list.unwrap() {
+            if quest.completed { continue; }
+            let current = quest.current;
+            list.push(Quest { saved: current, ..quest });
+        }
+        list
+    }
+
+    #[test]
+    fn steps_of_one_trip_count_like_single_ones() {
+        let start = || vec![quest("weekly_kills", None, 9, 2), quest("kill_prefix", Some("swift"), 2, 0),
+            quest("explore_turns", None, 400, 0), quest("kill_mobs", None, 3, 1), quest("travel_zones", None, 2, 2)];
+        let mut trip = Quests { list: Some(start()) };
+        let mut list = start();
+        let mut completed = 0;
+        for (kind, amount, prefix) in [("kill_count", 1, None), ("kill_prefix", 1, Some("old")), ("kill_prefix", 1, Some("swift")),
+            ("kill_count", 2, None), ("zone_travel", 1, None), ("kill_count", 3, None), ("kill_prefix", 5, Some("swift")),
+            ("exploration_turns", 250, None), ("kill_prefix", 1, Some("swift")), ("kill_count", 7, None)] {
+            let metadata = Metadata { prefix: prefix.map(|word| word.to_string()), ..Default::default() };
+            let ours = trip.step(kind, amount, &metadata).unwrap();
+            let mut single = Quests { list: Some(list) };
+            let theirs = single.step(kind, amount, &metadata).unwrap();
+            assert!(ours == theirs, "{kind} {amount}");
+            completed += ours.iter().filter(|update| update.get("completed") == Some(&Json::from(true))).count();
+            list = read_again(single);
+        }
+        assert_eq!(completed, 4);
+        // The state of the table stays known until the only write, and the last change stands at the end.
+        let known: Vec<_> = trip.list.as_ref().unwrap().iter().map(|q| (q.id.as_str(), q.saved, q.current, q.completed)).collect();
+        assert_eq!(known, [("kill_mobs", 1, 3, true), ("travel_zones", 2, 2, true), ("kill_prefix", 0, 2, true),
+            ("explore_turns", 0, 250, false), ("weekly_kills", 2, 9, true)]);
+        assert_eq!(read_again(trip).len(), list.len());
     }
 
     #[test]
