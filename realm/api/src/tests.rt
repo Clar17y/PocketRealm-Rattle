@@ -23,7 +23,8 @@ fn error(checked: Result<Input, Refusal>) -> Option<Refusal> {
 fn no_route_hides_another()
     panics_only_if { ⊤ }
 {
-    assert_eq!(ROUTES.len(), 282);
+    // Those of the pinned original, two of the road scenes and four of the raids for one player.
+    assert_eq!(ROUTES.len(), 278 + 2 + 4);
     for route in ROUTES {
         let path = route.path.replace(':', "");
         let (found, _) = find(route.method, &path).unwrap();
@@ -197,6 +198,19 @@ fn pagination_and_filter_order()
         "resourceType: Invalid; skillRequired: Invalid gathering skill; pageSize: Number must be greater than or equal to 1");
     let nodes = request(Method::Get, "gathering/nodes", r#"{"skillRequired":" MINING ","resourceType":" Ore "}"#, "{}");
     assert!(matches!(nodes, Ok(Input::Nodes { resource_type: Some(a), skill_required: Some(b), .. }) if a == "ore" && b == "mining"));
+}
+
+#[test]
+fn a_choice_on_the_road_names_its_scene_and_its_option()
+    panics_only_if { ⊤ }
+{
+    use Method::*;
+    let choice = request(Post, "road-scenes/choose", "{}", r#"{"sceneKey":"toll","option":"pay"}"#);
+    assert!(matches!(choice, Ok(Input::Scene { key, option }) if key == "toll" && option == "pay"));
+    invalid(Post, "road-scenes/choose", "{}", r#"{"option":7}"#, "sceneKey: Required; option: Expected string, received number");
+    let long = format!(r#"{{"sceneKey":"{}","option":"{}"}}"#, "s".repeat(49), "o".repeat(33));
+    invalid(Post, "road-scenes/choose", "{}", &long,
+        "sceneKey: String must contain at most 48 character(s); option: String must contain at most 32 character(s)");
 }
 
 #[test]

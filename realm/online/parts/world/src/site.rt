@@ -34,6 +34,16 @@ pub(super) struct Site {
     pub mobs: Vec<Mob>,
 }
 
+impl Site {
+    /// Returns its id.
+    pub(super) fn save(&self, tx: &mut Tx<'_>, player: &str, zone: &str) -> Work<String> {
+        let rooms = self.mobs.iter().map(|m| m.room).max().unwrap_or(1);
+        rows::encounter_sites::EncounterSite { player_id: player.into(), zone_id: zone.into(),
+            mob_family_id: self.family.clone(), name: self.name.clone(), size: self.size.into(), total_rooms: rooms,
+            mobs: onlineparts::encode(&onlineground::serialize(&self.mobs)), ..Default::default() }.place(tx, &["total_rooms"])
+    }
+}
+
 pub(super) fn pick<T>(rng: &mut Draw, options: &[T], weight: impl Fn(&T) -> f64) -> Option<usize> {
     let weights: Vec<_> = options.iter().map(|o| F::new(weight(o).max(0.0))).collect();
     let picked = spawns::pick(&weights, wilds::draw(wilds::next(rng.x)));

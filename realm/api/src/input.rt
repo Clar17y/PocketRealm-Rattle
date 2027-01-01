@@ -70,6 +70,8 @@ pub enum Input {
     SiteRound { id: String, action: Option<String>, target_mob_slot: Option<f64> },
     Fight { zone_id: String, mob_template_id: Option<String>, attack_skill: Option<String> },
     Estimate { turns: f64, zone_id: Option<String> },
+    /// The option that a player takes in a road scene.
+    Scene { key: String, option: String },
     Explore {
         zone_id: String,
         turns: f64,

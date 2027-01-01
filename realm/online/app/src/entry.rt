@@ -458,7 +458,7 @@ mod tests {
 
     #[test]
     fn exactly_one_owner_for_each_route() {
-        assert_eq!(routes::ROUTES.len(), 282);
+        assert_eq!(routes::ROUTES.len(), 278 + 2 + 4);
         let mut entry = 0;
         for route in routes::ROUTES {
             let here = usize::from(route.path == "/api/v1/premium/webhook/stripe")

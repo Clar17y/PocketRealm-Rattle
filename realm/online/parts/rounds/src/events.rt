@@ -6,8 +6,8 @@ use onlineevents::{by_id, to_json};
 use onlineparts::{json, refused};
 use onlineworks::{Done, Tx, Work};
 
-pub fn by_zone(tx: &mut Tx<'_>, zone_id: &str) -> Work<Done> {
-    let active = onlineevents::active(tx, Some(zone_id))?;
+pub fn by_zone(tx: &mut Tx<'_>, player: &str, zone_id: &str) -> Work<Done> {
+    let active = onlineevents::noticed(tx, player, zone_id)?;
     let mut items = Vec::with_capacity(active.len());
     for ev in &active {
         items.push(to_json(ev)?);
@@ -29,7 +29,7 @@ pub fn tick(tx: &mut Tx<'_>) -> Work<Done> {
     Ok(done)
 }
 
-pub fn page(tx: &mut Tx<'_>, saved: &std::cell::Cell<bool>) -> Work<Done> {
+pub fn page(tx: &mut Tx<'_>, player: &str, saved: &std::cell::Cell<bool>) -> Work<Done> {
     let mut live = Vec::new();
     if !saved.get() {
         match tick(tx) {
@@ -45,7 +45,7 @@ pub fn page(tx: &mut Tx<'_>, saved: &std::cell::Cell<bool>) -> Work<Done> {
             }
         }
     }
-    let rows = onlineevents::all_active(tx)?;
+    let rows = onlineevents::all_noticed(tx, player)?;
     let events = rows.iter().map(to_json).collect::<Work<Vec<_>>>()?;
     let mut done = json(200, &object! { "events": Json::List(events) });
     done.live = live;

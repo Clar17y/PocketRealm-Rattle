@@ -1,0 +1,106 @@
+#![dialect(Rust)]
+
+//! Effects that only one player notices, because of a choice in a road scene. They are rows of `player_zone_effects`, a
+//! shared table that the original of the pinned commit does not have. Without it nobody has such effects.
+use crate::{Event, all_active, named};
+use onlineworks::{Fault, Tx, Work};
+use rows::Record;
+use rows::world_events::{TABLE, WorldEvent};
+
+/// One row with the word `has`, and none without the table or without the right to read it.
+const HAS: &str = "SELECT true AS has WHERE has_table_privilege(to_regclass('public.player_zone_effects'),'SELECT')";
+
+fn personal(zone: String, zone_name: String, source: &str, row: WorldEvent) -> Event {
+    let kind = if row.effect_type.starts_with("yield") { "resource" } else { "mob" };
+    Event { zone_name: Some(zone_name), personal: true, row: WorldEvent { id: format!("{zone}:{source}"), kind: kind.into(),
+        zone_id: Some(zone), status: "active".into(), created_by: "player_discovery".into(), ..row } }
+}
+
+/// The player's own effects, in one zone or in all.
+fn own(tx: &mut Tx<'_>, player: &str, zone: Option<&str>) -> Work<Vec<Event>> {
+    let now = tx.now;
+    let rows = tx.ask("SELECT e.zone_id,z.name,e.source,e.title,e.description,e.effect_type,e.effect_value,e.target_family,
+            e.target_resource,(extract(epoch FROM e.started_at)*1000)::bigint,(extract(epoch FROM e.expires_at)*1000)::bigint
+        FROM public.player_zone_effects e JOIN zones z ON z.id=e.zone_id WHERE e.player_id=$1::text
+        AND ($2::text IS NULL OR e.zone_id=$2::text) AND e.expires_at>TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'
+        ORDER BY e.started_at DESC", &[&player, &zone, &now])?;
+    rows.iter().map(|row| {
+        let word = |i| rowbase::text(row, i)?.ok_or(Fault::BadRow);
+        Ok(personal(word(0)?, word(1)?, &word(2)?, WorldEvent {
+            title: word(3)?, description: word(4)?, effect_type: word(5)?,
+            effect_value: rowbase::real(row, 6)?.ok_or(Fault::BadRow)?,
+            target_family: rowbase::text(row, 7)?, target_resource: rowbase::text(row, 8)?,
+            started_at: rowbase::ms(row, 9)?.ok_or(Fault::BadRow)?, expires_at: rowbase::ms(row, 10)?,
+            ..Default::default()
+        }))
+    }).collect()
+}
+
+/// worldEventService.ts:106. What this player notices in a zone: its events, then the player's own effects.
+pub fn noticed(tx: &mut Tx<'_>, player: &str, zone: &str) -> Work<Vec<Event>> {
+    // One statement also looks for the other table, so without it there is no second one. A row without an event says yes.
+    let select = format!("SELECT {} FROM (SELECT false AS has UNION ALL {HAS}) AS effects
+        LEFT JOIN public.world_events ON NOT has AND status='active' AND zone_id=$1::text
+        WHERE has OR world_events.id IS NOT NULL ORDER BY world_events.started_at DESC", TABLE.projection);
+    let (mut found, mut has) = (Vec::new(), false);
+    for row in &tx.ask(&select, &[&zone])? {
+        if rowbase::text(row, 0)?.is_some() { found.push(WorldEvent::read(row)?); } else { has = true; }
+    }
+    // Both questions that can follow travel together.
+    if has { tx.soon(|tx| own(tx, player, Some(zone))); }
+    let mut events = named(tx, Some(zone), found)?;
+    if has { events.extend(own(tx, player, Some(zone))?); }
+    Ok(events)
+}
+
+/// worldEventService.ts:291. All active events, then the player's own effects in every zone.
+pub fn all_noticed(tx: &mut Tx<'_>, player: &str) -> Work<Vec<Event>> {
+    let mut events = all_active(tx)?;
+    if !tx.ask(HAS, &[])?.is_empty() { events.extend(own(tx, player, None)?); }
+    Ok(events)
+}
+
+/// worldEventService.ts:89. Starts an effect, in the place of an earlier one from the same source. `zone` is its id and
+/// its name. Of `row` only the words, the effect and its targets count.
+pub fn start_personal(tx: &mut Tx<'_>, player: &str, zone: (&str, &str), source: &str, hours: f64, row: WorldEvent) -> Work<Event> {
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let until = now.saturating_add((hours * 3_600_000.0) as i64);
+    tx.ask("DELETE FROM public.player_zone_effects WHERE player_id=$1::text
+        AND expires_at<=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms'", &[&player, &now])?;
+    tx.ask("INSERT INTO public.player_zone_effects(player_id,zone_id,source,title,description,effect_type,effect_value,
+            target_family,target_resource,started_at,expires_at)
+        VALUES($1::text,$2::text,$3::text,$4::text,$5::text,$6::text,$7::double precision,$8::text,$9::text,
+            TIMESTAMP 'epoch'+$10::bigint*INTERVAL '1 ms',TIMESTAMP 'epoch'+$11::bigint*INTERVAL '1 ms')
+        ON CONFLICT(player_id,zone_id,source) DO UPDATE SET title=excluded.title,description=excluded.description,
+            effect_type=excluded.effect_type,effect_value=excluded.effect_value,target_family=excluded.target_family,
+            target_resource=excluded.target_resource,started_at=excluded.started_at,expires_at=excluded.expires_at",
+        &[&player, &zone.0, &source, &row.title, &row.description, &row.effect_type, &row.effect_value, &row.target_family,
+            &row.target_resource, &now, &until])?;
+    Ok(personal(zone.0.into(), zone.1.into(), source, WorldEvent { started_at: now, expires_at: Some(until), ..row }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{effects, to_json};
+    use json::Json;
+
+    fn effect(kind: &str, family: Option<&str>) -> Event {
+        personal("z".into(), "Woods".into(), "bandit", WorldEvent { title: "T".into(), effect_type: kind.into(), effect_value: 0.5,
+            target_family: family.map(String::from), expires_at: Some(0), ..Default::default() })
+    }
+
+    #[test]
+    fn a_personal_effect_counts_like_an_event_and_says_whose_it_is() {
+        let event = effect("damage_up", Some("bandits"));
+        let shown = to_json(&event).unwrap();
+        for (key, value) in [("id", "z:bandit"), ("type", "mob"), ("scope", "zone"), ("zoneName", "Woods"), ("status", "active"),
+            ("createdBy", "player_discovery")] { assert!(shown.get(key) == Some(&Json::from(value)), "{key}"); }
+        assert!(shown.get("personal") == Some(&Json::Flag(true)));
+        let common = Event { row: event.row.clone(), zone_name: None, personal: false };
+        assert!(to_json(&common).unwrap().get("personal").is_none());
+        assert_eq!(effect("yield_up", None).row.kind, "resource");
+        let hit = |family| effects(&[effect("damage_up", Some("bandits"))], &[], Some(family), None).unwrap().multipliers.mob_damage;
+        assert_eq!([hit("bandits"), hit("wolves")], [1.5, 1.0]);
+    }
+}

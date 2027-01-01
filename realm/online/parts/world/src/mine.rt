@@ -89,7 +89,7 @@ impl World {
                 return Ok(self.error(400, "BACKPACK_FULL", "Backpack is full. Make space before gathering."));
             }
         }
-        let here = onlineevents::active(tx, Some(&node.zone))?;
+        let here = onlineevents::noticed(tx, player, &node.zone)?;
         let world = onlineevents::active(tx, None)?;
         let multiplier = onlineevents::effects(&here, &world, None, Some(&node.kind))?.multipliers.resource_yield;
         let guild = onlinetax::modifiers(tx, player)?;

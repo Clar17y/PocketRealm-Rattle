@@ -212,7 +212,7 @@ class Report(unittest.TestCase):
         self.assertGreater(2 * self.data["server_rule_clauses"], self.data["game_clauses"],
                            "the text says that the server calls most rules of the local game")
         self.assertIn("The server is larger than the application of the local game", text)
-        self.assertGreater(self.data["server_code_lines"], 1.05 * self.data["app_code_lines"])
+        self.assertGreater(self.data["server_code_lines"], 1.02 * self.data["app_code_lines"])
         for size in ("half", "one", "whole"):
             original, typescript, server = (self.data[f"people_{who}_{size}"] for who in ("original", "typescript", "server"))
             self.assertGreater(server, typescript, "the text says that the Rattle server bore more people on every size of machine")

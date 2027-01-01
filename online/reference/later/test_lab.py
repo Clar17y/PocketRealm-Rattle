@@ -85,12 +85,12 @@ class Later(unittest.TestCase):
 
     def test_every_version_plays_its_own_cases(self):
         with mock.patch.object(lab, "play", side_effect=[1, 0]) as play:
-            self.assertEqual(lab.main(["replay", "later-announced", "later-costs", SUITE]), 1)
+            self.assertEqual(lab.main(["replay", "later-scenes", "later-costs", SUITE]), 1)
         self.assertEqual([call.args[1:] for call in play.call_args_list],
-                         [(lab.VERSIONS[0], ["later-costs", SUITE]), (lab.VERSIONS[2], ["later-announced"])])
+                         [(lab.VERSIONS[0], ["later-costs", SUITE]), (lab.VERSIONS[2], ["later-scenes"])])
 
     def test_a_version_brings_its_tables_and_routes_and_the_lists_without_an_order(self):
-        for version, tables, routes, lists in [(lab.VERSIONS[0], 1, 0, 2), (lab.VERSIONS[1], 3, 4, 2), (lab.VERSIONS[2], 8, 0, 3)]:
+        for version, tables, routes, lists in zip(lab.VERSIONS, (1, 3, 4, 8), (0, 4, 2, 0), (2, 2, 3, 3), strict=True):
             files = lab.files(version)
             self.assertIn(f"{87 + tables}, 'expected the original 87 tables and {tables} more'".encode(), files["reference/storage.mjs"])
             known = json.loads((usual.HERE / "recordings/routes.json").read_bytes())["included"]

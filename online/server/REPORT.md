@@ -189,6 +189,18 @@ boss go on while their price changes. The finds of thirteen trips must be exactl
 14 of the runtime faults below belong to the first trials and 20 to the others, and 12 of the proof faults to the
 [rules](../../realm/online/shared/numbers/CONTRACT.md). In the laboratory above the numbers change while two servers play.
 
+### Scenes on the road
+
+An exploration or a journey can end with a scene that asks the player for a decision. The scenes, what a player has decided and
+the effects of it are rows of [three more tables](../../realm/online/ROADS.md), which the original does not have. Without them,
+without a right to them, or while both chances are 0, this server answers as before.
+
+[Ten trials](../../realm/online/trial/scenes.py) make the tables and drop them again. They compare the scenes of 40 journeys and the
+outcome of an option with unequal chances with the dice. A refused choice changes nothing, and six taps at the same moment buy an
+option once. Effects count for one player and for nobody else, until they end. A scene that waits ends as soon as the player leaves
+the zone by a journey, a teleport, a hearthstone or a knockout, and the way back does not bring it back. A scene that only a
+newer server understands stays out. 15 of the runtime faults below belong to these trials.
+
 ### Bonuses of the raid sets
 
 The original sells three sets of armour for raids and promises a bonus for two and for four pieces, but no code gives one.
@@ -251,7 +263,7 @@ Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/tr
 ### Explorations in one go
 
 An exploration asks for nearly everything that it needs with its first two packets, is worked out in memory and saves each
-changed row once. [The one that we count](../../realm/online/trial/STATEMENTS.md) sends 71 statements in 4 packets.
+changed row once. [The one that we count](../../realm/online/trial/STATEMENTS.md) sends 72 statements in 4 packets.
 Before, it sent 90 and waited after almost every one. [These rules](../../realm/online/works/CONTRACT.md#packets-of-an-action)
 say which statements may travel together and how long an answer may be remembered. Other actions wait less often than before,
 but still for most of their statements.
@@ -290,7 +302,7 @@ guilds get their points in the same way.
 
 ### Trials and faults
 
-48 [trial scripts](steps.py) run in 77 fresh databases.
+49 [trial scripts](steps.py) run in 78 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
@@ -339,7 +351,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 142 edits to fail at the intended proof clause,
-96 harmless edits to build and 231 runtime faults to be seen (8 by `announced.py`, 23 by `beside.py`, 25 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 9 by `rounds.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
+96 harmless edits to build and 246 runtime faults to be seen (8 by `announced.py`, 23 by `beside.py`, 25 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 9 by `rounds.py`, 15 by `scenes.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,

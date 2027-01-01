@@ -123,7 +123,7 @@ impl World {
         let buff = onlinegrowth::buff(tx, &self.player, "gathering_yield")?.map_or(0.0, |b| b.bonus);
         for node in visible.into_iter().skip(offset as usize).take(page_size as usize) {
             if !by_zone.contains_key(&node.zone) {
-                by_zone.insert(node.zone.clone(), onlineevents::active(tx, Some(&node.zone))?);
+                by_zone.insert(node.zone.clone(), onlineevents::noticed(tx, &self.player, &node.zone)?);
             }
             let local = by_zone.get(&node.zone).ok_or(Fault::BadRow)?;
             let mut badges = onlineevents::effects(local, &world, None, Some(&node.kind))?.badges;
