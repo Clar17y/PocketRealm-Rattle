@@ -1,0 +1,439 @@
+#![dialect(Rust)]
+
+//! Road scenes: short scenes at the end of an exploration or a journey, in which the player has to decide something. They
+//! are rows of the shared tables (`realm/online/road_scenes.sql`), so every server shows the same ones. The original of
+//! the pinned commit has none. The rules are those of a later one, services/roadSceneService.ts.
+use super::*;
+use crate::cache::Cache;
+use crate::site::{Family, Site, pick};
+use onlinebag::{Field, Granted};
+use rows::world_events::WorldEvent;
+use std::io::{self, Write};
+
+/// Without the drop rate, because no server applies it.
+const EFFECTS: [&str; 8] = ["spawn_rate_up", "spawn_rate_down", "damage_up", "damage_down", "hp_up", "hp_down", "yield_up", "yield_down"];
+
+/// The fields of an object, all of which this server knows.
+struct Fields<'a>(&'a [(String, Json)]);
+
+impl<'a> Fields<'a> {
+    fn of(value: &'a Json, known: &[&str]) -> Option<Self> {
+        match value {
+            Json::Object(fields) if fields.iter().all(|(key, _)| known.contains(&key.as_str())) => Some(Self(fields)),
+            _ => None,
+        }
+    }
+
+    /// None if the field is wrong. A missing one is `Some(None)`.
+    fn may<T>(&self, key: &str, read: impl Fn(&Json) -> Option<T>) -> Option<Option<T>> {
+        match self.0.iter().find(|(name, _)| name == key) {
+            Some((_, value)) => read(value).map(Some),
+            None => Some(None),
+        }
+    }
+
+    fn must<T>(&self, key: &str, read: impl Fn(&Json) -> Option<T>) -> Option<T> { self.may(key, read).flatten() }
+}
+
+fn word(value: &Json) -> Option<String> {
+    match value { Json::Text(text) if !text.is_empty() => Some(text.clone()), _ => None }
+}
+
+/// As long as a column allows.
+fn short(value: &Json, most: usize) -> Option<String> { word(value).filter(|text| text.chars().count() <= most) }
+
+fn within(value: &Json, lowest: f64, highest: f64) -> Option<f64> {
+    match value { Json::Number(n) if (lowest..=highest).contains(n) => Some(*n), _ => None }
+}
+
+fn amount(value: &Json) -> Option<u32> { within(value, 1.0, 1e9).filter(|n| n.fract() == 0.0).map(|n| n as u32) }
+
+fn yes(value: &Json) -> Option<()> { (*value == Json::Flag(true)).then_some(()) }
+
+fn list<T>(value: &Json, read: impl Fn(&Json) -> Option<T>) -> Option<Vec<T>> {
+    match value { Json::List(items) => items.iter().map(read).collect(), _ => None }
+}
+
+/// What changes in the zone of the scene for some hours, only for this player.
+struct Effect { title: String, kind: String, value: f64, family: Option<String>, resource: Option<String>, hours: f64 }
+
+impl Effect {
+    fn read(value: &Json) -> Option<Self> {
+        let it = Fields::of(value, &["title", "type", "value", "family", "resource", "hours"])?;
+        Some(Self {
+            title: it.must("title", |v| short(v, 128))?, kind: it.must("type", word).filter(|kind| EFFECTS.contains(&kind.as_str()))?,
+            value: it.must("value", |v| within(v, f64::MIN_POSITIVE, 1.0))?, family: it.may("family", word)?,
+            resource: it.may("resource", word)?, hours: it.must("hours", |v| within(v, f64::MIN_POSITIVE, 1e6))?,
+        })
+    }
+}
+
+/// What an option can lead to. Players see all of it before they choose, except how it is told.
+struct Outcome {
+    /// Percent. Those of an option add up to 100.
+    chance: u32,
+    text: String,
+    gold: u32,
+    turns: u32,
+    /// Share of the maximum health, lost if it is negative.
+    health: f64,
+    cache: bool,
+    /// The family whose camp the player finds.
+    camp: Option<String>,
+    effect: Option<Effect>,
+}
+
+impl Outcome {
+    fn read(value: &Json) -> Option<Self> {
+        let it = Fields::of(value, &["chance", "text", "gold", "turns", "health", "cache", "camp", "effect"])?;
+        Some(Self {
+            chance: it.must("chance", amount)?, text: it.must("text", word)?, gold: it.may("gold", amount)?.unwrap_or(0),
+            turns: it.may("turns", amount)?.unwrap_or(0), health: it.may("health", |v| within(v, -1.0, 1.0))?.unwrap_or(0.0),
+            cache: it.may("cache", yes)?.is_some(), camp: it.may("camp", word)?, effect: it.may("effect", Effect::read)?,
+        })
+    }
+}
+
+struct Choice {
+    key: String,
+    /// The price, paid in any case. The guild tax comes on top of the turns.
+    gold: u32,
+    turns: u32,
+    needs: Option<(String, u32)>,
+    outcomes: Vec<Outcome>,
+}
+
+impl Choice {
+    fn read(value: &Json) -> Option<Self> {
+        let it = Fields::of(value, &["key", "label", "cost", "needs", "later", "outcomes"])?;
+        it.must("label", word)?;
+        it.may("later", yes)?;
+        let (gold, turns) = it.may("cost", |v| {
+            let cost = Fields::of(v, &["gold", "turns"])?;
+            Some((cost.may("gold", amount)?.unwrap_or(0), cost.may("turns", amount)?.unwrap_or(0)))
+        })?.unwrap_or((0, 0));
+        let needs = it.may("needs", |v| {
+            let needs = Fields::of(v, &["skill", "level"])?;
+            let skill = needs.must("skill", word).filter(|skill| onlinegrowth::SKILLS.contains(&skill.as_str()))?;
+            Some((skill, needs.must("level", amount)?))
+        })?;
+        let outcomes = it.must("outcomes", |v| list(v, Outcome::read))?;
+        let sum: u64 = outcomes.iter().map(|outcome| u64::from(outcome.chance)).sum();
+        if sum != 100 { return None; }
+        Some(Self { key: it.must("key", |v| short(v, 32))?, gold, turns, needs, outcomes })
+    }
+
+    fn is_free(&self) -> bool { self.gold == 0 && self.turns == 0 && self.needs.is_none() }
+}
+
+struct Scene {
+    key: String,
+    title: String,
+    text: String,
+    /// Both places without one.
+    place: Option<String>,
+    /// The names of the zones where it can happen. Every wild zone without any.
+    zones: Vec<String>,
+    /// The scene and the option that this one follows from.
+    after: Option<(String, String)>,
+    choices: Vec<Choice>,
+    /// The options as the player sees them.
+    shown: Json,
+}
+
+const COLUMNS: &str = "s.key,s.title,s.text,s.place,s.zones::text,s.after_scene,s.after_option,s.options::text";
+
+/// The options without how their outcomes are told. That comes only after the choice.
+fn untold(options: &Json) -> Option<Json> {
+    let options = list(options, |option| match option {
+        Json::Object(fields) => Some(Json::Object(fields.iter().map(|(key, value)| {
+            let outcomes = if key == "outcomes" { list(value, |outcome| match outcome {
+                Json::Object(fields) => Some(Json::Object(fields.iter().filter(|(key, _)| key != "text").cloned().collect())),
+                _ => None,
+            }) } else { None };
+            (key.clone(), outcomes.map_or_else(|| value.clone(), Json::List))
+        }).collect())),
+        _ => None,
+    })?;
+    Some(Json::List(options))
+}
+
+impl Scene {
+    fn new(key: String, title: String, text: String, place: Option<String>, zones: &Json, after: Option<(String, String)>, options: &Json)
+        -> Option<Self>
+    {
+        if place.as_deref().is_some_and(|place| !matches!(place, "explore" | "travel")) { return None; }
+        let choices = list(options, Choice::read)?;
+        // It waits for a choice, so one option has to be open to everybody.
+        if choices.len() < 2 || !choices.iter().any(Choice::is_free) { return None; }
+        Some(Self { key, title, text, place, zones: list(zones, word)?, after, choices, shown: untold(options)? })
+    }
+
+    /// None for a scene with something in it that this server doesn't know, because another server can be newer.
+    fn read(row: &rowbase::Row) -> Work<Option<Self>> {
+        let key = string(row, 0)?;
+        let (zones, options) = (raw(rowbase::text(row, 4)?.as_deref())?, raw(rowbase::text(row, 7)?.as_deref())?);
+        let after = rowbase::text(row, 5)?.zip(rowbase::text(row, 6)?);
+        let scene = Self::new(key.clone(), string(row, 1)?, string(row, 2)?, rowbase::text(row, 3)?, &zones, after, &options);
+        if scene.is_none() && onlineworks::log::enabled(onlineworks::log::WARN) {
+            let _ = writeln!(io::stderr(), "This server does not understand the road scene {}", onlineworks::log::public_id(&key));
+        }
+        Ok(scene)
+    }
+
+    fn card(&self, (id, name): (&str, &str)) -> Json {
+        object! { "key": self.key.as_str(), "title": self.title.as_str(), "text": self.text.as_str(),
+            "zone": object! { "id": id, "name": name }, "options": self.shown.clone() }
+    }
+}
+
+/// A scene that the player already knows, with the choice of the last time.
+struct Met { key: String, times: i32, at: i64, choice: Option<String>, chosen: Option<i64> }
+
+/// The scenes that this player can meet here now. What follows from an earlier decision comes before everything else, and
+/// only once for each decision. Of the others, those come first that the player has met least often.
+fn possible<'a>(scenes: &'a [Scene], met: &[Met], place: &str, zone: &str) -> Vec<&'a Scene> {
+    let known = |key: &str| met.iter().find(|scene| scene.key == key);
+    let fitting: Vec<_> = scenes.iter().filter(|scene| scene.place.as_deref().is_none_or(|wanted| wanted == place)
+        && (scene.zones.is_empty() || scene.zones.iter().any(|name| name == zone))).collect();
+    let consequences: Vec<_> = fitting.iter().copied().filter(|scene| {
+        let Some((before, option)) = &scene.after else { return false };
+        let Some(decision) = known(before).filter(|decision| decision.choice.as_ref() == Some(option)) else { return false };
+        decision.chosen.is_some_and(|chosen| known(&scene.key).is_none_or(|last| last.at < chosen))
+    }).collect();
+    if !consequences.is_empty() { return consequences; }
+    let times = |scene: &Scene| known(&scene.key).map_or(0, |last| last.times);
+    let independent: Vec<_> = fitting.into_iter().filter(|scene| scene.after.is_none()).collect();
+    let fewest = independent.iter().map(|&scene| times(scene)).min();
+    independent.into_iter().filter(|&scene| Some(times(scene)) == fewest).collect()
+}
+
+/// The chance that at least one of these turns brings a scene.
+fn chance(each: f64, turns: u32) -> f64 { 1.0 - (1.0 - each).powf(f64::from(turns)) }
+
+/// A database that only the pinned original has migrated has no scenes.
+fn are_there(tx: &mut Tx<'_>) -> Work<bool> {
+    Ok(!tx.ask("SELECT 1 WHERE to_regclass('public.player_road_scenes') IS NOT NULL", &[])?.is_empty())
+}
+
+struct Waiting { scene: Scene, zone: String, name: String }
+
+impl World {
+    /// The scene that waits for this player's choice, or only if it is this one.
+    fn waiting(&self, tx: &mut Tx<'_>, key: Option<&str>) -> Work<Option<Waiting>> {
+        let rows = tx.ask(&format!("SELECT {COLUMNS},z.id,z.name FROM player_road_scenes p JOIN road_scenes s ON s.key=p.scene_key
+            JOIN zones z ON z.id=p.zone_id WHERE p.player_id=$1::text AND p.choice IS NULL
+            AND ($2::text IS NULL OR p.scene_key=$2::text) ORDER BY p.met_at"), &[&self.player, &key])?;
+        for row in &rows {
+            if let Some(scene) = Scene::read(row)? {
+                return Ok(Some(Waiting { scene, zone: string(row, 8)?, name: string(row, 9)? }));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn scene(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let waiting = if are_there(tx)? { self.waiting(tx, None)? } else { None };
+        Ok(json(200, &object! { "scene": waiting.map(|it| it.scene.card((&it.zone, &it.name))) }))
+    }
+
+    /// Lets the player meet a scene at the end of a trip, if chance has it. It waits until the player has chosen, and until
+    /// then there is no other one. Call it after all other draws of the trip.
+    pub(super) fn meet(&self, tx: &mut Tx<'_>, place: &str, zone: &Zone, each: f64, turns: u32) -> Work<Option<Json>> {
+        let chance = chance(each, turns);
+        if chance == 0.0 || tx.rng.unit() >= chance || !are_there(tx)? { return Ok(None); }
+        let player = tx.ask("SELECT tutorial_step FROM players WHERE id=$1::text", &[&self.player])?;
+        // The tutorial shows its own things. It was skipped at -1 and is over from 12 on.
+        if (0..12).contains(&integer(player.get(0).ok_or(Fault::BadRow)?, 0)?) { return Ok(None); }
+        if let Some(it) = self.waiting(tx, None)? { return Ok(Some(it.scene.card((&it.zone, &it.name)))); }
+
+        let mut scenes = Vec::new();
+        for row in &tx.ask(&format!("SELECT {COLUMNS} FROM road_scenes s ORDER BY s.key"), &[])? { scenes.extend(Scene::read(row)?); }
+        let mut met = Vec::new();
+        for row in &tx.ask("SELECT scene_key,times,(extract(epoch FROM met_at)*1000)::bigint,choice,
+            (extract(epoch FROM chosen_at)*1000)::bigint FROM player_road_scenes WHERE player_id=$1::text", &[&self.player])? {
+            met.push(Met { key: string(row, 0)?, times: integer(row, 1)?, at: rowbase::ms(row, 2)?.ok_or(Fault::BadRow)?,
+                choice: rowbase::text(row, 3)?, chosen: rowbase::ms(row, 4)? });
+        }
+        let options = possible(&scenes, &met, place, &zone.name);
+        let Some(scene) = pick(&mut tx.rng, &options, |_| 1.0).and_then(|i| options.get(i)) else { return Ok(None) };
+        let now = tx.now;
+        tx.ask("INSERT INTO player_road_scenes(player_id,scene_key,zone_id,met_at)
+            VALUES($1::text,$2::text,$3::text,TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms')
+            ON CONFLICT(player_id,scene_key) DO UPDATE SET zone_id=excluded.zone_id,times=player_road_scenes.times+1,
+                met_at=excluded.met_at,choice=NULL,chosen_at=NULL", &[&self.player, &scene.key, &zone.id, &now])?;
+        Ok(Some(scene.card((&zone.id, &zone.name))))
+    }
+
+    /// A camp as the player could have found it by exploring.
+    fn camp(&self, tx: &mut Tx<'_>, family: &Family, zone_id: &str) -> Work<Option<Site>> {
+        let zone = zone(tx, ZoneKey::Id(zone_id))?.ok_or(Fault::BadRow)?;
+        let percent = onlineground::exploration(tx, &self.player, zone_id)?.percent;
+        let tiers = site::tiers(&zone)?;
+        let tier = tiers.iter().filter(|tier| percent >= tier.1).map(|tier| tier.0).last().unwrap_or_default();
+        family.build(&mut tx.rng, tier, &tiers, 0)
+    }
+
+    pub(super) fn choose(&self, tx: &mut Tx<'_>, key: &str, option: &str, dues: &mut Dues) -> Work<Done> {
+        let player = self.player.as_str();
+        let Some(hp) = onlinepools::hp(tx, player)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
+        if hp.recovering { return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering")); }
+        if let Err(error) = onlinebag::assert_not_over_encumbered(tx, player)? { return Ok(refused(&error, &self.request)); }
+        let waiting = if are_there(tx)? { self.waiting(tx, Some(key))? } else { None };
+        let Some(Waiting { scene, zone, name }) = waiting else {
+            return Ok(self.error(409, "SCENE_IS_OVER", "This scene does not wait for you any more"));
+        };
+        let Some(choice) = scene.choices.iter().find(|choice| choice.key == option) else {
+            return Ok(self.error(400, "INVALID_OPTION", "This scene has no such option"));
+        };
+        if let Some((skill, level)) = &choice.needs {
+            if i64::from(onlinegrowth::skill_level(tx, player, skill)?) < i64::from(*level) {
+                return Ok(self.error(400, "INSUFFICIENT_LEVEL", "Insufficient skill level for this option"));
+            }
+        }
+
+        let outcome = pick(&mut tx.rng, &choice.outcomes, |outcome| f64::from(outcome.chance))
+            .and_then(|i| choice.outcomes.get(i)).ok_or(Fault::BadRow)?;
+        let families = site::load(tx, &zone)?;
+        let named = |name: &String| families.iter().find(|family| family.name == *name);
+        let camp = match outcome.camp.as_ref().and_then(named) { Some(family) => self.camp(tx, family, &zone)?, None => None };
+        let hoard = if outcome.cache { pick(&mut tx.rng, &families, |family| family.weight).and_then(|i| families.get(i)) } else { None };
+
+        let paid = match onlinetax::spend(tx, player, choice.turns)? { Ok(paid) => paid, Err(error) => return Ok(refused(&error, &self.request)) };
+        let now = tx.now;
+        tx.ask("UPDATE player_road_scenes SET choice=$3::text,chosen_at=TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms'
+            WHERE player_id=$1::text AND scene_key=$2::text", &[&player, &key, &choice.key, &now])?;
+        if tx.ask("UPDATE players SET gold=gold-$2::integer+$3::integer WHERE id=$1::text AND gold>=$2::integer",
+            &[&player, &choice.gold, &outcome.gold])?.rows_affected() != Some(1)
+        {
+            return Ok(self.error(400, "INSUFFICIENT_GOLD", "Not enough gold"));
+        }
+        let mut health = 0.0;
+        if outcome.health != 0.0 {
+            let (old, most) = (f64::from(hp.current), f64::from(hp.max));
+            // Nobody is knocked out by a scene.
+            let new = (old + outcome.health * most).min(most).max(1.0).round();
+            onlinepools::set_hp(tx, player, new)?;
+            health = new - old;
+        }
+        let (mut balance, mut last, mut wait, mut won) = (paid.current, paid.last, paid.wait, 0);
+        if outcome.turns > 0 {
+            let onlineturns::Change::Saved(step) = onlineturns::change(tx, player, outcome.turns, true)? else { return Err(Fault::BadRow) };
+            (balance, last, wait, won) = (step.balance, tx.now, step.wait, step.balance.saturating_sub(step.previous));
+        }
+        let mut granted = Granted::default();
+        let mut sessions = Vec::new();
+        let mut loot = Json::Null;
+        let mut quests = Vec::new();
+        if let Some(family) = hoard {
+            let luck = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes.luck;
+            let premium = onlinegrowth::premium(tx, player)?;
+            let mut events = [Json::Null];
+            cache::open(tx, player, &zone, f64::from(luck), premium, &[Cache { turn: 0, family: Some(family.id.clone()), index: 0 }],
+                &mut events, &mut granted, &mut sessions)?;
+            loot = events.iter().find_map(|event| event.get("details").cloned()).ok_or(Fault::BadRow)?;
+            quests = onlineprogress::track(tx, player, "chest_open", 1, &Default::default())?;
+        }
+        let camp = match camp {
+            Some(site) => object! { "encounterSiteId": site.save(tx, player, &zone)?, "mobFamilyId": site.family.as_str(),
+                "siteName": site.name.as_str(), "size": site.size, "totalMobs": site.mobs.len() as u64 },
+            None => Json::Null,
+        };
+        let effect = match &outcome.effect {
+            Some(effect) => {
+                let row = WorldEvent { title: effect.title.clone(), description: outcome.text.clone(), effect_type: effect.kind.clone(),
+                    effect_value: effect.value, target_resource: effect.resource.clone(),
+                    target_family: effect.family.as_ref().map(|name| named(name).map_or_else(|| name.clone(), |family| family.id.clone())),
+                    ..Default::default() };
+                onlineevents::to_json(&onlineevents::start_personal(tx, player, (&zone, &name), key, effect.hours, row)?)?
+            }
+            None => Json::Null,
+        };
+
+        let mut live = Vec::new();
+        if paid.spent > 0 { onlineprogress::achieve(tx, player, &[("totalTurnsSpent", paid.spent)], None, &[], &mut live)?; }
+        let mut updates = onlinebag::updates(tx, player, &[Field::Hp, Field::Gold])?;
+        onlinebag::merge_loot(tx, player, &granted, &mut updates)?;
+        let mut body = object! { "text": outcome.text.as_str(), "gold": outcome.gold, "turnsWon": won, "health": health, "cache": loot,
+            "camp": camp, "effect": effect, "turns": object! { "currentTurns": balance, "timeToCapMs": wait, "lastRegenAt": onlineturns::iso(last) },
+            "tax": onlinetax::info(&paid.tax)? };
+        if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
+        if let Some(id) = sessions.pop() { put(&mut body, "pendingLootSessionId", Json::from(id)); }
+        put(&mut body, "stateUpdates", updates);
+        dues.tax = Some(paid.tax);
+        Ok(Done { live, ..json(200, &body) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(text: &str) -> Json { json::read(text.as_bytes()).unwrap() }
+
+    const OPTIONS: &str = r#"[{"key":"pay","label":"Pay","cost":{"gold":60,"turns":5},"needs":{"skill":"melee","level":7},"later":true,"outcomes":[
+        {"chance":60,"gold":160,"turns":330,"health":-0.4,"cache":true,"camp":"Goblins","text":"Won.",
+         "effect":{"title":"Paid","type":"hp_down","value":0.4,"family":"Goblins","hours":24}},{"chance":40,"text":"Lost."}]},
+        {"key":"go","label":"Go","outcomes":[{"chance":100,"text":"Gone."}]}]"#;
+
+    fn scene(key: &str, place: Option<&str>, zones: &str, after: Option<(&str, &str)>, options: &str) -> Option<Scene> {
+        Scene::new(key.into(), "T".into(), "Text".into(), place.map(String::from), &read(zones),
+            after.map(|(scene, option)| (scene.into(), option.into())), &read(options))
+    }
+
+    #[test]
+    fn a_scene_holds_what_it_says_and_keeps_the_ending_to_itself() {
+        let scene = scene("toll", None, "[]", None, OPTIONS).unwrap();
+        let [pay, go] = scene.choices.as_slice() else { panic!("two options") };
+        assert_eq!((pay.gold, pay.turns, pay.needs.as_ref()), (60, 5, Some(&("melee".to_string(), 7))));
+        let won = &pay.outcomes[0];
+        assert_eq!((won.chance, won.gold, won.turns, won.health, won.cache), (60, 160, 330, -0.4, true));
+        let effect = won.effect.as_ref().unwrap();
+        assert_eq!((effect.kind.as_str(), effect.value, effect.hours, effect.family.as_deref()), ("hp_down", 0.4, 24.0, Some("Goblins")));
+        assert!(go.is_free() && !pay.is_free());
+        let card = onlineparts::encode(&scene.card(("z", "Woods")));
+        assert!(card.contains(r#""zone":{"id":"z","name":"Woods"}"#) && card.contains(r#""later":true"#));
+        for told in ["Won.", "Lost.", "Gone."] { assert!(!card.contains(told), "{told}"); }
+    }
+
+    #[test]
+    fn a_scene_with_something_unknown_stays_out() {
+        for (from, to) in [("\"later\":true", "\"later\":false"), ("\"gold\":160", "\"gold\":-160"), ("\"gold\":160", "\"gold\":1.5"),
+            ("\"gold\":160", "\"silver\":160"), ("\"gold\":60", "\"gems\":60"), ("hp_down", "drop_rate_up"), ("\"value\":0.4", "\"value\":1.4"),
+            ("\"hours\":24", "\"hours\":0"), ("melee", "cooking"), ("\"chance\":40", "\"chance\":39"), ("\"health\":-0.4", "\"health\":-1.5"),
+            ("\"label\":\"Go\",", ""), ("\"text\":\"Lost.\"", "\"text\":\"\""), ("\"label\":\"Go\"", "\"label\":\"Go\",\"cost\":{\"gold\":1}"),
+            ("\"cache\":true", "\"cache\":1"), ("\"level\":7", "\"level\":\"7\"")] {
+            assert!(OPTIONS.contains(from));
+            assert!(scene("toll", None, "[]", None, &OPTIONS.replacen(from, to, 1)).is_none(), "{to}");
+        }
+        assert!(scene("toll", Some("swim"), "[]", None, OPTIONS).is_none());
+        assert!(scene("toll", None, "[7]", None, OPTIONS).is_none());
+        assert!(scene("toll", None, "[]", None, "[]").is_none());
+    }
+
+    fn met(key: &str, times: i32, at: i64, choice: Option<(&str, i64)>) -> Met {
+        Met { key: key.into(), times, at, choice: choice.map(|(option, _)| option.into()), chosen: choice.map(|(_, at)| at) }
+    }
+
+    #[test]
+    fn consequences_come_first_and_then_what_was_met_least() {
+        let all: Vec<_> = [scene("road", Some("travel"), "[]", None, OPTIONS), scene("woods", None, r#"["Woods","Hills"]"#, None, OPTIONS),
+            scene("any", None, "[]", None, OPTIONS), scene("revenge", None, "[]", Some(("any", "pay")), OPTIONS)].into_iter().flatten().collect();
+        let keys = |known: &[Met], place: &str, zone: &str| possible(&all, known, place, zone).iter().map(|it| it.key.clone()).collect::<Vec<_>>().join(" ");
+        assert_eq!(keys(&[], "explore", "Woods"), "woods any");
+        assert_eq!(keys(&[], "travel", "Cave"), "road any");
+        assert_eq!(keys(&[met("any", 1, 5, Some(("go", 6)))], "explore", "Hills"), "woods");
+        assert_eq!(keys(&[met("any", 2, 5, Some(("go", 6))), met("woods", 2, 5, None)], "explore", "Woods"), "woods any");
+        assert_eq!(keys(&[met("any", 1, 5, Some(("pay", 6)))], "explore", "Woods"), "revenge");
+        // Once for each decision, and again after the next one.
+        assert_eq!(keys(&[met("any", 1, 5, Some(("pay", 6))), met("revenge", 1, 7, Some(("go", 8)))], "explore", "Cave"), "any");
+        assert_eq!(keys(&[met("any", 2, 9, Some(("pay", 10))), met("revenge", 1, 7, Some(("go", 8)))], "explore", "Cave"), "revenge");
+        assert_eq!(keys(&[met("any", 2, 9, None), met("revenge", 1, 7, Some(("go", 8)))], "explore", "Cave"), "any");
+    }
+
+    #[test]
+    fn more_turns_bring_more_scenes() {
+        assert_eq!([chance(0.0, 2500), chance(0.01, 0), chance(0.25, 1)], [0.0, 0.0, 0.25]);
+        assert!((chance(0.0002, 2500) - 0.3935).abs() < 1e-4);
+    }
+}

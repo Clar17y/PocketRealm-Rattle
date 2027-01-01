@@ -23,7 +23,8 @@ fn error(checked: Result<Input, Refusal>) -> Option<Refusal> {
 fn no_route_hides_another()
     panics_only_if { ⊤ }
 {
-    assert_eq!(ROUTES.len(), 278);
+    // Those of the pinned original, and the two of the road scenes.
+    assert_eq!(ROUTES.len(), 278 + 2);
     for route in ROUTES {
         let path = route.path.replace(':', "");
         let (found, _) = find(route.method, &path).unwrap();

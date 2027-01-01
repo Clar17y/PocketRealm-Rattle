@@ -199,7 +199,7 @@ impl Battle {
             tx.ask("UPDATE encounter_sites SET current_room=$2::integer WHERE id=$1::text", &[&id, &current])?;
         }
         let (zone, family) = sites::labels(tx, &site)?;
-        let local = onlineevents::active(tx, Some(&site.zone_id))?;
+        let local = onlineevents::noticed(tx, player, &site.zone_id)?;
         let global = onlineevents::active(tx, None)?;
         let modifiers = onlineevents::effects(&local, &global, Some(&site.mob_family_id), None)?.multipliers;
         let members = party(tx, &state.mobs, current, &site, &zone, &modifiers)?;

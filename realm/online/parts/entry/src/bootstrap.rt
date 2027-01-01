@@ -21,10 +21,10 @@ const COMBAT: &str = "SELECT json_build_object('id', t.id, 'playerId', t.player_
     'updatedAt', to_char(t.updated_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text \
     FROM combat_templates t WHERE t.player_id = $1 ORDER BY t.created_at";
 
-fn zone_events(tx: &mut Tx<'_>, current: Option<&str>) -> Work<Json> {
+fn zone_events(tx: &mut Tx<'_>, player: &str, current: Option<&str>) -> Work<Json> {
     let mut events = Vec::new();
     if let Some(zone) = current {
-        for event in onlineevents::active(tx, Some(zone))? {
+        for event in onlineevents::noticed(tx, player, zone)? {
             events.push(onlineevents::to_json(&event)?);
         }
     }
@@ -74,7 +74,7 @@ impl Request {
         let crafting = catalogue::crafting(tx, id, &current, &templates)?;
         let (hp, resources) = pools(tx, id)?;
         let (guild, cooldowns) = guild::read(tx, id)?;
-        let events = zone_events(tx, current.as_deref())?;
+        let events = zone_events(tx, id, current.as_deref())?;
         let combat = object! { "templates": list(tx.ask(COMBAT, &[&id])?)? };
         let buffs = onlinebag::updates(tx, id, &[onlinebag::Field::Buffs])?;
         Ok(json(200, &object! {

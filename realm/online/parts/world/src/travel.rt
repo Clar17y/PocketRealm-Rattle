@@ -74,7 +74,10 @@ impl World {
         let mut grants = onlinebag::Granted::default();
         let mut events = Vec::new();
         let mut pending = None;
+        // The chance of a turn for a road scene, and the turns. The free way back has none.
+        let mut scenes = (0.0, 0);
         if !free {
+            let numbers = onlinenumbers::read(tx)?;
             let town = origin.zone_type == "town";
             let base = if town { destination.travel_cost } else { origin.travel_cost };
             let discount = onlinetax::modifiers(tx, &self.player)?.travel_cost_reduction;
@@ -91,16 +94,15 @@ impl World {
                 return Ok(self.error(404, "NOT_FOUND", "Turn bank not found"));
             }
             spent = cost;
-            let hits = if town { Vec::new() } else {
-                let numbers = onlinenumbers::read(tx)?;
-                road(&mut tx.rng, &numbers, fare)
-            };
+            let [_, each] = numbers.scenes();
+            scenes = (each, fare);
+            let hits = if town { Vec::new() } else { road(&mut tx.rng, &numbers, fare) };
             if !hits.is_empty() {
                 let prepared = onlinefighters::prepare(tx, &self.player, None, &hp)?;
                 let mut party = ambush::Party::new(prepared, hp, None);
                 let progress = onlineground::exploration(tx, &self.player, from)?;
                 let tiers = site::tiers(&origin)?;
-                let here = onlineevents::active(tx, Some(from))?;
+                let here = onlineevents::noticed(tx, &self.player, from)?;
                 let global = onlineevents::active(tx, None)?;
                 let context = ambush::Context { zone: &origin, progress: progress.percent, tiers: &tiers,
                     selected: 0, tracking: None, here: &here, global: &global, guided: false, road: true };
@@ -150,6 +152,10 @@ impl World {
             "aborted": aborted, "refundedTurns": refunded, "respawnedTo": respawn.clone(), "newDiscoveries": discovered,
             "tax": tax, "stateUpdates": updates };
         if let Some(id) = pending { put(&mut body, "pendingLootSessionId", Json::from(id)); }
+        // It happens in the wild: where the journey ends, or else where it began.
+        if let (false, Some(wild)) = (aborted, [&destination, &origin].into_iter().find(|zone| zone.zone_type == "wild")) {
+            if let Some(scene) = self.meet(tx, "travel", wild, scenes.0, scenes.1)? { put(&mut body, "roadScene", scene); }
+        }
         let mut done = json(200, &body);
         for _ in 0..kills { dues.kill(); }
         done.live = live;

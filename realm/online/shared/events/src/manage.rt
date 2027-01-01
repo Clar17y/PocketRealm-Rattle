@@ -50,7 +50,7 @@ pub fn to_json(event: &Event) -> Work<Json> {
         Some(ms) => Json::Text(iso_ms(ms)?),
         None => Json::Null,
     };
-    Ok(object! {
+    let mut shown = object! {
         "id": row.id.as_str(),
         "type": row.kind.as_str(),
         "scope": scope,
@@ -67,7 +67,9 @@ pub fn to_json(event: &Event) -> Work<Json> {
         "expiresAt": expires,
         "status": row.status.as_str(),
         "createdBy": row.created_by.as_str()
-    })
+    };
+    if let (true, Json::Object(fields)) = (event.personal, &mut shown) { fields.push(("personal".into(), Json::Flag(true))); }
+    Ok(shown)
 }
 
 fn read_with_zone(tx: &mut Tx<'_>, where_clause: &str, args: &[&dyn rowbase::ToParam]) -> Work<Vec<Event>> {
@@ -93,7 +95,7 @@ fn read_with_zone(tx: &mut Tx<'_>, where_clause: &str, args: &[&dyn rowbase::ToP
     }
     Ok(events.into_iter().map(|row| {
         let zone_name = row.zone_id.as_ref().and_then(|id| names.get(id).cloned());
-        Event { row, zone_name }
+        Event { row, zone_name, personal: false }
     }).collect())
 }
 
@@ -180,7 +182,7 @@ pub fn spawn(tx: &mut Tx<'_>, params: &SpawnParams) -> Work<Option<Event>> {
         created_by: params.created_by.clone(),
         ..Default::default()
     }.create(tx, &["created_by"])?;
-    Ok(Some(Event { row: created, zone_name }))
+    Ok(Some(Event { row: created, zone_name, personal: false }))
 }
 
 pub use onlinenews::system as system_message;
