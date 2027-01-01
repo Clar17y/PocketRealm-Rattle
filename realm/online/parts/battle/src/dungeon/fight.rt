@@ -265,15 +265,22 @@ mod tests {
     use rotations::{Slot, plain};
     use siteplay::Active;
 
+    fn template() -> fighters::Template {
+        let attack = fighters::Slot { id: "one".into(), action_id: "light_attack".into(), ..Default::default() };
+        fighters::Template { slots: vec![attack], aims: vec![None], reactions: Some(Vec::new()) }
+    }
+
     fn room(bonuses: &[&str]) -> Room {
         let bonuses = bonuses.iter().map(|&id| Json::from(id)).collect::<Vec<_>>();
-        Room::open(object! {
+        let mut room = Room::open(object! {
             "attributes": vec![5u32, 0, 0, 0, 0, 0], "skills": vec![20u32, 1, 1, 0], "mask": 0u32, "worn": vec![0u32; 12],
             "stock": Json::List(Vec::new()), "marks": Json::List(Vec::new()), "room": 1u32,
             "party": vec![object! { "mob": 1u32, "rank": 0u32, "modifier": 0u32, "cap": 1_000u32, "xp": 1u32, "start": 0u32 }],
             "hp": 100u32, "stamina": 100u32, "mana": 50u32,
             "dungeon": object! { "bonuses": bonuses, "level": 1u32, "floor": 1u32, "hp": 90u32 }
-        }, 456, false).unwrap()
+        }, 456, false).unwrap();
+        room.begin(&template()).unwrap();
+        room
     }
 
     #[test]
@@ -329,13 +336,10 @@ mod tests {
 
     #[test]
     fn potions_are_counted_by_what_they_do() {
-        let attack = fighters::Slot { id: "one".into(), action_id: "light_attack".into(), ..Default::default() };
-        let template = fighters::Template { slots: vec![attack], aims: vec![None], reactions: Some(Vec::new()) };
         let mut room = room(&[]);
-        room.begin(&template).unwrap();
         let left = |room: &Room| {
             let mut shown = object! {};
-            room.show_next(&template, &mut shown).unwrap();
+            room.show_next(&template(), &mut shown).unwrap();
             onlineparts::encode(shown.get("potions").unwrap())
         };
         assert_eq!(left(&room), "{}");
