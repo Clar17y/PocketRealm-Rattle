@@ -13,7 +13,7 @@ struct Trial { players: Vec<String>, settle: bool }
 fn next_round(tx: &mut Tx<'_>, player: &str) -> Work<()> {
     tx.ask("UPDATE combat_template_slots SET action_id='power_strike' WHERE id='first'", &[])?;
     let fresh = fighters::fresh(tx, player, 103)?;
-    assert_eq!(fresh.template.first().unwrap().action_id, "power_strike");
+    assert_eq!(fresh.template.slots.first().unwrap().action_id, "power_strike");
     assert!(fresh.actions.get("power_strike").is_some() && fresh.actions.get("cleave").is_none());
     assert_eq!(fresh.potions.len(), 3);
     Ok(())
@@ -64,15 +64,15 @@ impl Act for Trial {
         let hand = fighters::main_hand(tx, player)?;
         assert_eq!(hand.as_deref(), Some("magic"));
         let default = fighters::active_template(tx, player)?;
-        assert_eq!(default.first().unwrap().action_id, "light_attack");
+        assert_eq!(default.slots.first().unwrap().action_id, "light_attack");
         tx.ask("INSERT INTO combat_templates(id,player_id,name,is_active,updated_at)
             VALUES ('empty',$1::text,'Empty',true,now())", &[&player])?;
-        assert!(fighters::active_template(tx, player)?.is_empty());
+        assert!(fighters::active_template(tx, player)?.slots.is_empty());
         tx.ask("DELETE FROM combat_templates WHERE id='empty'", &[])?;
         tx.ask("UPDATE combat_templates SET is_active=true WHERE id='plan'", &[])?;
-        let slots = fighters::active_template(tx, player)?;
-        assert_eq!(slots.first().unwrap().action_id, "defend");
-        let potions = fighters::potions(tx, player, 103, &slots)?;
+        let template = fighters::active_template(tx, player)?;
+        assert_eq!(template.slots.first().unwrap().action_id, "defend");
+        let potions = fighters::potions(tx, player, 103)?;
         assert_eq!(potions.len(), 2);
         assert!(matches!(potions.first().unwrap().get("healAmount"), Some(json::Json::Number(n)) if *n == 25.0));
         let scaling = fighters::scaling(tx, player, Some(0.1))?;

@@ -156,8 +156,9 @@ class Records(unittest.TestCase):
 
     def test_the_table_keeps_a_remark_on_its_own_step(self):
         locked = [row.split(" | ") for row in check.table(expected()).splitlines() if "The original ran out of retries." in row]
-        self.assertEqual(len(locked), 3)
+        self.assertEqual(len(locked), 4)
         alone = {steps: reason for _, steps, reason in locked if "," not in steps}
+        self.assertIn("names what the defender wears.", alone["`pvp-challenge-a-vs-b-retry-2`"])
         self.assertIn("in reversed deletion order in this run.", alone["`crafting-forge-upgrade-no-turns-retry-3`"])
         self.assertIn("names the monster without its role.", alone["`travel-wild-travel`"])
 
@@ -284,7 +285,7 @@ class Records(unittest.TestCase):
         self.replay_fixture()
         head = [f"image {IMAGE}", *(f"{value}  {name}" for name, value in PROGRAMS.items())]
         with TemporaryDirectory() as temp, patch.multiple(record, inputs=lambda: "now", expected=lambda: self.groups,
-                                                          catalogue=lambda _: self.suites, later_catalogue=dict):
+                                                          catalogue=lambda _: self.suites, later_catalogue=lambda _: {}):
             log = Path(temp) / "replay-1.log"
 
             def capture(lines):
@@ -449,6 +450,11 @@ class Records(unittest.TestCase):
             "unarmed": "AssertionError(('ranged', 'damageByScalingStat', {}, {}))",
             "unpaid_win": "AssertionError([['0'], ['1']])",
             "idle_quests": "AssertionError(('quests', 2, {193: [3, 0], 194: [90, 1]}, {193: [3, 0], 194: [180, 2]}))",
+            "player_friend": "AssertionError(('recovering', (404, 'NOT_FOUND', 'Friendship not found')))",
+            "bare_gear": "AssertionError(('a broken item', ('Trial144', {})))",
+            "unplanned_friend": "AssertionError([['0']])",
+            "stored_order": "AssertionError(('the list', [0, 1, 2]))",
+            "own_target": "AssertionError(('the jump', 'encounter-mob-1'))",
             "unheard_loser": "AssertionError('no word to the beaten player')",
             "tick": "AssertionError(('first tick skill', []))",
             "reward": "AssertionError('ambush XP')",
@@ -531,6 +537,11 @@ class Records(unittest.TestCase):
             "any_bonus": "AssertionError('a bonus that is not on offer')",
             "cheap_start": "AssertionError({'run': {'state': 'fighting'}, 'turns': {'previousTurns': 1000, 'spent': 1, 'currentTurns': 999}})",
             "quiet_hand": "AssertionError({'outcome': 'ongoing', 'floor': 1, 'byHand': False, 'found': [], 'payout': None})",
+            "quiet_monsters": "AssertionError(('announced before the first round', {'telegraphs': [], 'rounds': [], 'byHand': False}))",
+            "blind_view": "AssertionError(('the next move', {'actionId': 'normal_attack', 'intendedActionId': 'normal_attack'}))",
+            "stubborn_plan": "AssertionError(('a move by hand', {'action': 'light_attack'}))",
+            "unseen_plan": "AssertionError(('another template', [(False, False), (False, False), (False, False), (False, False)]))",
+            "early_plan": "AssertionError(('another template', [(True, True), (True, True), (True, True), (True, True)]))",
             "fixed_floor": "AssertionError(('the next floor', {'floor': 1, 'mobFamilyName': 'Rats', 'turnCost': 100}))",
             "endless_potions": "AssertionError(('bottles', 1))",
             "drunk_twice": "AssertionError({'outcome': 'ongoing', 'stateUpdates': {'inventoryUsedSlots': 0, 'inventoryRemoved': ['bottles']}})",
@@ -616,6 +627,14 @@ class Records(unittest.TestCase):
             "other_twin": "AssertionError(('another row', ['Arcanist Wraps']))",
             "twice_counted": "AssertionError('bonuses beside those of the row')",
             "unknown_gear": "AssertionError('15 unknown items')",
+            "blind_parts": "AssertionError((500, {'error': {'message': 'Internal server error', 'code': 'INTERNAL_ERROR'}}))",
+            "silent_loss": "AssertionError(('lost in silence', 500, {'error': {'code': 'INTERNAL_ERROR'}}))",
+            "late_rules": "AssertionError(('a room changed its rules', [{'mobId': 'encounter-mob-0', 'actionId': 'mini_boss_crushing_blow'}]))",
+            "one_part_right": "AssertionError((500, {'error': {'message': 'Internal server error', 'code': 'INTERNAL_ERROR'}}))",
+            "lost_reactions": "AssertionError(('reactions after a new name', []))",
+            "high_threshold": "AssertionError(('no reaction at its threshold', [{'entryType': 'attack', 'actionId': 'normal_attack'}]))",
+            "deaf_hand": "AssertionError(('the strongest, the chosen one, the weakest', ['0', '0', '1']))",
+            "old_hunt": "AssertionError('an enemy that announces nothing')",
             "left_behind": "AssertionError('what waited for the database is lost')",
             "surplus_auth": "AssertionError('a surplus OK granted a lock')",
             "late_join": "AssertionError('still listening during stop')",
@@ -991,7 +1010,7 @@ class Records(unittest.TestCase):
         seal("trials")
         self.assertIn(f"`{IMAGE}`", report)
         self.assertIn("took 5,400 seconds in an empty folder.\nIts programs `online` with 9,950,456 bytes", report)
-        self.assertIn("used\nanother build of `standstill`.", report)
+        self.assertIn("used another build of `standstill`.", report)
         self.assertIn("It has another SHA-256 than\nthe program of the trials.", report)
         with patch.dict(proof, programs=dict(PROGRAMS, online=check.EVENING)):
             self.assertIn("It has the same SHA-256 as\nthe program of the trials.", check.render(self.base, entries))
@@ -1013,12 +1032,16 @@ class Records(unittest.TestCase):
                     check.validate(entries, self.base, "test")
         equal = sum(replay[name]["steps"] - replay[name]["changed"] for name in self.base["suites"])
         self.assertIn(f"In the replay {equal} steps match completely.", report)
-        # No difference with a later version has a name.
+        # A later version lacks only the gear of the opponent, in three duels.
         later = self.base["later"]
-        self.assertEqual(sorted(later), ["later-costs", "later-raid-sets"])
-        self.assertIn(f"all\n{sum(case['steps'] for case in later.values())} steps match completely", report)
+        self.assertEqual({name: replay[name]["changed"] for name in later}, {"later-announced": 0, "later-costs": 3, "later-dungeon": 0, "later-raid-sets": 0})
+        steps_of_later = sum(case["steps"] for case in later.values())
+        self.assertIn(f"{steps_of_later} steps {steps_of_later - 3} match completely", report)
+        self.assertIn("The other 3 are duels", report)
+        self.assertIn("steps, and 3 more for the [later version](#shared-numbers)", report)
         for name in later:
-            with self.subTest(name=name), patch.dict(replay, {name: dict(replay[name], fields=1, changed=1)}):
+            more = {key: replay[name][key] + 1 for key in ("fields", "changed")}
+            with self.subTest(name=name), patch.dict(replay, {name: replay[name] | more}):
                 seal("replay")
                 with self.assertRaisesRegex(ValueError, "extra difference"):
                     check.validate(entries, self.base, "test")

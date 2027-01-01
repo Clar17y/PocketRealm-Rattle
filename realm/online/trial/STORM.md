@@ -21,8 +21,8 @@ with player index, wave and path. Status and duration checks also print status, 
 ## Workload
 
 * Register over HTTP with a separate simulated address per player. Load equipment, ingredients, currency, pending loot and
-  level 60 via fixture SQL. A pair per guild uses the original legacy spar convention of equal account and player IDs.
-  Login again after the ID cascade. Found open guilds of up to eight, accept friendships and start War Room projects.
+  level 60 via fixture SQL. The first player becomes an administrator and logs in again. Found open guilds of up to eight,
+  accept a friendship between each two neighbours, who later spar, and start War Room projects.
 * Authenticate live WebSockets, including a second login for selected accounts. Read continuously, echo guild messages,
   check private achievement recipients against earned rows, and require logout revocation before signing back in.
   Ask every other player to travel to town. Require at least two occupied zones. In each zone, switch one

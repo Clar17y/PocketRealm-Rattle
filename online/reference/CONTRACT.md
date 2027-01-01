@@ -111,7 +111,7 @@ Responses and their side effects are observations, even when the original itself
   `walk-fights-5`, `walk-trade-2` and `walk-odd-6` give a Field Mouse a guaranteed drop.
   `walk-guild-26` writes the fighters of a boss again before each round and spreads the times of
   signing up for an expedition, so that both servers see them in one order. `walk-fights-1` and
-  `found-fights` add accounts with player IDs. Only `walk-fights-1` links a player (`d`) to a new account.
+  `found-fights` add accounts with player IDs. Only `walk-fights-1` links its players to the new accounts.
   `found-roads` and `found-fights` leave two players a single skill each, so that no reply lists rows in an order
   that chance decides.
 * `rechecks` installs a retired project and changes a rating or round under

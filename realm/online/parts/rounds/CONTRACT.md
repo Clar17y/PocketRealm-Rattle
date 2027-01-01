@@ -84,6 +84,10 @@ entire change, including rewards, and the board delivers messages after commit.
   A round and a return from a knock-out store the maximum health that they used, and nobody begins a round with more.
   In the original the maximum of the sign-up stays. There a heal for a member with more health than that takes the surplus
   away, and the log counts it as a loss.
+* Templates react to what raid monsters and world bosses announce, and in a raid they choose whom they hit ([announced attacks](../../ANNOUNCED.md)).
+  The monsters themselves stay as they are, and no block costs them a move. With the two tables a warning in the log of a raid says what
+  kind of attack comes. It says how hard it strikes only if the party has one member, because everybody reads the same log.
+  `boss_resolve.rt` chooses the move before `bossfight` plays the round. Nobody drinks or keeps an effect there.
 * A launch and a wipe make the rooms with the monsters that the [rows](../../NUMBERS.md#monsters-of-a-raid) describe
   at that moment. A round is fought with the numbers in its room.
 * `force-round` plays at most one round. `auto-resolve` clears at most one room.

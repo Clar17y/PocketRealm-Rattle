@@ -1,0 +1,190 @@
+#![dialect(Rust)]
+
+//! Saved templates. The aims of their steps and their reactions are in two tables of their own, which a database without
+//! [template_parts.sql](../../../template_parts.sql) lacks.
+use super::*;
+use onlineplans::{AIMS, CONDITIONS, Reaction, Wits};
+use rowbase::Row;
+use std::sync::atomic::{AtomicBool, Ordering};
+use wire::{put, text};
+
+pub struct Template {
+    pub slots: Vec<Slot>,
+    /// One for each step.
+    pub aims: Vec<Option<String>>,
+    /// In the form in which the routes send them. None without their table.
+    pub reactions: Option<Vec<Json>>,
+}
+
+/// Whether the two tables are there and this server may use them. That stays so once it is.
+pub fn has_parts(tx: &mut Tx<'_>) -> Work<bool> {
+    static THERE: AtomicBool = AtomicBool::new(false);
+    if !THERE.load(Ordering::Relaxed) {
+        let found = tx.ask("SELECT 1 FROM unnest(ARRAY['combat_template_slot_aims','combat_template_reactions']) name
+            CROSS JOIN unnest(ARRAY['SELECT','INSERT','DELETE']) operation
+            HAVING bool_and(coalesce(has_table_privilege(to_regclass('public.'||name),operation),false))", &[])?;
+        THERE.store(!found.is_empty(), Ordering::Relaxed);
+    }
+    Ok(THERE.load(Ordering::Relaxed))
+}
+
+// SQL for the aim of a row of `combat_template_slots`.
+const AIM: &str = "(SELECT aim::text FROM combat_template_slot_aims WHERE slot_id=combat_template_slots.id)";
+
+// SQL for the reactions of the template with this ID.
+fn reactions(template: &str) -> String {
+    format!("(SELECT coalesce(json_agg(json_strip_nulls(json_build_object('id',id,'sortOrder',sort_order,'actionId',action_id,
+        'condition',json_build_object('type',condition_type,'resource',resource,'threshold',threshold,'effectName',nullif(effect_name,'')),
+        'aim',aim,'isReaction',true)) ORDER BY sort_order),'[]') FROM combat_template_reactions WHERE template_id={template})")
+}
+
+/// A step with more columns after its own. `Slot::read` refuses those.
+fn step(row: &Row) -> Work<Slot> {
+    let word = |i: usize| -> Work<String> { rowbase::text(row, i)?.ok_or(Fault::BadRow) };
+    Ok(Slot {
+        id: word(0)?, template_id: word(1)?, sort_order: rowbase::int(row, 2)?.ok_or(Fault::BadRow)?, action_id: word(3)?,
+        condition_type: rowbase::read_condition_type(row, 4)?, resource: rowbase::read_resource(row, 5)?,
+        threshold: rowbase::int(row, 6)?, effect_name: rowbase::text(row, 7)?, then_action_id: rowbase::text(row, 8)?,
+    })
+}
+
+/// combatTemplateService.ts:102. An active empty template is still a template.
+pub fn active_template(tx: &mut Tx<'_>, player: &str) -> Work<Template> {
+    let has_parts = has_parts(tx)?;
+    let (aim, reactions) = if has_parts { (AIM, reactions("plan")) } else { ("NULL::text", "NULL".to_string()) };
+    let sql = format!("WITH active AS (SELECT id AS plan FROM combat_templates WHERE player_id=$1::text AND is_active LIMIT 1)
+        SELECT {},{aim},{reactions}::text FROM active LEFT JOIN combat_template_slots ON template_id=plan ORDER BY sort_order",
+        rows::combat_template_slots::TABLE.projection);
+    let found = tx.ask(&sql, &[&player])?;
+    let Some(first) = found.get(0) else {
+        let attack = Slot { id: "default".into(), action_id: "light_attack".into(), ..Default::default() };
+        return Ok(Template { slots: vec![attack], aims: vec![None], reactions: has_parts.then(Vec::new) });
+    };
+    let at = rows::combat_template_slots::TABLE.columns.len();
+    let reactions = match rowbase::text(first, at + 1)? {
+        Some(raw) => match json::read(raw.as_bytes()) { Some(Json::List(all)) => Some(all), _ => return Err(Fault::BadRow) },
+        None => None,
+    };
+    let mut template = Template { slots: Vec::new(), aims: Vec::new(), reactions };
+    for row in &found {
+        if rowbase::text(row, 0)?.is_none() { continue; }
+        template.slots.push(step(row)?);
+        template.aims.push(rowbase::text(row, at)?);
+    }
+    Ok(template)
+}
+
+/// All templates of a player in the form in which the routes send them, or only the one with this ID.
+pub fn templates(tx: &mut Tx<'_>, player: &str, id: Option<&str>) -> Work<Vec<Json>> {
+    let (aim, reactions) = if has_parts(tx)? { (format!(",'aim',{AIM}"), format!(",'reactions',{}", reactions("t.id"))) }
+        else { (String::new(), String::new()) };
+    let sql = format!("SELECT json_build_object('id',t.id,'playerId',t.player_id,'name',t.name,'isActive',t.is_active,
+        'slots',coalesce((SELECT json_agg(json_strip_nulls(json_build_object('id',id,'sortOrder',sort_order,'actionId',action_id,
+            'condition',CASE WHEN condition_type IS NOT NULL THEN json_build_object('type',condition_type,
+                'resource',resource,'threshold',threshold,'effectName',nullif(effect_name,'')) END,
+            'thenActionId',CASE WHEN condition_type IS NOT NULL THEN then_action_id END{aim})) ORDER BY sort_order)
+            FROM combat_template_slots WHERE template_id=t.id),'[]'){reactions},
+        'createdAt',to_char(t.created_at,'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
+        'updatedAt',to_char(t.updated_at,'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text
+        FROM combat_templates t WHERE t.player_id=$1::text AND ($2::text IS NULL OR t.id=$2::text) ORDER BY t.created_at");
+    let mut all = Vec::new();
+    for row in &tx.ask(&sql, &[&player, &id])? {
+        let raw = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        all.push(json::read(raw.as_bytes()).ok_or(Fault::BadRow)?);
+    }
+    Ok(all)
+}
+
+fn place(names: &[&str], name: Option<&str>) -> Option<u32> {
+    names.iter().position(|known| Some(*known) == name).map(|i| i as u32)
+}
+
+/// The original never plays a reaction whose action it doesn't know.
+fn reaction(saved: &Json) -> Option<Reaction> {
+    let condition = saved.get("condition")?;
+    let mut slot = rotations::plain(rotations::lookup(text(saved, "actionId")?));
+    slot.condition = place(&CONDITIONS, text(condition, "type"))?.saturating_add(1);
+    slot.resource = place(&["hp", "stamina", "mana"], text(condition, "resource")).unwrap_or(0);
+    if let Some(Json::Number(n)) = condition.get("threshold") { slot.threshold = *n as u32; }
+    if let Some(name) = text(condition, "effectName") { slot.effect = name.to_string(); }
+    (slot.normal < rotations::COUNT).then(|| Reaction { slot, aim: aim(text(saved, "aim")) })
+}
+
+fn aim(name: Option<&str>) -> u32 { place(&AIMS, name).unwrap_or(onlineplans::WEAKEST) }
+
+pub(super) fn potion_action(id: &str) -> bool {
+    matches!(id, "use_hp_potion" | "use_stamina_potion" | "use_mana_potion" |
+        "use_cleanse_potion" | "use_resist_potion" | "use_elixir_of_power")
+}
+
+impl Template {
+    pub fn plan(&self) -> Work<Vec<rotations::Slot>> { self.slots.iter().map(slot).collect() }
+
+    /// None without the two tables. Then monsters fight as in the original, and announce what they announced there.
+    pub fn wits(&self) -> Option<Wits> {
+        let reactions = self.reactions.as_ref()?;
+        Some(Wits {
+            aims: self.aims.iter().map(|name| aim(name.as_deref())).collect(),
+            reactions: reactions.iter().filter_map(reaction).collect(),
+        })
+    }
+
+    /// Adds it to an answer.
+    pub fn show(&self, answer: &mut Json) {
+        let slots = self.slots.iter().zip(&self.aims).map(|(slot, aim)| {
+            let mut step = slot_json(slot);
+            if let Some(aim) = aim { put(&mut step, "aim", aim.clone().into()); }
+            step
+        }).collect();
+        put(answer, "slots", Json::List(slots));
+        if let Some(reactions) = &self.reactions { put(answer, "reactions", Json::List(reactions.clone())); }
+    }
+
+    pub(super) fn drinks(&self) -> bool {
+        self.slots.iter().any(|s| potion_action(&s.action_id) ||
+            (s.condition_type.is_some() && s.then_action_id.as_deref().is_some_and(potion_action)))
+            || self.reactions.iter().flatten().any(|r| text(r, "actionId").is_some_and(potion_action))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_reactions_become_rules() {
+        let saved = |action: &str, condition: Json, aim: Option<&str>| {
+            let mut saved = object! { "id": "r", "sortOrder": 0u32, "actionId": action, "condition": condition, "isReaction": true };
+            if let Some(aim) = aim { put(&mut saved, "aim", aim.into()); }
+            saved
+        };
+        let mut template = Template { slots: vec![Slot { action_id: "defend".into(), ..Default::default() }], aims: vec![Some("strongest".into())],
+            reactions: Some(vec![
+                saved("ward", object! { "type": "magic_announced", "threshold": 15u32 }, None),
+                saved("heavy_attack", object! { "type": "target_hp_below", "threshold": 40u32 }, Some("announcing")),
+                saved("defend", object! { "type": "resource_below", "resource": "mana", "threshold": 5u32 }, None),
+                saved("normal_attack", object! { "type": "no_debuff", "effectName": "Rooted" }, Some("weakest")),
+                saved("forgotten", object! { "type": "any_debuff" }, None),
+            ]) };
+        let wits = template.wits().unwrap();
+        assert_eq!(wits.aims, [onlineplans::STRONGEST]);
+        let rules = wits.reactions.iter().map(|r| (r.slot.normal, r.slot.condition, r.slot.resource, r.slot.threshold, r.slot.effect.as_str(), r.aim))
+            .collect::<Vec<_>>();
+        assert_eq!(rules, [(5, onlineplans::MAGIC_ANNOUNCED, 0, 15, "", 0), (2, onlineplans::TARGET_HP_BELOW, 0, 40, "", 2),
+            (3, 1, 2, 5, "", 0), (1, 6, 0, 0, "Rooted", 0)]);
+        assert!(!template.drinks());
+        if let Some(all) = &mut template.reactions { all.push(saved("use_hp_potion", object! { "type": "any_debuff" }, None)); }
+        assert!(template.drinks());
+
+        let mut answer = object! { "name": "Plan" };
+        template.show(&mut answer);
+        let Some(Json::List(slots)) = answer.get("slots") else { panic!("slots") };
+        assert_eq!(text(slots.first().unwrap(), "aim"), Some("strongest"));
+        assert!(matches!(answer.get("reactions"), Some(Json::List(all)) if all.len() == 6));
+        template.reactions = None;
+        assert!(template.wits().is_none());
+        let mut answer = object! { "name": "Plan" };
+        template.show(&mut answer);
+        assert!(answer.get("reactions").is_none());
+    }
+}

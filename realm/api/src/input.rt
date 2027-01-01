@@ -244,13 +244,13 @@ pub enum Input {
         duplicate_ticket_ids: Option<Vec<String>>,
         sensitivity_flags: Option<Vec<String>>,
     },
-    CreateTemplate { name: String, slots: Vec<Slot> },
-    EditTemplate { id: String, name: Option<String>, slots: Option<Vec<Slot>> },
+    CreateTemplate { name: String, slots: Vec<Slot>, reactions: Option<Vec<Reaction>> },
+    EditTemplate { id: String, name: Option<String>, slots: Option<Vec<Slot>>, reactions: Option<Vec<Reaction>> },
     Training { mob_template_id: String, prefix: Option<String> },
     Vex { exchange_key: String, target_item_id: Option<String> },
 }
 
-#[derive(Drop)]
+#[derive(Clone, Default, Drop)]
 pub struct Condition {
     pub kind: String,
     pub resource: Option<String>,
@@ -264,6 +264,15 @@ pub struct Slot {
     pub action_id: String,
     pub condition: Option<Condition>,
     pub then_action_id: Option<String>,
+    pub aim: Option<String>,
+}
+
+/// Its place in the list is the order in which it is checked.
+#[derive(Clone, Drop)]
+pub struct Reaction {
+    pub action_id: String,
+    pub condition: Condition,
+    pub aim: Option<String>,
 }
 
 #[derive(Drop)]

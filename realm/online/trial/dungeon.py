@@ -12,9 +12,10 @@ import json
 from pathlib import Path
 import time
 
+from announced import COUNTER, save, steps, tables, when
 from awards import NEXT_DAY, WEEK_END, WEEK_START
 from battle import NOW
-from check import held, ids, player, put, put_many, run_tests, seeded, server, sql, standstill, token, turns, waits
+from check import dice, held, ids, player, put, put_many, run_tests, seeded, server, sql, standstill, token, turns, waits
 from faults import fresh_players
 from shared_numbers import change, table
 
@@ -174,7 +175,7 @@ def by_hand(program):
         ok(s, "enter")
         begun = ok(s, "start")
         assert begun["turns"]["spent"] == 100 and turns(A) == 900 and begun["run"]["state"] == "fighting", begun
-        assert begun["run"]["fight"] == {"rounds": [], "byHand": False, "nextAction": LIGHT, "potions": {}}, begun["run"]["fight"]
+        assert begun["run"]["fight"] == {"telegraphs": [], "rounds": [], "byHand": False, "nextAction": LIGHT, "potions": {}}, begun["run"]["fight"]
         assert ask(s, "start") == ask(s, "bonus", {"bonusId": "keen_edge"}) == CHANGED
 
         before = sql("SELECT * FROM dungeon_runs")
@@ -203,6 +204,68 @@ def by_hand(program):
         assert (entry["siteMode"], entry["roundCount"]) == ("manual", 3 + len(rest["rounds"])), entry
         assert near(fight["rounds"]) == near(third["run"]["fight"]["rounds"] + rest["rounds"]), fight["rounds"]
         assert sql("SELECT state,fight IS NULL FROM dungeon_runs") == [["choosing", "t"]]
+
+
+def announces(program):
+    """The monsters show their strong attacks, also in a world without the two tables of template_parts.sql. With them the template
+    answers, and a counter costs a monster its next move. A move by hand takes the place of the whole template. Another template in
+    the middle of a fight is one, too, but not before the first round, and not the same one saved again."""
+    cellar()
+    sql("UPDATE mob_templates SET hp=900,damage_min=20,damage_max=20 WHERE id='tough'")
+
+    def starts(seed):
+        first, second, *_ = (int(3 * draw) for draw, _ in zip(dice(seed), range(2)))
+        return first, second
+
+    # Three moves, and the last one is strong. The first monster begins with it, the second one with the first.
+    seed = next(n for n in range(0, 2**32, 2**24) if starts(n) == (2, 0))
+    told = lambda warnings: [(w["mobId"][-1], w["actionId"], w["damageType"]) for w in warnings]
+    blows = [(mob, "trash_heavy_blow", "physical") for mob in "01"]
+    defences = lambda answer: [defence["actionId"] for defence in answer["rounds"][0]["log"]["phases"]["defences"]]
+
+    with dungeon(), server(standstill(program)) as s:
+        def begin():
+            if ok(s)["run"]:
+                ok(s, "leave")
+            ok(s, "enter")
+            return ok(s, "start", seed=seed)["run"]["fight"]
+
+        def play(number, **move):
+            answer = ok(s, "round", move, seed=number)
+            assert told(answer["telegraphs"]) == blows[:1] and answer["run"]["fight"]["telegraphs"] == answer["telegraphs"], answer["telegraphs"]
+            return answer
+
+        floor(1, "tough", "tough")
+        fight = begin()
+        assert (told(fight["telegraphs"]), fight["nextAction"]) == (blows[:1], LIGHT), ("announced before the first round", fight)
+        later = [told(play(number)["rounds"][0]["log"]["telegraphs"]) for number in (1, 2, 3)]
+        assert later == [[], blows[1:], blows[:1]], ("announced after each round", later)
+        ok(s, "leave")
+        ok(s, "enter")
+        assert told(ok(s, "fight", seed=seed)["telegraphs"]) == blows[:1]
+
+        with tables():
+            plan = save(s, A, slots=steps(["normal_attack"]), reactions=[COUNTER])
+            begun = begin()["nextAction"]
+            assert begun == {"actionId": "counter", "intendedActionId": "counter"}, ("the next move", begun)
+            first, second = play(1), play(2)
+            moves = [action["actionId"] for action in second["rounds"][0]["log"]["phases"]["mobActions"]]
+            assert (defences(first), moves[0], second["byHand"]) == (["counter"], "staggered", False), (defences(first), moves)
+            for move, answers in ({"action": "light_attack"}, []), ({"targetMobSlot": 1}, ["counter"]):
+                begin()
+                assert defences(play(1, **move)) == answers, ("a move by hand", move)
+
+            def react(threshold):
+                save(s, A, "/" + plan["id"], reactions=[when("physical_announced", threshold, "counter")])
+
+            begin()
+            by_hand = []
+            for number, thresholds in enumerate([[2], [2], [3, 2], [3]], 1):
+                for threshold in thresholds:
+                    react(threshold)
+                    shown = ok(s)["run"]["fight"]["byHand"]
+                by_hand += [(shown, play(number)["byHand"])]
+            assert by_hand == [(False, False)] * 3 + [(True, True)], ("another template", by_hand)
 
 
 def prices(program):
@@ -481,7 +544,7 @@ def ranking(program):
 
     def place(who):
         a, b, c, d, *_ = hashlib.md5(f"{who}:{WEEK}".encode()).digest()
-        return -(4 + (a % 8) * (b % 8) // 2), ((c * 256 + d) / 65536) ** 2, who
+        return -(4 + (a % 9) * (b % 9) // 2), ((c * 256 + d) / 65536) ** 2, who
 
     bots = [player(i) for i in range(101, 131)]
     with dungeon(), server(standstill(program)) as s:
@@ -539,7 +602,7 @@ def absent(program):
             assert ok(s, "enter")["run"]["state"] == "ready", "the tables came later"
 
 
-TESTS = descends, by_hand, prices, potions, leaves, flees, full, defeats, twice, elsewhere, floors, refused, earns, ranking, seasons, absent
+TESTS = descends, by_hand, announces, prices, potions, leaves, flees, full, defeats, twice, elsewhere, floors, refused, earns, ranking, seasons, absent
 
 
 if __name__ == "__main__":

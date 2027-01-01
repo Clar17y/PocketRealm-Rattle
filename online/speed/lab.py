@@ -9,8 +9,11 @@ import sys
 from unittest import mock
 
 from online.reference import lab
-from online.reference.later.lab import NUMBERS, storage
+from online.reference.later.lab import VERSIONS, storage, tables
 from online.sandbox import _run
+
+# The measured versions have no more tables than the first one of that laboratory.
+LATER = VERSIONS[0]
 
 
 def main(argv=None):
@@ -19,10 +22,10 @@ def main(argv=None):
     def copy_code(docker, node, recordings=False):
         usual(docker, node, recordings)
         _run(*docker, "exec", "-i", node, "tar", "-xf", "-", "-C", "/game",
-             data=lab.tar({"reference/storage.mjs": storage()}), timeout=60)
+             data=lab.tar({"reference/storage.mjs": storage(LATER)}), timeout=60)
 
     with mock.patch.object(lab, "copy_code", copy_code), \
-            mock.patch.object(lab.schema, "validation", lambda: checked() + b"\n" + NUMBERS.read_bytes()):
+            mock.patch.object(lab.schema, "validation", lambda: checked() + b"\n" + tables(LATER).encode()):
         return lab.main(argv)
 
 

@@ -10,17 +10,6 @@ const SKILLS: &str = "SELECT json_build_object('id', id, 'skillType', skill_type
     THEN 0 ELSE daily_xp_gained END, 'lastXpResetAt', to_char(last_xp_reset_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text \
     FROM player_skills WHERE player_id = $1";
 
-// Full template list until shared/fighters provides the view of inactive templates too.
-const COMBAT: &str = "SELECT json_build_object('id', t.id, 'playerId', t.player_id, 'name', t.name, 'isActive', t.is_active, \
-    'slots', coalesce((SELECT json_agg(json_strip_nulls(json_build_object('id', s.id, 'sortOrder', s.sort_order, \
-    'actionId', s.action_id, 'condition', CASE WHEN s.condition_type IS NOT NULL THEN json_build_object('type', s.condition_type, \
-    'resource', s.resource, 'threshold', s.threshold, 'effectName', s.effect_name) END, \
-    'thenActionId', CASE WHEN s.condition_type IS NOT NULL THEN s.then_action_id END)) ORDER BY s.sort_order) \
-    FROM combat_template_slots s WHERE s.template_id = t.id), '[]'::json), \
-    'createdAt', to_char(t.created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
-    'updatedAt', to_char(t.updated_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text \
-    FROM combat_templates t WHERE t.player_id = $1 ORDER BY t.created_at";
-
 fn zone_events(tx: &mut Tx<'_>, current: Option<&str>) -> Work<Json> {
     let mut events = Vec::new();
     if let Some(zone) = current {
@@ -75,7 +64,7 @@ impl Request {
         let (hp, resources) = pools(tx, id)?;
         let (guild, cooldowns) = guild::read(tx, id)?;
         let events = zone_events(tx, current.as_deref())?;
-        let combat = object! { "templates": list(tx.ask(COMBAT, &[&id])?)? };
+        let combat = object! { "templates": onlinefighters::templates(tx, id, None)? };
         let buffs = onlinebag::updates(tx, id, &[onlinebag::Field::Buffs])?;
         Ok(json(200, &object! {
             "turns": turns, "player": player, "skills": skills, "zones": map, "inventory": inventory, "equipment": equipment,

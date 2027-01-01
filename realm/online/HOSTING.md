@@ -128,14 +128,15 @@ the last command to fill them once with zones, items and bots.
 ```
 
 That commit knows neither the [shared numbers](NUMBERS.md#the-table) nor the
-[items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items). Its later version has migrations for both.
-The newest one also changes gear, monsters and four of the numbers to a
+[items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items) nor the two tables of the
+[announced attacks](ANNOUNCED.md#the-two-tables-are-the-switch). Its later version has migrations for all of them.
+One of them also changes gear, monsters and four of the numbers to a
 [better balance](../../online/balance/README.md), and that page tells how to bring the original's values back.
-If you use neither of them, add the numbers and the items once with these two files. A world that is already open needs
-[another order](#from-a-version-without-the-shared-numbers).
+If you use no later version, add the items, the numbers and the two tables once with these three files. A world that
+is already open needs [another order](#from-a-version-without-the-shared-numbers).
 
 ```sh
-psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sql \
+psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sql -f realm/online/template_parts.sql \
   'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
 ```
 
@@ -143,7 +144,7 @@ The [endless dungeon](parts/battle/CONTRACT.md#the-endless-dungeon) has three ta
 `20270101190000_add_endless_dungeon` makes. Without that migration run [dungeon.sql](trial/dungeon.sql) once in the same way.
 If they are missing, only the requests of the dungeon fail.
 
-Then run this in the database `realm` as `realm_owner`, and once more after new migrations or after `numbers.sql`:
+Then run this in the database `realm` as `realm_owner`, and once more after new migrations or after one of these files:
 
 ```sql
 GRANT CREATE ON DATABASE realm TO realm_game;
@@ -867,6 +868,20 @@ sed -n '/^INSERT INTO "game_numbers"/,/;$/p' realm/online/numbers.sql | sed '$ s
 5. Update the website if the server sends mail or if somebody changes a price. The
    [letters](mail/CONTRACT.md#what-the-letters-say) show pictures that a website from before PocketRealm's pull request 396
    does not have, and a website from before its pull request 392 goes on showing the prices that it was built with.
+
+### From a version without announced attacks
+
+This version fights by the original's rules until the two tables of the [announced attacks](ANNOUNCED.md) are there. An earlier
+server ignores them. On its website monsters announce nothing, and a template plays only its steps. If a player saves new steps there,
+the targets of the old ones are lost. So in this order:
+
+1. Update every server of the world.
+2. Make the tables with PocketRealm's own migration, `add_template_reactions_and_aims`. Without it use [template_parts.sql](template_parts.sql).
+3. Repeat the `GRANT` commands of [Roles and tables](#roles-and-tables). From then on monsters announce their strong attacks.
+   No server needs a restart.
+4. Update the website. One from before PocketRealm's pull request 417 offers neither reactions nor targets.
+
+If the tables are there already, step 1 is enough.
 
 ### Take over a world with outside services
 

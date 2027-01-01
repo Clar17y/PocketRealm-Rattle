@@ -94,7 +94,8 @@ fn a_wound_counts_for_the_skill_that_dealt_it_last() {
     let kit = |plan: &[u32]| pvp::fighter(&pvp::Loadout {
         stats: attributes::Stats { vitality: 104, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: 0 },
         melee: 50, form: styles::Form { ranged: 50, magic: 50, broken: 0 }, mask: 0, worn: [0; 12],
-        slots: plan.iter().map(|&id| rotations::plain(id)).collect(), book: [0x3ffff, 0x3ffff, 0x3ffff, 0x3fff],
+        slots: plan.iter().map(|&id| rotations::plain(id)).collect(), wits: onlineplans::simple(),
+        book: [0x3ffff, 0x3ffff, 0x3ffff, 0x3fff],
     }).unwrap();
     // Rending Slash and Barbed Arrow both let the target bleed, Flame Sword and Flame Arrow both let it burn.
     for (melee, ranged) in [(13, 24), (21, 30)] {

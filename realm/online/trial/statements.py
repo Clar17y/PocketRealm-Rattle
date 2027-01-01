@@ -107,6 +107,13 @@ class Meter(Proxy):
         self.cut(near, far)
 
 
+def newer(names):
+    """The tables that only later versions of the original have. Those that refer to others have to be emptied with them."""
+    for file in "numbers.sql", "template_parts.sql":
+        sql(Path(file).read_text())
+    names += ["combat_template_reactions", "combat_template_slot_aims"]
+
+
 def prepare(names, label, suite, step, who):
     changes, action = until(suite, step)
     load(names, changes)
@@ -141,12 +148,14 @@ def main():
     meter = Meter()
     meter.reset()
     load(names)
-    sql(Path("numbers.sql").read_text())
+    newer(names)
     with server("./standstill", meter.url, WORKERS=1, log=subprocess.DEVNULL) as s:
         s.tokens[who] = token(who, accountId=actor["accountId"], username=actor["username"])
         # Warm the worker and first visit outside the measured requests.
         assert s.ask("GET", "/api/v1/turns", who)[0] == 200
         assert s.ask("GET", "/api/v1/turns", who)[0] == 200
+        # The server looks for the tables of the templates until it has found them.
+        assert s.ask("GET", "/api/v1/templates/active", who)[0] == 200
         print("| Request | Statements | After lock | Rows read |\n|---|---:|---:|---:|")
         for label, suite, step in CASES:
             request, expected = prepare(names, label, suite, step, who)

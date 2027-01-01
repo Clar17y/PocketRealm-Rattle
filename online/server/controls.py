@@ -295,8 +295,9 @@ def trial_edits():
              "parts/rounds/src/boss_resolve.rt", "parts/battle/src/lib.rt", "parts/battle/src/sites.rt",
              "link/src/link.rt", "link/src/listen.rt", "shared/numbers/src/table.rt", "shared/numbers/src/gear.rt",
              "shared/fighters/src/lib.rt", "app/src/check.rt", "parts/goods/src/inventory.rt", "parts/battle/src/clear.rt",
-             "parts/world/src/travel.rt", "parts/world/src/cache.rt", "parts/rounds/src/shop.rt", "parts/rounds/src/admin.rt", "parts/rounds/src/layout.rt",
-             "parts/rounds/src/raid_party.rt", "parts/battle/src/dungeon/ranking.rt", *helper.REPAIRS, *outside)
+             "parts/people/src/friends.rt", "parts/world/src/travel.rt", "parts/world/src/cache.rt", "parts/rounds/src/shop.rt", "parts/rounds/src/admin.rt", "parts/rounds/src/layout.rt",
+             "parts/rounds/src/raid_party.rt", "parts/battle/src/load.rt", "parts/battle/src/templates.rt", "parts/battle/src/dungeon/ranking.rt",
+             "shared/fighters/src/template.rt", *helper.REPAIRS, *outside)
     for name in dict.fromkeys(paths):
         text = (ONLINE / name).read_text(encoding="utf8")
         changed = helper.change(name, text)

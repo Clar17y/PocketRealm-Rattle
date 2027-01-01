@@ -32,14 +32,9 @@ impl Hero {
 }
 
 impl Fight {
-    /// What the next round will make of this step of a plan: the action that it plays and the one that is meant.
-    pub fn next(&self, slot: &Slot) -> (u32, u32) {
-        let pick = choose(self, slot);
-        if has(&self.effects, "rooted") { return (DEFEND, pick.intended); }
-        // As in the round itself: the other action of a step takes the place of a potion that is no use now.
-        if is_potion(pick.action) && pick.alternate < COUNT && draught(self, pick.action) == data::NO_POTION {
-            return (pick.alternate, pick.alternate);
-        }
-        (pick.action, pick.intended)
+    /// What the next round will make of this action: the one that it plays and the one that is meant.
+    pub fn next(&self, action: u32) -> (u32, u32) {
+        let pick = choose(self, &rotations::plain(action));
+        (if has(&self.effects, "rooted") { DEFEND } else { pick.action }, pick.intended)
     }
 }

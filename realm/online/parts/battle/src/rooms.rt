@@ -76,22 +76,15 @@ fn displaced(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<bool> {
     row.get_bool(0).ok().flatten().ok_or(Fault::BadRow)
 }
 
-pub(super) fn plan(slots: &[fighters::Slot]) -> Work<Vec<rotations::Slot>> { slots.iter().map(fighters::slot).collect() }
-
 fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, site: &EncounterSite, zone: &str, modifiers: &onlineevents::Modifiers)
     -> Work<Vec<Json>>
 {
+    let announces = fighters::has_parts(tx)?;
     let mut result = Vec::new();
-    // Combat uses role order. Decay still consumes the stored slots in order.
-    let mut living = Vec::new();
-    for m in mobs.iter().filter(|m| m.room == room && m.status == Status::Alive) {
+    for m in onlineground::living(mobs, room) {
         let (rank, label) = match m.role.as_str() {
             "elite" => (1u32, "Elite "), "mini_boss" => (2, "Mini-Boss "), _ => (0, ""),
         };
-        living.push((rank, label, m));
-    }
-    living.sort_by_key(|(rank, _, m)| (*rank, m.slot));
-    for (rank, label, m) in living {
         let Some(row) = wild::find(tx, &m.template_id)? else { continue; };
         // A site from the administrator's desk holds the whole family, also its members from other zones.
         let home = if row.zone_id == site.zone_id { None } else {
@@ -104,9 +97,11 @@ fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, site: &EncounterSite, zo
         let low = foes::scaled(s.low, modifiers.mob_damage)?;
         let high = foes::scaled(s.high, modifiers.mob_damage)?;
         let stats = vec![s.accuracy, s.defence, s.magic_defence, s.evasion, low, high, s.magic];
-        result.push(object! { "slot": f64::from(m.slot), "mobId": format!("encounter-mob-{}", m.slot), "mob": mob.id,
+        let mut member = object! { "slot": f64::from(m.slot), "mobId": format!("encounter-mob-{}", m.slot), "mob": mob.id,
             "name": row.name.clone(), "role": m.role.clone(), "rank": rank, "prefix": m.prefix.clone(), "cap": cap, "xp": xp,
-            "display": foes::display(&format!("{label}{}", row.name), m.prefix.as_deref()), "modifier": modifier, "stats": stats });
+            "display": foes::display(&format!("{label}{}", row.name), m.prefix.as_deref()), "modifier": modifier, "stats": stats };
+        if announces { put(&mut member, "start", siteplay::first(rank, core::num::MaybeNan::new(tx.rng.unit()))); }
+        result.push(member);
     }
     Ok(result)
 }
@@ -229,11 +224,13 @@ impl Battle {
             room.save(tx, player, id)?;
             return room.start_reply();
         }
-        let slots = plan(&prep.template)?;
+        let (slots, wits) = (prep.template.plan()?, prep.template.wits());
+        let telegraphs = room.telegraphs()?;
         let mut rounds = Vec::new();
-        while room.fight.outcome == 0 { rounds.push(room.play(tx, &slots, None)?); }
-        rounds::finish_effects(&mut rounds)?;
-        let reply = object! { "rounds": rounds, "initialMobs": room.initial(false)? };
+        while room.fight.outcome == 0 { rounds.push(room.play(tx, &slots, wits.as_ref(), None)?); }
+        if wits.is_none() { rounds::finish_effects(&mut rounds)?; }
+        let mut reply = object! { "rounds": rounds, "initialMobs": room.initial(false)? };
+        if wits.is_some() { put(&mut reply, "telegraphs", telegraphs); }
         self.finish_room(tx, id, &room, reply, dues)
     }
 
@@ -251,7 +248,7 @@ impl Battle {
         };
         // The room keeps the potions and the maximum of its start. Only the plan is new.
         let fresh = fighters::fresh(tx, player, room.fight.hero.stats.cap)?;
-        let mut reply = room.play(tx, &plan(&fresh.template)?, target)?;
+        let mut reply = room.play(tx, &fresh.template.plan()?, fresh.template.wits().as_ref(), target)?;
         if room.fight.outcome == 0 {
             room.save(tx, player, id)?;
             put(&mut reply, "outcome", "ongoing");

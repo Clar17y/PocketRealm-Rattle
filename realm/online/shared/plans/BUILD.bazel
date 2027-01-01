@@ -1,0 +1,23 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlineplans",
+    test_deps = [
+        "//realm/json:json",
+        "//realm/online/shared/plans/examples:planexamples",
+    ],
+    deps = [
+        "//actions:actions",
+        "//damage:damage",
+        "//realm/rotations:rotations",
+        "//realm/tactics:tactics",
+        "//realm/talents:talents",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlineplans_test",
+    size = "small",
+    crate = ":onlineplans",
+)

@@ -1,11 +1,16 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
-# The fights between heroes of //realm/pvp, built once more for the sums that this server takes for the worn gear. It also
-# opens the two steps of the rating to the K-factor of the shared numbers. The proofs name the crate, so it keeps its name.
-# No program can contain both.
+# The fights between heroes of //realm/pvp, built once more for the sums that this server takes for the worn gear and for
+# templates with reactions. It also opens the two steps of the rating to the K-factor of the shared numbers. The proofs name
+# the crate, so it keeps its name. No program can contain both.
 genrule(
     name = "sources",
-    srcs = ["//realm/pvp:pvp_files"],
+    srcs = [
+        "reactions.rt",
+        "reactions.sed",
+        "reactions_tests.rt",
+        "//realm/pvp:pvp_files",
+    ],
     outs = [
         "proofs/Invariants.antt",
         "proofs/Lib.antt",
@@ -17,7 +22,7 @@ genrule(
     ],
     cmd = """
         for file in $(OUTS); do
-            sed 's/styles::\\(rewarded\\|chosen\\)(/onlinehand::\\1(/;s/outfit::\\(awarded\\|rewarded_maximum\\)(/onlinehand::\\1(/;s/^fn \\(score\\|expected\\)(/pub fn \\1(/' \\
+            sed -f $(location reactions.sed) -e 's/styles::\\(rewarded\\|chosen\\)(/onlinehand::\\1(/;s/outfit::\\(awarded\\|rewarded_maximum\\)(/onlinehand::\\1(/;s/^fn \\(score\\|expected\\)(/pub fn \\1(/' \\
                 "realm/pvp/$${file#$(RULEDIR)/}" > "$$file"
         done
         grep -q 'onlinehand::rewarded(' $(location src/fight.rt)
@@ -26,6 +31,13 @@ genrule(
         grep -q 'onlinehand::rewarded_maximum(' $(location src/fight.rt)
         grep -q '^pub fn score(outcome: u32)' $(location src/lib.rt)
         grep -q '^pub fn expected(own: u32, other: u32)' $(location src/lib.rt)
+        for piece in 'pub wits: Wits,' '    wits: Wits,' 'wits: l.wits.clone(),' 'choose(pair, state, true, round)?'; do
+            grep -Fq "$$piece" $(location src/fight.rt)
+        done
+        if grep -Eq '^fn (choose|condition)' $(location src/fight.rt); then exit 1; fi
+        grep -Fq 'wits: onlineplans::simple()' $(location src/fight_tests.rt)
+        cat $(location reactions.rt) >> $(location src/fight.rt)
+        cat $(location reactions_tests.rt) >> $(location src/fight_tests.rt)
     """,
 )
 
@@ -51,6 +63,7 @@ rattle_library(
         "//power:power",
         "//realm/attributes:attributes",
         "//realm/online/shared/hand:onlinehand",
+        "//realm/online/shared/plans:onlineplans",
         "//realm/outfit:outfit",
         "//realm/rotations:rotations",
         "//realm/styles:styles",

@@ -99,11 +99,11 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
             Action::Round(id.clone(), *target_mob_slot),
         (Method::Get, "/api/v1/templates", Input::Empty) => Action::Template(Command::List),
         (Method::Get, "/api/v1/templates/active", Input::Empty) => Action::Template(Command::Active),
-        (Method::Post, "/api/v1/templates", Input::CreateTemplate { name, slots }) => Action::Template(Command::Save {
-            id: None, name: Some(name.clone()), slots: Some(templates::convert(slots)?),
+        (Method::Post, "/api/v1/templates", Input::CreateTemplate { name, slots, reactions }) => Action::Template(Command::Save {
+            id: None, name: Some(name.clone()), slots: Some(templates::convert(slots)?), reactions: reactions.clone(),
         }),
-        (Method::Patch, "/api/v1/templates/:id", Input::EditTemplate { id, name, slots }) => Action::Template(Command::Save {
-            id: Some(id.clone()), name: name.clone(), slots: slots.as_deref().map(templates::convert).transpose()?,
+        (Method::Patch, "/api/v1/templates/:id", Input::EditTemplate { id, name, slots, reactions }) => Action::Template(Command::Save {
+            id: Some(id.clone()), name: name.clone(), slots: slots.as_deref().map(templates::convert).transpose()?, reactions: reactions.clone(),
         }),
         (Method::Delete, "/api/v1/templates/:id", Input::Id { id }) => Action::Template(Command::Delete(id.clone())),
         (Method::Post, "/api/v1/templates/:id/activate", Input::Id { id }) => Action::Template(Command::Activate(id.clone())),

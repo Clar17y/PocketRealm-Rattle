@@ -37,6 +37,11 @@ CASES = {
         "link": ("registration", r"AssertionError\(500\)"),
         "unpaid_win": ("guild_credit", r"AssertionError\(\[\['0'\], \['1'\]\]\)"),
         "idle_quests": ("guild_credit", r"AssertionError\(\('quests', 2, .*\)\)"),
+        "player_friend": ("duel_partners", r"AssertionError\(\('recovering', \(404, 'NOT_FOUND', 'Friendship not found'\)\)\)"),
+        "bare_gear": ("duel_partners", r"AssertionError\(\('a broken item', \('Trial144', \{\}\)\)\)"),
+        "unplanned_friend": ("duel_partners", r"AssertionError\(\[\['0'\]\]\)"),
+        "stored_order": ("ranks", r"AssertionError\(\('the list', \[0, 1, 2\]\)\)"),
+        "own_target": ("ranks", r"AssertionError\(\('the jump', 'encounter-mob-1'\)\)"),
     },
     "payments.py": {
         "lost_grant": ("farewell", r"AssertionError\('lost grant during shutdown'\)"),
@@ -171,10 +176,25 @@ CASES = {
         "twice_counted": ("shop", r"AssertionError\('bonuses beside those of the row'\)"),
         "unknown_gear": ("known", r"AssertionError\('15 unknown items'\)"),
     },
+    "announced.py": {
+        "blind_parts": ("update", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}\)\)"),
+        "silent_loss": ("update", r"AssertionError\(\('lost in silence', 500, .*\)\)"),
+        "late_rules": ("update", r"AssertionError\(\('a room changed its rules', .*\)\)"),
+        "one_part_right": ("rights", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}\)\)"),
+        "lost_reactions": ("saved", r"AssertionError\(\('reactions after a new name', \[\]\)\)"),
+        "high_threshold": ("rooms", r"AssertionError\(\('no reaction at its threshold', .*\)\)"),
+        "deaf_hand": ("rooms", r"AssertionError\(\('the strongest, the chosen one, the weakest', \['0', '0', '1'\]\)\)"),
+        "old_hunt": ("single", r"AssertionError\('an enemy that announces nothing'\)"),
+    },
     "dungeon.py": {
         "any_bonus": ("descends", r"AssertionError\('a bonus that is not on offer'\)"),
         "cheap_start": ("by_hand", r"AssertionError\(\{.*'spent': 1,.*\}\)"),
         "quiet_hand": ("by_hand", r"AssertionError\(\{'outcome': 'ongoing', .*'byHand': False, 'found': .*\}\)"),
+        "quiet_monsters": ("announces", r"AssertionError\(\('announced before the first round', \{'telegraphs': \[\], .*\}\)\)"),
+        "blind_view": ("announces", r"AssertionError\(\('the next move', \{'actionId': 'normal_attack', 'intendedActionId': 'normal_attack'\}\)\)"),
+        "stubborn_plan": ("announces", r"AssertionError\(\('a move by hand', \{'action': 'light_attack'\}\)\)"),
+        "unseen_plan": ("announces", r"AssertionError\(\('another template', \[(\(False, False\)(, )?){4}\]\)\)"),
+        "early_plan": ("announces", r"AssertionError\(\('another template', \[(\(True, True\)(, )?){4}\]\)\)"),
         "fixed_floor": ("prices", r"AssertionError\(\('the next floor', \{'floor': 1, .*'turnCost': 100\}\)\)"),
         "endless_potions": ("potions", r"AssertionError\(\('bottles', 1\)\)"),
         "drunk_twice": ("potions", r"AssertionError\(\{'outcome': 'ongoing', .*'inventoryRemoved': \['bottles'\]\}\}\)"),
@@ -348,7 +368,15 @@ def change(path, text):
             text = replace(text, place + most, f'{place}if {switch(fault)} {{ hp.max as i32 }} else {{ {most} }}')
         text = either(text, "fixed_raid", "numbers.cost(onlinenumbers::Cost::Raid)", f"{ORIGINAL}.cost(onlinenumbers::Cost::Raid)")
         return either(text, "first_level", "numbers.least_level(e.tier as u32)", f"{ORIGINAL}.least_level(e.tier as u32)")
+    if path == "parts/people/src/friends.rt":
+        # Before the repair a spar looked for the player's own ID among the accounts of the friendship.
+        ask = "let rows = tx.ask(SELECT_FRIEND,"
+        text = replace(text, ask, f'let actor_acc = if {switch("player_friend")} {{ actor_id.to_string() }} else {{ actor_acc }};\n    {ask}')
+        query = text.split("const SELECT_PLAYER_EQUIPMENT: &str = ", 1)[1].split(";", 1)[0]
+        whole = replace(query, "i.id = pe.item_id", "i.id = pe.item_id AND i.current_durability > 0")
+        return replace(text, "tx.ask(SELECT_PLAYER_EQUIPMENT,", f'tx.ask(if {switch("bare_gear")} {{ {whole} }} else {{ SELECT_PLAYER_EQUIPMENT }},')
     if path == "parts/people/src/duel.rt":
+        text = either(text, "unplanned_friend", "!tx.players.contains(&friend.id)", "false")
         for fault, deed in (("fixed_spar", "Spar"), ("fixed_scout", "Scout")):
             text = either(text, fault, f"{READ}.cost(Cost::{deed})", f"{ORIGINAL}.cost(Cost::{deed})")
         text = replace(text, f"let numbers = {READ};", f'let numbers = if {switch("fixed_challenge")} {{ {ORIGINAL} }} else {{ {READ} }};')
@@ -416,8 +444,23 @@ def change(path, text):
     if path == "parts/battle/src/lib.rt":
         return either(text, "whole_fight", "onlinelink::sample(store, &key)",
                       'store.ask(&[b"GET", key.as_bytes()], onlinelink::PATIENCE)')
+    if path == "parts/battle/src/rounds.rt":
+        text = either(text, "deaf_hand", 'target.is_some() && session::number(m, "slot").ok() == target', "false")
+        return either(text, "own_target", 'text(target, "mobId")?', 'text(m, "mobId")?')
+    if path == "parts/battle/src/load.rt":
+        return replace(text, "&plan, wits.as_ref(),", f'&plan, wits.as_ref().filter(|_| !({switch("old_hunt")})),')
+    if path == "parts/battle/src/templates.rt":
+        text = either(text, "silent_loss", "more && !has_parts", "false")
+        return either(text, "lost_reactions", "reactions.is_some() && has_parts", "has_parts")
+    if path == "shared/fighters/src/template.rt":
+        text = either(text, "blind_parts", "found.is_empty()", "false")
+        rights = literal(text, "SELECT 1 FROM unnest(")
+        text = replace(text, rights, f'(if {switch("one_part_right")} {{ {replace(rights, "'SELECT','INSERT','DELETE'", "'INSERT'")} }} else {{ {rights} }})')
+        return either(text, "high_threshold", "*n as u32", "(*n as u32).saturating_add(1)")
     if path == "parts/battle/src/sites.rt":
         text = either(text, "fixed_list", READ, ORIGINAL)
+        text = either(text, "stored_order", "onlineground::living(&state.mobs, row.current_room)",
+                      "state.mobs.iter().filter(|m| m.room == row.current_room && m.status == Status::Alive).collect::<Vec<_>>()")
         return either(text, "abandon_other", "release(tx, player, id)?", "lockout(tx, player, None)?")
     if path == "parts/battle/src/rooms.rt":
         text = either(text, "fixed_room", READ, ORIGINAL)
@@ -429,6 +472,8 @@ def change(path, text):
         text = either(text, "blind_delete", "onlinelink::delete_if(store, &key, &value)",
                       '{ let _ = store.ask(&[b"DEL", key.as_bytes()], onlinelink::PATIENCE); }')
         text = either(text, "blind_round", "self.elsewhere.get().is_err()", "false")
+        text = replace(text, "let fresh = fighters::fresh(", f'if {switch("late_rules")} {{ for foe in &mut room.fight.foes {{ foe.start = Some(0); }} }}\n'
+                       "        let fresh = fighters::fresh(")
         return replace(text, "self.occupied() { return Ok(refusal); }",
                        f'self.occupied().filter(|_| !({switch("stray_round")})) {{ return Ok(refusal); }}')
     if path == "parts/battle/src/dungeon.rt":
@@ -437,6 +482,13 @@ def change(path, text):
         return either(text, "whole_flight", 'run.state == "fighting"', "false")
     if path == "parts/battle/src/dungeon/fight.rt":
         text = either(text, "foreign_fight", "Ok(None)", "Err(Fault::BadRow)")
+        text = either(text, "quiet_monsters", 'siteplay::first(uint(monster, "rank")?, MaybeNan::new(tx.rng.unit()))', "0")
+        text = either(text, "unseen_plan", 'room.fight.rounds > 0 && text(saved, "template").ok() != Some(template.as_str())', "false")
+        text = either(text, "early_plan", "room.fight.rounds > 0", "true")
+        decides = "siteplay::decide(f, &self.plan, {}, 0)"
+        text = either(text, "blind_view", decides.format("&self.wits"), decides.format("&onlineplans::simple()"))
+        plays = "fight.room.play(tx, &own, Some({}), target)?"
+        text = either(text, "stubborn_plan", plays.format("&onlineplans::simple()"), plays.format("&fight.wits"))
         packs = "fight.pack(tx, player)?;"
         text = replace(text, packs + "\n        Ok(Some", f'if !({switch("drunk_twice")}) {{ {packs} }}\n        Ok(Some')
         text = ahead(text, "cheap_start", 'let turns = pay(act, tx, fight.cost()?)?;\n    run.state', "fight.cost()?", "1")
@@ -589,16 +641,19 @@ def repairs():
         awards_kept.seed()
         awards_kept.fallback(program)
 
-    def tick_sources(program):
-        battle.prepare()
-        with server(standstill(program)) as s:
-            battle.tick_sources(s)
+    def fight(test):
+        def run(program):
+            battle.prepare()
+            with server(standstill(program)) as s:
+                test(s)
+        return fresh(run)
 
     def saved_balance(program):
         with server(standstill(program)) as s:
             hero.saved_balance(s)
 
-    run_tests({"unarmed": fresh(people.unarmed), "guild_credit": fresh(people.guild_credit), "tick_sources": fresh(tick_sources),
+    run_tests({"unarmed": fresh(people.unarmed), "guild_credit": fresh(people.guild_credit), "duel_partners": fresh(people.duel_partners),
+               "tick_sources": fight(battle.tick_sources), "ranks": fight(battle.ranks),
                "negative_xp": fresh(lambda p: world.negative_xp(standstill(p))),
                "saved_balance": fresh(saved_balance), "fallback": fresh(fallback), "registration": fresh(entry.refused_letter)})
 

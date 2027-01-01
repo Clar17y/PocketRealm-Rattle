@@ -3,7 +3,7 @@
 //! Translate row values and kernel output into the shared service's JSON shapes.
 use super::*;
 
-fn put(target: &mut Json, name: &str, field: Json) {
+pub(super) fn put(target: &mut Json, name: &str, field: Json) {
     if let Json::Object(fields) = target {
         if let Some((_, old)) = fields.iter_mut().find(|(key, _)| key == name) {
             *old = field;
@@ -11,7 +11,7 @@ fn put(target: &mut Json, name: &str, field: Json) {
     }
 }
 
-fn text<'a>(value: &'a Json, name: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(value: &'a Json, name: &str) -> Option<&'a str> {
     match value.get(name) { Some(Json::Text(s)) => Some(s.as_str()), _ => None }
 }
 
@@ -116,7 +116,7 @@ pub fn combatant(player: &str, username: &str, stats: &Json, prepared: &Prepared
     let mana = prepared.resources.mana;
     Ok(object! {
         "id": player, "name": username, "stats": stats.clone(),
-        "template": prepared.template.iter().map(slot_json).collect::<Vec<_>>(),
+        "template": prepared.template.slots.iter().map(slot_json).collect::<Vec<_>>(),
         "stamina": stamina.current, "maxStamina": stamina.max, "staminaRegenPerRound": stamina.regen_per_round,
         "mana": mana.current, "maxMana": mana.max, "manaRegenPerRound": mana.regen_per_round,
         "actionDefinitions": usable(&prepared.unlocked_actions, &[])?, "perActionScaling": scaling_json(&prepared.scaling)
@@ -162,18 +162,19 @@ pub fn map_log(entries: &[Json]) -> Work<Vec<Json>> {
         if let Json::Object(fields) = &mut mapped {
             fields.retain(|(k, v)| match k.as_str() {
                 "actionId" => id.is_some(),
-                "actionName" | "staminaCost" | "manaCost" => action.is_some(),
+                "staminaCost" | "manaCost" => action.is_some(),
                 "staminaAfter" => entry.get(stamina).is_some(),
                 "manaAfter" => entry.get(mana).is_some(),
-                "wasExhausted" | "interactionResult" => !matches!(v, Json::Null),
+                "actionName" | "wasExhausted" | "interactionResult" => !matches!(v, Json::Null),
                 _ => true,
             });
         }
         if let Some(id) = id {
             put(&mut mapped, "actionId", id.into());
-            if let Some(action) = action {
-                put(&mut mapped, "actionName", action.name.into());
-            }
+        }
+        // The moves of monsters are not among the actions. Their name is already there.
+        if let (Some(action), None) = (action, text(entry, "actionName")) {
+            put(&mut mapped, "actionName", action.name.into());
         }
         if let Some(n) = entry.get(stamina) { put(&mut mapped, "staminaAfter", n.clone()); }
         if let Some(n) = entry.get(mana) { put(&mut mapped, "manaAfter", n.clone()); }

@@ -24,6 +24,7 @@ fn both_actors_null_pools_and_ticks() {
         object! { "actor": "combatantB", "combatantAAction": "defend", "combatantBAction": "normal_attack",
             "combatantBManaAfter": Json::Null, "wasExhausted": false },
         object! { "actor": "tick" },
+        object! { "actor": "combatantB", "combatantBAction": "mob_spell_howl", "actionName": "Howl" },
     ]).unwrap().into_iter();
     let a = log.next().unwrap();
     assert!(matches!(a.get("staminaCost"), Some(Json::Number(n)) if *n == 10.0));
@@ -34,6 +35,8 @@ fn both_actors_null_pools_and_ticks() {
     assert!(matches!(b.get("manaAfter"), Some(Json::Null)));
     assert!(matches!(b.get("wasExhausted"), Some(Json::Flag(false))));
     assert!(log.next().unwrap().get("actionId").is_none());
+    let howl = log.next().unwrap();
+    assert!(matches!(howl.get("actionName"), Some(Json::Text(s)) if s == "Howl") && howl.get("staminaCost").is_none());
 }
 
 #[test]

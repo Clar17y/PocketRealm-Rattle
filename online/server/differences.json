@@ -1728,6 +1728,249 @@
     ]
   },
   {
+    "suite": "friends",
+    "step": "friends-spar-recovering-refusal",
+    "reason": "The original does not find the friendship. Here the attacker's recovery refuses the spar.",
+    "reference": "REPAIRS.md, The spar finds the accepted friendship by the account of the attacker.",
+    "fields": [
+      {
+        "path": "/responses/0/status",
+        "expected": 404,
+        "actual": 400
+      },
+      {
+        "path": "/responses/0/json/error/message",
+        "expected": "Friendship not found",
+        "actual": "Cannot spar while recovering"
+      },
+      {
+        "path": "/responses/0/json/error/code",
+        "expected": "NOT_FOUND",
+        "actual": "IS_RECOVERING"
+      }
+    ]
+  },
+  {
+    "suite": "friends",
+    "step": "friends-spar-insufficient-turns-refusal",
+    "reason": "The original does not find the friendship. Here the empty turn bank refuses the spar.",
+    "reference": "REPAIRS.md, The spar finds the accepted friendship by the account of the attacker.",
+    "fields": [
+      {
+        "path": "/responses/0/status",
+        "expected": 404,
+        "actual": 400
+      },
+      {
+        "path": "/responses/0/json/error/message",
+        "expected": "Friendship not found",
+        "actual": "Insufficient turns"
+      },
+      {
+        "path": "/responses/0/json/error/code",
+        "expected": "NOT_FOUND",
+        "actual": "INSUFFICIENT_TURNS"
+      }
+    ]
+  },
+  {
+    "suite": "friends",
+    "step": "friends-spar-distinct-account-and-player-ids",
+    "reason": "The original does not find the friendship. Here the two friends fight. The spar costs 200 turns, initializes the skills of both and sends a letter.",
+    "reference": "REPAIRS.md, The spar finds the accepted friendship by the account of the attacker.",
+    "fields": [
+      {
+        "path": "/responses/0/status",
+        "expected": 404,
+        "actual": 200
+      },
+      {
+        "path": "/responses/0/json/error",
+        "expected": {
+          "sha256": "f3b961fdd0c288ae0a7b3c4c8ba76eebaf28873812d8861c98c52dfb74f0255c"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/winnerId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+      },
+      {
+        "path": "/responses/0/json/isDraw",
+        "expected": {
+          "$absent": true
+        },
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/attackerName",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "AmberOak"
+      },
+      {
+        "path": "/responses/0/json/defenderName",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "BirchLeaf"
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      },
+      {
+        "path": "/responses/0/json/attackerHpRemaining",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/0/json/defenderHpRemaining",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0
+      },
+      {
+        "path": "/responses/0/json/combat",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "f077aa2c64ddc0f5cfd054cc6b4bbabe67728ae35dd91f34cb4f5bbe858f8dab"
+        }
+      },
+      {
+        "path": "/rows/0",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "friend_mails",
+        "actual": {
+          "sha256": "28d512454392217c809defb5c0258413b867ac3aa7df44b4267202f5b1208afa"
+        }
+      },
+      {
+        "path": "/rows/1",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "skill_point_allocations",
+        "actual": {
+          "sha256": "57e79aa0ca28f4cd5ec2e52f9812ae1f43e9a7a05ffd2988a3b0eeaf198b9024"
+        }
+      },
+      {
+        "path": "/rows/2",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "skill_point_allocations",
+        "actual": {
+          "sha256": "668f0b2d8d5cf6faaa78a52961456a7f77ba18d65327059880d2401a0433d64a"
+        }
+      },
+      {
+        "path": "/rows/3",
+        "expected": {
+          "$absent": true
+        },
+        "update": "turn_banks",
+        "actual": {
+          "sha256": "059f7a915816a7ed04eb95a3e4f49bc8ec917fc8ddda49bf64af9cc630d3ded2"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "friends",
+    "step": "friends-mail-unread-count-b",
+    "reason": "The letter of the spar is unread too.",
+    "reference": "parts/people/CONTRACT.md, Its letter is then in the mailbox of the friend and counts as unread.",
+    "fields": [
+      {
+        "path": "/responses/0/json/count",
+        "expected": 1,
+        "actual": 2
+      }
+    ]
+  },
+  {
+    "suite": "friends",
+    "step": "friends-mail-inbox-b",
+    "reason": "The letter of the spar is in the mailbox too. Both letters have the same time in the laboratory, and this one was saved first.",
+    "reference": "parts/people/CONTRACT.md, Its letter is then in the mailbox of the friend and counts as unread.",
+    "fields": [
+      {
+        "path": "/responses/0/json/mails/0/id",
+        "expected": "ab094893-4575-40e6-ab97-b1b953b68452",
+        "actual": {
+          "sha256": "772de9abda77e08d721a96b3e0ab371affb92cfcff3b92667b7d763361879c2b"
+        }
+      },
+      {
+        "path": "/responses/0/json/mails/0/subject",
+        "expected": "Hello friend",
+        "actual": "Friendly Spar Result"
+      },
+      {
+        "path": "/responses/0/json/mails/0/body",
+        "expected": "Greetings from Forest Edge!",
+        "actual": "AmberOak beat you in a friendly spar! They ended on 1 HP."
+      },
+      {
+        "path": "/responses/0/json/mails/0/goldCost",
+        "expected": 25,
+        "actual": 0
+      },
+      {
+        "path": "/responses/0/json/mails/0/isSystem",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/mails/1",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "6ceb0378c24d3d6a803f9ed3b0bde5e0c351173d81346e39a2fdceb98f27918d"
+        }
+      },
+      {
+        "path": "/responses/0/json/total",
+        "expected": 1,
+        "actual": 2
+      }
+    ]
+  },
+  {
+    "suite": "friends",
+    "step": "friends-mail-unread-count-after-read-b",
+    "reason": "The letter of the spar is still unread.",
+    "reference": "parts/people/CONTRACT.md, Its letter is then in the mailbox of the friend and counts as unread.",
+    "fields": [
+      {
+        "path": "/responses/0/json/count",
+        "expected": 0,
+        "actual": 1
+      }
+    ]
+  },
+  {
     "suite": "guild",
     "step": "guild-admin-treasury-vs-upgrade-race",
     "reason": "An administrator grants 5,000 turns to a treasury of 3,000 while the leader asks for an upgrade for 8,000. In the recorded order the upgrade comes first and is refused, and nothing differs. If the grant comes first, the upgrade succeeds and leaves zero.",
@@ -2517,7 +2760,7 @@
   {
     "suite": "pvp",
     "step": "challenge-revenge-b-vs-a",
-    "reason": "A saved victory returns 200.",
+    "reason": "A saved victory returns 200. The answer also names what the defender wears.",
     "reference": "parts/people/CONTRACT.md, In `challenge-revenge-b-vs-a` a saved victory returns 200.",
     "fields": [
       {
@@ -2700,6 +2943,15 @@
         "actual": {
           "sha256": "887fbc7fdb4d7cc081850cbf0a55aae9c60d6caffeeb398d3f59bedaee9b2e26"
         }
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
       }
     ]
   },
@@ -2732,7 +2984,7 @@
   {
     "suite": "pvp",
     "step": "race-challenge-c",
-    "reason": "The second match sees rating 1015. Both wins count. Three former zone members miss the Gladiator message.",
+    "reason": "The second match sees rating 1015. Both wins count. Three former zone members miss the Gladiator message. The answer also names what the defender wears.",
     "reference": "parts/people/CONTRACT.md, In `race-challenge-c` both wins count toward rating and streak.",
     "fields": [
       {
@@ -2802,6 +3054,75 @@
         },
         "expected": 1,
         "actual": 2
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      },
+      {
+        "path": "/responses/1/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "pvp",
+    "step": "challenge-a-vs-b",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "pvp",
+    "step": "challenge-admin-d-vs-b-1",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "pvp",
+    "step": "challenge-admin-d-vs-b-2",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
       }
     ]
   },
@@ -3832,7 +4153,7 @@
   {
     "suite": "spar",
     "step": "contended-spar",
-    "reason": "The locked bank allows the spar, initializes skills and spends 200 turns.",
+    "reason": "The locked bank allows the spar, initializes skills and spends 200 turns. The answer also names what the defender wears.",
     "reference": "parts/people/CONTRACT.md, The board waits, initializes the skills and spends 200 turns.",
     "fields": [
       {
@@ -3939,13 +4260,22 @@
         "actual": {
           "sha256": "059f7a915816a7ed04eb95a3e4f49bc8ec917fc8ddda49bf64af9cc630d3ded2"
         }
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
       }
     ]
   },
   {
     "suite": "spar",
     "step": "fight",
-    "reason": "The next fight inherits initialized skills and 200 fewer turns.",
+    "reason": "The next fight inherits initialized skills and 200 fewer turns. The answer also names what the defender wears.",
     "reference": "parts/people/CONTRACT.md, The subsequent `fight` starts with those skills and 200 fewer turns.",
     "fields": [
       {
@@ -3991,6 +4321,15 @@
         },
         "expected": 9800,
         "actual": 9600
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
       }
     ]
   },
@@ -6743,7 +7082,7 @@
   {
     "suite": "versions",
     "step": "pvp-challenge-a-vs-b",
-    "reason": "BirchLeaf already announced Dedicated after the contested craft. The same achievement cooldown suppresses both Gladiator chat rows.",
+    "reason": "BirchLeaf already announced Dedicated after the contested craft. The same achievement cooldown suppresses both Gladiator chat rows. The answer also names what the defender wears.",
     "reference": "shared/news/CONTRACT.md, A player gets one line for each kind of event in 60 seconds.",
     "fields": [
       {
@@ -6771,13 +7110,22 @@
         "actual": {
           "$absent": true
         }
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
       }
     ]
   },
   {
     "suite": "versions",
     "step": "pvp-challenge-a-vs-b-retry-2",
-    "reason": "Arena challenge commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9500.",
+    "reason": "Arena challenge commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9500. The answer also names what the defender wears.",
     "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
@@ -7070,6 +7418,15 @@
         "update": "turn_banks",
         "actual": {
           "sha256": "8844e72750b1c95008511548a2ed3222ed5362b694ce98765e4ce47f1058311b"
+        }
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
         }
       }
     ]
@@ -9616,6 +9973,23 @@
   },
   {
     "suite": "walk-odd-6",
+    "step": "311-type-2",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-odd-6",
     "step": "387-source-padded",
     "reason": "The history can also show the fights in the endless dungeon alone, so the list of its filters has one entry more.",
     "reference": "parts/battle/CONTRACT.md, An unknown source is refused with a list that names it too.",
@@ -10107,7 +10481,7 @@
   {
     "suite": "push-arena",
     "step": "challenge",
-    "reason": "The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees.",
+    "reason": "The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees. The answer also names what the defender wears.",
     "reference": "parts/people/CONTRACT.md, The bridge checks current zone membership.",
     "fields": [
       {
@@ -10127,13 +10501,39 @@
         "actual": {
           "$absent": true
         }
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "push-arena",
+    "step": "challenge-unnoticed",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
       }
     ]
   },
   {
     "suite": "push-expired",
     "step": "attack",
-    "reason": "The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees.",
+    "reason": "The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees. The answer also names what the defender wears.",
     "reference": "parts/people/CONTRACT.md, The bridge checks current zone membership.",
     "fields": [
       {
@@ -10144,13 +10544,22 @@
         "actual": {
           "$absent": true
         }
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
       }
     ]
   },
   {
     "suite": "push-pvp",
     "step": "challenge-exact",
-    "reason": "The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees.",
+    "reason": "The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees. The answer also names what the defender wears.",
     "reference": "parts/people/CONTRACT.md, The bridge checks current zone membership.",
     "fields": [
       {
@@ -10160,6 +10569,15 @@
         },
         "actual": {
           "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
         }
       }
     ]
@@ -11573,7 +11991,7 @@
   {
     "suite": "push-matches",
     "step": "winner",
-    "reason": "The original saved the win and then failed. The server returns the saved match, counts the win and sends the defender's notice. The cooldown agrees.",
+    "reason": "The original saved the win and then failed. The server returns the saved match, counts the win and sends the defender's notice. The cooldown agrees. The answer also names what the defender wears.",
     "reference": "REPAIRS.md, The win counts for achievements, for quests and for the contract of the winner's guild.",
     "fields": [
       {
@@ -11814,13 +12232,22 @@
         "actual": {
           "sha256": "5bfaaca844aca091655534f7286f7fbb40cfe3d1537ea3db6dad561b7773f502"
         }
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
       }
     ]
   },
   {
     "suite": "push-matches",
     "step": "beat-bot",
-    "reason": "The achievement has come with the victory before.",
+    "reason": "The achievement has come with the victory before. The answer also names what the defender wears.",
     "reference": "parts/people/CONTRACT.md, So the achievement Gladiator comes with the victory in `winner` and no longer with the later one in `beat-bot`.",
     "fields": [
       {
@@ -11883,6 +12310,49 @@
         },
         "actual": {
           "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "push-matches",
+    "step": "draw",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "push-matches",
+    "step": "revenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
         }
       }
     ]
@@ -12275,6 +12745,1781 @@
         "path": "/messages/outside:discord/0/1/body/embeds/0/fields/5/value",
         "expected": "",
         "actual": "unknown"
+      }
+    ]
+  },
+  {
+    "suite": "ranks",
+    "step": "miss",
+    "reason": "Each enemy that the missed blow jumps to has its ID.",
+    "reference": "parts/battle/CONTRACT.md, The original leaves the ID out, and a later version has it.",
+    "fields": [
+      {
+        "path": "/responses/0/json/roundLog/phases/playerAttacks/0/splashCascade/0/targetMobId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "encounter-mob-3"
+      }
+    ]
+  },
+  {
+    "suite": "ranks",
+    "step": "auto",
+    "reason": "Each enemy that the missed blow jumps to has its ID, in the answer and in the saved history.",
+    "reference": "parts/battle/CONTRACT.md, The original leaves the ID out, and a later version has it.",
+    "fields": [
+      {
+        "path": "/responses/0/json/rounds/0/log/phases/playerAttacks/0/splashCascade/0/targetMobId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "encounter-mob-3"
+      },
+      {
+        "path": "/rows/0/after/result/rounds/0/log/phases/playerAttacks/0/splashCascade/0/targetMobId",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "dc91f80d-8b26-44b0-b72b-7f1a69f78a0d"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": "encounter-mob-3"
+      }
+    ]
+  },
+  {
+    "suite": "found-fights",
+    "step": "empty",
+    "reason": "The accounts of these two players are no friends, so the turns no longer matter.",
+    "reference": "parts/people/CONTRACT.md, The original lets these players spar.",
+    "fields": [
+      {
+        "path": "/responses/0/status",
+        "expected": 400,
+        "actual": 404
+      },
+      {
+        "path": "/responses/0/json/error/message",
+        "expected": "Insufficient turns",
+        "actual": "Friendship not found"
+      },
+      {
+        "path": "/responses/0/json/error/code",
+        "expected": "INSUFFICIENT_TURNS",
+        "actual": "NOT_FOUND"
+      }
+    ]
+  },
+  {
+    "suite": "found-fights",
+    "step": "spar",
+    "reason": "The accounts of these two players are no friends. Nobody fights, pays or gets a letter.",
+    "reference": "parts/people/CONTRACT.md, The original lets these players spar.",
+    "fields": [
+      {
+        "path": "/responses/0/status",
+        "expected": 200,
+        "actual": 404
+      },
+      {
+        "path": "/responses/0/json/winnerId",
+        "expected": "43efa1f3-7e6a-4273-b15e-dc76356ce83b",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/isDraw",
+        "expected": false,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/attackerName",
+        "expected": "CedarFox",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/defenderName",
+        "expected": "DeltaAdmin",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/attackerHpRemaining",
+        "expected": 0,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/defenderHpRemaining",
+        "expected": 4,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/combat",
+        "expected": {
+          "sha256": "3c6dc8f85cdbbe452cd4ec18564e82eb4d69732ce8ace85f1cfa9cedf8fcf363"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/error",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "d06dbba4b162f6b9b5d6b9d19c0f5a5cc029e013c0d8d84309538300389721e9"
+        }
+      },
+      {
+        "path": "/rows/0",
+        "table": "friend_mails",
+        "primaryKey": {
+          "id": "c98919a5-d09e-4827-a2b2-cbb96d8c1bc6"
+        },
+        "expected": {
+          "sha256": "f528eab3a8f775c0dd21045ef9624f0f555a95fa051711b857c5c84b4e9758a0"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/1",
+        "table": "skill_point_allocations",
+        "primaryKey": {
+          "id": "2f72171a-e2af-4b6f-ba15-8e38ad21ded6"
+        },
+        "expected": {
+          "sha256": "ffb6f8a43c73d5abf192d04261e42acd2aac02e4cef807e87437f8e1e6b77772"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/2",
+        "table": "skill_point_allocations",
+        "primaryKey": {
+          "id": "52ebd147-245c-442a-9446-9e9c3e06cc0a"
+        },
+        "expected": {
+          "sha256": "a617b6ff50c44a47053503ba592d1b9148665e43c9f4b808a6985f82cb263afa"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/3",
+        "table": "turn_banks",
+        "primaryKey": {
+          "player_id": "bd39d948-82e2-48de-9d48-7b8c7ee087bc"
+        },
+        "expected": {
+          "sha256": "26882da32539ae5510f07d2fae05adb89d547a263462c24798fd60263b3cf19b"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "questing",
+    "step": "defend-arena-1",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "questing",
+    "step": "defend-arena-2",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "contracts",
+    "step": "defend-arena",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-crowd-5",
+    "step": "37-spar",
+    "reason": "The original does not find the friendship. Here the two friends fight.",
+    "reference": "parts/people/CONTRACT.md, In `walk-crowd-5` and `walk-crowd-9` four of the spars that the original refuses become fights.",
+    "fields": [
+      {
+        "path": "/responses/0/status",
+        "expected": 404,
+        "actual": 200
+      },
+      {
+        "path": "/responses/0/json/error",
+        "expected": {
+          "sha256": "0b38d4fdc5da8eeb00bbe2ab77f2b453b64299b710affad0718dd2bdf0f4655c"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/winnerId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "bd39d948-82e2-48de-9d48-7b8c7ee087bc"
+      },
+      {
+        "path": "/responses/0/json/isDraw",
+        "expected": {
+          "$absent": true
+        },
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/attackerName",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "CedarFox"
+      },
+      {
+        "path": "/responses/0/json/defenderName",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "Scout291"
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      },
+      {
+        "path": "/responses/0/json/attackerHpRemaining",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 75
+      },
+      {
+        "path": "/responses/0/json/defenderHpRemaining",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0
+      },
+      {
+        "path": "/responses/0/json/combat",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "c140bb65c06be28e391282605e8117ba6ebd6eb0b04a678476f83e86547ee4eb"
+        }
+      },
+      {
+        "path": "/rows/0",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "friend_mails",
+        "actual": {
+          "sha256": "555e4a10ae67e788166bde85fac8f7b3511ea85fec2e4374ba19727e64fd39fb"
+        }
+      },
+      {
+        "path": "/rows/1",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "skill_point_allocations",
+        "actual": {
+          "sha256": "811c0f98e53df60bae481c0a1cdd1dbf344a7a5266acf83dd942d9e8a2cf52a9"
+        }
+      },
+      {
+        "path": "/rows/2",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "skill_point_allocations",
+        "actual": {
+          "sha256": "52b744a209c730dbcc658d2d10f52e18c6fbb694b85b0d58a5c217e3ab828de5"
+        }
+      },
+      {
+        "path": "/rows/3",
+        "expected": {
+          "$absent": true
+        },
+        "update": "turn_banks",
+        "actual": {
+          "sha256": "1b09f01ced2e34c8461d1054c8dfa922e104cb3f1234646cbffc7503d6741661"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-crowd-5",
+    "step": "66-unread-count",
+    "reason": "The letter of the first spar is unread.",
+    "reference": "parts/people/CONTRACT.md, Later steps show their letters and 200 fewer turns.",
+    "fields": [
+      {
+        "path": "/responses/0/json/count",
+        "expected": 0,
+        "actual": 1
+      }
+    ]
+  },
+  {
+    "suite": "walk-crowd-5",
+    "step": "104-spar",
+    "reason": "The original does not find the friendship. Here the two friends fight a second time.",
+    "reference": "parts/people/CONTRACT.md, In `walk-crowd-5` and `walk-crowd-9` four of the spars that the original refuses become fights.",
+    "fields": [
+      {
+        "path": "/responses/0/status",
+        "expected": 404,
+        "actual": 200
+      },
+      {
+        "path": "/responses/0/json/error",
+        "expected": {
+          "sha256": "e31866ab1696734f20c1afd6896cc215ee930cf681f9e9075fd0535836fdafcb"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/winnerId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "bd39d948-82e2-48de-9d48-7b8c7ee087bc"
+      },
+      {
+        "path": "/responses/0/json/isDraw",
+        "expected": {
+          "$absent": true
+        },
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/attackerName",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "CedarFox"
+      },
+      {
+        "path": "/responses/0/json/defenderName",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "Scout291"
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      },
+      {
+        "path": "/responses/0/json/attackerHpRemaining",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 77
+      },
+      {
+        "path": "/responses/0/json/defenderHpRemaining",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0
+      },
+      {
+        "path": "/responses/0/json/combat",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "ce1021430876efb82ae520887c5bbf63ce4665e502ed6f92d8497686f569eb22"
+        }
+      },
+      {
+        "path": "/rows/0",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "friend_mails",
+        "actual": {
+          "sha256": "ed38a3e82bda311397b5d1759c3898fea68192404a20d0a76db19a4a6668dff8"
+        }
+      },
+      {
+        "path": "/rows/1",
+        "expected": {
+          "$absent": true
+        },
+        "update": "turn_banks",
+        "actual": {
+          "sha256": "8f7d29a0654d38f75401c973ea70d7acb9bd08af0b8179d29b8594d5b3bd04c0"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-crowd-9",
+    "step": "23-spar",
+    "reason": "The original does not find the friendship. Here the two friends fight.",
+    "reference": "parts/people/CONTRACT.md, In `walk-crowd-5` and `walk-crowd-9` four of the spars that the original refuses become fights.",
+    "fields": [
+      {
+        "path": "/responses/0/status",
+        "expected": 404,
+        "actual": 200
+      },
+      {
+        "path": "/responses/0/json/error",
+        "expected": {
+          "sha256": "5b8e108f39d99b684dce38f6c23f6140dabfc333fe112ae7511812da302f1e75"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/winnerId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+      },
+      {
+        "path": "/responses/0/json/isDraw",
+        "expected": {
+          "$absent": true
+        },
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/attackerName",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "AmberOak"
+      },
+      {
+        "path": "/responses/0/json/defenderName",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "BirchLeaf"
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      },
+      {
+        "path": "/responses/0/json/attackerHpRemaining",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 22
+      },
+      {
+        "path": "/responses/0/json/defenderHpRemaining",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0
+      },
+      {
+        "path": "/responses/0/json/combat",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "cb85eff557442a04c7473d9e7af1d948d2c870654947c7a89cbd54a275436597"
+        }
+      },
+      {
+        "path": "/rows/0",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "friend_mails",
+        "actual": {
+          "sha256": "177c52998ab80fa51166e4e0582307178a4a1fc2936b64c625d44dd043c7cf4f"
+        }
+      },
+      {
+        "path": "/rows/1",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "skill_point_allocations",
+        "actual": {
+          "sha256": "57e79aa0ca28f4cd5ec2e52f9812ae1f43e9a7a05ffd2988a3b0eeaf198b9024"
+        }
+      },
+      {
+        "path": "/rows/2",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "skill_point_allocations",
+        "actual": {
+          "sha256": "668f0b2d8d5cf6faaa78a52961456a7f77ba18d65327059880d2401a0433d64a"
+        }
+      },
+      {
+        "path": "/rows/3",
+        "expected": {
+          "$absent": true
+        },
+        "update": "turn_banks",
+        "actual": {
+          "sha256": "f1e24817338192be960331727edf624759c53a3d55d753733db98ec93e1ffb83"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-crowd-9",
+    "step": "39-exchange",
+    "reason": "This player has paid 200 turns for a spar.",
+    "reference": "parts/people/CONTRACT.md, Later steps show their letters and 200 fewer turns.",
+    "fields": [
+      {
+        "path": "/responses/0/json/turnsRemaining",
+        "expected": 9980,
+        "actual": 9780
+      },
+      {
+        "path": "/rows/2/before/current_turns",
+        "table": "turn_banks",
+        "primaryKey": {
+          "player_id": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+        },
+        "expected": 9990,
+        "actual": 9790
+      },
+      {
+        "path": "/rows/2/after/current_turns",
+        "table": "turn_banks",
+        "primaryKey": {
+          "player_id": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+        },
+        "expected": 9980,
+        "actual": 9780
+      }
+    ]
+  },
+  {
+    "suite": "walk-crowd-9",
+    "step": "56-spar",
+    "reason": "The original does not find the friendship. Here the two friends fight.",
+    "reference": "parts/people/CONTRACT.md, In `walk-crowd-5` and `walk-crowd-9` four of the spars that the original refuses become fights.",
+    "fields": [
+      {
+        "path": "/responses/0/status",
+        "expected": 404,
+        "actual": 200
+      },
+      {
+        "path": "/responses/0/json/error",
+        "expected": {
+          "sha256": "8c9e4584b31793ed5765f2ed9219afb4e11eca896f3385f192e425d5aac3c0cf"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/winnerId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "43efa1f3-7e6a-4273-b15e-dc76356ce83b"
+      },
+      {
+        "path": "/responses/0/json/isDraw",
+        "expected": {
+          "$absent": true
+        },
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/attackerName",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "Traveller293"
+      },
+      {
+        "path": "/responses/0/json/defenderName",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "DeltaAdmin"
+      },
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      },
+      {
+        "path": "/responses/0/json/attackerHpRemaining",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0
+      },
+      {
+        "path": "/responses/0/json/defenderHpRemaining",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 79
+      },
+      {
+        "path": "/responses/0/json/combat",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "502a9e47bc7574bc8288bb76063450c8ebc5f808aed190c1a61b6aab1b66e291"
+        }
+      },
+      {
+        "path": "/rows/0",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "friend_mails",
+        "actual": {
+          "sha256": "118597ffad2b30b8cdeb5efa720d353003a6206fe0fa48c2f77a47e3e8f00e75"
+        }
+      },
+      {
+        "path": "/rows/1",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "skill_point_allocations",
+        "actual": {
+          "sha256": "6eb574b5b91632d5101881305771999510e208a8d82faf1ca3caed6f6c4f60f9"
+        }
+      },
+      {
+        "path": "/rows/2",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "skill_point_allocations",
+        "actual": {
+          "sha256": "b0bb93616d2e25bb7076918493235ed70b0a4bce6a2967576e93972ce2c5f7cc"
+        }
+      },
+      {
+        "path": "/rows/3",
+        "expected": {
+          "$absent": true
+        },
+        "update": "turn_banks",
+        "actual": {
+          "sha256": "52a97770b9dfd9a544d11c37ffb20c9832f8303d410b44bc55757152466a2f2f"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-crowd-9",
+    "step": "124-exchange",
+    "reason": "This player has paid 200 turns for a spar.",
+    "reference": "parts/people/CONTRACT.md, Later steps show their letters and 200 fewer turns.",
+    "fields": [
+      {
+        "path": "/responses/0/json/turnsRemaining",
+        "expected": 9880,
+        "actual": 9680
+      },
+      {
+        "path": "/rows/2/before/current_turns",
+        "table": "turn_banks",
+        "primaryKey": {
+          "player_id": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+        },
+        "expected": 9980,
+        "actual": 9780
+      },
+      {
+        "path": "/rows/2/after/current_turns",
+        "table": "turn_banks",
+        "primaryKey": {
+          "player_id": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+        },
+        "expected": 9880,
+        "actual": 9680
+      }
+    ]
+  },
+  {
+    "suite": "walk-crowd-9",
+    "step": "151-exchange",
+    "reason": "This player has paid 200 turns for a spar.",
+    "reference": "parts/people/CONTRACT.md, Later steps show their letters and 200 fewer turns.",
+    "fields": [
+      {
+        "path": "/responses/0/json/turnsRemaining",
+        "expected": 9870,
+        "actual": 9670
+      },
+      {
+        "path": "/rows/2/before/current_turns",
+        "table": "turn_banks",
+        "primaryKey": {
+          "player_id": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+        },
+        "expected": 9880,
+        "actual": 9680
+      },
+      {
+        "path": "/rows/2/after/current_turns",
+        "table": "turn_banks",
+        "primaryKey": {
+          "player_id": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+        },
+        "expected": 9870,
+        "actual": 9670
+      }
+    ]
+  },
+  {
+    "suite": "walk-crowd-9",
+    "step": "297-inbox",
+    "reason": "The letter of the first spar is in the mailbox too. Both letters have the same time in the laboratory, and this one was saved first.",
+    "reference": "parts/people/CONTRACT.md, Later steps show their letters and 200 fewer turns.",
+    "fields": [
+      {
+        "path": "/responses/0/json/mails/0/id",
+        "expected": "dd3056f1-f54b-4e72-85d3-e28c0cce9710",
+        "actual": {
+          "sha256": "bd71bc840680ee05b928604989ca01979afc5635dca62efac708a22156d09100"
+        }
+      },
+      {
+        "path": "/responses/0/json/mails/0/senderId",
+        "expected": "bd39d948-82e2-48de-9d48-7b8c7ee087bc",
+        "actual": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+      },
+      {
+        "path": "/responses/0/json/mails/0/senderName",
+        "expected": "CedarFox",
+        "actual": "AmberOak"
+      },
+      {
+        "path": "/responses/0/json/mails/0/subject",
+        "expected": "  News  ",
+        "actual": "Friendly Spar Result"
+      },
+      {
+        "path": "/responses/0/json/mails/0/body",
+        "expected": "At noon?",
+        "actual": "AmberOak beat you in a friendly spar! They ended on 22 HP."
+      },
+      {
+        "path": "/responses/0/json/mails/0/goldCost",
+        "expected": 25,
+        "actual": 0
+      },
+      {
+        "path": "/responses/0/json/mails/0/isSystem",
+        "expected": false,
+        "actual": true
+      },
+      {
+        "path": "/responses/0/json/mails/1",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "664b3e643e24130bd63e7720622efce778bd8ec9dba8b6e25dd89afe9349902d"
+        }
+      },
+      {
+        "path": "/responses/0/json/total",
+        "expected": 1,
+        "actual": 2
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "17-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "18-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "24-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "27-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "33-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "45-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "48-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "59-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "61-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "70-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "71-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "74-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "79-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "80-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "88-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "89-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "100-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "101-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "104-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "121-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "124-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "137-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "142-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "146-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "167-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "173-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "174-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "180-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "183-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "191-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "194-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "211-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "231-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "236-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "241-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "246-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "253-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "266-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "267-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "272-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "281-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "284-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "286-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "291-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "297-challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-1",
+    "step": "300-spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "b3c5cdcb1c407295591b867dc4184641b0bc13eeeb67d5ea6b1ef32db89c4623"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-5",
+    "step": "98-auto-resolve",
+    "reason": "Each enemy that the missed blow jumps to has its ID, in the answer and in the saved history.",
+    "reference": "parts/battle/CONTRACT.md, The original leaves the ID out, and a later version has it.",
+    "fields": [
+      {
+        "path": "/responses/0/json/rounds/0/log/phases/playerAttacks/0/splashCascade/0/targetMobId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "encounter-mob-1"
+      },
+      {
+        "path": "/rows/0/after/result/rounds/0/log/phases/playerAttacks/0/splashCascade/0/targetMobId",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "8e3fbeb7-7f19-4c27-b371-4306d3bfa63a"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": "encounter-mob-1"
+      }
+    ]
+  },
+  {
+    "suite": "walk-fights-5",
+    "step": "144-auto-resolve",
+    "reason": "Each enemy that the missed blow jumps to has its ID, in the answer and in the saved history.",
+    "reference": "parts/battle/CONTRACT.md, The original leaves the ID out, and a later version has it.",
+    "fields": [
+      {
+        "path": "/responses/0/json/rounds/0/log/phases/playerAttacks/0/splashCascade/0/targetMobId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "encounter-mob-1"
+      },
+      {
+        "path": "/rows/0/after/result/rounds/0/log/phases/playerAttacks/0/splashCascade/0/targetMobId",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "073c43de-3f49-4579-92c1-8e45b0a953d8"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "actual": "encounter-mob-1"
+      }
+    ]
+  },
+  {
+    "suite": "finale",
+    "step": "season-arena",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "later-costs",
+    "step": "spar",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, In `later-costs` of the later version nothing else differs.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "later-costs",
+    "step": "challenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, In `later-costs` of the later version nothing else differs.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "later-costs",
+    "step": "revenge",
+    "reason": "The answer also names what the defender wears. The recorded version has no such field.",
+    "reference": "parts/people/CONTRACT.md, In `later-costs` of the later version nothing else differs.",
+    "fields": [
+      {
+        "path": "/responses/0/json/defenderGear",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "31802ed3fb1f6e57fec5dcef0c340c3f075e16c9b127396656c5ba1d9659efd3"
+        }
       }
     ]
   }

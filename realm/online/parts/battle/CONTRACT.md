@@ -38,12 +38,16 @@ The immediate reply keeps full precision.
 List sites after decay. Each filter keeps the first occurrence of each ID, then sorts by name.
 Filters and results scan sites separately. Each scan fetches labels per surviving site.
 Sites appear newest first with ties in database order. The `danger` sort then puts sites with more living enemies first.
-Decay and the room preview keep slot order. The next enemy and the party entering combat use role order
-(ordinary, elite, mini-boss), then slot. A target still names its original slot. After a chest grant the
+Decay keeps slot order. The next enemy, the room preview and the party entering combat use role order
+(ordinary, elite, mini-boss), then slot. So the website shows the enemies where they will stand. The original lists the preview
+in slot order, and a later version of it like here. A target still names its original slot. After a chest grant the
 locked site is deleted by player and site ID, even if decay changed its occupants.
 Starting manual play resumes a stored room or snapshots its party,
 equipment, guild combat bonuses, pools, supplies and the price of each enemy (`turnCost`). A room that an older version
 has stored names no price and costs the original's 50 turns for each. Both modes use enemy stats from the table.
+With the two tables of the [announced attacks](../../ANNOUNCED.md) the snapshot also draws the move with which each enemy begins (`start`).
+Enemies without it keep the original's moves to the end of their room, and only a mini-boss announces its finishing blow. An older server
+can go on with a room that has `start`, by the original's moves. It answers 500 while an enemy is staggered.
 Apply the prefix, then zone events, then the role. A saved enemy keeps those values even if its template
 or events change later. Refresh the plan each manual round. Automatic play keeps the
 starting plan. A private snapshot expires 84 hours after the last save. Manual play
@@ -114,7 +118,17 @@ A floor is a room of `siteplay` that always plays like one of a plan, also if th
 clears the floor and after 100 rounds the monsters have won. The bonuses of the run change the hero before the fight, after the
 bonuses of the guild, and the rounds know nothing about them. HP, stamina and mana of the run stay in the dungeon. Potions come
 from the backpack, which is read again at every request. As in a world raid, one with an amount that the rules don't know stays
-there. `nextAction` names what the round will play, also if a potion is no use.
+there. `nextAction` names what the round will play, also if a potion is no use or the plan reacts.
+
+The monsters [announce their strong attacks](../../ANNOUNCED.md) in every world, also without the two tables for reactions and targets.
+There no plan has any, and the rest is the same. The first numbers that a fight draws are the moves with which the monsters
+start, in the order of the floor. `telegraphs` of a fight and of its rounds name what was announced before the first one. Everything later is in
+the log of the round before. A move of the player takes the place of the whole plan, so nothing reacts in that round. A target
+alone leaves the reactions.
+
+A fight keeps what the plan does, without the IDs of its parts. Another plan after the first round counts like a move by hand.
+Otherwise somebody could write a new one before every round and still be paid for a plan. The same one saved again is no
+other one, and a look at the fight keeps nothing. So whoever puts the old plan back before the next round has changed nothing.
 
 The fight by hand is in `dungeon_runs.fight` with `"server": "rattle"`, and only this form is read here. A fight of another server is
 shown without its rounds, can't go on here (409 `DUNGEON_FIGHT_ELSEWHERE`) and can be left. So it is with a fight of an older
@@ -141,6 +155,9 @@ Both servers return 400 for an action ID inherited from JavaScript's `Object.pro
 This server reports `UNKNOWN_ACTION`. The original reports `ACTION_UNAVAILABLE`.
 Replacement edits delete old slots together. A player can only edit or activate their own plans
 and cannot delete their active plan. Without a plan use a light attack.
+The targets of the steps and the reactions are in [two tables of their own](../../ANNOUNCED.md#the-two-tables-are-the-switch). New steps bring
+their own targets and leave the reactions alone. A list of reactions replaces the old ones. Actions of reactions are checked after those of
+the steps. Without the tables answers have neither, and a request with a reaction or a target gets 400 `INVALID_INPUT` before the first write.
 
 Town training checks cooldown and bestiary first. At zero HP it returns 400 `NO_HP` without starting a cooldown.
 The original lets the player act at zero HP, which the combat kernel cannot do.
@@ -162,6 +179,9 @@ Expedition monsters use roster entry `0` with their own stats. Room sessions sav
 included keep the catalogue values and event marks they started with.
 The kernel must support the gear, effects and consumables.
 The log of a room names the shortage behind an exhausted action and what a potion without healing does.
+If a blow misses, each enemy that it jumps to has its ID in `targetMobId`, like the first target. Several enemies can have
+the same name. The original leaves the ID out, and a later version has it. It is stored with the fight and with its history.
+A room that an older server has stored keeps its first rounds without it, and an older server can go on with a room that has it.
 In ordinary combat the defence scroll is applied
 after the guild bonus rounds. The kernel shares one multiplier for physical and magical defence. While
 a scroll raises armour this can also raise magical defence, unlike the original. Practice has no scrolls.

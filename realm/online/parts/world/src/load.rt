@@ -37,16 +37,16 @@ pub(super) fn play(tx: &mut Tx<'_>, username: &str, hp: u32, prep: &fighters::Pr
     let levels = prep.scaling.levels;
     let form = styles::Form { ranged: levels.ranged as u32, magic: levels.magic as u32, broken: 0 };
     let (mask, worn) = fighters::gear(prep);
-    let plan = prep.template.iter().map(fighters::slot).collect::<Work<Vec<_>>>()?;
+    let (plan, wits) = (prep.template.plan()?, prep.template.wits());
     let book = fighters::book(&prep.unlocked_actions)?;
     let (quantities, bottles) = foes::stock(&prep.potions)?;
-    let (battle, stamina, mana) = tactics::ambush_detail(&prep.progression.attributes, hp, stamina, mana,
+    let (battle, stamina, mana) = tactics::ambush_announced(&prep.progression.attributes, hp, stamina, mana,
         levels.melee as u32, mask, &worn, form, mob, prefix, elite, tx.rng.x,
-        &plan, &book, &quantities, might, true).map_err(|_| Fault::BadRow)?;
+        &plan, wits.as_ref(), &book, &quantities, might).map_err(|_| Fault::BadRow)?;
     tx.rng.x = battle.fight.seed;
     tx.rng.count = tx.rng.count.saturating_add(u64::from(battle.fight.used));
     let drunk = foes::drunk(&battle.steps, &bottles)?;
-    let log = foes::render(&battle, username, name, &drunk)?;
+    let log = foes::render(&battle, username, name, &drunk, wits.is_some())?;
     let ids = drunk.into_iter().flatten().map(|b| b.id.clone()).collect();
     Ok(ResultLog { battle, log, ids, stamina, mana })
 }

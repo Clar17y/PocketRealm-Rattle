@@ -43,7 +43,12 @@ fn player(f: &Fight) -> Json {
 }
 
 fn action(kind: u32, mini: bool, magic: bool) -> String {
-    if kind == data::PINNED { return "pinned".into(); }
+    let own = match kind {
+        data::LIGHT => if magic { "trash_magic_attack" } else { "trash_attack" },
+        data::STRONG => if magic { "trash_magic_burst" } else { "trash_heavy_blow" },
+        data::STAGGERED => "staggered", data::PINNED => "pinned", _ => "",
+    };
+    if !own.is_empty() { return own.into(); }
     let key = match kind {
         data::ATTACK => if magic { "magic_attack" } else { "physical_attack" },
         data::ENRAGE => "enrage", data::FRENZY => "frenzy", data::ROOT => "root", data::SMOKE => "smoke_bomb",
@@ -70,9 +75,11 @@ impl Room {
     }
 
     pub fn start_reply(&self) -> Work<Done> {
-        Ok(json(200, &object! { "currentRoom": uint(&self.base, "room")?, "totalRooms": uint(&self.base, "totalRooms")?,
+        let mut answer = object! { "currentRoom": uint(&self.base, "room")?, "totalRooms": uint(&self.base, "totalRooms")?,
             "mobs": self.initial(true)?, "playerState": player(&self.fight), "roundNumber": self.fight.rounds,
-            "roundLogs": self.logs.clone() }))
+            "roundLogs": self.logs.clone() };
+        if announces(&self.fight) { put(&mut answer, "telegraphs", self.telegraphs()?); }
+        Ok(json(200, &answer))
     }
 
     fn states(&self) -> Work<Vec<Json>> {
@@ -89,13 +96,21 @@ impl Room {
         Ok(result)
     }
 
-    pub fn play(&mut self, tx: &mut Tx<'_>, plan: &[rotations::Slot], target: Option<f64>) -> Work<Json> {
+    /// What the enemies have announced for the next round.
+    pub fn telegraphs(&self) -> Work<Vec<Json>> { telegraphs(&self.base, &self.fight) }
+
+    pub fn play(&mut self, tx: &mut Tx<'_>, plan: &[rotations::Slot], wits: Option<&onlineplans::Wits>, target: Option<f64>)
+        -> Work<Json>
+    {
         let chosen = list(&self.base, "party")?.iter().position(|m| target.is_some() && session::number(m, "slot").ok() == target)
             .map_or(0, |i| (i as u32).saturating_add(1));
         let f = &mut self.fight;
         let before = f.foes.iter().filter(|m| m.hp > 0).count();
         let cures = cures(&f.effects);
-        let slot = siteplay::played(plan, f.rounds.checked_add(1).ok_or(Fault::BadRow)?);
+        let (slot, chosen) = if let Some(wits) = wits {
+            let (action, place) = siteplay::decide(f, plan, wits, chosen);
+            (rotations::plain(action), place)
+        } else { (siteplay::played(plan, f.rounds.checked_add(1).ok_or(Fault::BadRow)?), chosen) };
         siteplay::round(f, &slot, chosen).map_err(|_| Fault::BadRow)?;
         // Manual play has no turn limit here. Keep the real counter for plans, phases and history.
         if f.by_hand && f.rounds >= siteplay::MANUAL_ROUNDS && f.hp > 0 && f.foes.iter().any(|m| m.hp > 0) {
@@ -143,6 +158,30 @@ fn cures(effects: &[siteplay::Active]) -> String {
     found.iter().map(|(name, n)| format!("{n}x {name}")).collect::<Vec<_>>().join(", ")
 }
 
+/// Whether the enemies of this room announce their strong attacks. Otherwise they do what they did in the original, where
+/// only a mini-boss announces its finishing blow.
+fn announces(f: &Fight) -> bool { f.foes.iter().any(|m| m.start.is_some()) }
+
+fn telegraphs(base: &Json, f: &Fight) -> Work<Vec<Json>> {
+    let mut all = Vec::new();
+    for w in siteplay::warnings(f) {
+        let m = member(base, w.foe)?;
+        let foe = f.foes.get((w.foe as usize).saturating_sub(1)).ok_or(Fault::BadRow)?;
+        let (name, mini) = (text(m, "display")?, foe.role == 2);
+        // Only the finishing blow of a mini-boss has a cry of its own.
+        let label = data::name(w.kind, mini, foe.magic);
+        let label = if w.kind == data::FINISH { label.to_ascii_uppercase() } else { label.to_string() };
+        let mut told = object! { "mobId": text(m, "mobId")?, "mobName": name, "actionId": action(w.kind, mini, foe.magic),
+            "actionLabel": label.clone(), "targetMode": "single_target", "warningText": format!("{name} is preparing {label}!") };
+        if announces(f) {
+            put(&mut told, "damageType", if w.magic { "magic" } else { "physical" });
+            put(&mut told, "expectedDamage", w.damage);
+        }
+        all.push(told);
+    }
+    Ok(all)
+}
+
 fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &str) -> Work<Json> {
     let id = text(base, "playerId")?;
     let user = text(base, "username")?;
@@ -181,8 +220,8 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
             let mut cascade = Vec::new();
             for jump in row.strikes.iter().filter(|s| s.jumped) {
                 let target = member(base, jump.foe)?;
-                let mut attempt = object! { "targetMobName": text(target, "display")?, "hit": jump.landed,
-                    "attackerHitScore": jump.aim.score, "defenderAvoidScore": jump.aim.avoid,
+                let mut attempt = object! { "targetMobId": text(target, "mobId")?, "targetMobName": text(target, "display")?,
+                    "hit": jump.landed, "attackerHitScore": jump.aim.score, "defenderAvoidScore": jump.aim.avoid,
                     "hitChance": real(jump.aim.chance()), "hitRollValue": real(wilds::draw(jump.aim.word.ok_or(Fault::BadRow)?)) };
                 if jump.landed {
                     for entry in [&mut attack, &mut attempt] {
@@ -219,7 +258,7 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
         }
         moves.push(object! { "mobId": text(m, "mobId")?, "mobName": text(m, "display")?,
             "actionId": action(r.kind, mini, foe.magic), "actionLabel": data::name(r.kind, mini, foe.magic),
-            "targetMode": "single_target", "wasTelegraphed": r.kind == data::FINISH, "targets": targets });
+            "targetMode": "single_target", "wasTelegraphed": siteplay::announces(foe, r.kind), "targets": targets });
     }
     let mut ticks = Vec::new();
     for t in &row.ticks {
@@ -232,16 +271,6 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
         if let Some(skill) = source(t.skill) { put(&mut tick, "sourceScalingStat", skill); }
         put(&mut tick, "hpAfter", t.after);
         ticks.push(tick);
-    }
-    let mut telegraphs = Vec::new();
-    for (m, foe) in list(base, "party")?.iter().zip(&f.foes) {
-        // Elite and mini-boss moves repeat every four and five rounds respectively.
-        if foe.hp == 0 || !siteplay::announced(foe.role, f.rounds % 20) { continue; }
-        let name = text(m, "display")?;
-        let label = data::name(data::FINISH, true, foe.magic).to_ascii_uppercase();
-        telegraphs.push(object! { "mobId": text(m, "mobId")?, "mobName": name,
-            "actionId": action(data::FINISH, true, foe.magic), "actionLabel": label.clone(),
-            "targetMode": "single_target", "warningText": format!("{name} is preparing {label}!") });
     }
     let mut healing = Vec::new();
     let label = if row.potion == data::NO_POTION {
@@ -261,7 +290,7 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
         "playersAlive": u32::from(f.hp > 0), "playersKnockedOut": u32::from(f.hp == 0), "roomCleared": alive == 0, "wipe": f.hp == 0 };
     let phases = object! { "playerAttacks": attacks, "defences": defences, "mobActions": moves, "healing": healing,
         "effectTicks": ticks, "outcome": outcome };
-    Ok(object! { "round": f.rounds, "roomIndex": 0u32, "phases": phases, "telegraphs": telegraphs })
+    Ok(object! { "round": f.rounds, "roomIndex": 0u32, "phases": phases, "telegraphs": telegraphs(base, f)? })
 }
 
 #[cfg(test)]
@@ -319,6 +348,61 @@ mod tests {
         assert_eq!(uint(attack, "totalDamage").unwrap(), 3);
         assert_eq!((f.hp, real(f.stamina), real(f.mana)), (97, 102.6, 58.0));
         assert_eq!(uint(room.states().unwrap().first().unwrap(), "hp").unwrap(), 5);
+    }
+
+    #[test]
+    fn a_blocked_warning_costs_the_next_move() {
+        let mut base = fixture(0);
+        let mut mouse = list(&base, "party").unwrap().first().unwrap().clone();
+        put(&mut mouse, "start", 2u32);
+        put(&mut base, "party", vec![mouse]);
+        let mut room = Room::open(base, 42, true).unwrap();
+        let warnings = room.telegraphs().unwrap();
+        let blow = warnings.first().unwrap();
+        assert_eq!(["mobId", "mobName", "actionId", "actionLabel", "warningText", "damageType"].map(|key| text(blow, key).unwrap()),
+            ["encounter-mob-0", "Tough Elite Field Mouse", "trash_heavy_blow", "Heavy Blow",
+                "Tough Elite Field Mouse is preparing Heavy Blow!", "physical"]);
+        // It does 1 to 3 damage, and 1.6 times as much with a strong attack.
+        assert_eq!((warnings.len(), uint(blow, "expectedDamage").unwrap()), (1, 3));
+        let mut moves = Vec::new();
+        for _ in 0..2 {
+            // The fight crosses the database between two rounds.
+            room = Room::resume(&room.snapshot(), 42).unwrap();
+            let f = &mut room.fight;
+            siteplay::round(f, &rotations::plain(4), 0).unwrap();
+            let log = journal(&room.base, f, f.log.first().unwrap(), 1, "").unwrap();
+            let moved = list(log.get("phases").unwrap(), "mobActions").unwrap().first().unwrap().clone();
+            let blocked = list(&moved, "targets").unwrap().first().and_then(|target| target.get("blocked")).cloned();
+            moves.push((text(&moved, "actionId").unwrap().to_string(), moved.get("wasTelegraphed").cloned(), blocked));
+            room.logs.push(log);
+            assert!(room.telegraphs().unwrap().is_empty());
+        }
+        let flag = |value| Some(Json::Flag(value));
+        assert!(moves == [("trash_heavy_blow".to_string(), flag(true), flag(true)), ("staggered".to_string(), flag(false), None)]);
+    }
+
+    #[test]
+    fn a_missed_blow_names_every_enemy_that_it_jumps_to() {
+        let mut base = fixture(0);
+        let party = (0..3u32).map(|slot| {
+            let mut mouse = list(&base, "party").unwrap().first().unwrap().clone();
+            put(&mut mouse, "mobId", format!("encounter-mob-{slot}"));
+            mouse
+        }).collect::<Vec<_>>();
+        put(&mut base, "party", party);
+        // All three have the same name, so only the id tells which one was hit. Most blows hit, so two misses are rare.
+        let jumps = (0..4000).find_map(|seed| {
+            let mut room = Room::open(base.clone(), seed, true).unwrap();
+            siteplay::round(&mut room.fight, &rotations::plain(0), 2).unwrap();
+            let log = journal(&room.base, &room.fight, room.fight.log.first().unwrap(), 3, "").unwrap();
+            let attack = list(log.get("phases").unwrap(), "playerAttacks").unwrap().first().unwrap().clone();
+            assert_eq!(text(&attack, "targetMobId").unwrap(), "encounter-mob-1");
+            let jumps = attack.get("splashCascade").map(|_| list(&attack, "splashCascade").unwrap().to_vec())?;
+            (jumps.len() == 2).then_some(jumps)
+        }).unwrap();
+        let named = |key| jumps.iter().map(|j| text(j, key).unwrap()).collect::<Vec<_>>();
+        assert_eq!(named("targetMobId"), ["encounter-mob-0", "encounter-mob-2"]);
+        assert_eq!(named("targetMobName"), ["Tough Elite Field Mouse"; 2]);
     }
 
     #[test]

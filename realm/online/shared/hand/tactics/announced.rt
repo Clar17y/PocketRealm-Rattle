@@ -1,0 +1,270 @@
+
+// A light, a light and a strong attack do as much harm as three of before.
+const LIGHT: u32 = 70;
+const STRONG: u32 = 160;
+const COUNTER: u32 = 4;
+const WARD: u32 = 5;
+
+/// What only a fight with announced attacks has: with which of its moves the enemy begins, which of them are strong, and
+/// a template with reactions.
+#[derive(Drop)]
+struct Tells<'a> {
+    start: usize,
+    strong: Vec<bool>,
+    slots: &'a [Slot],
+    wits: &'a onlineplans::Wits,
+}
+
+// The enemy begins with one of its first three moves, so that nobody can count them.
+fn prepare<'a>(p: Pattern, slots: &'a [Slot], wits: Option<&'a onlineplans::Wits>, seed: u32) -> (Option<Tells<'a>>, u32) {
+    let Some(wits) = wits else { return (None, seed); };
+    let word = next(seed);
+    let start: u32 = FloatCast::cast(draw(word) * fp(3));
+    (Some(Tells { start: start as usize, strong: strong_ones(p), slots, wits }), word)
+}
+
+/// Which moves of an enemy are strong: of every three attacks the first one with a spell, or else the last. It goes three
+/// times through its rounds, and so ends with the last of three attacks.
+fn strong_ones(p: Pattern) -> Vec<bool> {
+    let mut strong = Vec::new();
+    let mut attacks = 0u32;
+    let mut spell: Option<usize> = None;
+    for turn in 1..p.length.saturating_mul(3).saturating_add(1) {
+        let mob = cast(p, turn, false);
+        let at = strong.len();
+        strong.push(false);
+        if !mob.attack { continue; }
+        attacks += 1;
+        if mob.spell && spell.is_none() { spell = Some(at); }
+        if attacks == 3 {
+            strong[spell.unwrap_or(at)] = true;
+            attacks = 0;
+            spell = None;
+        }
+    }
+    strong
+}
+
+fn planned(p: Pattern, turn: u32, state: &State, tells: Option<&Tells>) -> Cast {
+    let pinned = has(&state.active, true, "pinned");
+    let Some(t) = tells else { return cast(p, turn, pinned); };
+    let at = t.start.saturating_add(turn.saturating_sub(1) as usize) % t.strong.len();
+    let staggered = has(&state.active, true, "staggered");
+    let mut mob = cast(p, at as u32 + 1, pinned || staggered);
+    if staggered {
+        // Not even a guard.
+        mob.name = "Staggered";
+        mob.defend = false;
+    }
+    if mob.attack {
+        mob.strong = t.strong[at];
+        mob.power = if mob.strong { STRONG } else { LIGHT };
+        if !mob.spell { mob.name = if mob.strong { "Heavy Blow" } else { "Attack" }; }
+    }
+    mob
+}
+
+/// The enemy as the hero sees it in this round. A strong attack is announced here.
+fn watch(state: &mut State, mob: Cast, limits: Limits, player: Stats, foe: Stats) -> onlineplans::Sight {
+    let mut sight = onlineplans::Sight { foes: Vec::new(), warnings: Vec::new(), chosen: None };
+    sight.foes.push(onlineplans::Foe { place: 1, hp: state.enemy, cap: limits.enemy, high: foe.high });
+    if mob.strong {
+        let actor = boosted(effective(foe, &state.active, true, 0), &state.active, true);
+        let hero = effective(player, &state.active, false, 0);
+        let armour = if mob.spell { hero.magic_defence } else { hero.defence };
+        let damage = onlineplans::expected(actor.low, actor.high, mob.power, 100, armour);
+        sight.warnings.push(onlineplans::Warning { place: 1, magic: mob.spell, damage: Some(damage) });
+        state.note(Kind::Warning, true, None, damage, 0, "");
+    }
+    sight
+}
+
+fn choose(
+    t: &Tells, turn: u32, sight: &onlineplans::Sight, book: &talents::Book, state: &State, limits: Limits, stock: &[u32; 17],
+) -> Step {
+    let mut marks = Vec::new();
+    for a in &state.active {
+        if a.enemy { continue; }
+        marks.push(onlineplans::Mark { name: a.effect.name, buff: a.effect.modifier > 0, weakens: stat_debuff(*a), poisons: magic_dot(*a) });
+    }
+    let mut potions = 0u32;
+    for action in 6..12u32 {
+        if potion(action, state, stock) != NO_POTION { potions |= 1u32 << action; }
+    }
+    let me = onlineplans::Me {
+        hp: state.hp, hp_cap: limits.hp, stamina: state.stamina, stamina_cap: limits.stamina,
+        mana: state.mana, mana_cap: limits.mana, marks, book: *book, potions, bound: has(&state.active, false, "pinned"),
+    };
+    let choice = onlineplans::decide(t.slots, t.wits, turn, &me, sight);
+    let mut step = select(&rotations::plain(choice.action), book, state, limits, stock);
+    // The way out of one potion can be another one. Nobody looks at that one again.
+    if step.reason == 6 && !choice.refused {
+        step.action = choice.action;
+        step.exhausted = false;
+    }
+    step
+}
+
+/// Whoever blocks an announced attack costs the enemy its next move.
+fn stagger(state: &mut State, step: &Step) {
+    if !step.mob_strong || step.action != (if step.mob_spell { WARD } else { COUNTER }) { return; }
+    // The rest of this round and the next one.
+    state.active.push(Active { effect: simple("Staggered", "staggered", 0, 2), enemy: true, left: 2, damage: 0, skill: 0 });
+}
+
+/// As [`hunt_detail`], and with `wits` against an enemy that announces its strong attacks.
+pub fn hunt_announced(
+    s: &attributes::Stats, hp: u32, stamina: u32, mana: u32, melee: u32,
+    mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32, enemy: u32, enemy_cap: u32, seed: u32,
+    slots: &[Slot], wits: Option<&onlineplans::Wits>, book: &talents::Book, stock: &[u32; 17], might: Might,
+) -> Result<Battle, &'static str> {
+    let (battle, _, _) = simulate(s, hp, fp(stamina), fp(mana), melee, mask, worn, form,
+        m, prefix, 0, enemy, enemy_cap, frontier::TOUGHEST, seed, slots, book, stock, might, true, wits)?;
+    Ok(battle)
+}
+
+/// As [`ambush_detail`], with the same.
+pub fn ambush_announced(
+    s: &attributes::Stats, hp: u32, stamina: F, mana: F, melee: u32,
+    mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32, elite: u32, seed: u32,
+    slots: &[Slot], wits: Option<&onlineplans::Wits>, book: &talents::Book, stock: &[u32; 17], might: Might,
+) -> Result<(Battle, F, F), &'static str> {
+    simulate(s, hp, stamina, mana, melee, mask, worn, form,
+        m, prefix, elite, 0, 0, 0, seed, slots, book, stock, might, true, wits)
+}
+
+#[cfg(test)]
+mod announced_tests {
+    use super::*;
+    use planexamples::{field, items, list, number, rows, text, whole, word};
+
+    fn spell(entry: &json::Json) -> roster::Spell {
+        let n = |entry, name: &str| whole(entry, name).unwrap_or(0);
+        let name = *["Fireball", "Bone Shield", "Shadow Bolt", "Mending"].iter().find(|known| **known == text(entry, "name")).unwrap();
+        let mut spell = roster::Spell { round: n(entry, "round"), name, damage: n(entry, "damage"), heal: n(entry, "heal"), stat: "",
+            modifier: 0, duration: 0 };
+        for effect in items(entry, "effects") {
+            assert_eq!(text(effect, "stat"), "defence");
+            (spell.stat, spell.modifier, spell.duration) = ("defence", n(effect, "modifier") as i32, n(effect, "duration"));
+        }
+        spell
+    }
+
+    /// The moves of an enemy that no catalogue has.
+    fn stranger(case: &json::Json) -> Pattern {
+        let mut p = pattern(0, 0);
+        assert!(p.spells[0].is_none());
+        for (i, entry) in items(case, "spells").iter().enumerate() {
+            let spell = spell(entry);
+            p.rounds[i] = spell.round;
+            p.spells[i] = Some(spell);
+        }
+        p.length = templates::rotation(&p.rounds).max(1);
+        p
+    }
+
+    /// The name that the original gives a move.
+    fn id(name: &str, spell: bool, strong: bool) -> String {
+        if !spell { return match name { "Attack" => "trash_attack", "Heavy Blow" => "trash_heavy_blow", "Defend" => "defend", _ => "staggered" }.to_string(); }
+        format!("mob_spell_{}{}", name.to_lowercase().replace(" ", "_"), if strong { "_strong" } else { "" })
+    }
+
+    fn start(case: &json::Json) -> (State, Limits, [Stats; 3]) {
+        let all = list("fighter");
+        let (fighter, stats) = (&all[0], all[0].get("stats").unwrap());
+        let n = |name: &str| whole(stats, name).unwrap();
+        let real = |entry, name: &str| F::new(field(entry, name).unwrap());
+        let limits = Limits { hp: n("maxHp"), enemy: whole(&list("lonelyMob")[0], "hp").unwrap(),
+            stamina: whole(fighter, "maxStamina").unwrap(), mana: whole(fighter, "maxMana").unwrap(),
+            energy_regen: real(fighter, "staminaRegenPerRound"), magic_regen: real(fighter, "manaRegenPerRound") };
+        let hero = Stats { low: n("damageMin"), high: n("damageMax"), accuracy: n("accuracy"), aim: n("accuracy") as i64, defence: n("defence"),
+            magic_defence: n("magicDefence"), dodge: n("dodge"), evasion: n("evasion"), crit_chance: real(stats, "critChance"),
+            crit_damage: real(stats, "critDamage"), extra: fp(0) };
+        let state = State { hp: limits.hp, enemy: limits.enemy, stamina: real(fighter, "stamina"), mana: real(fighter, "mana"),
+            seed: whole(case, "seed").unwrap(), used: 0, player_hits: 0, mob_hits: 0, damage: [0; 3], cost: [0; 3], consumed: [0; 17],
+            active: Vec::new(), round: 0, record: true, events: Vec::new() };
+        (state, limits, [hero; 3])
+    }
+
+    fn enemy() -> Stats {
+        let all = list("lonelyMob");
+        let n = |name: &str| whole(&all[0], name).unwrap();
+        Stats { low: n("damageMin"), high: n("damageMax"), accuracy: n("accuracy"), aim: n("accuracy") as i64, defence: n("defence"),
+            magic_defence: n("magicDefence"), dodge: n("evasion"), evasion: 0, crit_chance: fp(0), crit_damage: fp(0), extra: fp(0) }
+    }
+
+    #[test]
+    fn a_single_enemy_plans_its_moves_as_in_the_original() {
+        let all = list("movesInSingleFights");
+        assert_eq!(all.len(), 12);
+        let none = onlineplans::simple();
+        for case in &all {
+            let p = stranger(case);
+            let tells = Tells { start: (field(case, "randomNumber").unwrap() * 3.0) as usize, strong: strong_ones(p), slots: &[], wits: &none };
+            let (state, _, _) = start(&list("singleFights")[0]);
+            let mut moves = Vec::new();
+            let mut announced = Vec::new();
+            for turn in 1..tells.strong.len() as u32 + 1 {
+                let mob = planned(p, turn, &state, Some(&tells));
+                if mob.strong { announced.push(turn - 1); }
+                moves.push(id(mob.name, mob.spell, mob.strong));
+            }
+            assert_eq!(moves, items(case, "moves").iter().map(|name| word(name).to_string()).collect::<Vec<_>>());
+            assert_eq!(announced, planexamples::numbers(case.get("announced").unwrap()));
+        }
+    }
+
+    #[test]
+    fn single_fights_go_as_in_the_original() {
+        let all = list("singleFights");
+        assert_eq!(all.len(), 4);
+        for case in &all {
+            let (mut state, limits, players) = start(case);
+            let p = stranger(case);
+            let (slots, aims): (Vec<_>, Vec<_>) = planexamples::template(case, "slots").into_iter().unzip();
+            let reactions = planexamples::template(case, "reactions").into_iter().map(|(slot, aim)| onlineplans::Reaction { slot, aim }).collect();
+            let wits = onlineplans::Wits { aims, reactions };
+            let (tells, seed) = prepare(p, &slots, Some(&wits), state.seed);
+            let (a, b) = (next(seed), next(next(seed)));
+            let first = flag(roll(1, 20, a) + 3 >= roll(1, 20, b));
+            state.seed = b;
+            let mut stock = [0; 17];
+            stock[0] = items(case, "potions").len() as u32;
+            let mut rounds = 0u32;
+            for row in items(case, "rounds") {
+                rounds += 1;
+                state.events.clear();
+                let (_, step) = super::round(&mut state, rounds, first, limits, p, &players, 0, enemy(), &slots[0], &[u32::MAX; 4], &stock,
+                    tells.as_ref()).unwrap();
+                let warned = state.events.iter().find(|e| e.kind == Kind::Warning).map(|e| (step.mob_action.to_string(), step.mob_spell, e.damage));
+                let told = row.get("announced").map(rows).map(|w| (word(&w[0]).to_string(), word(&w[1]) == "magic", number(&w[2]).unwrap() as u32));
+                assert_eq!(warned, told);
+                assert_eq!(rotations::action(step.action).unwrap().id, text(row, "player"));
+                assert_eq!(id(step.mob_action, step.mob_spell, step.mob_strong), text(row, "mob"));
+                assert_eq!(vec![state.hp, state.enemy], planexamples::numbers(row.get("hp").unwrap()));
+                let pools: Vec<_> = rows(row.get("staminaAndMana").unwrap()).iter().filter_map(number).map(F::new).collect();
+                assert_eq!((state.stamina, state.mana), (pools[0], pools[1]));
+            }
+            assert_eq!(outcome(state.hp, state.enemy), if text(case, "outcome") == "victory" { 1 } else { 2 });
+            let mut word = whole(case, "seed").unwrap();
+            for _ in 0..whole(case, "draws").unwrap() { word = next(word); }
+            assert_eq!(state.seed, word);
+        }
+    }
+
+    #[test]
+    fn a_fight_from_start_to_end_takes_one_more_draw() {
+        let (s, mouse) = (attributes::starter(), roster::mob(0).unwrap());
+        let fight = |wits: Option<&onlineplans::Wits>| hunt_announced(&s, 100, 100, 50, 1, 0, &[0; 12], styles::PLAIN, mouse, 0, 0, 0, 7,
+            &[], wits, &talents::EMPTY, &[0; 17], alone()).unwrap();
+        let wits = onlineplans::simple();
+        let (new, old) = (fight(Some(&wits)), fight(None));
+        for (battle, moves) in [(&new, ["Attack", "Heavy Blow"]), (&old, ["Normal Attack", "Normal Attack"])] {
+            assert!(battle.steps.iter().all(|s| moves.contains(&s.mob_action)));
+            let mut word = 7;
+            for _ in 0..battle.fight.used { word = next(word); }
+            assert_eq!(battle.fight.seed, word);
+        }
+        assert!(old.events.iter().all(|e| e.kind != Kind::Warning));
+    }
+}

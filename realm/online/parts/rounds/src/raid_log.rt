@@ -171,10 +171,15 @@ pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(
                 let (id, name) = if l.what == raid::PINNED { ("pinned", "Pinned") }
                     else { (layout::deed(l.what)?, raid::deed(l.what).ok_or(Fault::BadRow)?.name) };
                 if l.kind == raid::WARNING {
-                    phases.warnings.push(object! {
+                    let mut told = object! {
                         "mobId": mob_id(room, l.who), "mobName": foe.name, "actionId": id, "actionLabel": name,
                         "targetMode": "aoe", "warningText": format!("{} is preparing {name}!", foe.name)
-                    });
+                    };
+                    if let (raid::TOLD, Some(magic), Json::Object(fields)) = (l.mark, raid::magical(l.what), &mut told) {
+                        fields.push(("damageType".into(), if magic { "magic" } else { "physical" }.into()));
+                        if l.amount > 0 { fields.push(("expectedDamage".into(), l.amount.into())); }
+                    }
+                    phases.warnings.push(told);
                 } else {
                     let mut targets = Vec::new();
                     while let Some(hit) = lines.next_if(|c| c.kind == raid::STRUCK) { targets.push(target(hit, party)?); }
@@ -219,6 +224,23 @@ fn a_second_hit_and_a_splash_have_lines_of_their_own() {
     assert_eq!(healing, [("Heal Ally", "birch", "Birch"), ("Heal Ally (splash)", "amber", "Amber")].map(|(label, id, name)| {
         format!(r#"{{"playerId":"amber","username":"Amber","actionLabel":"{label}","amountHealed":7,"targetPlayerId":"{id}","targetUsername":"{name}"}}"#)
     }));
+}
+
+#[test]
+fn a_warning_tells_what_comes() {
+    // An earthquake for one player, the same for several, a frenzy that hurts nobody, and an earthquake by the original's rules.
+    let mut log = [(15, 31, raid::TOLD), (15, 0, raid::TOLD), (6, 0, raid::TOLD), (15, 0, 0)].map(|(what, amount, mark)| {
+        Line { kind: raid::WARNING, who: 0, what, whom: 0, amount, rolled: 0, word: 0, score: 0, avoid: 0, mark }
+    }).to_vec();
+    log.push(Line { kind: raid::OUTCOME, who: 0, what: 1, whom: 0, amount: 1, rolled: 0, word: 0, score: 0, avoid: 0, mark: 0 });
+    let told = logs(&raid::Report { rounds: 1, seed: 0, log }, 2, 0, 1, &[], &[]).unwrap();
+    let Some(Json::List(warnings)) = told[0].get("telegraphs") else { panic!() };
+    let ends = [r#"!","damageType":"physical","expectedDamage":31}"#, r#"!","damageType":"physical"}"#, r#"Frenzy!"}"#, r#"Earthquake!"}"#];
+    assert_eq!(warnings.len(), ends.len());
+    for (warning, end) in warnings.iter().zip(ends) {
+        let text = onlineparts::encode(warning);
+        assert!(text.contains(r#""targetMode":"aoe","warningText":""#) && text.ends_with(end), "{text}");
+    }
 }
 
 #[test]

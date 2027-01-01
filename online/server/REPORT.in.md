@@ -190,9 +190,12 @@ server of the database reads. Somebody can change them while the game runs. The 
 too, as for all other monsters. The original at `49b2bb4e` has these numbers in its code, asks for no points and knows no such
 table. So the replay runs without it, and this server then uses the original's numbers. The table begins with them too.
 
-A later version of the TypeScript server reads the same table. It recorded [two cases](../reference/later/README.md), one with
-other prices, another K-factor and other chances, and one with a whole raid. This server plays both again, and all
-@@LATER_STEPS@@ steps match completely: every answer, message and changed row.
+Later versions of the TypeScript server read the same table. They recorded [four cases](../reference/later/README.md): one with
+other prices, another K-factor and other chances, one with a whole raid, one with [announced attacks](#announced-attacks) and one in the
+[endless dungeon](#the-endless-dungeon). This server
+plays them again. Of their @@LATER_STEPS@@ steps @@LATER_EQUAL@@ match completely: every answer, message and changed row.
+The other @@LATER_NAMED@@ are duels of the first case. There this server also
+[names the opponent's gear](../../realm/online/parts/people/CONTRACT.md#sparring-and-arena), as the version of the third case does.
 
 [Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
 every ambush of 40 roads for each of four chances with the dice, sign up below and at a raised level, and fight raids
@@ -211,12 +214,16 @@ boss go on while their price changes. The finds of thirteen trips must be exactl
 
 A later version of the TypeScript server has a dungeon whose floors get harder. It is the same for everybody for a week, with a choice of
 three bonuses after each floor and a ranking. This server plays it by the [same rules](../../realm/online/parts/battle/CONTRACT.md#the-endless-dungeon),
-and a run can go on at another server between two floors. Its three tables are not in the original's database, so the replay runs without them.
+and a run can go on at another server between two floors. Its three tables are not in the original's database, so the replay of the original's
+recordings runs without them. Its monsters [announce their strong attacks](#announced-attacks) in every world.
 
-[Sixteen trials](../../realm/online/trial/dungeon.py) make the tables and drop them again. They play floors by the plan, by hand and through two
+In [the case](../reference/later/README.md#what-the-dungeon-shows) that the later version recorded, one hero goes down 33 floors with a plan, one
+fights by hand and one is too weak. This server repeats every roll, every find and every place in the ranking.
+
+[Seventeen trials](../../realm/online/trial/dungeon.py) make the tables and drop them again. They play floors by the plan, by hand and through two
 servers, leave, run away and lose, and compare the loot, the turns, the potions and the gear with what was there before. Of two
-requests at the same moment one counts, and two players who reach a floor together find the same monsters. The places of the computer
-players are worked out a second time. @@DUNGEON_FAULTS@@ of the runtime faults below belong to these trials. The history can show the
+requests at the same moment one counts, and two players who reach a floor together find the same monsters. Whoever changes the plan in the
+middle of a fight is paid like somebody who chose a move. The places of the computer players are worked out a second time. @@DUNGEON_FAULTS@@ of the runtime faults below belong to these trials. The history can show the
 dungeon's fights alone, so the message that lists its filters is longer than in the recording, which is a named difference.
 
 ### Bonuses of the raid sets
@@ -234,11 +241,26 @@ broken gear and with gear that comes off or goes on during a raid. Health, mana,
 @@SET_FAULTS@@ of the runtime faults below belong to these trials, and @@SET_PROOFS@@ of the proof faults to the [counting rules](../../realm/online/shared/sets/CONTRACT.md).
 In the laboratory above two servers fight one raid in turns while the percentages change.
 
-### Three repairs
+### Announced attacks
+
+In a later version of the original every monster of a camp, an ambush or a practice fight announces its strong attack. A combat
+template can react to that, and each of its steps can choose whom to hit. This server fights by
+[the same rules](../../realm/online/ANNOUNCED.md) as soon as it finds the two tables in which that version keeps these parts of a
+template. The replay runs without them, so there it fights as the original does.
+
+In [the case](../reference/later/README.md#what-the-announced-attacks-show) that the later version recorded, four heroes fight in
+camps, on trips, in practice, in duels, in two raids and against a world boss. This server repeats every roll of them.
+
+[Six trials](../../realm/online/trial/announced.py) let the tables come under a running server and take one right to them away after
+another. They save, change and refuse templates, and try a reaction at its threshold and one below. A counter has to cost a monster its
+next move, and the target that somebody chose by hand goes before the one of the template.
+@@ANNOUNCED_FAULTS@@ of the runtime faults below belong to these trials. None of the new rules has a proof.
+
+### Four repairs
 
 The original gives gear from hidden caches a rarity without its bonuses, and its raid shop sells nothing. A win over another
-player in the Arena ends in an error and counts for nothing. A later version repairs all three, and this server does
-[the same](../../realm/online/REPAIRS.md). The replay runs without the rows of the raid shop, so its list is empty there.
+player in the Arena ends in an error and counts for nothing. Two friends can never spar. A later version repairs all four, and this
+server does [the same](../../realm/online/REPAIRS.md). The replay runs without the rows of the raid shop, so its list is empty there.
 No recorded cache holds such gear. Two recordings have a win over another player. In `push-matches` the replay shows the
 achievement and the notice, and `challenge-revenge-b-vs-a` shows only the saved answer. All are named differences.
 
@@ -248,7 +270,7 @@ the rows. In the second two players, one of them
 in a season, buy all fifteen items. Names, prices and texts must be the ones that the original recorded, the bonuses those of
 the rows. The third runs the start check. @@REPAIR_FAULTS@@ of the runtime faults below belong to these three. Three more belong to the
 Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
-(`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)).
+(`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)). Two belong to the spar between two accounts (`duel_partners` in `people.py`).
 
 ### Trials and faults
 
@@ -364,7 +386,7 @@ on the older version.
 | Random players | The log of a room left out exhaustion and potions without healing. | `d9aa9a97` | Unit tests of the [battle part](../../realm/online/parts/battle/src/rounds.rt) |
 | Random players | The attacker's Arena totals by skill omitted damage over time. | `3080382c` | [Tests][people] |
 | Random players | Ambush logs said `Elite` whenever a message named an elite monster. The original says it only when the monster appears. | `109f2681` | Suites `found-roads` and `found-fights` |
-| Random players | A spar failed when the friendship's account IDs matched players belonging to other accounts. | `6add538a` | Suite `found-fights` |
+| Random players | A spar failed when the friendship's account IDs matched players belonging to other accounts. | `6add538a` | `duel_partners` in [`people.py`](../../realm/online/trial/people.py), since a spar [goes by the accounts](#four-repairs) |
 | Random players | An address that nobody can decode was refused before the session was asked for. | `8008ff5f`, `5f2bac51` | `check.py`, case `admission`, and suite `found-odd` |
 | Random players | A fight plan with a place above 2,147,483,647 was refused before its other faults. | `e41a0c64` | Suite `found-odd` |
 | Random players | Nodes that were found at the same moment came in another order. | `e40e0e4c` | Suite `found-trade` |
@@ -405,9 +427,11 @@ Nine of the 180 walks are published as suites, recorded again. Eight have at lea
 One of them, `walk-odd-limits`, follows a fixed list and no
 dice. We chose walks without a difference, so they do not show how often one differs. For the guilds we made 38 more
 recordings of 150 steps each. Our separate tally shows three without a difference. The original repeats
-one of these, `walk-guild-26`, our tenth published suite. Later repairs gave it, `walk-odd-6` and `walk-trade-2`
-[named differences](differences.json) in one to three steps. In the other 35 we counted one to 15 differing steps
+one of these, `walk-guild-26`, our tenth published suite. In the other 35 we counted one to 15 differing steps
 each for reasons of the same kinds. In three we also found the Death Mark fault.
+
+Later repairs and answers with more fields gave seven of the ten suites [named differences](differences.json):
+`walk-fights-1` in 46 steps, because every duel now names the gear of the opponent, and six others in two to six steps.
 
 Four of the `found-*` suites keep short examples of faults from the walks. We saw each of them differ at the affected
 steps on `a8626e42`, which lacks those repairs. `found-old` belongs to [an older world](#an-older-world) and `found-twins`
@@ -502,8 +526,8 @@ differences that this report or a contract names, and records that only the orig
 
 ## What changes
 
-We keep the [original quirks](../reference/FINDINGS.md) that extra gift fields buy only postage,
-sparring can confuse account and player IDs, and some refusals save earlier work.
+We keep the [original quirks](../reference/FINDINGS.md) that extra gift fields buy only postage
+and that some refusals save earlier work.
 **A refresh token also works as an access token until it expires, 30 days by default, even after a rotation,
 a logout, a change of the password or a password reset.** An open reset link stays valid for up to an hour
 after a change of the address or the password. Both stay because the comparison needs the same answers.
@@ -515,7 +539,7 @@ after a lost reply can cost turns in the next room. Guild spending cannot exceed
 Saving a guild specialization now returns success.
 The original could not encode the guild's `xp` in JSON. An attacker who beats another player in the Arena now gets
 the saved result, and the win counts. The original tried to update a missing `pvpWins` field after saving the match.
-Gear from hidden caches has its bonuses, and the raid shop sells its items ([three repairs](#three-repairs)).
+Gear from hidden caches has its bonuses, the raid shop sells its items, and friends can spar ([four repairs](#four-repairs)).
 Some numbers can change while the game runs ([shared numbers](#shared-numbers)).
 Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on
 database locks, and in a shared world also on the locks of the original in Redis.
@@ -529,7 +553,7 @@ recruitment gives `NO_THEMES`.
 
 An [earlier run](results/observations.json) of @@OBSERVED_SUITES@@ suites on `@@SERIES@@` had only differences listed
 at the time, before the service suites. In the default order the [current](differences.json) list has @@FIELDS@@ fields at @@CHANGED@@
-steps. The earlier run had @@SEEN@@.
+steps, and @@LATER_FIELDS@@ more for the [later version](#shared-numbers). The earlier run had @@SEEN@@.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
 A log does not name its build, so the commits are the author's word.

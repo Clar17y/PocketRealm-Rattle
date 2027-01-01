@@ -132,7 +132,7 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
     let ids = signups.iter().map(|s| s.player_id.clone()).collect();
     let profiles = combat::profiles(tx, &ids)?;
     let fighters = signups.iter().map(|s| {
-        load_fighter(tx, s, profiles.get(&s.player_id).ok_or(Fault::BadRow)?)
+        load_fighter(tx, s, profiles.get(&s.player_id).ok_or(Fault::BadRow)?, &boss)
     }).collect::<Work<Vec<_>>>()?;
     let result = bossfight::resolve(&boss, &fighters, tx.rng.x).map_err(|_| Fault::BadRow)?;
     tx.rng.x = result.seed;
@@ -348,7 +348,30 @@ fn renew(tx: &mut Tx<'_>, mut renewals: Vec<BossParticipant>) -> Work<()> {
     Ok(())
 }
 
-fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant, profile: &combat::Profile) -> Work<bossfight::Member> {
+/// The only move that a world boss announces, an attack on everyone.
+const STORM: u32 = 4;
+
+/// The move of a member in this round. Nobody drinks a potion or keeps an effect here.
+fn choose(slots: &[rotations::Slot], wits: &onlineplans::Wits, f: &bossfight::Fighter, now: &bossfight::Carried, boss: &bossfight::Boss) -> Work<u32> {
+    let foe = roster::mob(boss.mob).ok_or(Fault::BadRow)?;
+    let mut sight = onlineplans::Sight { foes: Vec::new(), warnings: Vec::new(), chosen: None };
+    if boss.hp > 0 {
+        sight.foes.push(onlineplans::Foe { place: 1, hp: boss.hp, cap: boss.cap, high: foe.high });
+        let (kind, power, magic, _) = bossfight::pattern(boss.mob, boss.round);
+        if kind == STORM {
+            let armour = if magic == 1 { f.stats.magic_defence } else { f.stats.defence };
+            let damage = Some(onlineplans::expected(foe.low, foe.high, power, 100, armour));
+            sight.warnings.push(onlineplans::Warning { place: 1, magic: magic == 1, damage });
+        }
+    }
+    let me = onlineplans::Me {
+        hp: now.hp, hp_cap: f.stats.cap, stamina: now.stamina, stamina_cap: f.stamina, mana: now.mana, mana_cap: f.mana,
+        marks: Vec::new(), book: [u32::MAX; 4], potions: 0, bound: false,
+    };
+    Ok(onlineplans::decide(slots, wits, now.turn, &me, &sight).action)
+}
+
+fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant, profile: &combat::Profile, boss: &bossfight::Boss) -> Work<bossfight::Member> {
     let id = &p.player_id;
     let hp = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?;
     let skill = onlinefighters::main_hand(tx, id)?.unwrap_or_else(|| "melee".into());
@@ -360,14 +383,23 @@ fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant, profile: &combat::Profile)
     let pools = onlinegrowth::Stats {
         vitality: 0, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: a.evasion.min(160),
     };
-    let plan = combat::slots(&onlinefighters::active_template(tx, id)?);
+    let template = onlinefighters::active_template(tx, id)?;
     let form = styles::Form { ranged, magic, broken: 0 };
-    let mut fighter = bossfight::fighter(&pools, melee, 0, &[0; 12], form, plan).map_err(|_| Fault::BadRow)?;
-    fighter.stats = combat::stats(hp.max, &skill, level, a, &hp.gear);
+    let ready = |plan: Vec<rotations::Slot>| -> Work<bossfight::Fighter> {
+        let mut fighter = bossfight::fighter(&pools, melee, 0, &[0; 12], form, plan).map_err(|_| Fault::BadRow)?;
+        fighter.stats = combat::stats(hp.max, &skill, level, a, &hp.gear);
+        Ok(fighter)
+    };
     let now = bossfight::Carried {
         hp: (p.current_hp.max(0) as u32).min(900 + outfit::MAX_HEALTH), stamina: MaybeNan::new(f64::from(p.current_stamina.clamp(0, 1000))),
         mana: MaybeNan::new(f64::from(p.current_mana.clamp(0, 1000))), threat: i64::from(p.threat).saturating_mul(2),
         turn: p.template_round.max(1) as u32,
     };
+    let mut plan = combat::slots(&template.slots);
+    if let Some(wits) = template.wits() {
+        // The choice needs the limits of the fighter.
+        plan = vec![rotations::plain(choose(&plan, &wits, &ready(Vec::new())?, &now, boss)?)];
+    }
+    let fighter = ready(plan)?;
     Ok(bossfight::Member { fighter, now })
 }
