@@ -99,6 +99,8 @@ pub fn converted(input: Input) -> Option<(&'static str, Json)> {
         Sites { sort, page, page_size; zone_id, mob_family_id },
         Abandon {; zone_id },
         SiteRound { id; action, target_mob_slot },
+        DungeonRound {; action, target_mob_slot },
+        DungeonBonus { bonus_id },
         Fight { zone_id; mob_template_id, attack_skill },
         Estimate { turns; zone_id },
         Explore { zone_id, turns; tier, tracking_family_id, prospecting_resource_node_id },
