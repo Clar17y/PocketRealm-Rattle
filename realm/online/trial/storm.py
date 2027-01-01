@@ -595,6 +595,7 @@ class Storm:
             spawn = self.call(self.actors[0], "/admin/boss/spawn", {"mobTemplateId": WOLF, "zoneId": FOREST}, required=attempt == 9)
             if spawn:
                 break
+            assert self.refusals[-1][1:] == (409, "SLOT_CONFLICT"), self.refusals[-1]
             sleep(0.2)
         path = "/boss/" + spawn["encounter"]["id"]
         database("UPDATE boss_encounters SET next_round_at=timestamp '2099-01-01',current_hp=1;")

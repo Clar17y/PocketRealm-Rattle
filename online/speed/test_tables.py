@@ -135,7 +135,8 @@ class Claims(unittest.TestCase):
         self.assertEqual(close, tables.common("half"))
         counted = (tables.HERE.parents[1] / "realm/online/trial/STATEMENTS.md").read_text(encoding="utf-8")
         sent, waits = re.search(r"^\| explore \| (\d+) \| (\d+) ", counted, re.M).groups()
-        self.assertEqual(re.search(r"It sends \[(\d+)\]\S+ and waits (\w+) times", text).groups(), (sent, {"4": "four"}[waits]))
+        self.assertEqual(waits, "4")
+        self.assertEqual(re.search(r"It sends \[(\d+)\]\S+ and waits (\w+) times", text).groups(), (sent, "four"))
 
 
 class Laboratory(unittest.TestCase):

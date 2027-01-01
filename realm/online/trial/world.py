@@ -476,7 +476,7 @@ def found():
     seen, fangs, kept, won = {}, [], [], 0
 
     def emptied():
-        """The bag has room for 24 weapons."""
+        """Takes the unused weapons out of the bag, which has room for 24, and gives their rarities."""
         return sql(f"""WITH gone AS (DELETE FROM items WHERE owner_id='{A}' AND template_id='fang'
                            AND current_durability=40 AND max_durability=40 RETURNING rarity) SELECT rarity FROM gone""")
 

@@ -242,8 +242,8 @@ No clause covers this layer, nor the sums that a trip keeps in memory. Trials do
   rows or of messages is no failure, but the trial prints where it saw one.
 - [`lost`](../../realm/online/trial/world.py) cuts the connection with each packet of a trip in turn. Its turns, its fight,
   its log and its receipt must be saved once.
-- The random heroes never found a boss, because that is rare. So `found` in the same file makes long trips until a boss and an
-  ordinary event have each woken between two fights of one trip. It compares their rows, the chat and the number of kills.
+- A boss seldom wakes during a trip. So `found` in the same file makes long trips until a boss and an ordinary event have each
+  woken between two fights of one trip. It compares their rows, the chat and the number of kills.
 
 Of the runtime faults below 11 change the packets, and 11 change what a trip keeps in memory. Before
 this release the same random heroes also compared this server with the released one before it: 102 worlds with 13,052 requests to
