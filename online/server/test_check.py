@@ -998,7 +998,7 @@ class Records(unittest.TestCase):
         seal("trials")
         self.assertIn(f"`{IMAGE}`", report)
         self.assertIn("took 5,400 seconds in an empty folder.\nIts programs `online` with 9,950,456 bytes", report)
-        self.assertIn("used\nanother build of `standstill`.", report)
+        self.assertIn("used another build of `standstill`.", report)
         self.assertIn("It has another SHA-256 than\nthe program of the trials.", report)
         with patch.dict(proof, programs=dict(PROGRAMS, online=check.EVENING)):
             self.assertIn("It has the same SHA-256 as\nthe program of the trials.", check.render(self.base, entries))
