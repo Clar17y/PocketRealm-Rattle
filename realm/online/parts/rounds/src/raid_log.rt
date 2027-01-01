@@ -175,7 +175,7 @@ pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(
                         "mobId": mob_id(room, l.who), "mobName": foe.name, "actionId": id, "actionLabel": name,
                         "targetMode": "aoe", "warningText": format!("{} is preparing {name}!", foe.name)
                     };
-                    if let (Some(magic), Json::Object(fields)) = (raid::magical(l.what), &mut told) {
+                    if let (raid::TOLD, Some(magic), Json::Object(fields)) = (l.mark, raid::magical(l.what), &mut told) {
                         fields.push(("damageType".into(), if magic { "magic" } else { "physical" }.into()));
                         if l.amount > 0 { fields.push(("expectedDamage".into(), l.amount.into())); }
                     }

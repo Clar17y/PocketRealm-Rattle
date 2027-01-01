@@ -32,7 +32,7 @@ fn an_announced_attack_stands_in_the_log_before_it_comes() {
     };
     let wits = onlineplans::Wits { aims: Vec::new(), reactions: vec![counter] };
     let battle = tactics::hunt_announced(&stats, 100, 100, 50, 1, 0, &[0; 12], styles::PLAIN, wolf, 0, 0, 0, 5,
-        &[rotations::plain(0)], &wits, &talents::EMPTY, &[0; 17], tactics::alone()).unwrap();
+        &[rotations::plain(0)], Some(&wits), &talents::EMPTY, &[0; 17], tactics::alone()).unwrap();
     let log = render(&battle, "Traveller", "Dire Wolf", &[]).unwrap();
     let blow = log.iter().position(|row| text(row, "actionName").ok() == Some("Heavy Blow")).unwrap();
     let told = log.get(blow).unwrap();

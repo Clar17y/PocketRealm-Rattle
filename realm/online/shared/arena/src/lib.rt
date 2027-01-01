@@ -23,7 +23,7 @@ pub fn ghost_fighter(tx: &mut Tx<'_>, player: &str) -> Work<pvp::Fighter> {
     let melee = level("melee")?;
     let form = styles::Form { ranged: level("ranged")?, magic: level("magic")?, broken: 0 };
     pvp::fighter(&pvp::Loadout {
-        stats, melee, form, mask, worn, slots: template.plan()?, wits: template.wits(), book,
+        stats, melee, form, mask, worn, slots: template.plan()?, wits: template.wits().unwrap_or_else(onlineplans::simple), book,
     }).map_err(|_| Fault::BadRow)
 }
 

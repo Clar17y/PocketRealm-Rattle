@@ -108,11 +108,13 @@ pub(super) fn potion_action(id: &str) -> bool {
 impl Template {
     pub fn plan(&self) -> Work<Vec<rotations::Slot>> { self.slots.iter().map(slot).collect() }
 
-    pub fn wits(&self) -> Wits {
-        Wits {
+    /// None without the two tables. Then monsters fight as in the original, and announce what they announced there.
+    pub fn wits(&self) -> Option<Wits> {
+        let reactions = self.reactions.as_ref()?;
+        Some(Wits {
             aims: self.aims.iter().map(|name| aim(name.as_deref())).collect(),
-            reactions: self.reactions.iter().flatten().filter_map(reaction).collect(),
-        }
+            reactions: reactions.iter().filter_map(reaction).collect(),
+        })
     }
 
     /// Adds it to an answer.
@@ -152,7 +154,7 @@ mod tests {
                 saved("normal_attack", object! { "type": "no_debuff", "effectName": "Rooted" }, Some("weakest")),
                 saved("forgotten", object! { "type": "any_debuff" }, None),
             ]) };
-        let wits = template.wits();
+        let wits = template.wits().unwrap();
         assert_eq!(wits.aims, [onlineplans::STRONGEST]);
         let rules = wits.reactions.iter().map(|r| (r.slot.normal, r.slot.condition, r.slot.resource, r.slot.threshold, r.slot.effect.as_str(), r.aim))
             .collect::<Vec<_>>();
@@ -168,6 +170,7 @@ mod tests {
         assert_eq!(text(slots.first().unwrap(), "aim"), Some("strongest"));
         assert!(matches!(answer.get("reactions"), Some(Json::List(all)) if all.len() == 6));
         template.reactions = None;
+        assert!(template.wits().is_none());
         let mut answer = object! { "name": "Plan" };
         template.show(&mut answer);
         assert!(answer.get("reactions").is_none());

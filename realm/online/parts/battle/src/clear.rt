@@ -89,10 +89,10 @@ impl Battle {
         let reward = chest(tx, site, mobs, &strategy(site)?, slots)?;
         sites::lockout(tx, &self.player, None)?;
         let mut reply = if manual { object! { "siteAutoCleared": true } } else {
-            object! { "outcome": "site_cleared", "rounds": Json::List(Vec::new()), "telegraphs": Json::List(Vec::new()),
-                "initialMobs": Json::List(Vec::new()),
+            object! { "outcome": "site_cleared", "rounds": Json::List(Vec::new()), "initialMobs": Json::List(Vec::new()),
                 "fleeResult": Json::Null, "respawnedTo": Json::Null }
         };
+        if !manual && fighters::has_parts(tx)? { put(&mut reply, "telegraphs", Json::List(Vec::new())); }
         let grant = deliver(tx, &self.player, Some(reward), &mut reply)?;
         self.room_updates(tx, &mut reply, grant, !manual, None)?;
         Ok(json(200, &reply))

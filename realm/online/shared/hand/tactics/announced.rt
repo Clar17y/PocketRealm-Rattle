@@ -112,14 +112,14 @@ fn stagger(state: &mut State, step: &Step) {
     state.active.push(Active { effect: simple("Staggered", "staggered", 0, 2), enemy: true, left: 2, damage: 0, skill: 0 });
 }
 
-/// As [`hunt_detail`], against an enemy that announces its strong attacks and with a template that reacts.
+/// As [`hunt_detail`], and with `wits` against an enemy that announces its strong attacks.
 pub fn hunt_announced(
     s: &attributes::Stats, hp: u32, stamina: u32, mana: u32, melee: u32,
     mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32, enemy: u32, enemy_cap: u32, seed: u32,
-    slots: &[Slot], wits: &onlineplans::Wits, book: &talents::Book, stock: &[u32; 17], might: Might,
+    slots: &[Slot], wits: Option<&onlineplans::Wits>, book: &talents::Book, stock: &[u32; 17], might: Might,
 ) -> Result<Battle, &'static str> {
     let (battle, _, _) = simulate(s, hp, fp(stamina), fp(mana), melee, mask, worn, form,
-        m, prefix, 0, enemy, enemy_cap, frontier::TOUGHEST, seed, slots, book, stock, might, true, Some(wits))?;
+        m, prefix, 0, enemy, enemy_cap, frontier::TOUGHEST, seed, slots, book, stock, might, true, wits)?;
     Ok(battle)
 }
 
@@ -127,10 +127,10 @@ pub fn hunt_announced(
 pub fn ambush_announced(
     s: &attributes::Stats, hp: u32, stamina: F, mana: F, melee: u32,
     mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32, elite: u32, seed: u32,
-    slots: &[Slot], wits: &onlineplans::Wits, book: &talents::Book, stock: &[u32; 17], might: Might,
+    slots: &[Slot], wits: Option<&onlineplans::Wits>, book: &talents::Book, stock: &[u32; 17], might: Might,
 ) -> Result<(Battle, F, F), &'static str> {
     simulate(s, hp, stamina, mana, melee, mask, worn, form,
-        m, prefix, elite, 0, 0, 0, seed, slots, book, stock, might, true, Some(wits))
+        m, prefix, elite, 0, 0, 0, seed, slots, book, stock, might, true, wits)
 }
 
 #[cfg(test)]
@@ -255,10 +255,8 @@ mod announced_tests {
     #[test]
     fn a_fight_from_start_to_end_takes_one_more_draw() {
         let (s, mouse) = (attributes::starter(), roster::mob(0).unwrap());
-        let fight = |wits: Option<&onlineplans::Wits>| match wits {
-            Some(wits) => hunt_announced(&s, 100, 100, 50, 1, 0, &[0; 12], styles::PLAIN, mouse, 0, 0, 0, 7, &[], wits, &talents::EMPTY, &[0; 17], alone()),
-            None => hunt_detail(&s, 100, 100, 50, 1, 0, &[0; 12], styles::PLAIN, mouse, 0, 0, 0, 7, &[], &talents::EMPTY, &[0; 17], alone(), true),
-        }.unwrap();
+        let fight = |wits: Option<&onlineplans::Wits>| hunt_announced(&s, 100, 100, 50, 1, 0, &[0; 12], styles::PLAIN, mouse, 0, 0, 0, 7,
+            &[], wits, &talents::EMPTY, &[0; 17], alone()).unwrap();
         let wits = onlineplans::simple();
         let (new, old) = (fight(Some(&wits)), fight(None));
         for (battle, moves) in [(&new, ["Attack", "Heavy Blow"]), (&old, ["Normal Attack", "Normal Attack"])] {

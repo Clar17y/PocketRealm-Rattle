@@ -352,7 +352,7 @@ fn renew(tx: &mut Tx<'_>, mut renewals: Vec<BossParticipant>) -> Work<()> {
 const STORM: u32 = 4;
 
 /// The move of a member in this round. Nobody drinks a potion or keeps an effect here.
-fn choose(template: &onlinefighters::Template, f: &bossfight::Fighter, now: &bossfight::Carried, boss: &bossfight::Boss) -> Work<u32> {
+fn choose(slots: &[rotations::Slot], wits: &onlineplans::Wits, f: &bossfight::Fighter, now: &bossfight::Carried, boss: &bossfight::Boss) -> Work<u32> {
     let foe = roster::mob(boss.mob).ok_or(Fault::BadRow)?;
     let mut sight = onlineplans::Sight { foes: Vec::new(), warnings: Vec::new(), chosen: None };
     if boss.hp > 0 {
@@ -368,7 +368,7 @@ fn choose(template: &onlinefighters::Template, f: &bossfight::Fighter, now: &bos
         hp: now.hp, hp_cap: f.stats.cap, stamina: now.stamina, stamina_cap: f.stamina, mana: now.mana, mana_cap: f.mana,
         marks: Vec::new(), book: [u32::MAX; 4], potions: 0, bound: false,
     };
-    Ok(onlineplans::decide(&combat::slots(&template.slots), &template.wits(), now.turn, &me, &sight).action)
+    Ok(onlineplans::decide(slots, wits, now.turn, &me, &sight).action)
 }
 
 fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant, profile: &combat::Profile, boss: &bossfight::Boss) -> Work<bossfight::Member> {
@@ -395,8 +395,11 @@ fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant, profile: &combat::Profile,
         mana: MaybeNan::new(f64::from(p.current_mana.clamp(0, 1000))), threat: i64::from(p.threat).saturating_mul(2),
         turn: p.template_round.max(1) as u32,
     };
-    // The choice needs the limits of the fighter.
-    let action = choose(&template, &ready(Vec::new())?, &now, boss)?;
-    let fighter = ready(vec![rotations::plain(action)])?;
+    let mut plan = combat::slots(&template.slots);
+    if let Some(wits) = template.wits() {
+        // The choice needs the limits of the fighter.
+        plan = vec![rotations::plain(choose(&plan, &wits, &ready(Vec::new())?, &now, boss)?)];
+    }
+    let fighter = ready(plan)?;
     Ok(bossfight::Member { fighter, now })
 }
