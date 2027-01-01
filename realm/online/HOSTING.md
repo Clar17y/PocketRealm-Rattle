@@ -965,6 +965,18 @@ UPDATE game_numbers SET value = chosen.value FROM (VALUES
 
 4. Run `online check`.
 
+### From a version without the endless dungeon
+
+An earlier server answers 404 to the requests of the [dungeon](parts/battle/CONTRACT.md#the-endless-dungeon), and the website then
+says that it is closed there. It ignores the three new tables. So the order doesn't matter:
+
+1. Make the tables with PocketRealm's own migration, `add_endless_dungeon`. Without it use [dungeon.sql](trial/dungeon.sql).
+2. Repeat the `GRANT` commands of [Roles and tables](#roles-and-tables).
+3. Update the servers of the world, together or one after the other. All of them share the floors, the runs and the ranking.
+4. Update the website. One from before PocketRealm's pull request 414 has no way into the dungeon.
+
+There is no switch. With this version and the tables the dungeon is open.
+
 ### Take over a world with outside services
 
 1. Apply the original migrations through the pinned version and repeat the grants above. Include all 87 game
