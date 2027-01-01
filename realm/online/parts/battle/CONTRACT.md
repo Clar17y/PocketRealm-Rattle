@@ -113,10 +113,12 @@ run [dungeon.sql](../../trial/dungeon.sql) once. Nothing checks them at the star
 A floor is a room of `siteplay` that always plays like one of a plan, also if the player picks the moves. So a double knockout
 clears the floor and after 100 rounds the monsters have won. The bonuses of the run change the hero before the fight, after the
 bonuses of the guild, and the rounds know nothing about them. HP, stamina and mana of the run stay in the dungeon. Potions come
-from the backpack, which is read again at every request. `nextAction` names what the round will play, also if a potion is no use.
+from the backpack, which is read again at every request. As in a world raid, one with an amount that the rules don't know stays
+there. `nextAction` names what the round will play, also if a potion is no use.
 
 The fight by hand is in `dungeon_runs.fight` with `"server": "rattle"`, and only this form is read here. A fight of another server is
-shown without its rounds, can't go on here (409 `DUNGEON_FIGHT_ELSEWHERE`) and can be left. Turns are paid when a fight begins.
+shown without its rounds, can't go on here (409 `DUNGEON_FIGHT_ELSEWHERE`) and can be left. So it is with a fight of an older
+version that kept it in another form, because unlike the fight in a room it never expires. Turns are paid when a fight begins.
 Its hits wear the gear when it ends or the player leaves it. Only a fight of another server that is left here doesn't, because
 nobody here knows its hits.
 
@@ -126,6 +128,7 @@ at the player's row.
 
 What a run leaves behind goes through the same steps as a chest. Loot without room waits in `rattle.pending_loot`, saved
 together with the end of the run. A monster that the roster doesn't know fails here, as in the rooms. The player can still leave.
+In a world without any ordinary monster 503 `DUNGEON_EMPTY` saves nothing of the request, also of one that has won a fight.
 
 ## Plans and practice
 

@@ -18,16 +18,27 @@ pub(super) struct Fight {
     actions: Json,
 }
 
+/// What this server has kept of the fight of a run: its room, and whether the player has picked anything. None if there is no
+/// fight or if it can't go on here.
+pub(super) fn stored(run: &Run, seed: u32) -> Option<(Room, bool)> {
+    let saved = run.fight.as_ref().filter(|saved| text(saved, "server").is_ok_and(|server| server == SERVER))?;
+    // It never expires, so an older version may have kept it in another form. Then the player can only leave it.
+    let room = Room::resume(saved.get("room")?, seed).ok()?;
+    Some((room, matches!(saved.get("byHand"), Some(Json::Flag(true)))))
+}
+
+/// What the hits of a fight do to the gear once it is over. Names the items that have suffered.
+pub(super) fn wear(tx: &mut Tx<'_>, player: &str, f: &siteplay::Fight) -> Work<Vec<String>> {
+    let losses = onlinegear::degrade(tx, player, f.player_hits, f.mob_hits, 1.0)?;
+    Ok(losses.into_iter().map(|loss| loss.item_id).collect())
+}
+
 impl Fight {
-    /// The fight of a run between two requests. None if there is none, or if another server has it.
+    /// The fight of a run between two requests, with the plan and the potions that the player has now.
     pub fn resume(tx: &mut Tx<'_>, player: &str, run: &Run) -> Work<Option<Self>> {
-        let Some(saved) = run.fight.as_ref().filter(|saved| text(saved, "server").is_ok_and(|server| server == SERVER)) else {
-            return Ok(None);
-        };
-        let room = Room::resume(saved.get("room").ok_or(Fault::BadRow)?, tx.rng.x)?;
+        let Some((room, by_hand)) = stored(run, tx.rng.x) else { return Ok(None) };
         let fresh = fighters::fresh(tx, player, room.fight.hero.stats.cap)?;
-        let mut fight = Self { room, by_hand: matches!(saved.get("byHand"), Some(Json::Flag(true))),
-            plan: rooms::plan(&fresh.template)?, actions: fresh.actions };
+        let mut fight = Self { room, by_hand, plan: rooms::plan(&fresh.template)?, actions: fresh.actions };
         fight.pack(tx, player)?;
         Ok(Some(fight))
     }
@@ -39,7 +50,12 @@ impl Fight {
         let Room { base, fight, consumed, .. } = &mut self.room;
         // They are only read for a plan that drinks. Here the player can do that without one.
         let drink = fighters::Slot { action_id: "use_hp_potion".into(), ..Default::default() };
-        let (stock, bottles) = foes::stock(&fighters::potions(tx, player, fight.hero.stats.cap, &[drink])?)?;
+        let mut known = Vec::new();
+        for potion in fighters::potions(tx, player, fight.hero.stats.cap, &[drink])? {
+            // As in a world raid, one with an amount that the rules don't know stays in the backpack.
+            if foes::kind(&potion)?.is_some() { known.push(potion); }
+        }
+        let (stock, bottles) = foes::stock(&known)?;
         put(base, "stock", session::potions(&stock));
         put(base, "bottles", bottles.into_iter()
             .map(|b| object! { "index": b.index, "id": b.id, "name": b.name, "count": b.count }).collect::<Vec<_>>());
@@ -56,13 +72,6 @@ impl Fight {
     }
 
     fn cost(&self) -> Work<u32> { uint(&self.room.base, "turnCost") }
-
-    /// What the fight does to the gear once it is over. Names the items that have suffered.
-    pub fn wear(&self, tx: &mut Tx<'_>, player: &str) -> Work<Vec<String>> {
-        let f = &self.room.fight;
-        let losses = onlinegear::degrade(tx, player, f.player_hits, f.mob_hits, 1.0)?;
-        Ok(losses.into_iter().map(|loss| loss.item_id).collect())
-    }
 
     pub fn view(&self) -> Work<Json> {
         let f = &self.room.fight;
@@ -216,7 +225,7 @@ fn settle(act: &Battle, tx: &mut Tx<'_>, mut run: Run, mut fight: Fight, rounds:
             "initialMobs": mobs.clone(), "rewards": object! { "xp": xp, "loot": loot::write(&found) }
         })?;
         granted.updated_item_ids.extend(drunk.partially_consumed_ids.iter().cloned());
-        granted.updated_item_ids.extend(fight.wear(tx, player)?);
+        granted.updated_item_ids.extend(wear(tx, player, f)?);
     } else { granted.updated_item_ids.extend(drunk.partially_consumed_ids.iter().cloned()); }
 
     let (mut grants, mut quests) = (Vec::new(), Vec::new());

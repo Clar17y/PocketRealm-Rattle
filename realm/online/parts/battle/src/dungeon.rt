@@ -146,7 +146,7 @@ fn choose(act: &Battle, tx: &mut Tx<'_>, id: &str) -> Step<Json> {
     };
     run.now = numbers::take(run.now, run::maximums(tx, player)?, &run.bonuses, chosen);
     run.state = "ready".into();
-    run.floor = run.floor.saturating_add(1);
+    run.floor = numbers::below(run.floor);
     run.bonuses.push(chosen);
     run::save(tx, player, &run)?;
     Ok(object! { "run": run::view(tx, player, &run, None)? })
@@ -157,8 +157,8 @@ fn leave(act: &Battle, tx: &mut Tx<'_>) -> Step<Json> {
     let player = act.player.as_str();
     let run = run::require(act, tx, &["ready", "fighting", "choosing"])?;
     // Only the server where a fight began knows its hits. Whoever leaves on another one saves the gear.
-    let worn = match fight::Fight::resume(tx, player, &run)? {
-        Some(fight) => fight.wear(tx, player)?,
+    let worn = match fight::stored(&run, tx.rng.x) {
+        Some((room, _)) => fight::wear(tx, player, &room.fight)?,
         None => Vec::new(),
     };
     let slots = onlinebag::state(tx, player)?.available_slots;

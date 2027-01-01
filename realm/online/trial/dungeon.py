@@ -204,11 +204,13 @@ def by_hand(program):
 
 
 def potions(program):
-    """A potion leaves the backpack in the round that drinks it. Nobody can drink another one right after it."""
+    """A potion leaves the backpack in the round that drinks it. Nobody can drink another one right after it.
+    One with an amount that the rules don't know stays there, as in a world raid."""
     cellar()
     sql(f"""INSERT INTO item_templates(id,name,item_type,stackable,consumable_effect)
-                VALUES ('bottle','Bottle','consumable',true,'{{"type":"heal_flat","value":50}}');
-            INSERT INTO items(id,template_id,owner_id,quantity) VALUES ('bottles','bottle','{A}',2);""")
+                VALUES ('bottle','Bottle','consumable',true,'{{"type":"heal_flat","value":50}}'),
+                       ('odd','Odd Bottle','consumable',true,'{{"type":"heal_flat","value":37}}');
+            INSERT INTO items(id,template_id,owner_id,quantity) VALUES ('bottles','bottle','{A}',2),('odd','odd','{A}',1);""")
     with dungeon(), server(standstill(program)) as s:
         floor(1, "tough")
         ok(s, "enter")
@@ -228,6 +230,7 @@ def potions(program):
                 assert sick["run"]["fight"]["potions"] == {"hp": 1} and sick["stateUpdates"] == {}, sick
                 health = sick["run"]["player"]["hp"]
                 sql("UPDATE dungeon_runs SET fight=jsonb_set(fight,'{room,effects}','[]')")
+        assert sql("SELECT quantity FROM items WHERE id='odd'") == [["1"]]
 
 
 def leaves(program):
@@ -336,21 +339,24 @@ def twice(program):
 
 
 def elsewhere(program):
-    """A fight that another kind of server began goes on there. Here the player sees the run without it, and can leave."""
+    """A fight that another kind of server began goes on there. Here the player sees the run without it, and can leave.
+    So it is with a fight that an older version of this server has kept in another form."""
     cellar()
     with dungeon(), server(standstill(program)) as s:
         floor(1, "tough")
-        ok(s, "enter")
-        begun = ok(s, "start")["run"]
-        assert sql("SELECT fight->>'server' FROM dungeon_runs") == [["rattle"]]
-        sql("""UPDATE dungeon_runs SET fight='{"server":"typescript","participant":{}}'""")
-        before = sql("SELECT * FROM dungeon_runs")
-        assert ok(s)["run"] == {**begun, "fight": None}, ok(s)["run"]
-        for step, body in (("round", {}), ("round", {"action": "defend"}), ("fight", None)):
-            assert ask(s, step, body) == (409, "DUNGEON_FIGHT_ELSEWHERE"), (step, body)
-        assert sql("SELECT * FROM dungeon_runs") == before, "a refusal has changed the run"
-        give(8)
-        assert ok(s, "leave")["payout"]["loot"] == tails(4) and turns(A) == 950
+        for left, kept in ((950, """'{"server":"typescript","participant":{}}'"""),
+                           (900, "jsonb_set(fight,'{room,base,attributes}','[5]')")):
+            ok(s, "enter")
+            begun = ok(s, "start")["run"]
+            assert sql("SELECT fight->>'server' FROM dungeon_runs") == [["rattle"]]
+            sql(f"UPDATE dungeon_runs SET fight={kept}")
+            before = sql("SELECT * FROM dungeon_runs")
+            assert ok(s)["run"] == {**begun, "fight": None}, ok(s)["run"]
+            for step, body in (("round", {}), ("round", {"action": "defend"}), ("fight", None)):
+                assert ask(s, step, body) == (409, "DUNGEON_FIGHT_ELSEWHERE"), (step, body)
+            assert sql("SELECT * FROM dungeon_runs") == before, "a refusal has changed the run"
+            give(8)
+            assert ok(s, "leave")["payout"]["loot"] == tails(4) and turns(A) == left
 
 
 def floors(program):
@@ -381,6 +387,13 @@ def floors(program):
         # Nothing is too strong to be fought.
         lost = ok(s, "fight")
         assert lost["outcome"] == "defeated" and lost["floor"] == 9995, lost["outcome"]
+        # The tables hold no deeper floor than this one, so the way down ends there.
+        deepest = 2**31 - 1
+        sql(f"UPDATE dungeon_runs SET floor={deepest},state='choosing'")
+        run = ok(s, who=B)["run"]
+        for run in run, ok(s, "bonus", {"bonusId": run["bonusOffer"][0]}, who=B)["run"]:
+            assert run["nextFloor"]["floor"] == deepest, run
+        assert sql("SELECT 1 FROM dungeon_floors WHERE floor<1") == []
 
 
 def refused(program):

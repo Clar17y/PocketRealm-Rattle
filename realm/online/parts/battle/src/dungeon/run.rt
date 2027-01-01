@@ -82,7 +82,7 @@ pub(super) fn view(tx: &mut Tx<'_>, player: &str, run: &Run, fight: Option<&Figh
     let cap = numbers::max_hp(most.hp, &run.bonuses);
     let choosing = run.state == "choosing";
     let depth = if choosing { run.floor } else { run.floor.saturating_sub(1) };
-    let next = floors::floor(tx, &run.week, depth.saturating_add(1))?;
+    let next = floors::floor(tx, &run.week, numbers::below(depth))?;
     let offer = if choosing { floors::floor(tx, &run.week, depth)?.offer } else { Vec::new() };
     Ok(object! {
         "week": run.week.clone(), "level": run.level, "state": run.state.clone(), "depth": depth,

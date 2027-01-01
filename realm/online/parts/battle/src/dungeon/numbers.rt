@@ -82,6 +82,9 @@ pub(super) fn strength(floor: u32) -> u64 {
     (deeper.saturating_mul(deeper) / 3).saturating_add(deeper.saturating_mul(8)).saturating_add(80)
 }
 
+/// The floor after this one. The tables have no number for a deeper one than the last, so the way down ends there.
+pub(super) fn below(floor: u32) -> u32 { floor.saturating_add(1).min(i32::MAX as u32) }
+
 /// What leads the floor: 0 nobody, 1 an elite, 2 a mini-boss. Rooms have the same ranks.
 pub(super) fn leader(floor: u32) -> u32 { if floor % 10 == 0 { 2 } else if floor % 5 == 0 { 1 } else { 0 } }
 
@@ -242,6 +245,8 @@ mod tests {
         let giant = Values { hp: u32::MAX, accuracy: 9, defence: 4, magic_defence: 3, evasion: 2, low: 2, high: 5, xp: 12 };
         let deep = scale(giant, 1, "trash", 100, u32::MAX);
         assert_eq!((deep.hp, deep.low <= deep.high), (u32::MAX, true));
+        let last = i32::MAX as u32;
+        assert_eq!([1, last - 1, last, u32::MAX].map(below), [2, last, last, last]);
     }
 
     fn chosen(example: &Json) -> Bonuses {
