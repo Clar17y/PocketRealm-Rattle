@@ -156,10 +156,16 @@ fn choose(act: &Battle, tx: &mut Tx<'_>, id: &str) -> Step<Json> {
 fn leave(act: &Battle, tx: &mut Tx<'_>) -> Step<Json> {
     let player = act.player.as_str();
     let run = run::require(act, tx, &["ready", "fighting", "choosing"])?;
+    // Only the server where a fight began knows its hits. Whoever leaves on another one saves the gear.
+    let worn = match fight::Fight::resume(tx, player, &run)? {
+        Some(fight) => fight.wear(tx, player)?,
+        None => Vec::new(),
+    };
     let slots = onlinebag::state(tx, player)?.available_slots;
     let fled = run.state == "fighting";
     run::end(tx, player, &run)?;
-    let (payout, granted) = loot::pay(tx, player, &if fled { loot::kept(&run) } else { run.loot }, slots)?;
+    let (payout, mut granted) = loot::pay(tx, player, &if fled { loot::kept(&run) } else { run.loot }, slots)?;
+    granted.updated_item_ids.extend(worn);
     let mut updates = object! {};
     onlinebag::merge_loot(tx, player, &granted, &mut updates)?;
     Ok(object! { "payout": payout, "stateUpdates": updates })

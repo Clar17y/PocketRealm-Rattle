@@ -117,6 +117,8 @@ from the backpack, which is read again at every request. `nextAction` names what
 
 The fight by hand is in `dungeon_runs.fight` with `"server": "rattle"`, and only this form is read here. A fight of another server is
 shown without its rounds, can't go on here (409 `DUNGEON_FIGHT_ELSEWHERE`) and can be left. Turns are paid when a fight begins.
+Its hits wear the gear when it ends or the player leaves it. Only a fight of another server that is left here doesn't, because
+nobody here knows its hits.
 
 Every request that changes a run checks and raises its `step`. Of two requests of one player at the same moment the second gets
 409 `DUNGEON_CHANGED`, here already because it waits behind the first one. Two that come through different servers meet

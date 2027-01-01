@@ -250,6 +250,28 @@ def leaves(program):
         assert turns(A) == 900 and outside() == ["40", "f", "wood"], outside()
 
 
+def flees(program):
+    """Whoever runs away from a fight has worn the gear in it. How much is only known to the kind of server that began it."""
+    cellar()
+    sql(f"""INSERT INTO item_templates(id,name,item_type,slot) VALUES ('cap','Cap','armor','head');
+            INSERT INTO items(id,template_id,owner_id,current_durability,max_durability) VALUES ('old-cap','cap','{A}',50,100);
+            INSERT INTO player_equipment(player_id,slot,item_id) VALUES ('{A}','head','old-cap');""")
+    worn = lambda: float(sql("SELECT current_durability FROM items WHERE id='old-cap'")[0][0])
+    with dungeon(), server(standstill(program)) as s:
+        floor(1, "tough", "tough", "tough")
+        for elsewhere in (False, True):
+            ok(s, "enter")
+            ok(s, "start")
+            hero = ok(s, "round", {"action": "defend"})["run"]["player"]
+            assert hero["hp"] < hero["maxHp"], "nobody has hit the player"
+            if elsewhere:
+                sql("""UPDATE dungeon_runs SET fight='{"server":"typescript"}'""")
+            before = worn()
+            updates = ok(s, "leave")["stateUpdates"]
+            assert (worn() == before) == elsewhere, (elsewhere, before, worn())
+            assert [item["id"] for item in updates.get("inventoryUpdated", [])] == ([] if elsewhere else ["old-cap"]), updates
+
+
 def full(program):
     """What has no room in the backpack waits for the player, who makes room and takes it."""
     cellar()
@@ -486,7 +508,7 @@ def absent(program):
             assert ok(s, "enter")["run"]["state"] == "ready", "the tables came later"
 
 
-TESTS = descends, by_hand, potions, leaves, full, defeats, twice, elsewhere, floors, refused, earns, ranking, seasons, absent
+TESTS = descends, by_hand, potions, leaves, flees, full, defeats, twice, elsewhere, floors, refused, earns, ranking, seasons, absent
 
 
 if __name__ == "__main__":

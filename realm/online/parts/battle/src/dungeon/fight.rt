@@ -57,6 +57,13 @@ impl Fight {
 
     fn cost(&self) -> Work<u32> { uint(&self.room.base, "turnCost") }
 
+    /// What the fight does to the gear once it is over. Names the items that have suffered.
+    pub fn wear(&self, tx: &mut Tx<'_>, player: &str) -> Work<Vec<String>> {
+        let f = &self.room.fight;
+        let losses = onlinegear::degrade(tx, player, f.player_hits, f.mob_hits, 1.0)?;
+        Ok(losses.into_iter().map(|loss| loss.item_id).collect())
+    }
+
     pub fn view(&self) -> Work<Json> {
         let f = &self.room.fight;
         let (taken, meant) = f.next(&siteplay::played(&self.plan, f.rounds.saturating_add(1)));
@@ -208,9 +215,8 @@ fn settle(act: &Battle, tx: &mut Tx<'_>, mut run: Run, mut fight: Fight, rounds:
             "mode": if fight.by_hand { "manual" } else { "auto" }, "roundsResolved": f.rounds, "rounds": logs.clone(),
             "initialMobs": mobs.clone(), "rewards": object! { "xp": xp, "loot": loot::write(&found) }
         })?;
-        let worn = onlinegear::degrade(tx, player, f.player_hits, f.mob_hits, 1.0)?;
         granted.updated_item_ids.extend(drunk.partially_consumed_ids.iter().cloned());
-        granted.updated_item_ids.extend(worn.into_iter().map(|loss| loss.item_id));
+        granted.updated_item_ids.extend(fight.wear(tx, player)?);
     } else { granted.updated_item_ids.extend(drunk.partially_consumed_ids.iter().cloned()); }
 
     let (mut grants, mut quests) = (Vec::new(), Vec::new());
