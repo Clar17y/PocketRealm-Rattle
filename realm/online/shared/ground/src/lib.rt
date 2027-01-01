@@ -114,6 +114,28 @@ pub fn serialize(mobs: &[Mob]) -> Json {
     json::object! { "mobs": items }
 }
 
+/// zoneDiscoveryService.ts, `createStarterSite`. A small site of the zone's most common family, with these monsters in
+/// one room. A zone that lacks one of them gets none.
+pub fn starter_site(tx: &mut Tx<'_>, player: &str, zone: &str, names: &[&str]) -> Work<()> {
+    let mut site = EncounterSite { player_id: player.to_string(), zone_id: zone.to_string(), size: "small".to_string(),
+        ..Default::default() };
+    let mut mobs = Vec::new();
+    for name in names {
+        let found = tx.ask("SELECT f.id, 'Small ' || f.name || ' ' || f.site_noun_small, m.id FROM zone_mob_families z \
+            JOIN mob_families f ON f.id = z.mob_family_id JOIN mob_templates m ON m.zone_id = z.zone_id \
+            WHERE z.zone_id = $1 AND m.name = $2 ORDER BY z.discovery_weight DESC LIMIT 1", &[&zone, name])?;
+        let Some(row) = found.get(0) else { return Ok(()) };
+        site.mob_family_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        site.name = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let template_id = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
+        mobs.push(Mob { slot: mobs.len() as i32, template_id, role: "trash".to_string(), prefix: None,
+            status: Status::Alive, room: 1 });
+    }
+    site.mobs = onlineparts::encode(&serialize(&mobs));
+    site.create(tx, &[])?;
+    Ok(())
+}
+
 /// combat/helpers.ts:73
 pub fn count(mobs: &[Mob]) -> Work<Counts> {
     let tally = |status| mobs.iter().filter(|m| m.status == status).count();
