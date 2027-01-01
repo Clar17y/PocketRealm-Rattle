@@ -68,7 +68,7 @@ def settlement(fault):
     trial, failure = {
         "twice": (settle.rise, [5, 41, 250, 7]),
         "reverse": (settle.rise, [["guild_level_up", "Guild reached level 5", None], settle.done("kill_count", "Mob Slayer")]),
-        "unlocked": (settle.moved, [1, 5, 0, 0])}[fault]
+        "other_guild": (settle.moved, [1, 5, 0, 0])}[fault]
     try:
         trial()
     except AssertionError as error:

@@ -282,7 +282,7 @@ step_faults() {
     trial settlement clean
     trial settlement twice
     trial settlement reverse
-    trial settlement unlocked
+    trial settlement other_guild
     trial storm.py ./online players=40 seconds=2 seed=51 mutations
 }
 

@@ -429,7 +429,7 @@ class Records(unittest.TestCase):
         log += ["refused " + " ".join(name.rsplit("/", 1)) for name in plan["proof"]]
         log += [f"{fault} detected by {case}" for script in controls.trial_faults().CASES for fault, case in plan[script].items()]
         log += ["second_reward detected by a used reward", "letter detected by deferred refusal"]
-        log += ["settlement clean", "settlement twice detected", "settlement reverse detected", "settlement unlocked detected"]
+        log += ["settlement clean", "settlement twice detected", "settlement reverse detected", "settlement other_guild detected"]
         log += storm_log()
         log += [f"caught {key} 1" for key in plan["storm.py"]]
         self.assertEqual(record.faults("\n".join(log)), plan)
@@ -682,9 +682,9 @@ class Records(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "unrelated"):
                 exercise.settlement("twice")
             with self.assertRaisesRegex(ValueError, "missed"):
-                exercise.settlement("unlocked")
+                exercise.settlement("other_guild")
             settle.moved.side_effect = AssertionError([1, 5, 0, 0])
-            exercise.settlement("unlocked")
+            exercise.settlement("other_guild")
 
     def test_build_evidence(self):
         with TemporaryDirectory() as temp:
