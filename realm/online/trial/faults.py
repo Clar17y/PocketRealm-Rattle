@@ -187,7 +187,8 @@ CASES = {
     "repairs.py": {
         "plain_gear": ("caches", r"AssertionError\(\('(uncommon|rare|epic|legendary)', None, False\)\)"),
         "epic_rolls": ("caches", r"AssertionError\(\('common', \(\(.*\)\), False\)\)"),
-        "no_slot": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
+        "level_one": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
+        "twice_rolled": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
         "last_recipe": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
         "first_recipe": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
         "bare_waiting": ("caches", r"AssertionError\(\('(uncommon|rare|epic|legendary)', None, True\)\)"),
@@ -216,6 +217,30 @@ CASES = {
         "endless_effect": ("alone", r"AssertionError\('an effect after its end'\)"),
         "endless_story": ("stories", r"AssertionError\(\('revenge', 'rob'\)\)"),
         "silent_scene": ("newer", r"AssertionError\('left out in silence'\)"),
+    },
+    "attributes.py": {
+        "open_attributes": ("names", r"AssertionError\('a closed attribute took points'\)"),
+        "hidden_points": ("names", r"AssertionError\(\('the names', .*\)\)"),
+        "fixed_health": ("health", r"AssertionError\(\('the recovery', \{.*\}\)\)"),
+        "old_rest": ("health", r"AssertionError\(\('the health', 240, \d+, \{.*\}\)\)"),
+        "fixed_wells": ("wells", r"AssertionError\(\('the wells', 5, 0\.3, .*\)\)"),
+        "blind_finds": ("finds", r"AssertionError\(\('the finds', 1\.3\)\)"),
+        "blind_estimate": ("finds", r"AssertionError\(\('the estimate', 1\.3\)\)"),
+        "gear_luck": ("work", r"AssertionError\(\('the workshop', 0\.51, \['common'\]\)\)"),
+        "gear_gems": ("work", r"AssertionError\(\('the rock', 0\.49, \{.*\}\)\)"),
+        "gear_crit": ("blows", r"AssertionError\(\('a fight', \d+, \d+, \d+\)\)"),
+        "plain_training": ("blows", r"AssertionError\(\('training', \d+, 0, \d+\)\)"),
+        "plain_room": ("blows", r"AssertionError\(\('a room', \d+, 0, \d+\)\)"),
+        "one_sided": ("blows", r"AssertionError\(\('a friend', \d+, \d+, \d+\)\)"),
+        "plain_duel": ("blows", r"AssertionError\(\('Discord', \d+, 0, \d+\)\)"),
+        "sure_room": ("glancing", r"AssertionError\(\('the numbers of its start', \[.*\], \[\], \d+\)\)"),
+        "dry_signup": ("raids", r"AssertionError\(\('sign-up', \[\[340, \d+, \d+\]\]\)\)"),
+        "old_helpers": ("raids", r"AssertionError\(\('the helpers', \[\[200, 130, 80\]\]\)\)"),
+        "plain_raid": ("raids", r"AssertionError\(\('the first room', 0\.05, \d+, 0, \d+\)\)"),
+        "sure_raid": ("raids", r"AssertionError\(\('the spray', 0\.5, \d+, \{\(False, \d+\)\}\)\)"),
+        "plain_boss": ("bosses", r"AssertionError\(\('second hits', .*\)\)"),
+        "calm_boss": ("bosses", r"AssertionError\(\('its strength', .*\)\)"),
+        "sure_boss": ("bosses", r"AssertionError\('no blow missed'\)"),
     },
     # What a trip keeps in memory, as if no fight before had changed it.
     "trips.py": {
@@ -341,10 +366,40 @@ REPAIRS = {
     "parts/rounds/src/boss.rt": ("fixed_boss", READ, ORIGINAL),
 }
 
+# Each of these forgets one point, one number or one step of the rules for attributes and for the bonuses of gear.
+RULES = {
+    "parts/hero/src/profile.rt": [("open_attributes", "!rules.offers(name)", "false")],
+    "shared/growth/src/lib.rt": [("hidden_points", "points > 0 || rules.offers(name)", "rules.offers(name)")],
+    "shared/pools/src/lib.rt": [
+        ("fixed_health", "rules.maximum(level, vitality, gear)", "100 + 5 * vitality + gear"), ("old_rest", "rules.healing(maximum)", "None"),
+        ("fixed_wells", "numbers.rules().edge(stats.evasion, &extra)", "onlinegrowth::Rules::default().edge(stats.evasion, &extra)")],
+    "shared/fighters/src/load.rt": [("gear_crit", "rules.critical(e.crit_chance, p.attributes.luck, e.luck)", "rules.critical(e.crit_chance, 0, e.luck)")],
+    "shared/bag/src/bonus.rt": [("level_one", "t.required_level", "1"), ("twice_rolled", "left.is_empty()", "true")],
+    "parts/world/src/explore.rt": [("blind_finds", "prepared.progression.extra.perception", "0")],
+    "parts/world/src/estimate.rt": [("blind_estimate", "p.extra.perception", "0")],
+    "parts/world/src/mine.rt": [("gear_gems", "onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes.luck", "0")],
+    "parts/goods/src/make.rt": [("gear_luck", "growth::progression(tx, p)?.ok_or(Fault::BadRow)?.attributes.luck", "0")],
+    "parts/battle/src/training.rt": [("plain_training", READ, ORIGINAL)],
+    "parts/battle/src/session.rt": [
+        ("plain_room", "gifted(&base)?", "(onlinestats::plain(), MaybeNan::new(1.0))"), ("sure_room", "prep.rules.glancing", "1.0")],
+    "parts/people/src/duel.rt": [("one_sided", "[a.edge(), b.edge()]", "[a.edge(), onlinestats::plain()]")],
+    "parts/discord/member/src/duels.rt": [("plain_duel", READ, ORIGINAL)],
+    "parts/rounds/src/expedition.rt": [("dry_signup", "numbers.rules().edge(p.attributes.evasion, &p.extra).pool", "0")],
+    "parts/rounds/src/admin.rt": [("old_helpers", "numbers.rules().maximum(bot_level as u32, 20, 0)", "200")],
+    "parts/rounds/src/raid_stats.rt": [
+        ("plain_raid", "MaybeNan::new(f64::from(sets.double) / 100.0) + p.edge().double", "MaybeNan::new(f64::from(sets.double) / 100.0)")],
+    "parts/rounds/src/raid.rt": [("sure_raid", "numbers.rules().glancing", "1.0")],
+    "parts/rounds/src/boss_resolve.rt": [
+        ("plain_boss", "fighter.gifted(rules.edge(pools.evasion, &profile.extra))", "fighter"), ("calm_boss", "rules.bossed(foe.low)", "foe.low"),
+        ("sure_boss", "rules.boss_misses", "false")],
+}
+
 
 def change(path, text):
     if path in REPAIRS:
         fault, old, new = REPAIRS[path]
+        text = either(text, fault, old, new)
+    for fault, old, new in RULES.get(path, ()):
         text = either(text, fault, old, new)
     if path == "app/src/settings.rt":
         return either(text, "solo_setting", '(sharing || *key != "REDIS_URL") && close(&upper, key)', "close(&upper, key)")
@@ -436,8 +491,8 @@ def change(path, text):
     if path == "parts/people/src/duel.rt":
         text = either(text, "unplanned_friend", "!tx.players.contains(&friend.id)", "false")
         for fault, deed in (("fixed_spar", "Spar"), ("fixed_scout", "Scout")):
-            text = either(text, fault, f"{READ}.cost(Cost::{deed})", f"{ORIGINAL}.cost(Cost::{deed})")
-        text = replace(text, f"let numbers = {READ};", f'let numbers = if {switch("fixed_challenge")} {{ {ORIGINAL} }} else {{ {READ} }};')
+            text = either(text, fault, f"numbers.cost(Cost::{deed})", f"{ORIGINAL}.cost(Cost::{deed})")
+        text = either(text, "fixed_challenge", "price(&numbers, revenge)", f"price(&{ORIGINAL}, revenge)")
         text = replace(text, "if revenge { Cost::Revenge }", f'if revenge && !({switch("same_price")}) {{ Cost::Revenge }}')
         text = either(text, "match_price", "price as i32", "500")
         text = either(text, "fixed_factor", "points(numbers, fight.outcome, x, y)", f"points(&{ORIGINAL}, fight.outcome, x, y)")
@@ -450,12 +505,9 @@ def change(path, text):
         notice = "onlinenews::notify_player(tx, target, onlinenews::Notice::Attack(bout.name))?;"
         return replace(text, notice, f'if !({switch("unheard_loser")} && {beaten}) {{ {notice} }}')
     if path == "parts/world/src/cache.rt":
-        rolls = "kind == \"weapon\", slot.as_deref(), &string(row, 5)?, picks"
-        text = replace(text, rolls, replace(rolls, "picks", f'if {switch("plain_gear")} {{ 0 }} else if {switch("epic_rolls")} {{ 3 }} else {{ picks }}'))
-        text = either(text, "no_slot", "slot.as_deref()", "None")
-        recipes = literal(text, "SELECT t.id,t.name,t.item_type")
-        text = either(text, "last_recipe", recipes, replace(recipes, "r.ctid", "r.ctid DESC"))
-        text = either(text, "first_recipe", recipes, replace(recipes, "f.ctid,", ""))
+        text = replace(text, "&t, picks,", f'&t, if {switch("plain_gear")} {{ 0 }} else if {switch("epic_rolls")} {{ 3 }} else {{ picks }},')
+        text = replace(text, "tx.ask(&sql,", f'tx.ask(&(if {switch("last_recipe")} {{ sql.replace("r.ctid", "r.ctid DESC") }} '
+                                             f'else if {switch("first_recipe")} {{ sql.replace("f.ctid,", "") }} else {{ sql }}),')
         text = either(text, "bare_waiting", "self.overflow.push(item)", "self.overflow.push(Pending { bonus_stats: None, ..item })")
         named = "self.granted.new_item_ids.push(self.haul.keep(self.player, &item)?)"
         return either(text, "untold_spare", named, f"if family.is_some() {{ {named} }} else {{ self.haul.keep(self.player, &item)?; }}")
@@ -488,7 +540,7 @@ def change(path, text):
         text = either(text, "ghost_guard", "party.fighters.iter().all(|m| m.hp == 0)", "!raid.party.iter().any(stands)")
         return either(text, "blind_save", "saved.rows_affected() != Some(1)", "false")
     if path == "parts/rounds/src/raid_party.rt":
-        text = either(text, "program_sets", READ, ORIGINAL)
+        text = either(text, "program_sets", "e, first, numbers", f"e, first, &{ORIGINAL}")
         # The number stays in the statement, which has a place for it.
         text = replace(text, "&(m.threat as f64 / 2.0),&most]", f'&(m.threat as f64 / 2.0),&if {switch("old_health")} {{ None }} else {{ Some(most) }}]')
         text = replace(text, "max_hp=$11::integer", "max_hp=COALESCE($11::integer,max_hp)")
@@ -531,7 +583,7 @@ def change(path, text):
                       "state.mobs.iter().filter(|m| m.room == row.current_room && m.status == Status::Alive).collect::<Vec<_>>()")
         return either(text, "abandon_other", "release(tx, player, id)?", "lockout(tx, player, None)?")
     if path == "parts/battle/src/rooms.rt":
-        text = either(text, "fixed_room", READ, ORIGINAL)
+        text = either(text, "fixed_room", "numbers.cost(onlinenumbers::Cost::Fight)", f"{ORIGINAL}.cost(onlinenumbers::Cost::Fight)")
         text = either(text, "unlock_other", "sites::release(tx, player, id)?", "sites::lockout(tx, player, None)?")
         text = either(text, "switch_site", "!busy.is_empty()", "false")
         text = either(text, "old_room", "!manual && tx.shared()", "false")

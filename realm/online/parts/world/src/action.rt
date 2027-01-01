@@ -33,8 +33,9 @@ impl World {
         onlinebag::merge_loot_ahead(tx, &self.player, grants);
     }
 
-    pub(super) fn combat_updates(&self, tx: &mut Tx<'_>, kills: u32, grants: Option<&onlinebag::Granted>) -> Work<Json> {
-        let mut data = onlinebag::updates(tx, &self.player, &fields(kills))?;
+    pub(super) fn combat_updates(&self, tx: &mut Tx<'_>, kills: u32, grants: Option<&onlinebag::Granted>,
+        numbers: &onlinenumbers::Numbers) -> Work<Json> {
+        let mut data = onlinebag::updates_at(tx, &self.player, &fields(kills), numbers)?;
         if let Some(ids) = grants {
             onlinebag::merge_loot(tx, &self.player, ids, &mut data)?;
             // The item/template join can return a different order from the grants.

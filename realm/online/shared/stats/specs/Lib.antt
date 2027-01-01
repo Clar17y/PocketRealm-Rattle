@@ -1,0 +1,21 @@
+-- The word that decides whether a hit lands twice, and what is left of a blow that somebody dodges.
+
+from Prim.Native.Nat use ℕ, max, ◌+◌, ◌*◌, ◌%◌
+from std.Bool use Bool, cond, false
+from RattleIeee.Arithmetic use mul
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.wilds.specs as W
+
+abbrev pub next : ℕ → ℕ
+next seed = (seed * 1664525 + 1013904223) % 4294967296
+
+-- The draw is a fraction of 2^32, as everywhere in a fight.
+abbrev pub again : (chance : Float) (seed : ℕ) → Bool × ℕ
+again chance seed =
+    let word = next seed in
+    cond (lt (W.fp 0) chance) (lt (W.draw word) chance, word) (false, seed)
+
+abbrev pub glancing : (damage : ℕ) (share : Float) → ℕ
+glancing damage share = max 1 (float_as_unsigned 32 (mul binary64 (W.fp damage) share))

@@ -177,7 +177,7 @@ mod announced_tests {
         let real = |entry, name: &str| F::new(field(entry, name).unwrap());
         let limits = Limits { hp: n("maxHp"), enemy: whole(&list("lonelyMob")[0], "hp").unwrap(),
             stamina: whole(fighter, "maxStamina").unwrap(), mana: whole(fighter, "maxMana").unwrap(),
-            energy_regen: real(fighter, "staminaRegenPerRound"), magic_regen: real(fighter, "manaRegenPerRound") };
+            energy_regen: real(fighter, "staminaRegenPerRound"), magic_regen: real(fighter, "manaRegenPerRound"), double: fp(0) };
         let hero = Stats { low: n("damageMin"), high: n("damageMax"), accuracy: n("accuracy"), aim: n("accuracy") as i64, defence: n("defence"),
             magic_defence: n("magicDefence"), dodge: n("dodge"), evasion: n("evasion"), crit_chance: real(stats, "critChance"),
             crit_damage: real(stats, "critDamage"), extra: fp(0) };

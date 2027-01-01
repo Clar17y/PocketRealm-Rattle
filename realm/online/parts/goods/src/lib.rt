@@ -308,14 +308,14 @@ fn is_equipped(tx: &mut Tx<'_>, player: &str, item_id: &str) -> Work<bool> {
     Ok(rows.get(0).is_some())
 }
 
-fn assert_not_recovering(tx: &mut Tx<'_>, player: &str) -> Work<Result<pools::Hp, Refusal>> {
-    let Some(hp) = pools::hp(tx, player)? else {
+fn assert_not_recovering(tx: &mut Tx<'_>, player: &str) -> Work<Result<(), Refusal>> {
+    let Some(p) = pools::load(tx, player)? else {
         return Ok(Err(api::refusal(404, "NOT_FOUND", "Player not found")));
     };
-    if hp.recovering {
+    if p.is_recovering {
         return Ok(Err(api::refusal(400, "IS_RECOVERING", "Cannot perform action while recovering")));
     }
-    Ok(Ok(hp))
+    Ok(Ok(()))
 }
 
 fn assert_in_town(tx: &mut Tx<'_>, player: &str) -> Work<Result<(), Refusal>> {
@@ -353,6 +353,15 @@ mod tests {
         assert_eq!(rules::decay(0, 0), 1);
         assert_eq!(rules::decay(0, u32::MAX), 5);
         assert_eq!(rules::decay(4, u32::MAX), 1);
+    }
+
+    #[test]
+    fn a_shield_says_what_it_gives() {
+        for (stats, told) in [(r#"{"accuracy":14,"magicDefence":8,"armor":5,"health":12}"#, "Accuracy +14, Armor +5, Magic Defence +8, Health +12"),
+            (r#"{"health":5,"armor":3,"accuracy":8,"dodge":0,"critChance":0.02}"#, "Accuracy +8, Armor +3, Health +5"), ("{}", "")]
+        {
+            assert_eq!(vex::worth(stats).unwrap(), told);
+        }
     }
 
     #[test]

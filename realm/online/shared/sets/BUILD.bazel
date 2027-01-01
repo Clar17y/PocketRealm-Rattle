@@ -2,10 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlinesets",
-    deps = [
-        "//realm/wilds:wilds",
-        "@rattle//library/std",
-    ],
+    deps = ["@rattle//library/std"],
 )
 
 rattle_test(

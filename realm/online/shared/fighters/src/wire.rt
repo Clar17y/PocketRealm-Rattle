@@ -158,11 +158,13 @@ pub fn map_log(entries: &[Json]) -> Work<Vec<Json>> {
             (a, "combatantAStaminaAfter", "combatantAManaAfter")
         } else { (b, "combatantBStaminaAfter", "combatantBManaAfter") };
         let action = id.and_then(|id| rotations::action(rotations::lookup(id)));
+        // A second hit belongs to the action of the line before, which has paid for both.
+        let again = matches!(entry.get("doubleHit"), Some(Json::Flag(true)));
         // A stored log already has mapped keys. Overwrite them in place as the original does.
         if let Json::Object(fields) = &mut mapped {
             fields.retain(|(k, v)| match k.as_str() {
                 "actionId" => id.is_some(),
-                "staminaCost" | "manaCost" => action.is_some(),
+                "staminaCost" | "manaCost" => action.is_some() && !again,
                 "staminaAfter" => entry.get(stamina).is_some(),
                 "manaAfter" => entry.get(mana).is_some(),
                 "actionName" | "wasExhausted" | "interactionResult" => !matches!(v, Json::Null),
@@ -173,12 +175,16 @@ pub fn map_log(entries: &[Json]) -> Work<Vec<Json>> {
             put(&mut mapped, "actionId", id.into());
         }
         // The moves of monsters are not among the actions. Their name is already there.
-        if let (Some(action), None) = (action, text(entry, "actionName")) {
-            put(&mut mapped, "actionName", action.name.into());
+        if let Some(action) = action {
+            if again {
+                put(&mut mapped, "actionName", format!("{} (double hit)", action.name).into());
+            } else if text(entry, "actionName").is_none() {
+                put(&mut mapped, "actionName", action.name.into());
+            }
         }
         if let Some(n) = entry.get(stamina) { put(&mut mapped, "staminaAfter", n.clone()); }
         if let Some(n) = entry.get(mana) { put(&mut mapped, "manaAfter", n.clone()); }
-        if let Some(action) = action {
+        if let Some(action) = action.filter(|_| !again) {
             put(&mut mapped, "staminaCost", action.stamina.into());
             put(&mut mapped, "manaCost", action.mana.into());
         }

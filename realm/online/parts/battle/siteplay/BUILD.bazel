@@ -1,13 +1,17 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 # Keep the room rules, tests and proofs together. Only this build accepts a saved enemy from the server, knows the
-# potions that an older world keeps and lets enemies announce their strong attacks.
+# potions that an older world keeps, lets enemies announce their strong attacks, and has what Speed, Spirit and a dodged
+# special give.
 genrule(
     name = "sources",
     srcs = [
         "announced.rt",
         "announced.sed",
         "configure.rt",
+        "edge.rt",
+        "edge.sed",
+        "edge_tests.rt",
         "//realm/online/shared/hand:bottles.sed",
         "//realm/siteplay:siteplay_files",
     ],
@@ -25,19 +29,22 @@ genrule(
             sed -f $(location //realm/online/shared/hand:bottles.sed) -f $(location announced.sed) \\
                 -e 's/tactics::/onlinetactics::/g' \\
                 -e 's/pub struct Tick {/pub struct Tick { pub skill: u32,/;s/Tick { foe, name:/Tick { foe, skill: a.skill, name:/' \\
-                "realm/siteplay/$${file#$(RULEDIR)/}" > "$$file"
+                "realm/siteplay/$${file#$(RULEDIR)/}" | sed -f $(location edge.sed) > "$$file"
         done
         grep -Fq 'Tick { foe, skill: a.skill, name:' $(location src/round.rt)
         grep -Fq 'index != data::NO_POTION {' $(location src/round.rt)
         for call in 'pub start: Option<u32>,' 'start: None, accuracy:' 'match super::phase(foe.role, at) {' 'hindrance(&foe.effects).is_some(), f.hp)' \\
-            '= hindrance(&foe.effects).unwrap_or(' 'let spell = is_spell(foe, kind);' 'if is_plain(kind) {' '= force(kind, foe.role);' \\
-            'announces(foe, kind) {'; do
+            '= hindrance(&foe.effects).unwrap_or(' 'let spell = is_spell(foe, kind);' '= force(kind, foe.role);' 'announces(foe, kind) {' \\
+            '    glancing: F,' 'double: fp(0), glancing: fp(1)' 'twice(foe, &f.hero, &swing, strike, f.seed);' \\
+            'if is_plain(kind) || f.hero.glancing < fp(1) {' 'else if is_plain(kind) { 2 } else { 4 };' \\
+            'if reply.result != 2 {' 'onlinestats::glancing(reply.damage, f.hero.glancing);'; do
             grep -Fq "$$call" $(location src/round.rt)
         done
         grep -Fq 'ATTACK | LIGHT => ' $(location src/data.rt)
         grep -Fq 'STAGGERED => "Staggered",' $(location src/data.rt)
         grep -Fq 'first, hero, made, open,' $(location src/lib.rt)
-        cat $(location configure.rt) $(location announced.rt) >> $(location src/round.rt)
+        cat $(location configure.rt) $(location announced.rt) $(location edge.rt) >> $(location src/round.rt)
+        cat $(location edge_tests.rt) >> $(location src/tests.rt)
     """,
 )
 
@@ -62,6 +69,7 @@ rattle_library(
         "//realm/dens:dens",
         "//realm/online/shared/hand/tactics:onlinetactics",
         "//realm/online/shared/plans:onlineplans",
+        "//realm/online/shared/stats:onlinestats",
         "//realm/outfit:outfit",
         "//realm/roster:roster",
         "//realm/rotations:rotations",

@@ -1,0 +1,66 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The rounds of //realm/bossfight, built once more for a boss whose strength the shared numbers decide and for what Speed
+# and Spirit give.
+genrule(
+    name = "sources",
+    srcs = [
+        "edge.rt",
+        "edge.sed",
+        "edge_tests.rt",
+        "//realm/bossfight:bossfight_files",
+    ],
+    outs = [
+        "proofs/Lib.antt",
+        "specs/Lib.antt",
+        "src/lib.rt",
+        "src/tests.rt",
+    ],
+    cmd = """
+        for file in $(OUTS); do
+            sed -f $(location edge.sed) "realm/bossfight/$${file#$(RULEDIR)/}" > "$$file"
+        done
+        for call in '    double: F,' 'double: fp(0), slots,' 'fury: Fury, party: ' 'twice(m.fighter.double, attack, strike(attack, seed));' \\
+            'evaded(fury, foe.accuracy, ' 'blow(fury.low, fury.high, ' 'let limit = fp(MOST);' 'now.hp <= MOST '; do
+            grep -Fq "$$call" $(location src/lib.rt)
+        done
+        cat $(location edge.rt) >> $(location src/lib.rt)
+        cat $(location edge_tests.rt) >> $(location src/tests.rt)
+    """,
+)
+
+rattle_library(
+    name = "bossfight",
+    root = "src/lib.rt",
+    srcs = [
+        "src/lib.rt",
+        "src/tests.rt",
+    ],
+    proofs = ["proofs/Lib.antt"],
+    specs = ["specs/Lib.antt"],
+    deps = [
+        "//actions:actions",
+        "//curves:curves",
+        "//damage:damage",
+        "//power:power",
+        "//realm/attributes:attributes",
+        "//realm/online/shared/stats:onlinestats",
+        "//realm/outfit:outfit",
+        "//realm/roster:roster",
+        "//realm/rotations:rotations",
+        "//realm/styles:styles",
+        "//realm/tactics:tactics",
+        "//realm/talents:talents",
+        "//realm/wilds:wilds",
+        "//resources:resources",
+        "//support:support",
+        "//threat:threat",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "bossfight_test",
+    size = "small",
+    crate = ":bossfight",
+)

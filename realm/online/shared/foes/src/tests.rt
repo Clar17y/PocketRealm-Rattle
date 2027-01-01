@@ -8,7 +8,7 @@ fn journey_journal() {
     let prefix = prefixes::roll(wilds::draw(seed));
     let mut worn = [0u32; 12];
     *worn.get_mut(1).unwrap() = 136;
-    let stats = onlinegrowth::normalize(&object! {}).unwrap();
+    let (stats, _) = onlinegrowth::normalize(&object! {}).unwrap();
     let mouse = roster::mob(1).unwrap();
     let battle = tactics::hunt_detail(&stats, 84, 91, 53, 1, 0, &worn, styles::PLAIN, mouse, prefix,
         0, 0, seed, &[rotations::plain(0)], &talents::EMPTY, &[0; 17], tactics::alone(), true).unwrap();
@@ -26,7 +26,7 @@ fn journey_journal() {
 
 #[test]
 fn an_announced_attack_stands_in_the_log_before_it_comes() {
-    let (stats, wolf) = (onlinegrowth::normalize(&object! {}).unwrap(), roster::mob(13).unwrap());
+    let ((stats, _), wolf) = (onlinegrowth::normalize(&object! {}).unwrap(), roster::mob(13).unwrap());
     let counter = onlineplans::Reaction {
         slot: rotations::Slot { condition: onlineplans::PHYSICAL_ANNOUNCED, threshold: 1, ..rotations::plain(4) }, aim: onlineplans::WEAKEST,
     };
@@ -46,6 +46,37 @@ fn an_announced_attack_stands_in_the_log_before_it_comes() {
     let lost = log.iter().find(|row| text(row, "actionId").ok() == Some("staggered")).unwrap();
     assert_eq!(["action", "actionName", "forcedActionReason", "message", "interactionResult"].map(|key| text(lost, key).unwrap()),
         ["defend", "Staggered", "staggered", "Dire Wolf is staggered and loses a move!", "normal"]);
+}
+
+#[test]
+fn a_second_hit_has_its_own_line() {
+    let (stats, _) = onlinegrowth::normalize(&object! {}).unwrap();
+    let edge = onlinestats::Edge { double: core::num::MaybeNan::new(1.0), ..onlinestats::plain() };
+    let might = tactics::Might { edge, ..tactics::alone() };
+    let mut seen = 0;
+    for seed in 0..40 {
+        // A Forest Wolf with enough health for a second hit.
+        let wolf = roster::Mob { hp: 60, ..roster::mob(2).unwrap() };
+        let battle = tactics::hunt_detail(&stats, 84, 91, 53, 1, 0, &[0; 12], styles::PLAIN, wolf, 0,
+            0, 0, seed, &[rotations::plain(0)], &talents::EMPTY, &[0; 17], might, true).unwrap();
+        let log = render(&battle, "Hero", "Wolf", &[], false).unwrap();
+        for (i, row) in log.iter().enumerate().filter(|(_, row)| row.get("doubleHit").is_some()) {
+            let first = log.get(i - 1).unwrap();
+            let damage = |row: &Json| match row.get("damage") { Some(Json::Number(n)) => *n, _ => panic!("no damage") };
+            assert!(damage(first) >= 1.0);
+            let critical = if row.get("critMultiplier").is_some() { " CRITICAL HIT!" } else { "" };
+            assert_eq!(text(row, "message").unwrap(), format!("Hero hits Wolf again for {} damage!{critical}", damage(row)));
+            assert_eq!(text(row, "actionName").unwrap(), "Light Attack (double hit)");
+            assert_eq!(text(row, "combatantAAction").unwrap(), "light_attack");
+            for key in ["roll", "hitChance", "hitRollValue", "attackerHitScore", "defenderAvoidScore", "accuracyModifier",
+                "targetDodge", "targetEvasion", "staminaCost", "manaCost", "effectsApplied"] { assert!(row.get(key).is_none(), "{key}"); }
+            for key in ["rawDamage", "isCritical", "targetDefence", "armorReduction", "wasExhausted", "interactionResult", "staminaAfter"] {
+                assert!(row.get(key).is_some(), "{key}");
+            }
+            seen += 1;
+        }
+    }
+    assert!(seen > 40);
 }
 
 #[test]

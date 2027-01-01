@@ -24,7 +24,7 @@ one audit entry, including when the grant adds to an existing stack.
   gold. A paid repair takes one draw per damaged piece and uses `kit::decay`. A new maximum of zero destroys the piece
   and clears its slot. The single repair applies the guild reduction. Both repairs debit the quoted price directly.
   Neither pays tax, changes guild contributions nor renews membership activity.
-- Vex uses the six kernel offers, prices and listing rules. It matches targets against actual templates and resolves
+- Vex uses the six kernel offers, prices and listing rules. What its two shields give comes from their rows. It matches targets against actual templates and resolves
   seasonal templates before permanent templates. Purchases check targets and duplicate augments where applicable,
   then gold and ingredients. Listings report shortages of gold or ingredients before target problems.
   Gold, consumption, creation or transformation, reinforcement and stones use the same transaction.
@@ -37,9 +37,9 @@ The activity lockout runs first. Stale site cleanup survives subsequent domain r
 forging. Over-encumbrance blocks crafting. All five actions check the current facility. Wrong fields are handled by the app.
 
 - Craft checks skill, recipe level, discovery, materials and output space before spending. The capacity check precedes
-  freeing any input slot. Stacked results merge in the backpack. Independent pieces roll in order against the template
-  from the database. The `craft` kernel consumes the initial critical roll and any discarded pair, then rolls the stored
-  bonus. Only reported draws advance the request stream. A crafting scroll loses one use per action.
+  freeing any input slot. Stacked results merge in the backpack. Independent pieces roll in order. The `craft` kernel
+  decides the rarity of each from one draw, and `onlinebag::bonus` rolls its [bonuses](../../GEAR.md) from the template in the
+  database. A crafting scroll loses one use per action.
 - Equipment rolls and their XP use the guild bonuses from before tax. A stack first needs the bonuses
   for XP after tax. A returning member qualifies if the treasury has room for at least one turn
   of the craft's tax when the worker estimates the bonus. Another payment can fill it before settlement.
@@ -49,7 +49,8 @@ forging. Over-encumbrance blocks crafting. All five actions check the current fa
   The guild receives two XP per crafted unit. Contract counts retain the order of quest events.
 - A forge sacrifice is distinct, owned, unequipped, unstacked and of equal rarity. Upgrades require the same type.
   Rerolls require the same template. An upgrade spends luck even on failure. Protection preserves the target and loses
-  one charge only on failure. A success adds one roll to the old stats. A reroll replaces all bonus stats.
+  one charge only on failure. A success adds one bonus, if possible of a stat that the piece has no bonus for. A reroll replaces all
+  bonus stats.
 - Salvage skips ineligible pieces in a batch. A single request reports the first invalid condition. Refunds use 60%
   rounded down per ingredient, or one of the largest ingredient if all would round to zero. A batch aggregates the
   refunds by template and destination and spends once. Each refund returns to the storage location of its input.
@@ -60,8 +61,7 @@ forging. Over-encumbrance blocks crafting. All five actions check the current fa
 
 ## Checks and comparison boundaries
 
-`src/rules.rt` bounds the ten crafting stats at one million each and specifies repair prices and decay bounds.
-The cap applies only to the roll. Template reads, SQL ordering, messages and the contents of
+`src/rules.rt` specifies repair prices and decay bounds. Template reads, SQL ordering, messages and the contents of
 transactional responses are checked with the database trials and the reference replay. The proofs do not establish
 equivalence of SQL or JSON to the original server.
 

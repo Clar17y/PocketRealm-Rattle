@@ -1,6 +1,16 @@
-//! Projection only. A capped view never implies a database update.
+//! Projection only. A capped view never implies a database update. What the shared numbers change is passed in. At the
+//! original's numbers every pool and every rest is the one of `resources`.
 
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
 use onlinegrowth::elapsed;
+use resources::{Pool, Rest};
+
+type F = MaybeNan<f64>;
+
+/// What comes back in a turn of rest, and in a second.
+#[derive(Clone, Copy)]
+pub struct Rates { pub turn: MaybeNan<f64>, pub second: MaybeNan<f64> }
 
 #[total]
 fn projected(stored: u32, cap: u32) -> u32
@@ -10,32 +20,63 @@ fn projected(stored: u32, cap: u32) -> u32
     if stored > cap { cap } else { stored }
 }
 
+/// What is there now. A whole point comes back once its time is over.
 #[total]
-pub fn hp(vitality: u32, gear: u32, stored: u32, age: u64, down: bool) -> Option<resources::Pool> {
-    if vitality > 160 || gear > 65535 { return None; }
-    let cap = 100 + 5 * vitality + gear;
-    let value = projected(stored, cap);
-    Some(resources::read_at_level(0, vitality, gear, value, elapsed(age), if down { 1 } else { 0 }))
+fn regained(stored: u32, cap: u32, age: u64, rate: F) -> u32
+    ensures bounded { result ≤ cap }
+{
+    let passed: F = FloatCast::cast(elapsed(age));
+    let second: F = FloatCast::cast(1000u32);
+    let gain: u32 = FloatCast::cast(passed / second * rate);
+    projected(projected(stored, cap).saturating_add(gain), cap)
+}
+
+/// Without rates of their own health comes back by Vitality.
+#[total]
+pub fn hp(vitality: u32, gear: u32, maximum: u32, rates: Option<Rates>, stored: u32, age: u64, down: bool) -> Option<Pool> {
+    if vitality > 160 || gear > 65535 || maximum == 0 || maximum > 1_000_000 { return None; }
+    let original = resources::read_at_level(0, vitality, gear, 0, 0, 0);
+    let rates = match rates { Some(own) => own, None => Rates { turn: original.per_turn, second: original.passive } };
+    let current = if down { projected(stored, maximum) } else { regained(stored, maximum, age, rates.second) };
+    Some(Pool {
+        level: vitality, maximum, passive: rates.second, combat: original.combat, per_turn: rates.turn, current,
+        recovery_cost: maximum, exit_hp: maximum / 4,
+    })
+}
+
+/// A pool with more room, of which more comes back in each round and turn.
+#[total]
+fn raised(original: Pool, more: u32, faster: F, stored: u32, age: u64) -> Pool {
+    let maximum = original.maximum.saturating_add(more);
+    Pool {
+        level: original.level, maximum, passive: original.passive, combat: original.combat + faster,
+        per_turn: original.per_turn + faster, current: regained(stored, maximum, age, original.passive),
+        recovery_cost: original.recovery_cost, exit_hp: original.exit_hp,
+    }
 }
 
 #[total]
-pub fn energy(melee: u32, ranged: u32, evasion: u32, magic: u32, stamina: u32, mana: u32, s_age: u64, m_age: u64)
-    -> Option<(resources::Pool, resources::Pool)>
+pub fn energy(melee: u32, ranged: u32, evasion: u32, magic: u32, more: u32, faster: MaybeNan<f64>,
+    stamina: u32, mana: u32, s_age: u64, m_age: u64) -> Option<(Pool, Pool)>
 {
     if melee == 0 || melee > 100 || ranged == 0 || ranged > 100
         || evasion == 0 || evasion > 100 || magic == 0 || magic > 100 { return None; }
     let level = (melee + ranged + evasion) / 3;
-    let s_cap = 100 + 3 * level;
-    let m_cap = 50 + 3 * magic;
-    let s = projected(stamina, s_cap);
-    let m = projected(mana, m_cap);
-    Some((resources::read_at_level(1, level, 0, s, elapsed(s_age), 0),
-        resources::read_at_level(2, magic, 0, m, elapsed(m_age), 0)))
+    Some((raised(resources::read_at_level(1, level, 0, 0, 0, 0), more, faster, stamina, s_age),
+        raised(resources::read_at_level(2, magic, 0, 0, 0, 0), more, faster, mana, m_age)))
 }
 
+/// A rest heals whole points, except the health of the original.
 #[total]
-pub fn heal(kind: u32, level: u32, max: u32, current: u32, turns: u32) -> Option<resources::Rest> {
-    if kind > 2 || level > 160 || (kind > 0 && level > 100)
-        || max == 0 || max > 1_000_000 || current > max || turns > 95_042 { return None; }
-    Some(resources::rest_at_level(kind, level, max, current, turns))
+pub fn heal(rate: MaybeNan<f64>, max: u32, current: u32, turns: u32, whole: bool) -> Option<Rest> {
+    if max == 0 || max > 1_000_000 || current > max || turns > 95_042 { return None; }
+    let missing: F = FloatCast::cast(max.saturating_sub(current));
+    let planned: F = FloatCast::cast(turns);
+    let before: F = FloatCast::cast(current);
+    let most: F = FloatCast::cast(max);
+    let exact = missing.min(rate * planned);
+    let credit = if whole { exact.floor() } else { exact };
+    let needed: u32 = FloatCast::cast((credit / rate).ceil());
+    let least: u32 = if turns > 0 { 1 } else { 0 };
+    Some(Rest { used: needed.max(least), credit, restored: (before + credit).min(most) })
 }

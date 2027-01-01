@@ -25,9 +25,8 @@ somebody is still looking at it. For a database that no later original migrates,
 Never use that file where the migration still has to run. A table that an earlier version of the file made has no rows for newer keys.
 Servers then use the original's numbers for them, and `online check` names the keys. [One command](HOSTING.md#from-a-version-with-the-shared-numbers) adds the missing rows, so that somebody can change them.
 
-A server only reads the table. Its role needs `SELECT` on it, or every action that uses one of these numbers fails: exploring,
-roads, fights, gathering, sparring, the Arena, world bosses, raids, putting gear on and the
-[Attribute Reset Scroll](#gear-that-asks-for-an-attribute). Whoever changes the
+A server only reads the table. Its role needs `SELECT` on it, or nearly every action fails. Even the page of a character shows
+a maximum health that [depends on it](#what-attributes-give). Whoever changes the
 [rows that servers keep](#rows-that-servers-keep) also needs `UPDATE` for the triggers. That is a person with SQL,
 but also a server when an administrator creates a season.
 
@@ -59,12 +58,27 @@ but also a server when an administrator creates a season.
 | `PVP_CONSTANTS.CHALLENGE_TURN_COST` | 500 | 1 | 10000 | yes | Turns for a fight in the Arena |
 | `PVP_CONSTANTS.REVENGE_TURN_COST` | 250 | 1 | 10000 | yes | Turns for a fight in the Arena that is a revenge |
 | `PVP_CONSTANTS.K_FACTOR` | 32 | 0 | 100 | yes | The most points that one fight can move a rating, see [The rating of the Arena](#the-rating-of-the-arena) |
+| `HP_CONSTANTS.HP_PER_VITALITY` | 5 | 0 | 20 | yes | Maximum health for each point of Vitality, see [What attributes give](#what-attributes-give) |
+| `HP_CONSTANTS.HP_PER_LEVEL` | 0 | 0 | 20 | yes | The same for each level of the character |
+| `HP_CONSTANTS.REST_HEAL_SHARE` | 0 | 0 | 1 | no | Share of the maximum health that a turn of rest brings back |
+| `CHARACTER_CONSTANTS.CRIT_CHANCE_PER_LUCK` | 0 | 0 | 0.05 | no | Chance of a critical hit for each point of Luck |
+| `CHARACTER_CONSTANTS.PROFESSION_LUCK_PER_LUCK` | 0 | 0 | 1 | no | How much a point of Luck counts in the workshop and for gathering |
+| `COMBAT_CONSTANTS.GLANCING_BLOW_DAMAGE` | 1 | 0 | 1 | no | What a dodge leaves of an attack that always hits, see [Glancing blows](#glancing-blows) |
+| `WORLD_EVENT_CONSTANTS.BOSS_ATTACKS_CAN_MISS` | 0 | 0 | 1 | yes | 1 if players can dodge a world boss |
+| `WORLD_EVENT_CONSTANTS.BOSS_DAMAGE_MULTIPLIER` | 1 | 0 | 10 | no | The damage of a world boss is multiplied by this |
+| `CHARACTER_CONSTANTS.STAMINA_AND_MANA_PER_SPIRIT` | 0 | 0 | 20 | yes | Maximum stamina and maximum mana for each point of Spirit |
+| `CHARACTER_CONSTANTS.REGEN_PER_SPIRIT` | 0 | 0 | 2 | no | Stamina and mana that a point of Spirit brings back in a round and for a turn of rest |
+| `CHARACTER_CONSTANTS.DOUBLE_HIT_CHANCE_PER_SPEED` | 0 | 0 | 0.05 | no | Chance for each point of Speed that a hit lands twice |
+| `CHARACTER_CONSTANTS.INITIATIVE_PER_SPEED` | 0 | 0 | 2 | no | Initiative for each point of Speed |
+| `CHARACTER_CONSTANTS.FIND_BONUS_PER_PERCEPTION` | 0 | 0 | 1 | no | How much more often somebody finds something for each point of Perception |
+| `CHARACTER_CONSTANTS.MAX_FIND_BONUS` | 0.6 | 0 | 1 | no | The most that Perception can add to that |
 | `STATIC_DATA_REVISION` | 0 | 0 | 9007199254740991 | yes | Not a number of the game, see [Rows that servers keep](#rows-that-servers-keep) |
 
 A key is the place of the number in the original's `gameConstants.ts`. The last part of a raid's level is the tier, counted from 1.
 The pinned original has no `EQUIPMENT_CONSTANTS`. It asks for no attribute, and that is what 0 means.
 It has no `EXPEDITION_SET_CONSTANTS` either. It shows these percentages in its raid shop, but nobody could buy a piece.
 And it has no scenes on the road, so their two chances are 0.
+Of the 14 numbers for attributes it only has the health for a point of Vitality. The others have the values with which nothing changes.
 Bots for testing a raid are five levels above the required level, and nobody is above level 100. So the level ends at 95.
 
 The [balanced version](../../online/balance/README.md) shows what the table is good for. It changes four of these numbers and many rows of gear,
@@ -78,23 +92,62 @@ monsters and loot, and another file takes everything back.
 4. Read before the first action. After that no action may begin with a reading that is older than ten seconds. If a reading fails, keep the last one and try again within ten seconds. A server with several threads or processes may do this in each of them. Its [answer for the website](#the-answer-for-the-website) can then show a new number up to ten seconds before all its actions use it.
 5. An action uses one reading from its beginning to its end.
 
-With the numbers of the original in the table the game is exactly the original's, apart from raids. There the
-[raid sets](#bonuses-of-a-raid-set) give the bonuses that the original only promises, and a member's maximum health follows
-the gear of each room.
+With the numbers of the original in the table the game is exactly the original's, apart from raids and from the
+[bonuses that gear gets with its rarity](GEAR.md). In raids the [sets](#bonuses-of-a-raid-set) give the bonuses that the original
+only promises, and a member's maximum health follows the gear of each room.
 
 ## What has already begun
 
 - A journey is one action, and so is an exploration. All its turns have the same chances.
 - Whoever signed up to a raid or a round of a world boss has paid, and nothing is paid again. The automatic sign-up for the next
   round of a boss costs what the table says when the round before it is resolved, the same for everybody.
-- A room of an encounter site that a player fights by hand keeps the price of its start.
+- A room of an encounter site that a player fights by hand keeps the price of its start and what the attributes of the hero gave then.
+  Only a [glancing blow](#glancing-blows) differs: the Rattle server keeps its share from the start too, and a TypeScript server reads it for each round.
+- A round against a world boss is resolved with the numbers of that moment. Stamina and mana are those of the sign-up.
 - The level counts when a player signs up. Whoever is on the list stays there.
 - An attribute counts when a player puts a piece on. What somebody wears stays on, except after an
   [Attribute Reset Scroll](#gear-that-asks-for-an-attribute).
-- A room of a raid keeps the pieces and the bonuses that every member had when its first round began. The server that played this round
+- A room of a raid keeps the pieces, the bonuses and the attributes that every member had when its first round began. The server that played this round
   remembers them for two hours. A round after that time counts what is worn and what the table says at that moment. So does a round at
   a [server of another kind](SHARED.md#what-others-keep-in-redis) or after an update to a server that knows more about the fight.
 - The rooms of a raid are made when it is launched, and again after a lost attempt. The monsters in them keep their health and strength until then. A monster that is called during a fight has the strength of that moment.
+
+## What attributes give
+
+In the original a point of Vitality is worth more than a point of anything else, and Luck does nothing in a fight. Fourteen numbers
+can change that. They also open three attributes that the original does not know: Spirit, Speed and Perception.
+
+| What | Rule |
+| --- | --- |
+| Maximum health | 100 + level × `HP_PER_LEVEL` + Vitality × `HP_PER_VITALITY` + health of the gear |
+| Health for a turn of rest | Maximum health × `REST_HEAL_SHARE`, or as in the original if that number is 0 |
+| Health for each second | A fifth of a turn of rest, or as in the original if that number is 0 |
+| Chance of a critical hit | (Luck + Luck of the gear) × `CRIT_CHANCE_PER_LUCK` more |
+| Luck in the workshop and for gathering | Luck of the gear + Luck × `PROFESSION_LUCK_PER_LUCK` |
+| Initiative | Evasion / 10 + Speed × `INITIATIVE_PER_SPEED`, rounded down |
+| Chance that a hit lands twice | Speed × `DOUBLE_HIT_CHANCE_PER_SPEED` |
+| Maximum stamina and maximum mana | Spirit × `STAMINA_AND_MANA_PER_SPIRIT` more |
+| Stamina and mana back in each round and for a turn of rest | Spirit × `REGEN_PER_SPIRIT` more |
+| Chance of an encounter site, a resource node or a hidden cache | × (1 + Perception × `FIND_BONUS_PER_PERCEPTION`), with at most `MAX_FIND_BONUS` in place of the product |
+
+1. They count wherever the game uses such a value: on the road, in rooms, duels, raids and against world bosses, on the page of the character and for an opponent that somebody scouts. All are calculated with doubles in the order of the table.
+2. Rest: with a share above 0 it brings back whole points, rounded down. It takes as many turns as these points need, rounded up, and at least one. Stamina and mana keep their fractions, as in the original.
+3. Critical hits: the base of 5 percent and the chance that the gear gives stay as they are. Luck comes on top, in every kind of fight.
+4. At the forge and in hidden caches the Luck of a player counts fully, whatever `PROFESSION_LUCK_PER_LUCK` is. That is the original's rule. In the workshop and for gathering the Rattle server rounds a sum with a fraction down.
+5. Second hit: after each hit of a player on an enemy that still stands, one more word is drawn if the chance is above 0. If it is below the chance, damage and critical hit are drawn once more against the same armour. This hit always lands, costs nothing and leaves no effect. In a raid the chance of a [set](#bonuses-of-a-raid-set) is added, and the same word decides for both. The log has an own line for it, such as `Aimed Shot (double hit)`, without a hit roll. Monsters have no second hit.
+6. `STAMINA_AND_MANA_PER_SPIRIT` opens Spirit, `DOUBLE_HIT_CHANCE_PER_SPEED` Speed and `FIND_BONUS_PER_PERCEPTION` Perception. While such a number is 0, nobody can put a point into its attribute, and who tries gets 400 with the code `ATTRIBUTE_NOT_AVAILABLE`. Points from before stay, and an [Attribute Reset Scroll](#gear-that-asks-for-an-attribute) gives them back like all others.
+7. The three are more keys in `players.attributes`. In its answers and in the row the Rattle server names one of them if it is open or has points. The later original always names all nine.
+8. A server that only knows six attributes writes only those. The later original has a trigger on `players`, `keep_other_attributes`, that keeps the others then. In a database without it, update all servers before anybody spends a point on the three.
+
+### Glancing blows
+
+Some attacks of monsters always hit: special attacks in encounter rooms and raids, and the spells of a world boss. So dodging was worth
+nothing against the strongest attacks.
+
+1. While `GLANCING_BLOW_DAMAGE` is below 1, such an attack rolls to hit like every other one, before its damage. If the player would have dodged it, `max(1, floor(damage × GLANCING_BLOW_DAMAGE))` of the final damage is left. Its effect counts as always. At 1 nobody draws this word.
+2. The log of the target then has `glanced: true` beside `dodged: false`, and `hitChance` and `hitRollValue` as for every roll.
+3. In the original all attacks of a world boss hit. While `BOSS_ATTACKS_CAN_MISS` is 1, each of them rolls once for each target, before its damage and with the curve of a fight against a boss. Its blows can be dodged. Weaken and Arcane Storm only glance.
+4. Both ends of a boss's damage are multiplied by `BOSS_DAMAGE_MULTIPLIER` and rounded when a round begins.
 
 ## Gear that asks for an attribute
 
@@ -130,7 +183,7 @@ The raid shop of the original promises a bonus for two and for four pieces of a 
 4. Critical hits: `percent / 100` is added to the chance that the worn gear gives.
 5. Mana: whoever gets `r` back in each round without the bonus gets `r + (r × percent) / 100`. `r` can have a fraction, so every server calculates this with doubles and in this order. Then all of them get the same, and 0 percent changes nothing. After a round of the timer mana is stored in whole points, rounded down, as in the original. There the bonus is usually 1 or 2 points.
 6. Counter: somebody with four pieces of Vanguard who uses Counter gets the threat and the two rounds of a Taunt, at the same moment as Taunt. A Counter in place of a refused potion comes too late for this, and so does a Taunt in the original.
-7. Second hit: a hit of somebody with four pieces of Sharpshooter can land twice on an enemy that still stands after it. For each such enemy one more word is drawn, after the whole attack on it. If it is below `percent / 100`, damage and critical hit are drawn once more, against the same armour as before. It always lands, and it leaves no second effect. At 0 percent nobody draws this word.
+7. Second hit: a hit of somebody with four pieces of Sharpshooter can land twice on an enemy that still stands after it. For each such enemy one more word is drawn, after the whole attack on it. If it is below `percent / 100`, damage and critical hit are drawn once more, against the same armour as before. It always lands, and it leaves no second effect. At 0 percent nobody draws this word. [Speed](#what-attributes-give) adds its own chance to this one, so there is never more than one second hit.
 8. Splash: Minor Heal and Heal Ally of somebody with four pieces of Arcanist also reach a second member. It is the one with the least health among all who stand and miss some, except the one who was just healed. The healer can be this member. Of two with the same health the first at sign-up gets it. It restores `floor(heal × percent / 100)`, or less if less is missing, where `heal` is what the spell restores without a limit. It counts as healing and as threat of the healer. A heal in place of a refused potion only reaches the healer, as in the original, so it has no splash.
 9. The log of a round has an own line for a second hit and for a splash. They are named after the action, such as `Aimed Shot (double hit)` and `Heal Ally (splash)`. The line of a second hit has no hit roll, because there was none, and no costs.
 10. The shop writes the percentages of the table into the original's texts, such as `+10% max HP`.
@@ -142,11 +195,11 @@ The four numbers are chances for one turn. A server first multiplies them with w
 | Find | Chance on a turn |
 | --- | --- |
 | Ambush | `AMBUSH_CHANCE_PER_TURN` × `spawn` |
-| Encounter site | `ENCOUNTER_SITE_CHANCE_PER_TURN` × `spawn` × 1/3 for a prospector |
-| Resource node | `RESOURCE_NODE_CHANCE` × 3 for a prospector |
-| Hidden cache | `HIDDEN_CACHE_CHANCE` × 1.1 for a Champion |
+| Encounter site | `ENCOUNTER_SITE_CHANCE_PER_TURN` × `spawn` × 1/3 for a prospector × `finding` |
+| Resource node | `RESOURCE_NODE_CHANCE` × 3 for a prospector × `finding` |
+| Hidden cache | `HIDDEN_CACHE_CHANCE` × 1.1 for a Champion × `finding` |
 
-1. `spawn` comes from the world events in the zone and is 1 without one. On the trail of a monster family it is multiplied with 0.75. A prospector looks for a certain resource. The factors are the original's and stay in the programs.
+1. `spawn` comes from the world events in the zone and is 1 without one. On the trail of a monster family it is multiplied with 0.75. A prospector looks for a certain resource. The factors are the original's and stay in the programs. `finding` is what [Perception](#what-attributes-give) gives, and 1 without it.
 2. The products are doubles, multiplied from left to right. Something is found if the draw is below its chance.
 3. Every turn draws for all four, in this order, also at a chance of 0. A turn can find several things.
 4. The way out of a zone and the start of a world event have chances of their own. They stay as they are.
@@ -246,14 +299,17 @@ If the server has no such answer, the website shows its own.
 - The scene [`numbers`](../../online/together/scenarios/numbers.mjs) changes the table and the rows while two servers play, for every pair of the Rattle server and a later original. The [laboratory](../../online/together/README.md) has the results.
 - The scene [`sets`](../../online/together/scenarios/sets.mjs) does the same with the bonuses of the raid sets, and [`costs`](../../online/together/scenarios/costs.mjs)
   with prices, the K-factor and the chances of exploring, also for a room and a boss that have already begun.
-- The later original recorded [a whole raid in raid sets, and everything that costs turns at other prices](../../online/reference/later/README.md). The Rattle
-  server plays both again. Only three duels differ there, because its answer also says what the opponent wears.
+- The later original recorded [a whole raid in raid sets, everything that costs turns at other prices, and what the nine attributes
+  give](../../online/reference/later/README.md). The Rattle server plays these games again. Only seven duels differ there, because its
+  answer also says what the opponent wears.
 - The two chances of a scene have [checks of their own](ROADS.md#how-it-is-checked).
 - [raid_sets.py](trial/raid_sets.py) fights raids with other percentages, half a set, broken gear and gear that comes off or goes on during a raid.
 - [shared_numbers.py](trial/shared_numbers.py) plays roads, sign-ups, raids and gear on the Rattle server alone: without the table, with each limit, with forbidden and missing values, and with other rows in the middle of a raid.
 - [shared_costs.py](trial/shared_costs.py) tries each price with one turn too few and with some to spare, also the lowest and the highest one. It changes prices between two actions
   and in the middle of a room and a boss, and works out all finds of thirteen trips from their dice.
-- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value of the numbers that they concern: a road has exactly the ambushes of its dice, its chance, the levels and the points stay within their limits, and the price of gathering during an event and the points of a fight follow their rules. The chances of exploring and the number of gathering actions are tested and not proved. Tests also compare the exact chances, levels and points. The parts of a number for the raid sets and the draw for a second hit have [proofs](shared/sets/CONTRACT.md) too.
+- [attributes.py](trial/attributes.py) changes the numbers for attributes between two actions and works out what each of them must give then: for health and rest, stamina and mana,
+  trips, mining and the workshop, in every kind of fight, in a raid and against world bosses.
+- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value of the numbers that they concern: a road has exactly the ambushes of its dice, its chance, the levels and the points stay within their limits, and the price of gathering during an event and the points of a fight follow their rules. The chances of exploring and the number of gathering actions are tested and not proved. Tests also compare the exact chances, levels and points. The parts of a number for the [raid sets](shared/sets/CONTRACT.md), the draw for a second hit and what a [glancing blow](shared/stats/CONTRACT.md) leaves have proofs too. The other rules for attributes are tested.
 
 ## What this does not do
 

@@ -68,6 +68,20 @@ pub(super) fn potions(all: &[u32; 17]) -> Vec<u32> {
     all.iter().take(if older { 17 } else { 14 }).copied().collect()
 }
 
+/// What the later attributes of a hero give, and what a dodge leaves of a blow that always hits.
+pub(super) fn gifts(prep: &fighters::Prepared) -> Json {
+    let edge = prep.edge();
+    object! { "pool": edge.pool, "regen": real(edge.regen), "double": real(edge.double), "glancing": prep.rules.glancing }
+}
+
+// A room from before these rules keeps the ones that it began with.
+fn gifted(base: &Json) -> Work<(onlinestats::Edge, MaybeNan<f64>)> {
+    let Some(gifts) = base.get("edge") else { return Ok((onlinestats::plain(), MaybeNan::new(1.0))); };
+    let edge = onlinestats::Edge { speed: 0, double: MaybeNan::new(number(gifts, "double")?), pool: uint(gifts, "pool")?,
+        regen: MaybeNan::new(number(gifts, "regen")?) };
+    Ok((edge, MaybeNan::new(number(gifts, "glancing")?)))
+}
+
 /// What a fight remembers in which the player can pick moves. Its rounds are kept as automatic play shows them.
 /// A fight of the original has none of this.
 pub(super) struct Course {
@@ -94,8 +108,10 @@ impl Room {
         let stats = attributes::Stats { vitality, strength, dexterity, intelligence, luck, evasion };
         let [melee, ranged, magic, broken] = array(&base, "skills")?;
         let form = styles::Form { ranged, magic, broken };
-        // The pools depend on the skills alone, so they come from bare hands.
-        let bare = || siteplay::hero(&stats, 1, melee, 0, &[0; 12], styles::Form { broken: 0, ..form }).map_err(|_| Fault::BadRow);
+        let (edge, glancing) = gifted(&base)?;
+        // The pools depend on the skills and Spirit alone, so they come from bare hands.
+        let bare = || siteplay::hero(&stats, 1, melee, 0, &[0; 12], styles::Form { broken: 0, ..form })
+            .map(|hero| hero.gifted(edge, glancing)).map_err(|_| Fault::BadRow);
         let mut hero = bare()?;
         hero.stats = onlinehand::rewarded(&stats, uint(&base, "hp")?, melee, uint(&base, "mask")?, &array(&base, "worn")?, form, true)
             .map_err(|_| Fault::BadRow)?;

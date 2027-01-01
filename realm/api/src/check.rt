@@ -242,10 +242,10 @@ impl<'c, 'a> Field<'c, 'a> {
         String::new()
     }
 
-    pub fn attribute(self, names: &[&str]) -> String {
+    pub fn attribute(self, names: &[&str], later: &[&str]) -> String {
         let mut place = self;
         if let Some(Json::Text(text)) = place.value {
-            if names.contains(&text.as_str()) {
+            if names.contains(&text.as_str()) || later.contains(&text.as_str()) {
                 return text.clone();
             }
         }
@@ -264,8 +264,8 @@ impl<'c, 'a> Field<'c, 'a> {
         String::new()
     }
 
-    /// A record checks each key before its value. An empty choice list allows every key.
-    pub fn record<T: Drop>(self, names: &[&str], read: impl FnMut(Field<'_, 'a>) -> T + Drop + Unconditional) -> Vec<(String, T)> {
+    /// A record checks each key before its value. An empty choice list allows every key. No message names the later choices.
+    pub fn record<T: Drop>(self, names: &[&str], later: &[&str], read: impl FnMut(Field<'_, 'a>) -> T + Drop + Unconditional) -> Vec<(String, T)> {
         let (mut place, mut read) = (self, read);
         let mut values = Vec::new();
         let Some(Json::Object(members)) = place.value else {
@@ -274,7 +274,7 @@ impl<'c, 'a> Field<'c, 'a> {
         };
         for (_, name, item) in members_in_order(members) {
             let path = format!("{}.{name}", place.path);
-            if !names.is_empty() && !names.contains(&name.as_str()) {
+            if !names.is_empty() && !names.contains(&name.as_str()) && !later.contains(&name.as_str()) {
                 place.fields.problems.push(format!("{path}: {}", bad_choice(names, name)));
                 place.fields.is_broken = true;
             }

@@ -43,8 +43,24 @@ COSTS = {f"{group}_CONSTANTS.{name}": numbers for group, name, *numbers in (
     ("PVP", "K_FACTOR", 32, (0, 100), (-1, 32.5, 101)),
     ("EXPLORATION", "SCENE_CHANCE_PER_TURN", 0, (0.0002, 0.01), (-1e-9, 0.0100001)),
     ("EXPLORATION", "TRAVEL_SCENE_CHANCE_PER_TURN", 0, (0.0005, 0.01), (-1e-9, 0.0100001)))}
+# What the attributes are worth, in the same form.
+WORTH = {f"{group}_CONSTANTS.{name}": numbers for group, name, *numbers in (
+    ("HP", "HP_PER_VITALITY", 5, (0, 3, 20), (-1, 2.5, 21)),
+    ("HP", "HP_PER_LEVEL", 0, (1, 20), (-1, 0.5, 21)),
+    ("HP", "REST_HEAL_SHARE", 0, (0.024, 1), (-1e-9, 1.0000001)),
+    ("CHARACTER", "CRIT_CHANCE_PER_LUCK", 0, (0.015, 0.05), (-1e-9, 0.0500001)),
+    ("CHARACTER", "PROFESSION_LUCK_PER_LUCK", 0, (0.5, 1), (-1e-9, 1.0000001)),
+    ("COMBAT", "GLANCING_BLOW_DAMAGE", 1, (0, 0.5), (-1e-9, 1.0000001)),
+    ("WORLD_EVENT", "BOSS_ATTACKS_CAN_MISS", 0, (1,), (-1, 0.5, 2)),
+    ("WORLD_EVENT", "BOSS_DAMAGE_MULTIPLIER", 1, (0, 1.5, 10), (-1e-9, 10.0000001)),
+    ("CHARACTER", "STAMINA_AND_MANA_PER_SPIRIT", 0, (5, 20), (-1, 0.5, 21)),
+    ("CHARACTER", "REGEN_PER_SPIRIT", 0, (0.3, 2), (-1e-9, 2.0000001)),
+    ("CHARACTER", "DOUBLE_HIT_CHANCE_PER_SPEED", 0, (0.0125, 0.05), (-1e-9, 0.0500001)),
+    ("CHARACTER", "INITIATIVE_PER_SPEED", 0, (0.5, 2), (-1e-9, 2.0000001)),
+    ("CHARACTER", "FIND_BONUS_PER_PERCEPTION", 0, (0.03, 1), (-1e-9, 1.0000001)),
+    ("CHARACTER", "MAX_FIND_BONUS", 0.6, (0, 1), (-1e-9, 1.0000001)))}
 ORIGINAL = {CHANCE: 0.04, TIERS[0]: 10, TIERS[1]: 16, TIERS[2]: 23, ARMOR: 0, WEAPON: 0, **dict(zip(SETS, (10, 10, 15, 15, 30))),
-            **{key: usual for key, (usual, _, _) in COSTS.items()}}
+            **{key: usual for key, (usual, _, _) in (COSTS | WORTH).items()}}
 PAGE = "/api/v1/game-numbers"
 RAID = "/api/v1/expedition/"
 WOOD, TOWN = player(210), player(242)
@@ -96,7 +112,7 @@ def page(program):
             assert shown() == ORIGINAL
             for key, values in ((CHANCE, (0, 0.03, 0.15)), (TIERS[0], (1, 15, 95)), (TIERS[1], (95,)), (TIERS[2], (1,)),
                                 (ARMOR, (0.75, 1)), (WEAPON, (0.5, 1)), *((key, (0, 55, 100)) for key in SETS),
-                                *((key, allowed) for key, (_, allowed, _) in COSTS.items())):
+                                *((key, allowed) for key, (_, allowed, _) in (COSTS | WORTH).items())):
                 for value in values:
                     change(key, value)
                     assert shown() == ORIGINAL | {key: value}
@@ -107,7 +123,7 @@ def page(program):
             for key, values in ((CHANCE, (-1e-9, 0.15000001, *strange)), (TIERS[0], (0, 0.5, 10.5, 96, -10, 2**32 + 15, *strange)),
                                 (ARMOR, (-1e-9, 1.00000001, *strange)), (WEAPON, (-1e-9, 1.00000001, *strange)),
                                 *((key, (-1, 12.5, 101, 2**32 + 12, *strange)) for key in SETS),
-                                *((key, (*beyond, 2**32 + 12, *strange)) for key, (_, _, beyond) in COSTS.items())):
+                                *((key, (*beyond, 2**32 + 12, *strange)) for key, (_, _, beyond) in (COSTS | WORTH).items())):
                 for value in values:
                     change(key, value)
                     assert shown() == ORIGINAL, (key, value)

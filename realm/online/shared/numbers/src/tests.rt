@@ -82,7 +82,7 @@ fn a_road_draws_once_for_each_turn() {
 #[test]
 fn a_reading_keeps_the_original_for_everything_else() {
     let original = Numbers::default();
-    let answer = r#"{"EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN":0.04,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1":10,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.2":16,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.3":23,"EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL":0,"EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL":0,"EXPEDITION_SET_CONSTANTS.VANGUARD_MAX_HP_PERCENT":10,"EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_CRIT_CHANCE_PERCENT":10,"EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_DOUBLE_HIT_PERCENT":15,"EXPEDITION_SET_CONSTANTS.ARCANIST_MANA_REGEN_PERCENT":15,"EXPEDITION_SET_CONSTANTS.ARCANIST_HEAL_SPLASH_PERCENT":30,"EXPLORATION_CONSTANTS.AMBUSH_CHANCE_PER_TURN":0.005,"EXPLORATION_CONSTANTS.ENCOUNTER_SITE_CHANCE_PER_TURN":0.0015,"EXPLORATION_CONSTANTS.RESOURCE_NODE_CHANCE":0.0005,"EXPLORATION_CONSTANTS.HIDDEN_CACHE_CHANCE":0.0002,"COMBAT_CONSTANTS.ENCOUNTER_TURN_COST":50,"GATHERING_CONSTANTS.BASE_TURN_COST":30,"WORLD_EVENT_CONSTANTS.BOSS_SIGNUP_TURN_COST":200,"EXPEDITION_CONSTANTS.SIGNUP_TURN_COST":300,"SPAR_CONSTANTS.TURN_COST":200,"PVP_CONSTANTS.SCOUT_TURN_COST":100,"PVP_CONSTANTS.CHALLENGE_TURN_COST":500,"PVP_CONSTANTS.REVENGE_TURN_COST":250,"PVP_CONSTANTS.K_FACTOR":32,"EXPLORATION_CONSTANTS.SCENE_CHANCE_PER_TURN":0,"EXPLORATION_CONSTANTS.TRAVEL_SCENE_CHANCE_PER_TURN":0}"#;
+    let answer = r#"{"EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN":0.04,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1":10,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.2":16,"EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.3":23,"EQUIPMENT_CONSTANTS.ARMOR_ATTRIBUTE_PER_LEVEL":0,"EQUIPMENT_CONSTANTS.WEAPON_ATTRIBUTE_PER_LEVEL":0,"EXPEDITION_SET_CONSTANTS.VANGUARD_MAX_HP_PERCENT":10,"EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_CRIT_CHANCE_PERCENT":10,"EXPEDITION_SET_CONSTANTS.SHARPSHOOTER_DOUBLE_HIT_PERCENT":15,"EXPEDITION_SET_CONSTANTS.ARCANIST_MANA_REGEN_PERCENT":15,"EXPEDITION_SET_CONSTANTS.ARCANIST_HEAL_SPLASH_PERCENT":30,"EXPLORATION_CONSTANTS.AMBUSH_CHANCE_PER_TURN":0.005,"EXPLORATION_CONSTANTS.ENCOUNTER_SITE_CHANCE_PER_TURN":0.0015,"EXPLORATION_CONSTANTS.RESOURCE_NODE_CHANCE":0.0005,"EXPLORATION_CONSTANTS.HIDDEN_CACHE_CHANCE":0.0002,"COMBAT_CONSTANTS.ENCOUNTER_TURN_COST":50,"GATHERING_CONSTANTS.BASE_TURN_COST":30,"WORLD_EVENT_CONSTANTS.BOSS_SIGNUP_TURN_COST":200,"EXPEDITION_CONSTANTS.SIGNUP_TURN_COST":300,"SPAR_CONSTANTS.TURN_COST":200,"PVP_CONSTANTS.SCOUT_TURN_COST":100,"PVP_CONSTANTS.CHALLENGE_TURN_COST":500,"PVP_CONSTANTS.REVENGE_TURN_COST":250,"PVP_CONSTANTS.K_FACTOR":32,"EXPLORATION_CONSTANTS.SCENE_CHANCE_PER_TURN":0,"EXPLORATION_CONSTANTS.TRAVEL_SCENE_CHANCE_PER_TURN":0,"HP_CONSTANTS.HP_PER_VITALITY":5,"HP_CONSTANTS.HP_PER_LEVEL":0,"HP_CONSTANTS.REST_HEAL_SHARE":0,"CHARACTER_CONSTANTS.CRIT_CHANCE_PER_LUCK":0,"CHARACTER_CONSTANTS.PROFESSION_LUCK_PER_LUCK":0,"COMBAT_CONSTANTS.GLANCING_BLOW_DAMAGE":1,"WORLD_EVENT_CONSTANTS.BOSS_ATTACKS_CAN_MISS":0,"WORLD_EVENT_CONSTANTS.BOSS_DAMAGE_MULTIPLIER":1,"CHARACTER_CONSTANTS.STAMINA_AND_MANA_PER_SPIRIT":0,"CHARACTER_CONSTANTS.REGEN_PER_SPIRIT":0,"CHARACTER_CONSTANTS.DOUBLE_HIT_CHANCE_PER_SPEED":0,"CHARACTER_CONSTANTS.INITIATIVE_PER_SPEED":0,"CHARACTER_CONSTANTS.FIND_BONUS_PER_PERCEPTION":0,"CHARACTER_CONSTANTS.MAX_FIND_BONUS":0.6}"#;
     assert_eq!(written(&original.shown()), answer);
     let mut numbers = original;
     let ambush = "EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN";
@@ -199,7 +199,7 @@ fn finds_and_costs_stay_within_the_page() {
     for (i, (_, key, ..)) in COSTS.iter().enumerate() { assert!(numbers.set(key, i as f64 + 1.0), "{key}"); }
     assert_eq!(COSTS.map(|(action, ..)| numbers.cost(action)), [1, 2, 3, 4, 5, 6, 7, 8]);
     for (i, (key, ..)) in FINDS.iter().enumerate() { assert!(numbers.set(&format!("EXPLORATION_CONSTANTS.{key}"), i as f64 / 512.0), "{key}"); }
-    assert_eq!(numbers.finds(1.0, false, false), [0.0, 1.0 / 512.0, 2.0 / 512.0, 3.0 / 512.0]);
+    assert_eq!(numbers.finds(1.0, false, false, 50), [0.0, 1.0 / 512.0, 2.0 / 512.0, 3.0 / 512.0]);
     let sure: F = MaybeNan::new(1.0);
     let even: F = MaybeNan::new(0.5);
     for (value, points) in [(100, 50), (0, 0), (33, 17)] {
@@ -218,8 +218,51 @@ fn finds_are_the_original_ones_times_their_factors() {
             let (site, node): (F, F) = if prospector { (MaybeNan::new(1.0 / 3.0), MaybeNan::new(3.0)) } else { (one, one) };
             let rates = exploration::rates(100, MaybeNan::new(spawn), site, node, u32::from(champion), land::champion_cache(), zero, zero);
             let expected = [rates.ambush, rates.site, rates.resource, rates.cache].map(|rate| rate.to_bits());
-            assert_eq!(numbers.finds(spawn, prospector, champion).map(f64::to_bits), expected, "{spawn} {prospector} {champion}");
+            for points in [0, 50] {
+                assert_eq!(numbers.finds(spawn, prospector, champion, points).map(f64::to_bits), expected, "{spawn} {prospector} {champion}");
+            }
         }
+    }
+}
+
+/// What attributes give, each with its original, the highest value of the page and whether it has to be whole.
+const STATS: [(&str, f64, f64, bool); 14] = [
+    ("HP_CONSTANTS.HP_PER_VITALITY", 5.0, 20.0, true), ("HP_CONSTANTS.HP_PER_LEVEL", 0.0, 20.0, true),
+    ("HP_CONSTANTS.REST_HEAL_SHARE", 0.0, 1.0, false), ("CHARACTER_CONSTANTS.CRIT_CHANCE_PER_LUCK", 0.0, 0.05, false),
+    ("CHARACTER_CONSTANTS.PROFESSION_LUCK_PER_LUCK", 0.0, 1.0, false), ("COMBAT_CONSTANTS.GLANCING_BLOW_DAMAGE", 1.0, 1.0, false),
+    ("WORLD_EVENT_CONSTANTS.BOSS_ATTACKS_CAN_MISS", 0.0, 1.0, true), ("WORLD_EVENT_CONSTANTS.BOSS_DAMAGE_MULTIPLIER", 1.0, 10.0, false),
+    ("CHARACTER_CONSTANTS.STAMINA_AND_MANA_PER_SPIRIT", 0.0, 20.0, true), ("CHARACTER_CONSTANTS.REGEN_PER_SPIRIT", 0.0, 2.0, false),
+    ("CHARACTER_CONSTANTS.DOUBLE_HIT_CHANCE_PER_SPEED", 0.0, 0.05, false), ("CHARACTER_CONSTANTS.INITIATIVE_PER_SPEED", 0.0, 2.0, false),
+    ("CHARACTER_CONSTANTS.FIND_BONUS_PER_PERCEPTION", 0.0, 1.0, false), ("CHARACTER_CONSTANTS.MAX_FIND_BONUS", 0.6, 1.0, false),
+];
+
+#[test]
+fn what_attributes_give_stays_within_the_page() {
+    let mut numbers = Numbers::default();
+    assert_eq!(numbers.rules(), onlinestats::Rules::default());
+    for (key, original, most, steps) in STATS {
+        for value in [-5e-324, f64::from_bits(most.to_bits() + 1), -1.0, 1e300, f64::NAN, f64::INFINITY] { assert!(!numbers.set(key, value), "{key} {value}"); }
+        assert_eq!(numbers.set(key, most / 3.0), !steps || (most / 3.0).fract() == 0.0, "{key}");
+        for value in [0.0, most, original] { assert!(numbers.set(key, value), "{key} {value}"); }
+    }
+    assert_eq!(numbers, Numbers::default());
+    // Each key moves its own number.
+    let mut expected = onlinestats::ORIGINAL;
+    for (i, (key, _, most, steps)) in STATS.into_iter().enumerate() {
+        expected[i] = if steps { most - (i % 2) as f64 } else { most * (i + 1) as f64 / 64.0 };
+        assert!(numbers.set(key, expected[i]), "{key}");
+        assert_eq!(numbers.rules(), onlinestats::Rules::of(expected), "{key}");
+    }
+}
+
+/// Perception never changes the chance of an ambush.
+#[test]
+fn perception_finds_more_up_to_a_limit() {
+    let mut numbers = Numbers::default();
+    let [ambush, site, node, cache] = numbers.finds(0.7, true, true, 0);
+    assert!(numbers.set("CHARACTER_CONSTANTS.FIND_BONUS_PER_PERCEPTION", 0.03));
+    for (points, factor) in [(0, 1.0), (1, 1.03), (10, 1.0 + 10.0 * 0.03), (20, 1.6), (160, 1.6)] {
+        assert_eq!(numbers.finds(0.7, true, true, points), [ambush, site * factor, node * factor, cache * factor], "{points}");
     }
 }
 

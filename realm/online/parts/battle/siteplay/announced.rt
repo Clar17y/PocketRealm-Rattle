@@ -139,7 +139,7 @@ mod announced_tests {
                 magic_defence: n("magicDefence"), dodge: n("dodge"), evasion: n("evasion"), low: n("damageMin"), high: n("damageMax"),
                 speed: n("speed"), magical: 0, crit_chance: real(stats, "critChance"), crit_damage: real(stats, "critDamage") },
             stamina: whole(fighter, "maxStamina").unwrap(), mana: whole(fighter, "maxMana").unwrap(),
-            energy: real(fighter, "staminaRegenPerRound"), magic: real(fighter, "manaRegenPerRound"),
+            energy: real(fighter, "staminaRegenPerRound"), magic: real(fighter, "manaRegenPerRound"), double: fp(0), glancing: fp(1),
         }
     }
 

@@ -171,7 +171,8 @@ impl Battle {
                 room.follow(&template);
                 if manual { return room.start_reply(Some(&template)); }
                 self.discard(tx, id)?;
-                self.play_out(tx, id, room, &template, dues)?
+                let numbers = onlinenumbers::read(tx)?;
+                self.play_out(tx, id, room, &template, dues, &numbers)?
             }
             Some(room) if manual => return room.start_reply(None),
             _ => {
@@ -193,7 +194,8 @@ impl Battle {
         let Some(site) = find(tx, player, id)? else {
             return Ok(self.error(404, "NOT_FOUND", "Encounter site not found"));
         };
-        let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
+        let numbers = onlinenumbers::read(tx)?;
+        let hp = onlinepools::hp(tx, player, &numbers)?.ok_or(Fault::BadRow)?;
         if hp.recovering { return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering")); }
         if let Err(error) = onlinebag::assert_not_over_encumbered(tx, player)? { return Ok(refused(&error, &self.request)); }
         if hp.current == 0 { return Ok(self.error(400, "NO_HP", "Cannot fight with 0 HP. Rest to recover health.")); }
@@ -203,7 +205,7 @@ impl Battle {
             return Ok(self.error(410, "SITE_DECAYED", "Encounter site has decayed"));
         };
         let current = state.mobs.iter().filter(|m| m.status == Status::Alive && m.room >= site.current_room).map(|m| m.room).min();
-        let Some(current) = current else { return self.decayed(tx, &site, &state.mobs, manual); };
+        let Some(current) = current else { return self.decayed(tx, &site, &state.mobs, manual, &numbers); };
         if current != site.current_room {
             tx.ask("UPDATE encounter_sites SET current_room=$2::integer WHERE id=$1::text", &[&id, &current])?;
         }
@@ -213,9 +215,10 @@ impl Battle {
         let modifiers = onlineevents::effects(&local, &global, Some(&site.mob_family_id), None)?.multipliers;
         let members = party(tx, &state.mobs, current, &site, &zone, &modifiers)?;
         if members.is_empty() { return Ok(self.error(410, "SITE_DECAYED", "No valid mobs in encounter room")); }
-        let prep = fighters::prepare(tx, player, None, &hp)?;
+        let prep = fighters::prepare(tx, player, None, &hp, &numbers)?;
         let levels = prep.scaling.levels;
         let (mask, worn) = fighters::gear(&prep);
+        let gifts = session::gifts(&prep);
         let picks_moves = prep.template.wits().is_some();
         // By hand the player can drink without a step for it in the template.
         let potions = if manual && picks_moves { fighters::potions(tx, player, hp.max)? } else { prep.potions };
@@ -225,9 +228,10 @@ impl Battle {
             "playerId": player, "username": self.username.clone(), "siteId": id, "siteName": site.name,
             "mobFamilyId": site.mob_family_id, "mobFamilyName": family, "zoneId": site.zone_id, "zoneName": zone,
             "room": f64::from(current), "totalRooms": f64::from(site.total_rooms),
-            "turnCost": onlinenumbers::read(tx)?.cost(onlinenumbers::Cost::Fight), "marks": Json::List(Vec::new()), "party": members,
+            "turnCost": numbers.cost(onlinenumbers::Cost::Fight), "marks": Json::List(Vec::new()), "party": members,
             "attributes": vec![s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion],
             "skills": vec![levels.melee as u32, levels.ranged as u32, levels.magic as u32, 0], "mask": mask, "worn": worn.to_vec(),
+            "edge": gifts,
             "attackSkill": prep.attack_skill, "boost": prep.guild.xp_boost, "stock": session::potions(&stock),
             "guildDamage": prep.guild.combat_damage, "guildDefence": prep.guild.defense_boost,
             "bottles": bottles.into_iter()
@@ -240,11 +244,13 @@ impl Battle {
             room.save(tx, player, id)?;
             return room.start_reply(Some(&prep.template));
         }
-        self.play_out(tx, id, room, &prep.template, dues)
+        self.play_out(tx, id, room, &prep.template, dues, &numbers)
     }
 
     /// Lets the template play until the room is decided, and settles it.
-    fn play_out(&self, tx: &mut Tx<'_>, id: &str, mut room: Room, template: &fighters::Template, dues: &mut Dues) -> Work<Done> {
+    fn play_out(&self, tx: &mut Tx<'_>, id: &str, mut room: Room, template: &fighters::Template, dues: &mut Dues,
+        numbers: &onlinenumbers::Numbers) -> Work<Done>
+    {
         let (slots, wits) = (template.plan()?, template.wits());
         let mut rounds = Vec::new();
         while room.fight.outcome == 0 { rounds.push(room.play(tx, &slots, wits.as_ref(), None)?); }
@@ -256,7 +262,7 @@ impl Battle {
         } else { rounds::finish_effects(&mut rounds)?; }
         let mut reply = object! { "rounds": rounds, "initialMobs": room.initial(false)? };
         if let Some(first) = telegraphs { put(&mut reply, "telegraphs", first); }
-        self.finish_room(tx, id, &room, reply, dues)
+        self.finish_room(tx, id, &room, reply, dues, numbers)
     }
 
     /// Only the template can lead a fight of the original.
@@ -303,6 +309,7 @@ impl Battle {
             return Ok(json(200, &reply));
         }
         self.discard(tx, id)?;
-        self.finish_room(tx, id, &room, reply, dues)
+        let numbers = onlinenumbers::read(tx)?;
+        self.finish_room(tx, id, &room, reply, dues, &numbers)
     }
 }

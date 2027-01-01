@@ -3,6 +3,7 @@
 //! Combat preparation, log mapping and victory settlement.
 //! Source locations below are relative to apps/api/src/services.
 
+use onlinenumbers::Numbers;
 use onlineworks::{Fault, Tx, Work};
 use json::{Json, object};
 use rows::Record;
@@ -16,7 +17,7 @@ mod loot;
 mod wire;
 mod rules;
 mod template;
-pub use loot::{Loot, bonus, loot};
+pub use loot::{Loot, loot};
 pub use template::{Template, active_template, has_parts, templates};
 use template::potion_action;
 pub use wire::{active_effect, available, apply_guild, combatant, map_log, potion, potion_label, slot_json};
@@ -49,6 +50,13 @@ pub struct Prepared {
     pub potions: Vec<Json>,
     pub resources: onlinepools::Resources,
     pub unlocked_actions: Vec<String>,
+    /// What the attributes give at the numbers of this action.
+    pub rules: onlinegrowth::Rules,
+}
+
+impl Prepared {
+    /// What the original does not know about this hero.
+    pub fn edge(&self) -> onlinestats::Edge { self.rules.edge(self.progression.attributes.evasion, &self.progression.extra) }
 }
 
 pub struct Victory {
@@ -127,8 +135,8 @@ fn build(levels: BySkill, gear: onlinegear::Stats, attributes: onlinegrowth::Sta
 
 /// combatOrchestrationService.ts:57. A missing allocation is created in this transaction.
 /// The gear comes from the health's reading. A second one could find other values, because a worn item can change at any time.
-pub fn prepare(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, hp: &onlinepools::Hp) -> Work<Prepared> {
-    load(tx, player, requested_skill, hp.gear, Some(hp.max))
+pub fn prepare(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, hp: &onlinepools::Hp, numbers: &Numbers) -> Work<Prepared> {
+    load(tx, player, requested_skill, hp.gear, Some(hp.max), numbers)
 }
 
 /// Names the questions of `prepare`, so that they travel together. Some depend on the answer to another one. They are
@@ -150,12 +158,12 @@ pub fn potions_ahead(tx: &mut Tx<'_>, player: &str, max_hp: u32) {
 }
 
 /// trainingService.ts. Town practice excludes potions and guild bonuses.
-pub fn practice(tx: &mut Tx<'_>, player: &str, gear: onlinegear::Stats) -> Work<Prepared> {
-    load(tx, player, None, gear, None)
+pub fn practice(tx: &mut Tx<'_>, player: &str, gear: onlinegear::Stats, numbers: &Numbers) -> Work<Prepared> {
+    load(tx, player, None, gear, None, numbers)
 }
 
-fn load(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, equipment: onlinegear::Stats, field_hp: Option<u32>)
-    -> Work<Prepared>
+fn load(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, equipment: onlinegear::Stats, field_hp: Option<u32>,
+    numbers: &Numbers) -> Work<Prepared>
 {
     let hand = main_hand(tx, player)?;
     let attack_skill = hand.as_deref().or(requested_skill).unwrap_or("melee").to_string();
@@ -166,7 +174,7 @@ fn load(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, equipment:
     // The first three progression skills are combat skills. Evasion has no progression row.
     let [melee, ranged, magic, ..] = points.levels;
     let pools = onlinepools::Levels { melee: melee as i32, ranged: ranged as i32, magic: magic as i32, evasion: 1 };
-    let resources = onlinepools::resources(tx, player, Some(pools))?.ok_or(Fault::BadRow)?;
+    let resources = onlinepools::resources(tx, player, Some(pools), numbers)?.ok_or(Fault::BadRow)?;
     let levels = BySkill { melee: f64::from(melee), ranged: f64::from(ranged), magic: f64::from(magic) };
     let scaling = build(levels, equipment, progression.attributes, hand, field_hp.map(|_| guild.combat_damage));
     let attack_level = match attack_skill.as_str() {
@@ -177,7 +185,7 @@ fn load(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, equipment:
     } as i32;
     let potions = match field_hp { Some(hp) if template.drinks() => potions(tx, player, hp)?, _ => Vec::new() };
     Ok(Prepared { attack_skill, attack_level, progression, equipment, guild, scaling, template,
-        potions, resources, unlocked_actions: points.unlocked_actions })
+        potions, resources, unlocked_actions: points.unlocked_actions, rules: numbers.rules() })
 }
 
 /// combatOrchestrationService.ts:124. A plan that changes between two rounds counts at once.

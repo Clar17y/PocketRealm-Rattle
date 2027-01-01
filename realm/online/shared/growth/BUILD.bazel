@@ -5,6 +5,7 @@ rattle_library(
     deps = [
         "//realm/online/rows/common:rowbase",
         "//realm/online/rows:rows",
+        "//realm/online/shared/stats:onlinestats",
         "//realm/online/shared/tax:onlinetax",
         "//realm/talents:talents",
         "//realm/guildworks:guildworks",

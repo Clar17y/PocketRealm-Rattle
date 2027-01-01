@@ -10,7 +10,8 @@ impl Battle {
         dues: &mut Dues) -> Work<Done>
     {
         let player = self.player.as_str();
-        let Some(hp) = onlinepools::hp(tx, player)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
+        let numbers = onlinenumbers::read(tx)?;
+        let Some(hp) = onlinepools::hp(tx, player, &numbers)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
         if hp.recovering { return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering")); }
         if let Err(error) = onlinebag::assert_not_over_encumbered(tx, player)? { return Ok(refused(&error, &self.request)); }
         if hp.current == 0 { return Ok(self.error(400, "NO_HP", "Cannot fight with 0 HP. Rest to recover health.")); }
@@ -35,7 +36,7 @@ impl Battle {
         let prefix = prefixes::roll(wilds::draw(tx.rng.x));
         let key = foes::PREFIXES.get(prefix as usize).copied().filter(|s| !s.is_empty());
         let name = foes::display(&mob.name, key);
-        let prep = fighters::prepare(tx, player, skill, &hp)?;
+        let prep = fighters::prepare(tx, player, skill, &hp, &numbers)?;
         let families = tx.ask("SELECT mob_family_id FROM mob_family_members WHERE mob_template_id=$1::text LIMIT 1", &[&mob.id])?;
         let family = match families.get(0) { Some(r) => rowbase::text(r, 0)?, None => None };
         let (events, mut active) = wild::modifiers(tx, player, zone_id, family.as_deref())?;
@@ -56,7 +57,7 @@ impl Battle {
         let maximum = battle.enemy_cap;
         let outcome = outcome(fight.outcome);
         let win = fight.outcome == 1;
-        let cost = onlinenumbers::read(tx)?.cost(Cost::Fight);
+        let cost = numbers.cost(Cost::Fight);
         let turns = match onlineturns::checked_change(tx, player, cost, false)? {
             Err(r) => return Ok(saved(refused(&r, &self.request))),
             Ok(step) => object! { "previousTurns": step.previous, "spent": cost, "currentTurns": step.balance,
@@ -128,7 +129,7 @@ impl Battle {
             "logId": log.id, "turns": turns, "combat": combat, "rewards": rewards, "pendingLootSessionId": pending,
             "explorationProgress": object! { "turnsExplored": f64::from(progress.turns_explored), "percent": progress.percent,
                 "turnsToExplore": progress.turns_to_explore.map(f64::from) },
-            "stateUpdates": self.updates(tx, &wear, potions)?,
+            "stateUpdates": self.updates(tx, &wear, potions, &numbers)?,
         };
         if !active.is_empty() { put(&mut reply, "activeEvents", active); }
         if !progress_updates.is_empty() { put(&mut reply, "questProgress", progress_updates); }

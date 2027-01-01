@@ -5,7 +5,7 @@ use super::resume;
 fn a_room_in_one_call_goes_like_a_room_at_once() {
     for theme in 0..4 {
         for seed in 0..12 {
-            let room = Room { theme, hazard: false, calls: calls(theme) };
+            let room = Room { theme, hazard: false, calls: calls(theme), glancing: fp(1) };
             let start = || (vec![foe(theme, 0).unwrap(), foe(theme, 9).unwrap()], [member(125), member(125), member(125)]);
             let (mut foes, mut party) = start();
             let (mut others, mut again) = start();
@@ -23,7 +23,7 @@ fn a_room_in_one_call_goes_like_a_room_at_once() {
 
 #[test]
 fn a_taunt_lasts_into_the_next_call() {
-    let room = Room { theme: 0, hazard: false, calls: calls(0) };
+    let room = Room { theme: 0, hazard: false, calls: calls(0), glancing: fp(1) };
     let mut party = [member(500), member(500)];
     party[0].slots = vec![rotations::plain(DEFEND)];
     party[1].slots = vec![rotations::plain(rotations::lookup("taunt")), rotations::plain(DEFEND)];
@@ -37,7 +37,7 @@ fn a_taunt_lasts_into_the_next_call() {
 
 #[test]
 fn a_boss_goes_on_with_the_number_of_the_round() {
-    let room = Room { theme: 0, hazard: false, calls: calls(0) };
+    let room = Room { theme: 0, hazard: false, calls: calls(0), glancing: fp(1) };
     let mut foes = vec![super::foe(FINAL, Enemy { cap: 100_000, ..enemy(0, FINAL).unwrap() })];
     let mut party = [member(1_000_000)];
     let report = resume(&room, 2, 3, &mut foes, &mut party, 9, &mut Vec::new()).unwrap();
@@ -49,7 +49,7 @@ fn a_boss_goes_on_with_the_number_of_the_round() {
 
 #[test]
 fn everybody_who_came_is_named_once() {
-    let room = Room { theme: 0, hazard: false, calls: calls(0).map(|own| Enemy { cap: 1, ..own }) };
+    let room = Room { theme: 0, hazard: false, calls: calls(0).map(|own| Enemy { cap: 1, ..own }), glancing: fp(1) };
     let mut foes = vec![super::foe(FINAL, Enemy { cap: 1_000_000, ..enemy(0, FINAL).unwrap() })];
     let mut party = [member(1_000_000), member(1_000_000)];
     let mut called = Vec::new();

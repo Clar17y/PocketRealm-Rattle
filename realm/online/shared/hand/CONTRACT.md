@@ -9,6 +9,9 @@ The catalogue cannot represent a family reward with forge bonuses or a new templ
 
 - The rules stay as they are. Their fights take a mask and twelve numbers for the gear, and this service sends the sums
   through the same two values. `packed` fills them, with a mask that no catalogue has.
+- The health among these sums is the whole maximum of the hero, because level, Vitality and gear make it by the
+  [shared numbers](../../NUMBERS.md#what-attributes-give). The chance of a critical hit has the part of Luck in it. Sums with the masks of an
+  earlier version, as in a room that it saved, have the health of the gear alone. Then the rules add the original's for Vitality.
 - `chosen`, `awarded`, `rewarded_maximum` and `rewarded` replace the rules of the same name. With packed sums,
   combat uses the player's skill levels and skips the weapon's minimum level check. Rooms saved with
   catalogue numbers still use the catalogue rules.
@@ -22,8 +25,15 @@ The catalogue cannot represent a family reward with forge bonuses or a new templ
   can start a friendly spar at zero HP. The Arena rejects challenges at zero HP.
 - Duels reject attack, ranged power, magic power or accuracy above 1,000. `tactics` rejects them above 1,000,000.
   Rooms, bosses and expeditions cap these values at 1,000,000.
-- Luck and the slots of a bag do not count in a fight and are not sent. Boss fights read
+- The slots of a bag do not count in a fight and are not sent. Boss fights read
   gear sums directly. Expeditions reuse saved stats or load them through `onlinefighters`.
+
+## Speed, Spirit and glancing blows
+
+More initiative, a hit that lands twice, larger pools and a dodge that softens a [sure blow](../../NUMBERS.md#glancing-blows) belong into the fight itself.
+`tactics`, `pvp`, `bossfight`, `raidfight` and the rooms in `../../parts/battle/siteplay` each have a file `edge.sed` that calls them in the rules of
+the original. What it calls is in `edge.rt` and in [`onlinestats`](../stats/CONTRACT.md). Every hero comes with an `Edge`. With a plain one a
+fight draws the same words and has the same end and log as before. All tests of the original rules still run and say so.
 
 ## Potions
 

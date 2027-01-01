@@ -80,8 +80,9 @@ impl Act for Trial {
         fighters::bestiary(tx, player, "mouse", None)?;
         fighters::bestiary(tx, player, "mouse", Some("Fierce"))?;
         if self.settle {
-            let hp = onlinepools::hp(tx, player)?.unwrap();
-            let prepared = fighters::prepare(tx, player, Some("ranged"), &hp)?;
+            let numbers = onlinenumbers::Numbers::default();
+            let hp = onlinepools::hp(tx, player, &numbers)?.unwrap();
+            let prepared = fighters::prepare(tx, player, Some("ranged"), &hp, &numbers)?;
             assert_eq!(prepared.attack_skill, "magic");
             assert_eq!((prepared.attack_level, prepared.scaling.levels.magic), (2, 2.0));
             let empty = fighters::loot(tx, player, "absent", 1, 1.0, true)?;

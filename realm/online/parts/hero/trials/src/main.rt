@@ -20,7 +20,7 @@ impl Act for Practice {
         assert_eq!((b.new_level, b.new_total_xp, b.skill_points_gained, b.character_level_after), (3, 270, 1, 2));
         onlinepools::set_all(tx, &self.0, 85.75, 12.5, -7.0)?;
         onlinepools::set_hp(tx, &self.0, 42.5)?;
-        assert_eq!(onlinepools::hp(tx, &self.0)?.map(|h| h.current), Some(42));
+        assert_eq!(onlinepools::hp(tx, &self.0, &onlinenumbers::Numbers::default())?.map(|h| h.current), Some(42));
         let mut buffs = onlinegrowth::combat_buffs(tx, &self.0)?;
         let active = buffs;
         onlinegrowth::consume_combat(tx, &self.0, &mut buffs, true)?;
