@@ -30,12 +30,13 @@ class Laboratory(unittest.TestCase):
     def test_the_page_shows_the_published_counts(self):
         counts = json.loads((results.HERE / "results/commands.json").read_text(encoding="utf8"))
         page = results.PAGE.read_text(encoding="utf8")
+        names = {"rattle-rattle": "Two Rattle servers", "later-rattle": "Later TypeScript server and Rattle server"}
         for run in counts["runs"]:
             sent = [run["sent"].pop(name, 0) for name in
                     ("PUBSUB CHANNELS", "PUBLISH socket.io-request", "PUBLISH socket.io-response", "PING")]
             self.assertEqual(run["sent"], {})
-            row = "one" if run["openPages"] else "none", run["minutes"], *sent, sum(sent)
-            self.assertIn(f"| {run['program']} | " + " | ".join(map(str, row)) + " |\n", page)
+            row = names[run["servers"]], run["program"], "one" if run["openPages"] else "none", run["minutes"], *sent, sum(sent)
+            self.assertIn("\n| " + " | ".join(map(str, row)) + " |\n", page)
 
     def test_the_page_shows_the_published_plays(self):
         plays = json.loads(results.PLAYS.read_text(encoding="utf8"))

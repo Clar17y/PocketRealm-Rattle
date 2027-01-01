@@ -84,8 +84,9 @@ goes or travels. So `Others` asks everybody for their people (number 5 for `chat
 - if numbers came from a server that was not asked in it. It can be gone before the next look.
 - at the first look that is five minutes after the last complete count.
 
-A server that is alone and has no other counts left asks nobody. A report that is lost without a break of the connection that listens can leave a
-number wrong for five and a half minutes, and longer if an answer is missing then. Reports leave through other connections. So can two changes of a room that are no report:
+A server that is alone and has no other counts left asks nobody. Reports leave through other connections than the one
+that listens, so a report can get lost while that one holds. Then a number can be wrong for five and a half minutes, and longer if an
+answer is missing at the next count. The same can happen after two changes of a room that are no report:
 a server takes somebody out of a room before a message, or a player with two windows travels in one and writes in the other, which moves
 the second window to the new zone. The original reports neither.
 An unchanged total needs no new broadcast. A server that has just started knows the people of an original

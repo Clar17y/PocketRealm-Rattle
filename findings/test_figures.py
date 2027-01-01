@@ -103,8 +103,8 @@ class Report(unittest.TestCase):
         code, tests = figures.without_tests(source)
         self.assertEqual(code, "use a;\n\n\nfn b() {}\nimpl D {\n    fn f() {}\n}")
         self.assertEqual(tests, 6 + 2 + 5 + 4 + 4)
-        for path in figures.ROOT.glob("realm/*/src/*.rt"):
-            if not path.name.endswith("tests.rt"):
+        for path in figures.ROOT.glob("realm/*/src/**/*.rt"):
+            if not path.name.endswith("tests.rt") and path.parent.name != "tests":
                 self.assertFalse("#[test]" in figures.without_tests(path.read_text(encoding="utf-8"))[0], path)
 
     def test_files_in_folders_count_too(self):
