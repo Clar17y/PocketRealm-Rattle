@@ -115,6 +115,7 @@ fn warning(foe: &Foe, step: &Step, party: &[Member]) -> Option<Line> {
 
 #[cfg(test)]
 mod announced_tests {
+    #![dialect(Rust)]
     use super::*;
     use onlineplans::{ANNOUNCING, ENEMIES_AT_LEAST, PHYSICAL_ANNOUNCED, MAGIC_ANNOUNCED, Reaction, STRONGEST, TARGET_HP_BELOW, WEAKEST};
     use planexamples::{field, items, list, number, rows, whole, word};

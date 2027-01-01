@@ -9,7 +9,7 @@ const WARD: u32 = 5;
 /// a template with reactions.
 #[derive(Drop)]
 struct Tells<'a> {
-    start: usize,
+    start: u32,
     strong: Vec<bool>,
     slots: &'a [Slot],
     wits: &'a onlineplans::Wits,
@@ -20,7 +20,7 @@ fn prepare<'a>(p: Pattern, slots: &'a [Slot], wits: Option<&'a onlineplans::Wits
     let Some(wits) = wits else { return (None, seed); };
     let word = next(seed);
     let start: u32 = FloatCast::cast(draw(word) * fp(3));
-    (Some(Tells { start: start as usize, strong: strong_ones(p), slots, wits }), word)
+    (Some(Tells { start, strong: strong_ones(p), slots, wits }), word)
 }
 
 /// Which moves of an enemy are strong: of every three attacks the first one with a spell, or else the last. It goes three
@@ -34,10 +34,10 @@ fn strong_ones(p: Pattern) -> Vec<bool> {
         let at = strong.len();
         strong.push(false);
         if !mob.attack { continue; }
-        attacks += 1;
+        attacks = attacks.saturating_add(1);
         if mob.spell && spell.is_none() { spell = Some(at); }
         if attacks == 3 {
-            strong[spell.unwrap_or(at)] = true;
+            if let Some(found) = strong.get_mut(spell.unwrap_or(at)) { *found = true; }
             attacks = 0;
             spell = None;
         }
@@ -48,16 +48,16 @@ fn strong_ones(p: Pattern) -> Vec<bool> {
 fn planned(p: Pattern, turn: u32, state: &State, tells: Option<&Tells>) -> Cast {
     let pinned = has(&state.active, true, "pinned");
     let Some(t) = tells else { return cast(p, turn, pinned); };
-    let at = t.start.saturating_add(turn.saturating_sub(1) as usize) % t.strong.len();
+    let at = t.start.saturating_add(turn.saturating_sub(1)) % p.length.saturating_mul(3).max(1);
     let staggered = has(&state.active, true, "staggered");
-    let mut mob = cast(p, at as u32 + 1, pinned || staggered);
+    let mut mob = cast(p, at.saturating_add(1), pinned || staggered);
     if staggered {
         // Not even a guard.
         mob.name = "Staggered";
         mob.defend = false;
     }
     if mob.attack {
-        mob.strong = t.strong[at];
+        mob.strong = *t.strong.get(at as usize).unwrap_or(&false);
         mob.power = if mob.strong { STRONG } else { LIGHT };
         if !mob.spell { mob.name = if mob.strong { "Heavy Blow" } else { "Attack" }; }
     }
@@ -135,6 +135,7 @@ pub fn ambush_announced(
 
 #[cfg(test)]
 mod announced_tests {
+    #![dialect(Rust)]
     use super::*;
     use planexamples::{field, items, list, number, rows, text, whole, word};
 
@@ -200,7 +201,7 @@ mod announced_tests {
         let none = onlineplans::simple();
         for case in &all {
             let p = stranger(case);
-            let tells = Tells { start: (field(case, "randomNumber").unwrap() * 3.0) as usize, strong: strong_ones(p), slots: &[], wits: &none };
+            let tells = Tells { start: (field(case, "randomNumber").unwrap() * 3.0) as u32, strong: strong_ones(p), slots: &[], wits: &none };
             let (state, _, _) = start(&list("singleFights")[0]);
             let mut moves = Vec::new();
             let mut announced = Vec::new();

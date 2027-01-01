@@ -100,6 +100,7 @@ pub fn decide(f: &Fight, slots: &[Slot], wits: &onlineplans::Wits, chosen: u32) 
 
 #[cfg(test)]
 mod announced_tests {
+    #![dialect(Rust)]
     use super::*;
     use planexamples::{field, items, list, number, rows, text, whole, word};
 

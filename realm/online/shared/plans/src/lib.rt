@@ -108,9 +108,6 @@ pub struct Choice {
 #[total]
 fn fp(n: u32) -> F { FloatCast::cast(n) }
 
-#[total]
-fn flag(value: bool) -> u32 { if value { 1 } else { 0 } }
-
 pub fn is_potion(action: u32) -> bool { action >= 6 && action <= 11 }
 
 fn announces(sight: &Sight, place: u32) -> bool { sight.warnings.iter().any(|w| w.place == place) }
@@ -170,7 +167,7 @@ fn marked(slot: &Slot, me: &Me) -> u32 {
         if m.weakens { debuff = true; }
         if m.poisons { dot = true; }
     }
-    actions::condition(slot.condition, 0, 0, 0, flag(named), flag(buff), flag(debuff), flag(dot))
+    actions::condition(slot.condition, 0, 0, 0, u32::from(named), u32::from(buff), u32::from(debuff), u32::from(dot))
 }
 
 // One if the condition holds.
@@ -185,9 +182,9 @@ fn holds(slot: &Slot, aim: u32, me: &Me, sight: &Sight) -> u32 {
             };
             tactics::threshold(slot.condition, current, cap, slot.threshold)
         }
-        PHYSICAL_ANNOUNCED => flag(threatened(false, slot.threshold, me, sight)),
-        MAGIC_ANNOUNCED => flag(threatened(true, slot.threshold, me, sight)),
-        ENEMIES_AT_LEAST => flag(sight.foes.len() >= slot.threshold as usize),
+        PHYSICAL_ANNOUNCED => u32::from(threatened(false, slot.threshold, me, sight)),
+        MAGIC_ANNOUNCED => u32::from(threatened(true, slot.threshold, me, sight)),
+        ENEMIES_AT_LEAST => u32::from(sight.foes.len() >= slot.threshold as usize),
         TARGET_HP_BELOW => match target(sight, aim) {
             Some(foe) => tactics::threshold(1, fp(foe.hp), foe.cap, slot.threshold),
             None => 0,
@@ -221,7 +218,7 @@ pub fn decide(slots: &[Slot], wits: &Wits, round: u32, me: &Me, sight: &Sight) -
         choice = Choice { action: reaction.slot.normal, aim: reaction.aim, refused: false };
         tired = false;
     }
-    if !tired && is_potion(choice.action) && me.potions & (1u32 << choice.action) == 0 {
+    if !tired && is_potion(choice.action) && me.potions & 1u32.wrapping_shl(choice.action) == 0 {
         if let Some(way) = other { return way; }
         choice.refused = true;
     }
