@@ -1,0 +1,70 @@
+#![dialect(Rust)]
+
+//! starterKitService.ts. The first weapon, and with it the first fight of a new player.
+
+use super::*;
+use rows::{combat_template_slots::CombatTemplateSlot, combat_templates::{self, CombatTemplate}, items::Item};
+
+// STARTER_LOADOUT. Every server of a world hands out the same, so change it only together with the others.
+const PLAN: &str = "First Strike";
+const MOVES: [&str; 4] = ["heavy_attack", "normal_attack", "normal_attack", "light_attack"];
+const FOES: [&str; 3] = ["Field Mouse", "Field Mouse", "Forest Rat"];
+/// The step of the tutorial with the first fight.
+const FIGHT: i32 = 2;
+
+impl Hero {
+    /// Only once. At the start of the tutorial the claim also leads straight to the first fight. Only there, because
+    /// a player who gets rid of the weapon can claim another one.
+    pub(super) fn weapon(&self, tx: &mut Tx<'_>, kind: &str) -> Work<Done> {
+        let (id, headgear) = match kind {
+            "melee" => ("starter_training_sword", "Copper Helm"),
+            "ranged" => ("starter_training_bow", "Boar Leather Cap"),
+            "magic" => ("starter_training_staff", "Silk Hood"),
+            _ => return Err(Fault::BadRow),
+        };
+        let prior = tx.ask("SELECT id FROM items WHERE owner_id=$1::text
+            AND template_id IN ('starter_training_sword','starter_training_bow','starter_training_staff') LIMIT 1", &[&self.player])?;
+        if prior.get(0).is_some() { return Ok(self.error(400, "ALREADY_CLAIMED", "Starter weapon already claimed")); }
+        let found = tx.ask("SELECT max_durability FROM item_templates WHERE id=$1::text", &[&id])?;
+        let Some(row) = found.get(0) else { return Ok(self.error(500, "MISSING_TEMPLATE", "Starter weapon template missing")) };
+        let weapon = self.give(tx, id, rowbase::int(row, 0)?)?;
+        let mut answer = object! { "success": true, "itemId": weapon.as_str(), "weaponType": kind };
+        let players = tx.ask("SELECT tutorial_step,current_zone_id FROM players WHERE id=$1::text", &[&self.player])?;
+        let row = players.get(0).ok_or(Fault::BadRow)?;
+        let step = rowbase::int(row, 0)?.ok_or(Fault::BadRow)?;
+        if step == 0 || step == 1 {
+            self.first_fight(tx, &weapon, headgear, rowbase::text(row, 1)?)?;
+            append(&mut answer, "tutorialStep", Json::from(f64::from(FIGHT)));
+        }
+        Ok(json(200, &answer))
+    }
+
+    fn give(&self, tx: &mut Tx<'_>, template: &str, durability: Option<i32>) -> Work<String> {
+        let item = Item { owner_id: self.player.clone(), template_id: template.to_string(), max_durability: durability,
+            current_durability: durability.map(f64::from), ..Default::default() }.create(tx, &[])?;
+        Ok(item.id)
+    }
+
+    /// The weapon in the hand, a plan for whoever has none, headgear in the bag for the lesson after the fight, and foes.
+    fn first_fight(&self, tx: &mut Tx<'_>, weapon: &str, headgear: &str, zone: Option<String>) -> Work<()> {
+        tx.ask("UPDATE player_equipment SET item_id=$2::text WHERE player_id=$1::text AND slot='main_hand' AND item_id IS NULL",
+            &[&self.player, &weapon])?;
+        if tx.ask("SELECT id FROM combat_templates WHERE player_id=$1::text LIMIT 1", &[&self.player])?.is_empty() {
+            let plan = CombatTemplate { player_id: self.player.clone(), name: PLAN.to_string(), is_active: true,
+                ..Default::default() }.create(tx, &[combat_templates::IS_ACTIVE])?;
+            for (order, action) in MOVES.iter().enumerate() {
+                CombatTemplateSlot { template_id: plan.id.clone(), sort_order: order as i32, action_id: action.to_string(),
+                    ..Default::default() }.create(tx, &[])?;
+            }
+        }
+        // A season has copies with the same names.
+        let found = tx.ask("SELECT id,max_durability FROM item_templates WHERE name=$1::text AND season_id IS NULL LIMIT 1", &[&headgear])?;
+        if let Some(row) = found.get(0) {
+            let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            self.give(tx, &id, rowbase::int(row, 1)?)?;
+        }
+        if let Some(zone) = zone { onlineground::starter_site(tx, &self.player, &zone, &FOES)?; }
+        tx.ask("UPDATE players SET tutorial_step=$2::integer WHERE id=$1::text", &[&self.player, &FIGHT])?;
+        Ok(())
+    }
+}
