@@ -110,6 +110,7 @@ For [malformed replies](../../realm/online/bot/CONTRACT.md#malformed-game-replie
 [named error messages](bot-differences.json) in place of unusable link codes or an unanswered request.
 In `support-status` step 7, repeating the current status keeps the public card intact.
 The game update, thread notice and private confirmation still have to match.
+In `pair-notices` the server also names what the defender of a challenge wears, as a later version of the original does.
 In `pair-trouble` two registrations fail and the bot keeps both cards. The first one reaches the game and only its
 reply is lost. The second one never arrives. Two further polls must leave the second card alone, and the final
 inspection must see both.

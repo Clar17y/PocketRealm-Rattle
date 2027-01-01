@@ -105,4 +105,7 @@ of the recording. A lost registration reply leaves the card visible and its clai
 deletes both cards and posts a replacement for the unsaved registration. The replacement bot must
 leave both cards alone, make two further reads of the pending ticket and report two cards at inspection.
 
+With a replacement server, `pair-notices` expects one more field in the answer to the challenge. It names what the
+defender wears, as a later version of the original does.
+
 The server lab omits scheduled background work. The full-turn case reads the real bank through both interfaces and supplies the event that the separate sweep would queue. The bot polls, sends and acknowledges it. The lab measures requests and committed changes at step boundaries. It cannot show live client rendering, intermediate writes that cancel out within a step, or every possible order of concurrent requests.

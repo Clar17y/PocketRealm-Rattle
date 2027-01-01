@@ -218,9 +218,9 @@ Explorations asked the database for more on the Rattle server that we measured. 
 | Written for the server | Lines |
 |---|---:|
 | The server itself, without tests | 48,713<!--=server_code_lines--> |
-| Its tests in Rattle | 9,994<!--=server_test_lines--> |
+| Its tests in Rattle | 10,005<!--=server_test_lines--> |
 | Its rules, and proofs that were written out | 273<!--=server_spec_lines--> and 350<!--=server_proof_lines--> |
-| Trials, comparison and release check in Python | 28,461<!--=server_driver_lines--> |
+| Trials, comparison and release check in Python | 28,509<!--=server_driver_lines--> |
 | Programs for the trials in Rattle, no part of the server | 2,286<!--=server_trial_lines--> |
 | [Libraries](../online/base/REPORT.md) for it, most of them released before | 5,441<!--=online_code_lines-->, with 902<!--=online_spec_lines--> of rules and 1,749<!--=online_proof_lines--> of proofs |
 | Taken over from others: the clients for PostgreSQL and Redis with their encryption | 33,933<!--=foreign_lines--> |

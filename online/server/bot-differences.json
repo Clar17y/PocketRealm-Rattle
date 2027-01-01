@@ -83,6 +83,19 @@
     "reference": "In `support-status` step 7 this bot omits the redundant message edit."
   },
   {
+    "suite": "pair-notices",
+    "steps": {
+      "15": "attack"
+    },
+    "before": null,
+    "after": {
+      "defenderGear": {
+        "off_hand": "Wayfinder Buckler"
+      }
+    },
+    "reference": "In step 15 of `pair-notices` the answer to a challenge also names what the defender wears."
+  },
+  {
     "suite": "pair-trouble",
     "steps": {
       "9": "Lost confirmation",

@@ -215,7 +215,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/shared/numbers` | 12 | 7 | 358 | 85 | 85 | 335 |
 | `realm/online/shared/plans/examples` | 0 | 0 | 56 | 0 | 0 | 0 |
 | `realm/online/shared/plans` | 0 | 1 | 224 | 0 | 1 | 151 |
-| `realm/online/shared/pools` | 3 | 6 | 373 | 5 | 1 | 103 |
+| `realm/online/shared/pools` | 3 | 6 | 373 | 5 | 1 | 114 |
 | `realm/online/shared/progress` | 0 | 0 | 676 | 0 | 0 | 93 |
 | `realm/online/shared/sets` | 2 | 1 | 45 | 6 | 12 | 65 |
 | `realm/online/shared/settle` | 0 | 0 | 389 | 0 | 0 | 113 |

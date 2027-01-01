@@ -1048,11 +1048,12 @@ class Records(unittest.TestCase):
         self.assertIn("106 recorded field refusals", report)
         self.assertIn("666 pure calls", report)
         self.assertIn("166 paired steps", report)
-        self.assertIn("named changes in 4 steps of `pair-trouble`", report)
+        self.assertIn("named changes in 5 steps of `pair-notices` and `pair-trouble`", report)
         old = {k: v for k, v in entries.items() if k != "bot"}
         with self.assertRaisesRegex(ValueError, "incomplete release"):
             check.validate(old, self.base, "test")
         for bad in ({}, dict(fake["bot"], start={"steps": 1}), dict(fake["bot"], extra={"calls": 5}),
+                    {**fake["bot"], "pair-notices": {"steps": 30}},
                     {**fake["bot"], "pair-trouble": {"steps": 13}},
                     {**fake["bot"], "pair-trouble": {"steps": 13, "named": 3}}):
             with patch.dict(entries, bot=record.seal(entries["bot"], result=bad)), self.assertRaisesRegex(ValueError, "bot"):

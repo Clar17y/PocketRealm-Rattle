@@ -70,7 +70,7 @@ class LaunchTests(unittest.TestCase):
     def check_native_pair(self, install, status):
         from online.server import bot_replay
         suites = {"pair-trouble": [{"name": "retained card"}]}
-        with (patch.object(pair, "_run"), patch.object(bot_replay, "paired", return_value=suites),
+        with (patch.object(pair, "_run"), patch.object(bot_replay, "paired", return_value=suites) as paired,
               redirect_stdout(StringIO()) as output):
             self.assertEqual(status(0, "--bot", __file__, "replay", "pair-link"), 0)
             self.assertEqual(install.call_args.kwargs["recordings"], {})
@@ -81,7 +81,15 @@ class LaunchTests(unittest.TestCase):
                 output.seek(0)
                 output.truncate()
                 self.assertEqual(status(0, "--bot", __file__, "replay", *names), 0)
+                paired.assert_called_with(lab.HERE, "pair-trouble")
                 self.check_override(output, install, suites)
+            # Our own server has a named change too, with the original bot as well.
+            with (patch.object(lab.lab, "candidate", return_value={}), patch.object(lab.lab, "with_services"),
+                  patch.object(lab.lab, "started"), patch.object(lab.lab, "run_client", return_value=0)):
+                for words, names in ((["--server", __file__], ["pair-notices"]),
+                                     (["--server", __file__, "--bot", __file__], ["pair-notices", "pair-trouble"])):
+                    self.assertEqual(status(0, *words, "replay"), 0)
+                    paired.assert_called_with(lab.HERE, *names)
 
     def check_override(self, output, install, suites):
         from online.server import bot_replay

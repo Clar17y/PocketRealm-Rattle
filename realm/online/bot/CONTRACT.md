@@ -146,6 +146,9 @@ Tests drive sign-in writes, waits and discovery replies with a simulated clock.
 Examples check frame parsing, masking, rate delays and calendar output. TLS, HTTP, scheduling,
 cache updates, signals and end-to-end effects are tested properties outside these clauses.
 
+In step 15 of `pair-notices` the answer to a challenge also names what the defender wears. This is an answer of the
+[server](../parts/people/CONTRACT.md) to the website. The bot does not see it.
+
 The original retains claims in Redis. This client keeps at most 65,536 in memory, so it cannot
 share them across hosts or remember them across restarts. Run one instance. Redis fault injection
 has no effect. Each cache holds at most 8,192 entries per kind. A fatal gateway close ends

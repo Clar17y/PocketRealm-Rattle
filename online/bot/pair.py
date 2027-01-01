@@ -38,9 +38,12 @@ def main(argv=None):
     with lab.sandbox(docker, opt.game, opt, bot.HOSTS) as (node, service, clock, services):
         lab.copy_code(docker, node, recordings=True)
         files = {}
-        if opt.bot and opt.action == "replay" and (not opt.suites or "pair-trouble" in opt.suites):
+        # Our server has one named change and our bot another.
+        own = {"pair-notices": opt.server, "pair-trouble": opt.bot}
+        changed = [name for name in own if own[name] and opt.action == "replay" and (not opt.suites or name in opt.suites)]
+        if changed:
             from online.server import bot_replay
-            suites = bot_replay.paired(bot.HERE)
+            suites = bot_replay.paired(bot.HERE, *changed)
             files = {f"bot/pairs/recordings/{name}.json.gz": gzip.compress(json.dumps(rows).encode(), mtime=0)
                      for name, rows in suites.items()}
             print("paired", bot_replay.marker(suites), flush=True)
