@@ -42,11 +42,12 @@ pub(super) fn find(tx: &mut Tx<'_>, player: &str) -> Work<Option<Run>> {
 /// The player's run, if it is in one of these states. The second of two requests at the same moment comes too late,
 /// even if the first has left the run in the same state.
 pub(super) fn require(act: &Battle, tx: &mut Tx<'_>, states: &[&str]) -> Step<Run> {
-    let Some(run) = find(tx, &act.player)? else { return refuse(404, "NO_DUNGEON_RUN", "You are not in the dungeon") };
-    if !states.contains(&run.state.as_str()) || act.order.as_ref().is_some_and(|order| order.overlaps()) {
-        return refuse(409, "DUNGEON_CHANGED", "Your run has moved on. Take another look at it.");
+    let late = act.order.as_ref().is_some_and(|order| order.overlaps());
+    match find(tx, &act.player)? {
+        Some(run) if !late && states.contains(&run.state.as_str()) => Ok(run),
+        None if !late => refuse(404, "NO_DUNGEON_RUN", "You are not in the dungeon"),
+        _ => refuse(409, "DUNGEON_CHANGED", "Your run has moved on. Take another look at it."),
     }
-    Ok(run)
 }
 
 /// Saves a run at its next step. Every server holds the player for that, so nobody else can be faster from here on.
