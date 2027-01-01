@@ -20,7 +20,7 @@ Yes, in our tests. One program and one PostgreSQL database take the place of the
 
 ## What is proved, and what is only tested?
 
-The server has 65<!--=server_crates--> packages with 45,355<!--=server_code_lines--> lines of Rattle and 118<!--=server_clauses--> [clauses](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) of its own, which are statements that the compiler checks. For the rules of the game it uses 51<!--=server_rule_crates--> of the local game's 75<!--=game_crates--> rule packages. They hold 1,947<!--=server_rule_clauses--> clauses.
+The server has 65<!--=server_crates--> packages with 46,512<!--=server_code_lines--> lines of Rattle and 118<!--=server_clauses--> [clauses](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) of its own, which are statements that the compiler checks. For the rules of the game it uses 51<!--=server_rule_crates--> of the local game's 75<!--=game_crates--> rule packages. They hold 1,947<!--=server_rule_clauses--> clauses.
 
 | Part | What stands behind it |
 |---|---|
@@ -30,12 +30,12 @@ The server has 65<!--=server_crates--> packages with 45,355<!--=server_code_line
 | Which waiting action starts next | [Proved](../realm/online/desk/src/lib.rt): the first one that shares no key with a running or an older waiting action. |
 | What happens after a failure | [Proved](../realm/online/desk/src/lib.rt), as long as the database answers truly: a player hears "saved" only if it is saved, and an action starts again only if nothing of it is. |
 | Single calculations, such as the time that gives turns, the room in a bag and the limits of a letter | Proved, one function at a time. |
-| Reading requests, guild pages, world events and more | No clause. 33<!--=server_bare_crates--> packages with 14,047<!--=server_bare_lines--> lines have none. |
+| Reading requests, guild pages, world events and more | No clause. 33<!--=server_bare_crates--> packages with 14,509<!--=server_bare_lines--> lines have none. |
 | Database commands, locks, threads, live delivery, the clock | Outside every clause. Tried with a real PostgreSQL. |
-| The clients for PostgreSQL, Redis and encrypted connections | Written by others: [77<!--=foreign_files--> files](../realm/foreign/openrattle/README.md) with 33,930<!--=foreign_lines--> lines. Their own proofs are switched off in our build. Two independent automated reviews reported no backdoor, and no person read every line. |
+| The clients for PostgreSQL, Redis and encrypted connections | Written by others: [77<!--=foreign_files--> files](../realm/foreign/openrattle/README.md) with 33,933<!--=foreign_lines--> lines. Their own proofs are switched off in our build. Two independent automated reviews reported no backdoor, and no person read every line. |
 | Agreement with the original | Compared on recordings and with random players, never proved. |
 
-Of the server's own lines 40,480<!--=server_unproved_lines--> are in the [easier dialect](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) that the application of the local game uses too. There the compiler checks the stated conditions of every rule that is called. Beyond that it proves only what a few functions state about themselves: their clauses and, where they are marked as total, that they always return and never stop the program, short of running out of memory.
+Of the server's own lines 41,638<!--=server_unproved_lines--> are in the [easier dialect](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) that the application of the local game uses too. There the compiler checks the stated conditions of every rule that is called. Beyond that it proves only what a few functions state about themselves: their clauses and, where they are marked as total, that they always return and never stop the program, short of running out of memory.
 
 In the last full check 62<!--=server_test_targets--> test programs passed, and both server programs were byte for byte the ones that the proof tool had accepted, without an unproved assumption.
 
@@ -210,13 +210,13 @@ Explorations asked the database for more on the Rattle server that we measured. 
 
 | Written for the server | Lines |
 |---|---:|
-| The server itself, without tests | 45,355<!--=server_code_lines--> |
-| Its tests in Rattle | 8,551<!--=server_test_lines--> |
+| The server itself, without tests | 46,512<!--=server_code_lines--> |
+| Its tests in Rattle | 8,957<!--=server_test_lines--> |
 | Its rules, and proofs that were written out | 267<!--=server_spec_lines--> and 348<!--=server_proof_lines--> |
-| Trials, comparison and release check in Python | 25,206<!--=server_driver_lines--> |
-| Programs for the trials in Rattle, no part of the server | 1,990<!--=server_trial_lines--> |
+| Trials, comparison and release check in Python | 26,261<!--=server_driver_lines--> |
+| Programs for the trials in Rattle, no part of the server | 2,284<!--=server_trial_lines--> |
 | [Libraries](../online/base/REPORT.md) for it, most of them released before | 5,330<!--=online_code_lines-->, with 902<!--=online_spec_lines--> of rules and 1,749<!--=online_proof_lines--> of proofs |
-| Taken over from others: the clients for PostgreSQL and Redis with their encryption | 33,930<!--=foreign_lines--> |
+| Taken over from others: the clients for PostgreSQL and Redis with their encryption | 33,933<!--=foreign_lines--> |
 
 The server is a little larger than the application of the local game with its 41,116<!--=app_code_lines--> lines, although it has no pages.
 

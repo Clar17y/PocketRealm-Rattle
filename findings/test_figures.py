@@ -83,6 +83,15 @@ class Report(unittest.TestCase):
             with mock.patch.dict(figures.CITED, routes=("realm/PROGRESS.md", pattern)), self.assertRaises(ValueError):
                 figures.cited()
 
+    def test_a_draft_keeps_the_numbers_of_the_last_release(self):
+        saved = json.loads(figures.FIGURES.read_text(encoding="utf-8"))
+        names = [name for name, (page, _) in figures.CITED.items() if page == figures.SERVER_REPORT]
+        with mock.patch.object(figures, "last_server_release", return_value={**saved, **dict.fromkeys(names, 7), "ranking_week_s": 8}):
+            found = figures.cited()
+            self.assertEqual({found[name] for name in names}, {7})
+            self.assertEqual(found["bot_steps"] + found["routes"], 7 + saved["routes"])
+            self.assertEqual(figures.rankings()["ranking_week_s"], 8)
+
     def test_missing_numbers_are_filled_in(self):
         text = figures.fill("?<!--=releases--> releases, 1<!--=game_clauses--> clauses, 5 more", {"releases": 30, "game_clauses": 1569})
         self.assertEqual(text, "30<!--=releases--> releases, 1,569<!--=game_clauses--> clauses, 5 more")

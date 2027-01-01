@@ -28,6 +28,7 @@ from online.reference import timings  # Reads and checks the records of how many
 from online.speed import tables as speed  # The same for the versions of New Year's Day 2027.
 
 FIGURES = HERE / "figures.json"
+SERVER_REPORT = "online/server/REPORT.md"
 AREAS = HERE / "AREAS.md"
 MARKED = re.compile(r"(?:[0-9][0-9,.]*[0-9]|[0-9]|\?)<!--=(\w+)-->")
 CLAUSE = re.compile(r"^\s*ensures\b", re.M)
@@ -367,10 +368,19 @@ def report_disagreements() -> list[str]:
     return bad
 
 
+def last_server_release() -> dict:
+    """The saved figures while the server's report is a draft. Until its check has passed the pages keep what the last report said."""
+    draft = "\n**Draft." in (ROOT / SERVER_REPORT).read_text(encoding="utf-8")
+    return json.loads(FIGURES.read_text(encoding="utf-8")) if draft else {}
+
+
 def cited() -> dict:
     """The numbers of CITED, read again from their pages."""
-    found = {}
+    found, kept = {}, last_server_release()
     for name, (page, pattern) in CITED.items():
+        if kept and page == SERVER_REPORT:
+            found[name] = kept[name]
+            continue
         values = set(stated((ROOT / page).read_text(encoding="utf-8"), pattern))
         if len(values) != 1:
             raise ValueError(f"{page} no longer gives one number for {name}: {sorted(values)}")
@@ -453,6 +463,24 @@ def original() -> dict:
     }
 
 
+def rankings() -> dict:
+    """How long the ranking pages and a new week took in the trials of the server."""
+    if kept := last_server_release():
+        return {name: kept[name] for name in ("ranking_characters_small", "ranking_ms_small", "ranking_characters_large", "ranking_ms_large",
+                                              "ranking_week_s", "ranking_week_characters")}
+    scale = json.loads((ROOT / "online/server/results/trials.json").read_text(encoding="utf-8"))["result"]["scale"]
+    small, *_, large = (row for row in scale if row["mode"] == "pages")
+    weekly = next(row for row in scale if row["mode"] == "weekly")
+    return {
+        "ranking_characters_small": small["characters"],
+        "ranking_ms_small": small["summary_ms"][0],
+        "ranking_characters_large": large["characters"],
+        "ranking_ms_large": large["summary_ms"][0],
+        "ranking_week_s": max(weekly["weekly_seconds"]),
+        "ranking_week_characters": weekly["characters"],
+    }
+
+
 def server(game: list[dict], own: list[dict]) -> dict:
     """The online server: its packages, the rules it calls, its checks and the code of others in it."""
     bare = [c for c in own if not c["clauses"]]
@@ -466,9 +494,6 @@ def server(game: list[dict], own: list[dict]) -> dict:
     named = json.loads((records / "differences.json").read_text(encoding="utf-8"))
     website = json.loads((records / "results" / "website-sample.json").read_text(encoding="utf-8"))["chapters"].values()
     cases = [p.stem for p in (ROOT / "online" / "reference" / "cases").glob("*.mjs")]
-    scale = json.loads((records / "results" / "trials.json").read_text(encoding="utf-8"))["result"]["scale"]
-    small, *_, large = (row for row in scale if row["mode"] == "pages")
-    weekly = next(row for row in scale if row["mode"] == "weekly")
     return {
         "server_crates": len(own),
         "server_clauses": total(own, "clauses"),
@@ -488,12 +513,7 @@ def server(game: list[dict], own: list[dict]) -> dict:
         "found_suites": sum(name.startswith("found-") for name in cases),
         "website_steps": sum(chapter["steps"] for chapter in website),
         "website_checks": sum(chapter["checks"] for chapter in website),
-        "ranking_characters_small": small["characters"],
-        "ranking_ms_small": small["summary_ms"][0],
-        "ranking_characters_large": large["characters"],
-        "ranking_ms_large": large["summary_ms"][0],
-        "ranking_week_s": max(weekly["weekly_seconds"]),
-        "ranking_week_characters": weekly["characters"],
+        **rankings(),
         "foreign_files": len(foreign),
         "foreign_lines": sum(lines(p) for p in foreign),
     }
