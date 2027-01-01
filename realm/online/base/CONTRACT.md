@@ -34,7 +34,9 @@ everything that waits goes out as one packet, with one `Sync` at its end.
    statement said since then can have changed it. An INSERT or UPDATE drops each answer whose text contains the name of its
    table, here or on its way. A DELETE, a lock, a start or end of a transaction or savepoint and every statement of another
    kind drop all of them. So the text of a question has to name every table that it reads. It must not reach one through a
-   function or a view of our own, and there is none. The only triggers of the schema raise the revision of the content.
+   function or a view of our own, and there is none. The rule doesn't see what a trigger changes in another table. Some raise
+   the revision of the content, and `leave_road_scene` deletes the [scene that waits](../ROADS.md#who-meets-a-scene) when a player
+   changes the zone. So never ask for `player_road_scenes` ahead of such a change. Nobody does.
    The rule sees only what this action does. If a decision needs the newest state of a row that others can change, lock the
    row before the question about it, because a statement in between can wait for them.
 4. **COMMIT.** It travels with the changes before it. Without its answer nobody knows whether any of them is saved.

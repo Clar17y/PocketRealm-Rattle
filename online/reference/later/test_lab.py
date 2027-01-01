@@ -15,6 +15,7 @@ from online.reference.later import lab
 
 HERE = Path(__file__).parent
 SUITE = "later-raid-sets"
+VERSION = next(version for version in lab.VERSIONS if SUITE in version.suites)
 
 
 class Later(unittest.TestCase):
@@ -29,7 +30,6 @@ class Later(unittest.TestCase):
         self.refuses("replay", "guild", says="invalid choice")
         self.refuses("--server", "program", "record", SUITE, says="--server needs a replay")
         self.refuses("--server-env", "A=b", "replay", SUITE, says="--server-env needs --server")
-        self.refuses("replay", SUITE, *lab.NEWER, says="name them in calls of their own")
 
     def run_lab(self, *words, code=0):
         """Runs a command in which the usual lab only copies its files, and maybe writes a recording."""
@@ -51,7 +51,7 @@ class Later(unittest.TestCase):
         copy.assert_called_once_with(["docker"], "node", True)
         self.assertEqual(run.call_args.args[:4], ("docker", "exec", "-i", "node"))
         with tarfile.open(fileobj=io.BytesIO(run.call_args.kwargs["data"])) as archive:
-            self.assertEqual({name: archive.extractfile(name).read() for name in archive.getnames()}, lab.files())
+            self.assertEqual({name: archive.extractfile(name).read() for name in archive.getnames()}, lab.files(VERSION))
         return calls[0]
 
     def test_a_program_plays_the_recording_without_the_later_version(self):
@@ -65,34 +65,43 @@ class Later(unittest.TestCase):
         self.assertEqual(image, usual.IMAGE)
 
     def test_only_a_complete_recording_takes_the_place_of_the_old_one(self):
+        old = {VERSION.commit: {"node": "old"}, "another": {"node": "v1"}}
         for code in (1, 0):
             with tempfile.TemporaryDirectory() as folder, mock.patch.object(lab, "files", return_value={"case": b"play"}), \
                     mock.patch.object(lab, "suites", return_value=[SUITE]), mock.patch.object(lab, "HERE", Path(folder)):
+                (Path(folder) / "environment.json").write_text(json.dumps(old))
                 _, image = self.run_lab("--game", "repo", "record", SUITE, code=code)
                 made = {path.name: path.read_bytes() for path in Path(folder).iterdir()}
             self.assertEqual(image, "later:1")
-            self.assertEqual(made.keys(), set() if code else {f"{SUITE}.json.gz", "environment.json"})
-            if made:
-                self.assertEqual(made[f"{SUITE}.json.gz"], b"new")
-                self.assertEqual(json.loads(made["environment.json"]), {lab.COMMIT: {"node": "v0"}})
+            self.assertEqual(json.loads(made.pop("environment.json")), old if code else old | {VERSION.commit: {"node": "v0"}})
+            self.assertEqual(made, {} if code else {f"{SUITE}.json.gz": b"new"})
 
-    def test_the_recording_names_the_later_versions(self):
+    def test_every_recording_belongs_to_one_later_version(self):
+        self.assertEqual(sorted(suite for version in lab.VERSIONS for suite in version.suites), lab.suites())
         made = json.loads((HERE / "environment.json").read_text(encoding="utf8"))
-        self.assertEqual(made.keys(), {lab.COMMIT, *lab.NEWER.values()})
+        self.assertEqual(list(made), [version.commit for version in lab.VERSIONS])
         for commit, environment in made.items():
             self.assertIn(f"pocketrealm-reference:{commit[:8]}", environment["images"])
 
-    def test_the_laboratory_knows_the_new_tables_and_addresses(self):
-        self.assertIn(b"90, 'expected the original 87 tables and", lab.files()["reference/storage.mjs"])
-        self.assertIn(b"88, 'expected the original 87 tables and", lab.storage())
-        before, after = (set(json.loads(text)["included"]) for text in (lab.ROUTES.read_bytes(), lab.routes()))
-        self.assertEqual(after - before, {f"{way} /api/v1/raids{rest}" for way, rest in
-                                          (("GET", ""), ("POST", ""), ("POST", "/fight"), ("POST", "/abandon"))})
+    def test_every_version_plays_its_own_cases(self):
+        with mock.patch.object(lab, "play", side_effect=[1, 0]) as play:
+            self.assertEqual(lab.main(["replay", "later-scenes", "later-costs", SUITE]), 1)
+        self.assertEqual([call.args[1:] for call in play.call_args_list],
+                         [(lab.VERSIONS[0], ["later-costs", SUITE]), (lab.VERSIONS[2], ["later-scenes"])])
+
+    def test_a_version_brings_its_tables_and_routes_and_the_lists_without_an_order(self):
+        for version, tables, routes, lists in zip(lab.VERSIONS, (1, 3, 4), (0, 4, 2), (2, 2, 3), strict=True):
+            files = lab.files(version)
+            self.assertIn(f"{87 + tables}, 'expected the original 87 tables and {tables} more'".encode(), files["reference/storage.mjs"])
+            known = json.loads((usual.HERE / "recordings/routes.json").read_bytes())["included"]
+            self.assertEqual(len(json.loads(files["reference/recordings/routes.json"])["included"]), len(known) + routes)
+            unordered = files["reference/compare.mjs"].split(b"const unordered = new Set([")[1].split(b"])")[0]
+            self.assertEqual(len(unordered.split(b", ")), lists)
 
     def test_the_page_tells_what_is_recorded(self):
         page = (HERE / "README.md").read_text(encoding="utf8")
-        for commit in (lab.COMMIT, *lab.NEWER.values()):
-            self.assertIn(commit, page)
+        for version in lab.VERSIONS:
+            self.assertIn(version.commit, page)
         for suite in lab.suites():
             with gzip.open(HERE / f"{suite}.json.gz") as stream:
                 recording = json.load(stream)

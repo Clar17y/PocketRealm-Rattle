@@ -89,8 +89,8 @@ pub(super) fn save(tx: &mut Tx<'_>, player: &str, mob: &Mob, hp: u32, max: u32) 
     Ok(())
 }
 
-pub(super) fn modifiers(tx: &mut Tx<'_>, zone: &str, family: Option<&str>) -> Work<(onlineevents::Effects, Vec<Json>)> {
-    let local = onlineevents::active(tx, Some(zone))?;
+pub(super) fn modifiers(tx: &mut Tx<'_>, player: &str, zone: &str, family: Option<&str>) -> Work<(onlineevents::Effects, Vec<Json>)> {
+    let local = onlineevents::noticed(tx, player, zone)?;
     let global = onlineevents::active(tx, None)?;
     let mut effects = onlineevents::effects(&local, &global, family, None)?;
     if family.is_none() { effects.badges.clear(); }

@@ -38,7 +38,7 @@ impl Battle {
         let prep = fighters::prepare(tx, player, skill, &hp)?;
         let families = tx.ask("SELECT mob_family_id FROM mob_family_members WHERE mob_template_id=$1::text LIMIT 1", &[&mob.id])?;
         let family = match families.get(0) { Some(r) => rowbase::text(r, 0)?, None => None };
-        let (events, mut active) = wild::modifiers(tx, zone_id, family.as_deref())?;
+        let (events, mut active) = wild::modifiers(tx, player, zone_id, family.as_deref())?;
         let opponent = load::mob(&mob, &zone.name, events.multipliers.mob_hp, events.multipliers.mob_damage)?;
         let stats = frontier::stats(opponent, prefix, 0);
         let mut buffs = onlinegrowth::combat_buffs(tx, player)?;

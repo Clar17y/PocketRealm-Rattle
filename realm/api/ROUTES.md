@@ -14,7 +14,8 @@ Attachments include name, url, contentType and sizeBytes. Settings use the indiv
 The field column counts recorded refusals checked here, excluding guards. “Not compared” means no recorded field refusal.
 See [tests.rt](src/tests.rt) for schema cases and permissive filters. A dash means no fields or no recorded later error.
 The last column lists error codes observed in the original beyond the field check, including conflicts and server faults.
-The original has the four raids routes only since January 2027, so no recording holds them. Their codes come from its source.
+The original has the two road-scenes routes and the four raids routes only since January 2027, so no recording of it holds them.
+The codes of the scenes come from [their contract](../online/ROADS.md#answers), and those of the raids from the original's source.
 The probe does not compare those answers. Other outcomes may be reachable.
 Nine routes look at the state before they refuse the fields. The source marks them with state_first, and their variant can be
 Refused with that refusal. A boss and its sign-up resolve due rounds first. The guild log checks membership and the
@@ -245,6 +246,8 @@ whether the player is inside an encounter site. Exploration start checks turns a
 | GET /api/v1/resources | S | — | Empty | — | NOT_FOUND |
 | GET /api/v1/resources/estimate | S | query type, turns | Rest | 4 | NOT_FOUND |
 | POST /api/v1/resources/rest | S Y | body type, turns | Rest | 5 | INSUFFICIENT_TURNS, NOT_FOUND, RESOURCE_FULL, TURN_STATE_CHANGED |
+| POST /api/v1/road-scenes/choose | S Y | body sceneKey, option | Scene | Not compared | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, INSUFFICIENT_GOLD, INSUFFICIENT_LEVEL, INSUFFICIENT_TURNS, INVALID_OPTION, IS_RECOVERING, NOT_FOUND, OVER_ENCUMBERED, SCENE_IS_OVER |
+| GET /api/v1/road-scenes/current | S | — | Empty | — | — |
 | GET /api/v1/seasons/active | — | — | Empty | — | — |
 | GET /api/v1/seasons/archives | — | — | Empty | — | — |
 | GET /api/v1/seasons/:id/hall-of-fame | — | id text | Id | Not compared | — |

@@ -4,6 +4,7 @@
 //! Source locations below are relative to apps/api/src/services.
 
 pub mod manage;
+mod personal;
 pub mod schedule;
 pub mod templates;
 
@@ -12,6 +13,7 @@ pub use manage::{
     all_active, by_id, cancel, check_expedition, clear_stale_site, expire_stale, spawn,
     spawn_rate_modifiers, summaries, system_message, to_json,
 };
+pub use personal::{all_noticed, noticed, start_personal};
 pub use schedule::{
     BOSS_INITIAL_WAIT_MS, BOSS_SPAWN_INTERVAL_MS, EVENT_RESPAWN_DELAY_MS, MAX_BOSS_ENCOUNTERS,
     SPAWN_SLOT, check_and_spawn, check_and_spawn_boss, create_boss_encounter, resolve_target,
@@ -21,7 +23,8 @@ pub use schedule::{
 use onlineworks::{Fault, Tx, Work};
 use json::Json;
 
-pub struct Event { pub row: rows::world_events::WorldEvent, pub zone_name: Option<String> }
+/// An effect that only this player notices is `personal`.
+pub struct Event { pub row: rows::world_events::WorldEvent, pub zone_name: Option<String>, pub personal: bool }
 
 pub struct Modifiers {
     pub mob_damage: f64,
@@ -40,15 +43,19 @@ use rows::{Record, world_events::WorldEvent};
 pub fn active(tx: &mut Tx<'_>, zone: Option<&str>) -> Work<Vec<Event>> {
     let select = rows::world_events::TABLE.select()
         + " WHERE status='active' AND zone_id IS NOT DISTINCT FROM $1::text ORDER BY world_events.started_at DESC";
-    let events = tx.ask(&select, &[&zone])?;
+    let events = tx.ask(&select, &[&zone])?.iter().map(WorldEvent::read).collect::<Work<Vec<_>>>()?;
+    named(tx, zone, events)
+}
+
+fn named(tx: &mut Tx<'_>, zone: Option<&str>, events: Vec<WorldEvent>) -> Work<Vec<Event>> {
     let zone_name = match zone {
-        Some(id) if events.len() > 0 => {
+        Some(id) if !events.is_empty() => {
             let zones = tx.ask("SELECT name FROM zones WHERE id=$1::text", &[&id])?;
             zones.get(0).map(|row| rowbase::text(row, 0)).transpose()?.flatten()
         }
         _ => None,
     };
-    events.iter().map(|row| Ok(Event { row: WorldEvent::read(row)?, zone_name: zone_name.clone() })).collect()
+    Ok(events.into_iter().map(|row| Event { row, zone_name: zone_name.clone(), personal: false }).collect())
 }
 
 fn applies(row: &WorldEvent, family: Option<&str>, resource: Option<&str>) -> bool {
@@ -133,7 +140,7 @@ mod tests {
 
     fn event(kind: &str, effect: &str, value: f64, family: Option<&str>) -> Event {
         Event { row: WorldEvent { kind: kind.into(), effect_type: effect.into(), effect_value: value,
-            target_family: family.map(String::from), ..Default::default() }, zone_name: None }
+            target_family: family.map(String::from), ..Default::default() }, zone_name: None, personal: false }
     }
 
     #[test]

@@ -66,6 +66,10 @@ VALUES
     'Turns for a fight in the Arena against somebody who attacked the player in the last days'),
   ('PVP_CONSTANTS.K_FACTOR', 32, 0, 100, true,
     'The most points that one fight in the Arena can move a rating'),
+  ('EXPLORATION_CONSTANTS.SCENE_CHANCE_PER_TURN', 0, 0, 0.01, false,
+    'Chance on each turn of exploring that the exploration ends with a road scene. At 0 there are none'),
+  ('EXPLORATION_CONSTANTS.TRAVEL_SCENE_CHANCE_PER_TURN', 0, 0, 0.01, false,
+    'The same for each turn of a journey that costs turns'),
   ('STATIC_DATA_REVISION', 0, 0, 9007199254740991, true,
     'Not for editing. Grows with every change of zones, monsters, items, loot or recipes');
 

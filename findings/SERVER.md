@@ -22,7 +22,7 @@ Yes, in our tests. One program and one PostgreSQL database take the place of the
 
 ## What is proved, and what is only tested?
 
-The server has 65<!--=server_crates--> packages with 46,994<!--=server_code_lines--> lines of Rattle and 118<!--=server_clauses--> [clauses](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) of its own, which are statements that the compiler checks. For the rules of the game it uses 51<!--=server_rule_crates--> of the local game's 75<!--=game_crates--> rule packages. They hold 1,947<!--=server_rule_clauses--> clauses.
+The server has 65<!--=server_crates--> packages with 47,489<!--=server_code_lines--> lines of Rattle and 118<!--=server_clauses--> [clauses](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) of its own, which are statements that the compiler checks. For the rules of the game it uses 51<!--=server_rule_crates--> of the local game's 75<!--=game_crates--> rule packages. They hold 1,947<!--=server_rule_clauses--> clauses.
 
 | Part | What stands behind it |
 |---|---|
@@ -32,12 +32,12 @@ The server has 65<!--=server_crates--> packages with 46,994<!--=server_code_line
 | Which waiting action starts next | [Proved](../realm/online/desk/src/lib.rt): the first one that shares no key with a running or an older waiting action. |
 | What happens after a failure | [Proved](../realm/online/desk/src/lib.rt), as long as the database answers truly: a player hears "saved" only if it is saved, and an action starts again only if nothing of it is. |
 | Single calculations, such as the time that gives turns, the room in a bag and the limits of a letter | Proved, one function at a time. |
-| Reading requests, guild pages, world events and more | No clause. 33<!--=server_bare_crates--> packages with 14,509<!--=server_bare_lines--> lines have none. |
+| Reading requests, guild pages, world events and more | No clause. 33<!--=server_bare_crates--> packages with 14,598<!--=server_bare_lines--> lines have none. |
 | Database commands, locks, threads, live delivery, the clock | Outside every clause. Tried with a real PostgreSQL. |
 | The clients for PostgreSQL, Redis and encrypted connections | Written by others: [77<!--=foreign_files--> files](../realm/foreign/openrattle/README.md) with 33,933<!--=foreign_lines--> lines. Their own proofs are switched off in our build. Two independent automated reviews reported no backdoor, and no person read every line. |
 | Agreement with the original | Compared on recordings and with random players, never proved. |
 
-Of the server's own lines 42,120<!--=server_unproved_lines--> are in the [easier dialect](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) that the application of the local game uses too. There the compiler checks the stated conditions of every rule that is called. Beyond that it proves only what a few functions state about themselves: their clauses and, where they are marked as total, that they always return and never stop the program, short of running out of memory.
+Of the server's own lines 42,607<!--=server_unproved_lines--> are in the [easier dialect](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) that the application of the local game uses too. There the compiler checks the stated conditions of every rule that is called. Beyond that it proves only what a few functions state about themselves: their clauses and, where they are marked as total, that they always return and never stop the program, short of running out of memory.
 
 In the last full check 62<!--=server_test_targets--> test programs passed, and both server programs were byte for byte the ones that the proof tool had accepted, without an unproved assumption.
 
@@ -206,21 +206,21 @@ The table shows the largest crowd for which almost every request was answered, a
 
 In [another part of the later measurement](../online/speed/README.md#how-much-work-a-server-gets-done) 1,000<!--=hurry_players--> players never paused. Each sent the next request as soon as the last one was answered. The Rattle server did more work: 1,142<!--=hurry_answers_s_server--> good answers per second, where PocketRealm's newest server gave 841<!--=hurry_answers_s_typescript-->. Both answered every request. With the database on disk a typical answer of the Rattle server took 567<!--=hurry_ms_server--> ms and one of the other 43<!--=hurry_ms_typescript--> ms. We also compared the time within which nineteen of twenty answers came. It was longer on the Rattle server for 6<!--=hurry_routes_slower_disk--> of 10<!--=hurry_routes--> kinds of requests, and for 6<!--=hurry_routes_slower_memory--> of them when the database kept its data in memory. With a hundred players or fewer the typical answer of the Rattle server was the quicker one, except for a hundred players with the data in memory. We think that short jobs sometimes wait behind long ones in the shared queue for the database. Passwords and payments have separate queues for their first steps. [No measurement tests that](../online/reference/measurements/README.md#where-the-rattle-server-is-slower). In this test PostgreSQL also had more work with each request of the Rattle server.
 
-Explorations asked the database for more on the Rattle server that we measured. PocketRealm's newest server [loads one once](https://github.com/Clar17y/PocketRealm/pull/398), works it out in memory and saves it once. That Rattle server sent [ninety commands](https://github.com/Clar17y/PocketRealm-Rattle/blob/d85e9e5014a3d02cba13b70ca720daf719ffb547/realm/online/trial/STATEMENTS.md), one after the other, for the one that we counted. The version after it does the same as PocketRealm's. It sends 71<!--=explore_statements--> and waits [4<!--=explore_waits--> times](../realm/online/trial/STATEMENTS.md), but we have not measured it with many players yet. With 100<!--=explore_players--> players who never paused, nineteen of twenty explorations took up to 119<!--=explore_ms_typescript--> ms on PocketRealm's server and 231<!--=explore_ms_server--> ms on the Rattle server. When people paused, it depended on how full the server was. For 1,200<!--=explore_room_people--> people on one processor, nineteen of twenty took up to 18<!--=explore_room_ms_typescript--> ms on PocketRealm's server and 26<!--=explore_room_ms_server--> ms on the Rattle server. The 600<!--=crowd_people--> people on half a processor are close to the limit of PocketRealm's server. Half of their explorations took up to 12<!--=explore_half_ms_typescript--> ms there and 14<!--=explore_half_ms_server--> ms on the Rattle server. But nineteen of twenty took up to 124<!--=explore_most_ms_typescript--> ms there and 25<!--=explore_most_ms_server--> ms on the Rattle server.
+Explorations asked the database for more on the Rattle server that we measured. PocketRealm's newest server [loads one once](https://github.com/Clar17y/PocketRealm/pull/398), works it out in memory and saves it once. That Rattle server sent [ninety commands](https://github.com/Clar17y/PocketRealm-Rattle/blob/d85e9e5014a3d02cba13b70ca720daf719ffb547/realm/online/trial/STATEMENTS.md), one after the other, for the one that we counted. The version after it does the same as PocketRealm's. It sends 72<!--=explore_statements--> and waits [4<!--=explore_waits--> times](../realm/online/trial/STATEMENTS.md), but we have not measured it with many players yet. With 100<!--=explore_players--> players who never paused, nineteen of twenty explorations took up to 119<!--=explore_ms_typescript--> ms on PocketRealm's server and 231<!--=explore_ms_server--> ms on the Rattle server. When people paused, it depended on how full the server was. For 1,200<!--=explore_room_people--> people on one processor, nineteen of twenty took up to 18<!--=explore_room_ms_typescript--> ms on PocketRealm's server and 26<!--=explore_room_ms_server--> ms on the Rattle server. The 600<!--=crowd_people--> people on half a processor are close to the limit of PocketRealm's server. Half of their explorations took up to 12<!--=explore_half_ms_typescript--> ms there and 14<!--=explore_half_ms_server--> ms on the Rattle server. But nineteen of twenty took up to 124<!--=explore_most_ms_typescript--> ms there and 25<!--=explore_most_ms_server--> ms on the Rattle server.
 
 ## What did it cost?
 
 | Written for the server | Lines |
 |---|---:|
-| The server itself, without tests | 46,994<!--=server_code_lines--> |
-| Its tests in Rattle | 9,019<!--=server_test_lines--> |
+| The server itself, without tests | 47,489<!--=server_code_lines--> |
+| Its tests in Rattle | 9,122<!--=server_test_lines--> |
 | Its rules, and proofs that were written out | 267<!--=server_spec_lines--> and 348<!--=server_proof_lines--> |
-| Trials, comparison and release check in Python | 26,529<!--=server_driver_lines--> |
+| Trials, comparison and release check in Python | 27,059<!--=server_driver_lines--> |
 | Programs for the trials in Rattle, no part of the server | 2,284<!--=server_trial_lines--> |
-| [Libraries](../online/base/REPORT.md) for it, most of them released before | 5,388<!--=online_code_lines-->, with 902<!--=online_spec_lines--> of rules and 1,749<!--=online_proof_lines--> of proofs |
+| [Libraries](../online/base/REPORT.md) for it, most of them released before | 5,403<!--=online_code_lines-->, with 902<!--=online_spec_lines--> of rules and 1,749<!--=online_proof_lines--> of proofs |
 | Taken over from others: the clients for PostgreSQL and Redis with their encryption | 33,933<!--=foreign_lines--> |
 
-The server is a little larger than the application of the local game with its 41,116<!--=app_code_lines--> lines, although it has no pages.
+The server is larger than the application of the local game with its 41,116<!--=app_code_lines--> lines, although it has no pages.
 
 **Time.** The first commit in [the server's folder](https://github.com/Clar17y/PocketRealm-Rattle/commits/main/realm/online) is from `2026-12-26 16:36` UTC, the last one before its first release from `2026-12-28 12:36`. That is elapsed time with several automated workers side by side. The recordings of the original and most libraries existed before. Nobody measured the effort.
 

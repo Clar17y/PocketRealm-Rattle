@@ -158,6 +158,10 @@
     "later-raid-sets": {
       "sha256": "9045ba3fefd89f386fe471dbefddc9fee327d76c40d8a0cb3064ca18f3b0908c",
       "steps": 53
+    },
+    "later-scenes": {
+      "sha256": "a2fb63acb047d76a29751942b3db512e17f6f1a92be8ebadb23bfa43608769ba",
+      "steps": 71
     }
   },
   "observations": "954e4812a058f8fa3d9c1ae03642a27258f862d58fa8665102209007d9b07f3a",
@@ -568,6 +572,23 @@
       "status": "expedition_status",
       "undone": "undone_auto",
       "warning": "boss_columns"
+    },
+    "scenes.py": {
+      "blind_effects": "without",
+      "blind_tables": "without",
+      "deadly_scene": "outcomes",
+      "early_gold": "refusals",
+      "endless_effect": "alone",
+      "endless_story": "stories",
+      "even_odds": "outcomes",
+      "flat_chance": "roads",
+      "one_right": "rights",
+      "second_scene": "meets",
+      "shared_effect": "alone",
+      "silent_scene": "newer",
+      "town_scene": "roads",
+      "tutorial_scene": "meets",
+      "unpaid_gold": "refusals"
     },
     "settle.py": [
       "twice",
@@ -1485,7 +1506,7 @@
       "steps": 301
     }
   },
-  "template": "33927dc4f4b366ce164679acba5ed8ca100d46656fecc33e573d8ae72589eb4d",
+  "template": "f32a45ab631d1536431bb0d58f171071236867dbab581e664ba0465c4f5003f0",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000

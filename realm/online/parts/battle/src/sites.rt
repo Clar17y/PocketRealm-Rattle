@@ -118,7 +118,7 @@ pub(super) fn vitals(row: &Mob, slot: &onlineground::Mob, multiplier: f64) -> Wo
 }
 
 fn preview(tx: &mut Tx<'_>, row: EncounterSite, state: Site, zone: String, family: String, cost: u32) -> Work<Json> {
-    let (effects, _) = wild::modifiers(tx, &row.zone_id, Some(&row.mob_family_id))?;
+    let (effects, _) = wild::modifiers(tx, &row.player_id, &row.zone_id, Some(&row.mob_family_id))?;
     let mut rooms = std::collections::BTreeMap::<i32, (u32, u32)>::new();
     let mut current = Vec::new();
     for mob in &state.mobs {

@@ -39,6 +39,10 @@ The actor and the guards come from the authenticated route. The eight admin rout
   Each fight costs zero additional turns. Exploration still returns each fight's log ID in its event.
   Under the player lock, exploration saves wounds by player, monster template and zone.
   It updates one matching row or inserts one. Full health removes all matches.
+- A trip or a paid road can end with a [scene](../../ROADS.md). Draw for it after everything else, so that the same dice give
+  the same trip with and without it. Ask for it last of all reads, in the same transaction. A scene with an unknown field or value
+  is left out and named in the log. At a chance of 0 or without the three tables nothing is drawn or asked.
+- A choice reads and checks everything before its first write, because a cleared site reference is saved even with a refusal.
 - An exploration names what it will ask as early as it can, the first questions behind the lock of the player. All its fights
   share one [`Hunt`](../../shared/fighters/CONTRACT.md), and what they change is saved once after the last one. The guild
   comes last.

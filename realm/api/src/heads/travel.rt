@@ -46,3 +46,12 @@ pub fn travel(call: &Call) -> Checked {
     body.end()?;
     Ok(Input::Zone { zone_id })
 }
+
+/// The original of the pinned commit has no road scenes. A later one checks them so (services/roadSceneService.ts).
+pub fn choose(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let key = body.at("sceneKey").text().most(48).get();
+    let option = body.at("option").text().most(32).get();
+    body.end()?;
+    Ok(Input::Scene { key, option })
+}

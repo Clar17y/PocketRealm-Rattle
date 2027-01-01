@@ -380,6 +380,9 @@ routes! {
     row(Post, "/api/v1/discord/xp/messages", &[Bot], heads::discord::xp_message),
     row(Post, "/api/v1/discord/xp/role-sync", &[Bot], heads::discord::xp_role),
     row(Post, "/api/v1/premium/webhook/stripe", &[], heads::payments::stripe_hook),
+    // Not in the original of the pinned commit.
+    row(Get, "/api/v1/road-scenes/current", &[SignedIn], heads::travel::get_scene),
+    row(Post, "/api/v1/road-scenes/choose", &[SignedIn, Season], heads::travel::choose),
     row(Get, "/health", &[], heads::health::get_health),
     row(Get, "/health/live", &[], heads::health::get_live),
     row(Get, "/health/ready", &[], heads::health::get_ready),

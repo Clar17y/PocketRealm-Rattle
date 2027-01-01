@@ -144,7 +144,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/api` | 2 | 2 | 3,442 | 5 | 1 | 389 |
+| `realm/api` | 2 | 2 | 3,457 | 5 | 1 | 403 |
 | `realm/base64` | 5 | 4 | 91 | 59 | 174 | 45 |
 | `realm/bcrypt` | 14 | 13 | 322 | 140 | 363 | 95 |
 | `realm/frames` | 3 | 3 | 190 | 18 | 4 | 53 |
@@ -186,7 +186,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/parts/people` | 1 | 1 | 1,773 | 5 | 1 | 187 |
 | `realm/online/parts/rounds` | 2 | 3 | 4,587 | 4 | 1 | 550 |
 | `realm/online/parts` | 0 | 0 | 24 | 0 | 0 | 0 |
-| `realm/online/parts/world` | 2 | 1 | 2,655 | 4 | 1 | 177 |
+| `realm/online/parts/world` | 2 | 1 | 3,053 | 4 | 1 | 249 |
 | `realm/online/push/pure` | 7 | 4 | 187 | 0 | 1 | 55 |
 | `realm/online/push` | 0 | 0 | 323 | 0 | 0 | 147 |
 | `realm/online/rows/accounts` | 0 | 0 | 262 | 0 | 0 | 0 |
@@ -203,7 +203,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/shared/bag` | 3 | 1 | 878 | 4 | 1 | 76 |
 | `realm/online/shared/champion/pure` | 6 | 4 | 114 | 4 | 1 | 19 |
 | `realm/online/shared/champion` | 0 | 0 | 182 | 0 | 0 | 24 |
-| `realm/online/shared/events` | 0 | 0 | 966 | 0 | 0 | 45 |
+| `realm/online/shared/events` | 0 | 0 | 1,055 | 0 | 0 | 70 |
 | `realm/online/shared/fighters` | 1 | 2 | 1,090 | 5 | 1 | 111 |
 | `realm/online/shared/foes` | 0 | 0 | 319 | 0 | 1 | 83 |
 | `realm/online/shared/gear` | 2 | 1 | 239 | 4 | 1 | 50 |
@@ -212,7 +212,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/shared/hand` | 4 | 5 | 96 | 0 | 1 | 90 |
 | `realm/online/shared/news/pure` | 3 | 7 | 407 | 0 | 1 | 109 |
 | `realm/online/shared/news` | 0 | 0 | 382 | 0 | 0 | 71 |
-| `realm/online/shared/numbers` | 12 | 7 | 302 | 85 | 85 | 270 |
+| `realm/online/shared/numbers` | 12 | 7 | 310 | 85 | 85 | 276 |
 | `realm/online/shared/pools` | 2 | 4 | 318 | 5 | 1 | 20 |
 | `realm/online/shared/progress` | 0 | 0 | 676 | 0 | 0 | 93 |
 | `realm/online/shared/sets` | 3 | 2 | 63 | 21 | 12 | 83 |

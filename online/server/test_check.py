@@ -612,6 +612,21 @@ class Records(unittest.TestCase):
             "no_season": "AssertionError(\"'frost'\")",
             "program_foes": "AssertionError(\"not the room's numbers\")",
             "program_guards": "AssertionError([{'id': 'mob-summon-5-0', 'name': 'Bandit Grunt', 'hp': 90}])",
+            "blind_tables": "AssertionError('a scene from nowhere')",
+            "blind_effects": "AssertionError((500, {'code': 'INTERNAL_ERROR'}))",
+            "one_right": "AssertionError((500, {'code': 'INTERNAL_ERROR'}))",
+            "second_scene": "AssertionError('a second scene')",
+            "tutorial_scene": "AssertionError('a scene in the tutorial')",
+            "town_scene": "AssertionError('a scene in the town')",
+            "flat_chance": "AssertionError(('the scene of a journey', 0, 'bridge'))",
+            "unpaid_gold": "AssertionError(('rich', (409, 'SCENE_IS_OVER')))",
+            "early_gold": "AssertionError(('a refusal changed something', 'slow', ['50', '600', '300', '0', '0', '1']))",
+            "even_odds": "AssertionError(('the coin', 0))",
+            "deadly_scene": "AssertionError((600, [-300, -300, 0]))",
+            "shared_effect": "AssertionError(([('Drums', True), ('Fog', None)], [('Drums', True), ('Fog', None)]))",
+            "endless_effect": "AssertionError('an effect after its end')",
+            "endless_story": "AssertionError(('revenge', 'rob'))",
+            "silent_scene": "AssertionError('left out in silence')",
             "plain_gear": "AssertionError(('uncommon', None, False))",
             "epic_rolls": "AssertionError(('common', (('health', 9), ('luck', 3)), False))",
             "no_slot": "AssertionError('not from these dice after the wait')",
@@ -1030,7 +1045,7 @@ class Records(unittest.TestCase):
         self.assertIn(f"In the replay {equal} steps match completely.", report)
         # No difference with a later version has a name.
         later = self.base["later"]
-        self.assertEqual(sorted(later), ["later-companions", "later-costs", "later-raid-sets"])
+        self.assertEqual(sorted(later), ["later-companions", "later-costs", "later-raid-sets", "later-scenes"])
         self.assertIn(f"all {sum(case['steps'] for case in later.values())} steps match completely", report)
         for name in later:
             with self.subTest(name=name), patch.dict(replay, {name: dict(replay[name], fields=1, changed=1)}):

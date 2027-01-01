@@ -25,7 +25,7 @@ impl World {
                 return Ok(self.error(403, "ZONE_NOT_DISCOVERED", "Zone has not been discovered"));
             }
             exit = zone(tx, ZoneKey::Id(id))?.and_then(|z| z.zone_exit_chance).unwrap_or_default();
-            let here = onlineevents::active(tx, Some(id))?;
+            let here = onlineevents::noticed(tx, &self.player, id)?;
             let global = onlineevents::active(tx, None)?;
             spawn = onlineevents::effects(&here, &global, None, None)?.multipliers.mob_spawn_rate;
         }

@@ -28,7 +28,9 @@ for (const route of ['GET /api/v1/raids', 'POST /api/v1/raids', 'POST /api/v1/ra
 const known = JSON.parse(readFileSync(join(folder, 'routes.json')));
 const names = {authenticate: 'SignedIn', requireActiveSeason: 'Season', requireAdmin: 'Admin'};
 const inventory = [...known.included, ...Object.keys(known.excluded)].sort();
-assert.deepEqual([...table.keys()].sort(), inventory);
+// Road scenes belong to a later original (realm/online/ROADS.md).
+const later = ['GET /api/v1/road-scenes/current', 'POST /api/v1/road-scenes/choose'];
+assert.deepEqual([...table.keys()].sort(), [...inventory, ...later].sort());
 for (const [route, guards] of Object.entries(known.guards)) assert.deepEqual(table.get(route), guards.map(name => names[name]), route);
 
 const plan = routes();

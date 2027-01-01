@@ -190,8 +190,9 @@ server of the database reads. Somebody can change them while the game runs. The 
 too, as for all other monsters. The original at `49b2bb4e` has these numbers in its code, asks for no points and knows no such
 table. So the replay runs without it, and this server then uses the original's numbers. The table begins with them too.
 
-Later versions of the TypeScript server read the same table. They recorded [three cases](../reference/later/README.md), one with
-other prices, another K-factor and other chances, one with a whole raid and one with [raids for one player](#raids-for-one-player).
+Later versions of the TypeScript server read the same table. They recorded [four cases](../reference/later/README.md), one with
+other prices, another K-factor and other chances, one with a whole raid, one with [raids for one player](#raids-for-one-player)
+and one with [scenes on the road](#scenes-on-the-road).
 This server plays all of them again, and all @@LATER_STEPS@@ steps match completely: every answer, message and changed row.
 
 [Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
@@ -206,6 +207,18 @@ boss go on while their price changes. The finds of thirteen trips must be exactl
 
 @@NUMBER_FAULTS@@ of the runtime faults below belong to the first trials and @@COST_FAULTS@@ to the others, and @@NUMBER_PROOFS@@ of the proof faults to the
 [rules](../../realm/online/shared/numbers/CONTRACT.md). In the laboratory above the numbers change while two servers play.
+
+### Scenes on the road
+
+An exploration or a journey can end with a scene that asks the player for a decision. The scenes, what a player has decided and
+the effects of it are rows of [three more tables](../../realm/online/ROADS.md), which the original does not have. Without them,
+without a right to them, or while both chances are 0, this server answers as before.
+
+[Ten trials](../../realm/online/trial/scenes.py) make the tables and drop them again. They compare the scenes of 40 journeys and the
+outcome of an option with unequal chances with the dice. A refused choice changes nothing, and six taps at the same moment buy an
+option once. Effects count for one player and for nobody else, until they end. A scene that waits ends as soon as the player leaves
+the zone by a journey, a teleport, a hearthstone or a knockout, and the way back does not bring it back. A scene that only a
+newer server understands stays out. @@SCENE_FAULTS@@ of the runtime faults below belong to these trials.
 
 ### Bonuses of the raid sets
 
