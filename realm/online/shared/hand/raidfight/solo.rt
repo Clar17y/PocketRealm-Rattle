@@ -1,0 +1,19 @@
+
+/// Fight on behind round `last` until one side is down, but at most this many rounds. This is for the raids of one
+/// player. There a taunt lasts from call to call, and only the caller forgets it after the room.
+pub fn resume(
+    room: &Room, last: u32, most: u32, foes: &mut Vec<Foe>, party: &mut [Member], seed: u32,
+) -> Result<Report, &'static str> {
+    admit(room, last.saturating_add(1), foes, party)?;
+    let mut report = Report { rounds: 0, seed, log: Vec::new() };
+    while report.rounds < most && foes.len() > 0 && standing(party) {
+        report.rounds = report.rounds.saturating_add(1);
+        resolve(room, last.saturating_add(report.rounds), foes, party, &mut report)?;
+    }
+    for foe in foes.iter_mut() { foe.linked = false; }
+    for m in party.iter_mut() {
+        m.stamina = stored(m.stamina);
+        m.mana = stored(m.mana);
+    }
+    Ok(report)
+}
