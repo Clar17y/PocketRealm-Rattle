@@ -607,7 +607,7 @@ class Records(unittest.TestCase):
             "unknown_gear": "AssertionError('15 unknown items')",
             "blind_parts": "AssertionError((500, {'error': {'message': 'Internal server error', 'code': 'INTERNAL_ERROR'}}))",
             "silent_loss": "AssertionError(('lost in silence', 500, {'error': {'code': 'INTERNAL_ERROR'}}))",
-            "late_rules": "AssertionError(('a room changed its rules', [('mini_boss_execution_strike', True)]))",
+            "late_rules": "AssertionError(('a room changed its rules', [{'mobId': 'encounter-mob-0', 'actionId': 'mini_boss_crushing_blow'}]))",
             "one_part_right": "AssertionError((500, {'error': {'message': 'Internal server error', 'code': 'INTERNAL_ERROR'}}))",
             "lost_reactions": "AssertionError(('reactions after a new name', []))",
             "high_threshold": "AssertionError(('no reaction at its threshold', [{'entryType': 'attack', 'actionId': 'normal_attack'}]))",
