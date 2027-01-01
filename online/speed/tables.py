@@ -20,6 +20,9 @@ README = HERE / "README.md"
 SIZES = {"half": ("half", "edge"), "one": ("one",), "whole": ("whole",)}
 # The three servers of the page: the runs that hold each, and what the laboratory calls it there.
 SERVERS = {"PocketRealm before": ("before", "original"), "PocketRealm": ("now", "original"), "Rattle": ("now", "candidate")}
+# The later runs with a newer Rattle server, which works explorations out in memory, and what the laboratory calls its servers.
+TRIPS = {"PocketRealm": "original", "Rattle": "earlier", "Rattle, in one go": "candidate"}
+EXPLORE = "POST /api/v1/exploration/start"
 # What the runs vary on purpose. Everything else has to be the same in all of them.
 VARIED = {"servers", "original.image", "candidate.settings", "lab.machine", "storage.kind", "storage.filesystem", "steps", "turns"}
 
@@ -132,14 +135,44 @@ def work(storage):
     return timings.table(("Players", "Server", "Good answers per second", "Failed", *NEEDS[:2]), rows)
 
 
-TABLES = {"limits": limits, "above": above, "costs": costs, "shared": shared, "work": work}
+@cache
+def trips(kind):
+    """The reports of the later runs, of each of their servers by number of people and run."""
+    return timings.collect([HERE / "runs" / f"trips-{kind}-{run}" for run in (1, 2)], "players" if kind == "work" else "people")[1]
+
+
+def hurried():
+    """Nobody pauses, and the newer server stands beside the other two."""
+    found, rows = trips("work"), []
+    for players in sorted({n for n, _ in found["candidate"]}):
+        for name, server in TRIPS.items():
+            tried = [report for (n, _), report in sorted(found[server].items()) if n == players]
+            done = [report["combined"] for report in tried]
+            rows.append([f"{players:,}", name, both(done, lambda one: f"{one['successesPerSec']:,.0f}"),
+                         both(done, lambda one: f"{one['p50Ms']:,.1f}") + " ms", both(done, lambda one: f"{one['p95Ms']:,.0f}") + " ms",
+                         both(tried, lambda one: f"{one['routes'][EXPLORE]:,.0f}") + " ms"])
+    return timings.table(("Players", "Server", "Good answers per second", *NEEDS[:2], "95% of the explorations"), rows)
+
+
+def paused():
+    """Both Rattle servers on half a processor."""
+    found, rows = trips("half"), []
+    for people in sorted({n for n, _ in found["candidate"]}):
+        for name in ("Rattle", "Rattle, in one go"):
+            tried = trials(found[TRIPS[name]], people)
+            rows.append([f"{people:,}", name, both(tried, lambda trial: f"{trial['successes'] / trial['requests']:.1%}"), *needs(tried)])
+    return timings.table(("People", "Server", "Answered", *NEEDS), rows)
+
+
+TABLES = {"limits": limits, "above": above, "costs": costs, "shared": shared, "work": work, "hurried": hurried, "paused": paused}
 
 
 def page():
     """The README with its tables computed again."""
-    known = {}
+    known, later = {}, {}
     for folder in sorted((HERE / "runs").iterdir()):
-        timings.same(timings.read_plan(folder), folder, known, VARIED)
+        # The later runs have another program, so they are compared with each other.
+        timings.same(timings.read_plan(folder), folder, later if folder.name.startswith("trips-") else known, VARIED)
 
     def fill(match):
         begin, name, words = match.groups()
