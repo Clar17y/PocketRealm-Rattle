@@ -105,8 +105,8 @@ export default async function ({ db, users, call, refuse }) {
   await call('take-off', 'a', 'POST /equipment/unequip', { slot: 'head' }, { expected: '200' })
   await db.companion.update({ where: { id: 'tamsin' }, data: { hp: 120, stamina: 60, mana: 20, actions: ['aimed_shot', 'normal_attack'] } })
   for (let round = 3; raid.currentRoom === 0; round++) await fight('round-' + round, 'round')
-  // What a room pays, and a quarter more if one request fights all of it.
-  const pay = (room, more = 0) => Math.floor({ trash: 5, elite: 8 }[raid.roomTypes[room]] * (1 + more))
+  // A quarter of what a guild gets for a room. That is a quarter more if one request fights all of it.
+  const pay = (room, more = 0) => Math.round(Math.floor({ trash: 5, elite: 8 }[raid.roomTypes[room]] * (1 + more)) / 4)
   assert.equal(raid.tokensEarned, pay(0))
   await call('put-on', 'a', 'POST /equipment/equip', { itemId: (await worn(db, a.id)).id, slot: 'head' }, { expected: '200' })
 

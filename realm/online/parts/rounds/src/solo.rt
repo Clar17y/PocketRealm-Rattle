@@ -15,6 +15,8 @@ const THERE: &str =
 /// All four themes belong to the first tier.
 const TIER: u32 = 1;
 const ATTEMPTS: u32 = 3;
+/// One player has four raids a week, so each pays a quarter of what a guild gets for it (COMPANION_TOKEN_SHARE).
+const SHARE: u32 = 4;
 const RUNNING: &str = "in_progress";
 
 pub enum Errand {
@@ -168,14 +170,14 @@ impl Raid {
         }
     }
 
-    /// What clearing this room pays. A room that was fought in one go pays more, as in the raid of a guild.
+    /// What clearing this room pays: a share of what a guild gets for it, which is more if it was fought in one go.
     fn pay(&self, at_once: bool) -> Work<u32> {
         let kinds: Vec<_> = self.rooms.iter().map(raid_finish::kind).collect();
         if kinds.len() > 8 { return Err(Fault::BadRow); }
         let normal = raids::tokens(*kinds.get(self.room as usize).ok_or(Fault::BadRow)?, TIER);
         let bonus = if at_once { raids::bonus(normal) } else { 0 };
         let completion = if self.room as usize + 1 == kinds.len() { raids::completion(&kinds, TIER) } else { 0 };
-        Ok(normal + bonus + completion)
+        Ok((normal + bonus + completion + SHARE / 2) / SHARE)
     }
 
     /// Behind a cleared room is the next one, or the end. A lost room begins again, unless this was the last attempt.

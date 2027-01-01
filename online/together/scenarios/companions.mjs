@@ -82,8 +82,8 @@ export default async function () {
     const replies = await both(async site => { if (site === (i % 2 ? 'b' : 'a')) await wait(i * 3); return ask(site, '/fight', order) })
     const after = await purse(), now = await row(), base = PAY[roomType]
     owed += base
-    // The first room has begun round by round, so it pays no more than usual. The last one doubles what the rooms are worth.
-    const due = base + (at.round_number ? 0 : Math.floor(base / 4)) + (i === rooms.length - 1 ? owed : 0)
+    // A quarter of what a guild gets. The first room has begun round by round, so it pays no extra. The last one doubles what the rooms are worth.
+    const due = Math.round((base + (at.round_number ? 0 : Math.floor(base / 4)) + (i === rooms.length - 1 ? owed : 0)) / 4)
     check('a room that is ordered twice is paid once', once(replies, 200, i === rooms.length - 1 && replies.some(({ status }) => status === 404) ?
       [404, 'NOT_IN_RAID'] : [409, 'CONCURRENT_MODIFICATION']) && after.tokens - before.tokens === due &&
       (i === rooms.length - 1 ? now.status === 'completed' : now.current_room === i + 1), [statuses(replies), due, before, after, now.status, now.current_room])

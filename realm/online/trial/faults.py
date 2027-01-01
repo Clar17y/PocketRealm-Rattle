@@ -159,9 +159,10 @@ CASES = {
         "no_companions": ("absent", r"AssertionError\(\('without the tables', ''\)\)"),
         "free_companions": ("twice", r"AssertionError\(\('the price', \(30000, 0\)\)\)"),
         "blind_order": ("twice", r"AssertionError\('fought twice'\)"),
+        "full_pay": ("twice", r"AssertionError\(\('the pay', 6, \(20000, 6\)\)\)"),
         "any_raid": ("outdated", r"AssertionError\('fought in a newer raid'\)"),
         "open_raid": ("twice", r"AssertionError\(\('open again', 201\)\)"),
-        "blind_save": ("overtaken", r"AssertionError\(\('paid for a raid that was over', \(20000, 6\)\)\)"),
+        "blind_save": ("overtaken", r"AssertionError\(\('paid for a raid that was over', \(20000, 2\)\)\)"),
         "ghost_guard": ("dismissed", r"AssertionError\(\('who has gone holds the room', 200, 'undecided'\)\)"),
     },
     "repairs.py": {
@@ -372,6 +373,7 @@ def change(path, text):
         text = either(text, "free_companions", "hired.iter().map(|c| c.price).sum()", "0")
         text = either(text, "open_raid", "opens_at(&past, theme, tx.now).is_some()", "false")
         text = either(text, "blind_order", "orders.seen != seen.map(f64::from)", "false")
+        text = either(text, "full_pay", "(normal + bonus + completion + SHARE / 2) / SHARE", "normal + bonus + completion")
         text = either(text, "any_raid", "orders.raid != raid.id", "false")
         text = either(text, "ghost_guard", "party.fighters.iter().all(|m| m.hp == 0)", "!raid.party.iter().any(stands)")
         return either(text, "blind_save", "saved.rows_affected() != Some(1)", "false")

@@ -13,7 +13,7 @@ So here those later versions are the yardstick. They played three cases, and oth
 | [later-raid-sets](later-raid-sets.mjs) | 53 | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 single rounds, the others with Auto-Resolve |
 
 The later version is the commit [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4), and for
-`later-companions` it is [`27e84121`](https://github.com/Clar17y/PocketRealm/commit/27e841219de785194b9caa9e604c70baa0d8d963).
+`later-companions` it is [`e2bb7535`](https://github.com/Clar17y/PocketRealm/commit/e2bb7535e678e36c16064f05d87127edbab73c94).
 [lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and with three more tables: the
 [shared numbers](../../../realm/online/numbers.sql), the companions and [their raids](../../../realm/online/companions.sql). So it compares the same things:
 answers, live messages and all changed rows. Every case begins with empty tables. Without shared numbers the original's count, and the case adds the companions.

@@ -78,7 +78,7 @@ def raids():
 
 
 def weaken():
-    """One blow is enough for every monster, and nobody of the party can fall. The first room pays 5 tokens, or 6 in one go."""
+    """One blow is enough for every monster, and nobody of the party can fall. The first room pays 1 token, or 2 in one go."""
     rooms = json.loads(sql("SELECT rooms FROM companion_raids WHERE status='in_progress'")[0][0])
     rooms[0]["roomType"] = "trash"
     for mob in (mob for room in rooms for mob in room["mobs"]):
@@ -126,7 +126,8 @@ def twice(program):
         fight = order("room")
         assert both(fight, fight) == [MOVED, 200], "fought twice"
         (_, _, room, _, tokens, _), = raids()
-        assert room == 1 and tokens == 6 and purse(who) == (20000, 6), (raids(), purse(who))
+        assert room == 1, raids()
+        assert (tokens, purse(who)) == (2, (20000, 2)), ("the pay", tokens, purse(who))
 
         fight, give_up = order(room=1), leave()
         replies = both(fight, give_up)
@@ -184,11 +185,11 @@ def lost(program):
             weaken()
             proxy.plan = cut
             status, body, _ = ask(s, who, *order("room"))
-            paid += 6
-            assert status == 200 and proxy.plan is None and body["tokensAwarded"] == 6 and body["raid"]["currentRoom"] == 1, (cut, status, body)
+            paid += 2
+            assert status == 200 and proxy.plan is None and body["tokensAwarded"] == 2 and body["raid"]["currentRoom"] == 1, (cut, status, body)
             assert purse(who) == (gold, paid) and receipts() == count + 2
             assert ask(s, who, *leave())[0] == 200
-        assert [raid[:5] for raid in raids()] == [["failed", 1, 1, 0, 6]] * 2, raids()
+        assert [raid[:5] for raid in raids()] == [["failed", 1, 1, 0, 2]] * 2, raids()
 
 
 def dismissed(program):
