@@ -70,7 +70,7 @@ fn find(tx: &mut Tx<'_>, week: &str, number: u32) -> Work<Option<Floor>> {
 fn families(tx: &mut Tx<'_>) -> Work<Vec<Family>> {
     let mut families: Vec<Family> = Vec::new();
     for row in &tx.ask("SELECT m.mob_family_id,m.mob_template_id,m.role FROM mob_family_members m
-        JOIN mob_templates t ON t.id=m.mob_template_id WHERE t.season_id IS NULL ORDER BY m.mob_family_id", &[])? {
+        JOIN mob_templates t ON t.id=m.mob_template_id WHERE t.season_id IS NULL ORDER BY m.mob_family_id,m.mob_template_id", &[])? {
         let column = |index| -> Work<String> { rowbase::text(row, index)?.ok_or(Fault::BadRow) };
         let (id, member) = (column(0)?, (column(1)?, column(2)?));
         match families.last_mut() {

@@ -34,7 +34,7 @@ pub(super) fn finds(tx: &mut Tx<'_>, run: &Run, ranks: &[u32], by_hand: bool, se
     let count = numbers::finds(ranks, &run.bonuses, by_hand, tx.rng.unit());
     let mut sources = Vec::new();
     for row in &tx.ask("SELECT f.mob_family_id,f.zone_id FROM zone_mob_families f JOIN zones z ON z.id=f.zone_id
-        WHERE z.season_id IS NOT DISTINCT FROM $1::text AND z.difficulty=$2::integer",
+        WHERE z.season_id IS NOT DISTINCT FROM $1::text AND z.difficulty=$2::integer ORDER BY f.zone_id,f.mob_family_id",
         &[&season, &(numbers::difficulty(run.level) as i32)])? {
         sources.push((rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, rowbase::text(row, 1)?.ok_or(Fault::BadRow)?));
     }
