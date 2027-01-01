@@ -429,7 +429,7 @@ class Records(unittest.TestCase):
         log += ["refused " + " ".join(name.rsplit("/", 1)) for name in plan["proof"]]
         log += [f"{fault} detected by {case}" for script in controls.trial_faults().CASES for fault, case in plan[script].items()]
         log += ["second_reward detected by a used reward", "letter detected by deferred refusal"]
-        log += ["settlement clean", "settlement twice detected", "settlement reverse detected"]
+        log += ["settlement clean", "settlement twice detected", "settlement reverse detected", "settlement unlocked detected"]
         log += storm_log()
         log += [f"caught {key} 1" for key in plan["storm.py"]]
         self.assertEqual(record.faults("\n".join(log)), plan)
@@ -497,7 +497,7 @@ class Records(unittest.TestCase):
             "visit": "AssertionError([['f']])",
             "kept_names": "AssertionError(['panicked at trials/src/main.rt:93:17:', 'assertion `left == right` failed: 1 15'])",
             "one_part": "AssertionError(['panicked at base/trials/src/main.rt:70:42:', 'called `Result::unwrap()` on an `Err` value: Timeout'])",
-            "gone_fighter": "AssertionError(('points', [['0']]))",
+            "gone_fighter": "AssertionError(('points', [['0'], ['0']]))",
             "later_answers": "AssertionError(['panicked at trials/src/main.rt:93:17:', 'assertion `left == right` failed: 0 9'])",
             "kept_answer": "AssertionError(('packet', 'assertion `left == right` failed\\n  left: 0\\n right: 5\\n'))",
             "first_question": "AssertionError(['run packet 11 7 2', 'first 0', 'error Broken unsent WITH hit AS (UPDATE'])",
@@ -681,6 +681,10 @@ class Records(unittest.TestCase):
             settle.rise.side_effect = AssertionError("unrelated")
             with self.assertRaisesRegex(AssertionError, "unrelated"):
                 exercise.settlement("twice")
+            with self.assertRaisesRegex(ValueError, "missed"):
+                exercise.settlement("unlocked")
+            settle.moved.side_effect = AssertionError([1, 5, 0, 0])
+            exercise.settlement("unlocked")
 
     def test_build_evidence(self):
         with TemporaryDirectory() as temp:

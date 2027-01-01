@@ -1131,7 +1131,7 @@ def signup_kicked(program):
         sql(f"""UPDATE players SET current_zone_id=(SELECT current_zone_id FROM players WHERE id='{fighters[0]}') WHERE id='{who}';
             DELETE FROM guild_members WHERE player_id IN ({everyone})""")
         warm_visit(s, who, *fighters, fixed=False)
-        place = json.dumps({"id": "place", "player_id": who, "round_number": 3})
+        place, points = json.dumps({"id": "place", "player_id": who, "round_number": 3}), []
         for wait in (f"""INSERT INTO boss_participants SELECT (jsonb_populate_record(p,'{place}')).* FROM boss_participants p
                          WHERE round_number=1 LIMIT 1""", "SELECT 1 FROM guilds WHERE id='kicked' FOR NO KEY UPDATE"):
             sql(f"""UPDATE boss_encounters SET current_hp=max_hp,round_number=1,next_round_at=TIMESTAMP '2099-01-01';
@@ -1153,8 +1153,8 @@ def signup_kicked(program):
             other.ask("ROLLBACK;")
             status, body, _ = order.result()
             assert status == 200 and body["participant"]["roundNumber"] == 3, (status, body)
-            points = sql("SELECT xp FROM guilds WHERE id='kicked'")
-            assert points == [["10"]], ("points", points)
+            points += sql("SELECT xp FROM guilds WHERE id='kicked'")
+    assert points == [["10"], ["10"]], ("points", points)
     print("  a fighter left the guild while a signup waited for its place or for the guild, and another one earned the points")
 
 

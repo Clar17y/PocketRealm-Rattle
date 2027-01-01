@@ -315,7 +315,8 @@ def moved():
         answer, = action.result()
     here.close()
     there.close()
-    assert events(answer) == [] and (numbers(old), numbers(new)) == ([1, 0, 0, 0], [1, 12, 0, 0]), (answer, numbers(old), numbers(new))
+    assert events(answer) == [] and numbers(old) == [1, 0, 0, 0], (answer, numbers(old))
+    assert numbers(new) == [1, 12, 0, 0], numbers(new)
     print("ok a member who changed the guild at the same moment: the points for the new guild, and no lost ones")
 
 

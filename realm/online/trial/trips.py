@@ -626,7 +626,7 @@ def count(tally, before, seen, after):
             for name, *_ in answer:
                 tally[f"  live {name}"] += 1
         elif status >= 500:
-            tally[f"{kind} {status}"] += 1
+            tally[f"page {kind} {status}"] += 1
 
 
 def play_all(program, numbers, rival=None, **size):
@@ -665,7 +665,7 @@ def same(found, tally, **least):
     fields = {kind.split()[-1] for kind, _ in found}
     assert not rows, "other rows in " + ", ".join(sorted(rows))
     assert not fields, "other answers in " + ", ".join(sorted(fields))
-    broken = [name for name in tally if re.match(r"/\S+ 5\d\d\b", name)]
+    broken = [name for name in tally if re.match(r"(page )?/\S+ 5\d\d\b", name)]
     assert not broken, broken
     happened = Counter(trips=tally["/exploration/start 200"], journeys=tally["/zones/travel 200"])
     for name, n in tally.items():

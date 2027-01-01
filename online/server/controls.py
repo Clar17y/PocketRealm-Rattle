@@ -328,7 +328,7 @@ def plan():
     proofs = [f"{crate}/{key}" for crate, key, _, _ in mutations()]
     cases = {script: {fault: case for fault, (case, _) in faults.items()} for script, faults in trial_faults().CASES.items()}
     switches = re.findall(r'== Some\("(\w+)"\)', "\n".join(text for _, text in trial_edits()))
-    settlement = ["twice", "reverse"]
+    settlement = ["twice", "reverse", "unlocked"]
     if not {*LETTERS}.union(settlement, *cases.values()).issubset(switches):
         raise ValueError("missing runtime fault switch")
     cases["check.py"]["stale"] = "order"

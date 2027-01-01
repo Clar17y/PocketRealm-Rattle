@@ -266,10 +266,14 @@ this release the same random heroes also compared this server with the released 
 act, some of them refused, ended the same. That comparison used an earlier build of these rules, and its logs are unpublished.
 
 One rule is new with this, for a shared world. PocketRealm's server takes only the guild when a member leaves or is removed, so
-this can happen while an action of that member runs on the Rattle server. Then the action starts again, as if the member had left
-first. The release before could still count the points and contracts of the member for the old guild, or count the ten points of a
-round against a boss for nobody. Three trials show what the guilds get: `removed` and `moved` in
+this can happen while an action of that member runs on the Rattle server. Then the old guild gets nothing for this member. The
+action starts again if it took the tax of that guild, if it chose the member as the fighter of that guild in a round against a
+boss, or if the guilds that it has locked are not the right ones any more. Bonuses of the guild that it has used already can stay.
+The release before could still count the points and contracts of the member for the old guild, or count the ten points of a
+round for nobody. Three trials play the other server with SQL: `removed` and `moved` in
 [`settle.py`](../../realm/online/trial/settle.py), and `signup_kicked` in [`rounds.py`](../../realm/online/trial/rounds.py).
+The last one runs on a server that is alone, where a signup can play the round. In a shared world the clock plays it, and the
+guilds get their points in the same way.
 
 ### Trials and faults
 
@@ -346,9 +350,9 @@ The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
 the handling of broken expeditions, the rules for a shared world and the shared numbers.
-The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
-reward and a level change logged before the contract that earned it. The storm faults change
-stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
+The [settlement trial](../../realm/online/trial/settle.py) must detect a doubled treasury
+reward, a level change logged before the contract that earned it, and points for a guild without its lock. The storm
+faults change stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
 
 ### What each method found
 

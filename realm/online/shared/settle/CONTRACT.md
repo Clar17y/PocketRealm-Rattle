@@ -60,8 +60,8 @@ this increment. A missing guild or overflow fails the whole transaction. Bosses 
   against a boss, where each guild gets its points once. Taxes and contracts count for every player in the given order.
 - An XP award writes one guild log entry if the guild gains one or more levels. Otherwise it writes none.
 - `Fault::Replan` starts the action over in three cases. The player of a positive tax is not in the guild whose rate was
-  taken, or in none. The player is no longer in the guild that `guild` names. Or the players belong to other guilds behind
-  the lock than before it, because an action may only write a guild that it has locked.
+  taken, or in none. The player is no longer in the guild that `guild` names. Or the guilds of all these players behind the
+  lock are not exactly those that were locked, because an action may only write a guild that it has locked.
 - Only who is a member behind the lock counts. A guild that the player has left, or that ended, gets nothing.
   See `removed` and `moved` in [the trial](../../trial/settle.py). If this player owed the points of a round against a boss,
   the next attempt finds another fighter of the guild for them. See `signup_kicked` in

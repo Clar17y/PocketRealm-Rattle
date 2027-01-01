@@ -93,7 +93,7 @@ CASES = {
         "optional": ("refused_event", r"AssertionError\('silent'\)"),
         "deadline": ("broken_run", r"AssertionError\(\('broken run', 200, .*'status': 'in_progress'.*\)\)"),
         "status": ("expedition_status", r"AssertionError\(\('saved status', 200, .*'status': ''.*\)\)"),
-        "gone_fighter": ("signup_kicked", r"AssertionError\(\('points', \[\['0'\]\]\)\)"),
+        "gone_fighter": ("signup_kicked", r"AssertionError\(\('points', \[\['0'\], \['0'\]\]\)\)"),
         "signup": ("refused_renewal", r"AssertionError\(\(500, .*'INTERNAL_ERROR'.*\)\)"),
         "undone": ("undone_auto", r"AssertionError\(\(409, \{.*'CONCURRENT_MODIFICATION'.*\}\)\)"),
     },
@@ -312,7 +312,8 @@ def change(path, text):
         start = "    let hand = main_hand(tx, player)?;\n    let attack_skill"
         return replace(text, start, f'    let equipment = if {switch("second_look")} {{ onlinegear::stats(tx, player)? }} else {{ equipment }};\n{start}')
     if path == "shared/settle/src/lib.rt":
-        return either(text, "gone_fighter", "dues.guild.is_some() && dues.guild.as_ref() != guild", "false")
+        text = either(text, "gone_fighter", "dues.guild.is_some() && dues.guild.as_ref() != guild", "false")
+        return either(text, "unlocked", "!books.iter().map(|(book, _)| &book.id).eq(ids.iter())", "false")
     if path == "shared/fighters/src/hunt.rt":
         text = either(text, "old_places", "self.free = Some(free)", "self.free = Some(room)")
         text = either(text, "second_stack", "stacks.insert(item.template_id.clone(), id.clone())", "None")
@@ -648,7 +649,8 @@ if __name__ == "__main__":
         raise SystemExit
     if sys.argv[1:] == ["check"]:
         check()
-    elif sys.argv[1:] in (["order"], ["letter"], ["settlement", "clean"], ["settlement", "twice"], ["settlement", "reverse"]):
+    elif sys.argv[1:] in (["order"], ["letter"], ["settlement", "clean"], ["settlement", "twice"], ["settlement", "reverse"],
+                          ["settlement", "unlocked"]):
         # In a standalone database trial the release runner is in the read-only source tree.
         from pathlib import Path
         sys.path.append(str(Path.cwd().parent / "tree/online/server"))
