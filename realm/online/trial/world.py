@@ -5,6 +5,7 @@ import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from itertools import count
 
 from check import Proxy, Session, player, put, receipts, server, sql, token, turns, waits, warm_visit
 
@@ -216,7 +217,7 @@ def parallel():
         holder = Session()
         try:
             holder.ask("BEGIN; SELECT pg_advisory_xact_lock(-21::bigint);")
-            # These same rolls discover an event and a boss respectively in found().
+            # With a free slot the first of these rolls starts an event and the second one wakes a boss. See below.
             for seed in (35, 37):
                 data = trip(one, seed, 2500)
                 assert not any(e["type"] == "event_discovery" for e in data["events"])
@@ -239,6 +240,9 @@ def parallel():
         events = sql("SELECT id,status FROM world_events ORDER BY id")
         assert events == [["later", "active"], ["past", "expired"], ["ran", "expired"]], events
         assert sql("SELECT count(*) FROM chat_messages") == [["4"]]
+        sql("DELETE FROM world_events")
+        event, = [e for e in trip(one, 35, 2500, B)["events"] if e["type"] == "event_discovery"]
+        assert sql("SELECT id FROM world_events WHERE type<>'boss'") == [[event["details"]["eventId"]]]
         # Pause the winner after discovering a boss. The same roll for another player must not wait or announce it.
         sql(f"""DELETE FROM world_events; DELETE FROM chat_messages;
             UPDATE accounts SET is_premium=false,premium_expires_at=NULL WHERE id=(SELECT account_id FROM players WHERE id='{B}')""")
@@ -255,8 +259,9 @@ def parallel():
             holder.close()
         boss, = [e for e in winner.result()["events"] if e["type"] == "event_discovery"]
         assert sql("SELECT id FROM boss_encounters") == [[boss["details"]["bossEncounterId"]]]
-        assert sql("SELECT count(*) FROM chat_messages") == [["2"]]
-        assert turns(A) == 2200 and turns(B) == 7400
+        chat = sql("SELECT message FROM chat_messages")
+        assert len(chat) == 2, chat
+        assert turns(A) == 2200 and turns(B) == 4900
     print("Independent trips and events page, busy slot skipped, next trip caught up")
 
 
@@ -328,6 +333,22 @@ def lost():
             assert sql(f"SELECT count(*) FROM activity_logs WHERE id='{data['logId']}'") == [["1"]]
             assert turns(B) == 10000
             print(f"2500 turns, disconnect {plan} COMMIT, one debit, log and receipt")
+        # With a fight the trip also has something to load and to save.
+        tutorial(A)
+        for packet in count(1):
+            sql(f"UPDATE players SET tutorial_step=6 WHERE id='{A}'")
+            before = receipts()
+            proxy.plan = A, packet
+            status, data, _ = one.ask("POST", "/api/v1/exploration/start", A, {"zoneId": ZONE, "turns": 100})
+            assert status == 200, (packet, status, data.get("error", {}).get("code"))
+            assert (receipts() - before, turns(A)) == (1, 5000 - 100 * packet), packet
+            assert sql(f"""SELECT (SELECT kills FROM player_bestiary WHERE player_id='{A}'),
+                count(*) FILTER (WHERE activity_type='combat'),count(*) FILTER (WHERE activity_type='exploration')
+                FROM activity_logs WHERE player_id='{A}'""") == [[str(packet), str(packet), str(packet + 2)]], packet
+            if proxy.plan:
+                break
+        assert packet > 4, packet
+        print("100 turns with a fight, disconnect with each packet, one debit, kill, log and receipt")
 
 
 def locked():
@@ -448,15 +469,30 @@ def luck():
 
 
 def found():
-    """A long trip wakes a boss or starts an event of its zone, with the rows and messages that belong to it.
+    """A long trip wakes a boss or starts an event of its zone between two fights, with the rows and messages that belong to it.
     Without gems in the zone every hidden cache holds the soulbound weapon of its family."""
     wolves()
-    seen, fangs = {}, []
+    sql(f"""UPDATE zones SET name='Forest Edge' WHERE id='{ZONE}';
+            INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+            VALUES ('{MOUSE}','Field Mouse','{ZONE}',1,1,0,0,1,1,1);
+            INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at) VALUES ('blade','{A}','melee',{NOW});
+            UPDATE players SET attributes='{{"strength":40}}',last_hp_regen_at={NOW} WHERE id='{A}'""")
+    seen, fangs, kept, won = {}, [], [], 0
+
+    def emptied():
+        """Takes the unused weapons out of the bag, which has room for 24, and gives their rarities."""
+        return sql(f"""WITH gone AS (DELETE FROM items WHERE owner_id='{A}' AND template_id='fang'
+                           AND current_durability=40 AND max_durability=40 RETURNING rarity) SELECT rarity FROM gone""")
+
     with server("./standstill", WORKERS=2) as one:
-        for i in range(800):
+        for i in range(100, 900):
             if i % 4 == 0:
                 put(A, 10000, last=NOW)
+                kept += emptied()
+            sql(f"UPDATE players SET current_hp=100 WHERE id='{A}'")
             data = trip(one, i, 2500)
+            fights = [e["turn"] for e in data["events"] if e["type"] == "ambush_victory"]
+            won += len(fights)
             for cache in data["hiddenCaches"]:
                 fang = cache["soulboundItem"]
                 turn = cache["turnOccurred"]
@@ -475,24 +511,27 @@ def found():
             title, about = row[:2]
             assert details["eventTitle"] == title and row[3:6] == ["player_discovery", "active", ZONE], row
             if row[2] == "boss":
-                assert title == "Alpha Wolf Awakens" and about == "A powerful Alpha Wolf has appeared in Meadow!" and row[6] == "", row
+                assert title == "Alpha Wolf Awakens" and about == "A powerful Alpha Wolf has appeared in Forest Edge!" and row[6] == "", row
                 assert details["bossMobName"] == "Alpha Wolf" and event["description"] == (
-                    f"You discovered a boss: **{title}** \u2014 a powerful Alpha Wolf has appeared in Meadow!")
+                    f"You discovered a boss: **{title}** \u2014 a powerful Alpha Wolf has appeared in Forest Edge!")
                 raid = sql("SELECT id,event_id,mob_template_id,current_hp,max_hp,base_hp,status,round_number FROM boss_encounters")
                 assert raid == [[details["bossEncounterId"], details["eventId"], "alpha", "900", "900", "900", "waiting", "0"]], raid
-                assert chat == [["world", f"A boss has appeared in Meadow: {title}!"],
+                assert chat == [["world", f"A boss has appeared in Forest Edge: {title}!"],
                                 [f"zone:{ZONE}", "Alpha Wolf has awakened! Rally adventurers to defeat it."]], chat
             else:
                 assert row[6] == "21600" and event["description"] == f"You triggered a world event: **{title}** \u2014 {about}", row
-                assert chat == [["world", f"New event in Meadow: {title} \u2014 {about}"]], chat
-            seen[row[2] == "boss"] = i
+                assert chat == [["world", f"New event in Forest Edge: {title} \u2014 {about}"]], chat
+            if fights and fights[0] < event["turn"] < fights[-1]:
+                seen[row[2] == "boss"] = i
             sql("DELETE FROM world_events WHERE id<>'ran'; DELETE FROM chat_messages")
             if len(seen) == 2:
                 break
     assert len(seen) == 2, seen
-    kept = sql(f"SELECT rarity FROM items WHERE owner_id='{A}' AND template_id='fang' AND current_durability=40 AND max_durability=40")
+    kept += emptied()
     assert fangs and sorted(fangs) == sorted(r for r, in kept), (fangs, kept)
-    print("A boss, an event and", len(fangs), "caches with a soulbound weapon passed, trips", seen)
+    kills = sql(f"SELECT kills FROM player_bestiary WHERE player_id='{A}' AND mob_template_id='{MOUSE}'")
+    assert kills == [[str(won)]], (kills, won)
+    print("A boss, an event,", len(fangs), "caches with a soulbound weapon and", won, "fights passed, trips", seen)
 
 
 def chosen():

@@ -9,6 +9,8 @@ Premium requires both the account flag and an expiry strictly later than the tra
 Build combat badges from the pre-consumption snapshot, including the last charge. The mutable
 snapshot after consumption belongs to the next fight. Pass the loaded guild XP bonus to each
 grant in a sequence so the guild is read just once.
+A `Training` holds all grants of one action and saves each skill, the character and the scroll once. `grant_skill_xp` is a
+training with one grant. `CombatBuffs::spend` counts the charges of a fight, and `save` writes all that are gone.
 
 Bootstrap and skill-point replies use the same four talent trees. Keep catalogue order within
 each tree, put the first prerequisite before the second and omit absent gates, actions and

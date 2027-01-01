@@ -280,7 +280,7 @@ pub fn add_log(tx: &mut Tx<'_>, guild: &str, event: &str, message: &str, metadat
         metadata: metadata.map(onlineparts::encode),
         ..Default::default()
     };
-    row.create(tx, &[])?;
+    row.place(tx, &[])?;
     Ok(())
 }
 

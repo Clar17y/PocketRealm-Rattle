@@ -3,12 +3,14 @@
 //! Combat preparation, log mapping and victory settlement.
 //! Source locations below are relative to apps/api/src/services.
 
-use onlineworks::{Fault, Tx, Work, Live};
+use onlineworks::{Fault, Tx, Work};
 use json::{Json, object};
 use rows::Record;
 
 mod actions;
+mod hunt;
 mod load;
+pub use hunt::{Hunt, Prey};
 pub use load::{book, equipped, gear, slot};
 mod loot;
 mod wire;
@@ -61,6 +63,8 @@ pub struct Victory {
 
 pub struct Rewards {
     pub loot: Vec<Json>,
+    /// What each of the drops is called.
+    pub names: Vec<String>,
     pub overflow: Vec<onlinebag::Pending>,
     pub pending_session: Option<String>,
     pub granted: onlinebag::Granted,
@@ -86,8 +90,8 @@ pub struct Defeat {
 
 /// combatTemplateService.ts:102. An active empty template is still a template.
 pub fn active_template(tx: &mut Tx<'_>, player: &str) -> Work<Vec<Slot>> {
-    let sql = format!("WITH active AS (SELECT id AS plan FROM combat_templates WHERE player_id=$1::text AND is_active LIMIT 1)
-        SELECT {} FROM active LEFT JOIN combat_template_slots ON template_id=plan ORDER BY sort_order",
+    let sql = format!("SELECT {} FROM (SELECT id AS plan FROM combat_templates WHERE player_id=$1::text AND is_active LIMIT 1) active
+        LEFT JOIN combat_template_slots ON template_id=plan ORDER BY sort_order",
         rows::combat_template_slots::TABLE.projection);
     let found = tx.ask(&sql, &[&player])?;
     if found.is_empty() {
@@ -145,6 +149,24 @@ fn build(levels: BySkill, gear: onlinegear::Stats, attributes: onlinegrowth::Sta
 /// The gear comes from the health's reading. A second one could find other values, because a worn item can change at any time.
 pub fn prepare(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, hp: &onlinepools::Hp) -> Work<Prepared> {
     load(tx, player, requested_skill, hp.gear, Some(hp.max))
+}
+
+/// Names the questions of `prepare`, so that they travel together. Some depend on the answer to another one. They are
+/// named as soon as that one is here.
+pub fn prepare_ahead(tx: &mut Tx<'_>, player: &str) {
+    tx.soon(|tx| main_hand(tx, player));
+    tx.soon(|tx| onlinegrowth::progression(tx, player));
+    tx.soon(|tx| onlinetax::modifiers(tx, player));
+    tx.soon(|tx| active_template(tx, player));
+    onlinegrowth::skill_points_ahead(tx, player);
+}
+
+/// Names the question for the potions, which only a plan with potions asks.
+pub fn potions_ahead(tx: &mut Tx<'_>, player: &str, max_hp: u32) {
+    tx.soon(|tx| {
+        let template = active_template(tx, player)?;
+        potions(tx, player, max_hp, &template)
+    });
 }
 
 /// trainingService.ts. Town practice excludes potions and guild bonuses.
@@ -237,60 +259,61 @@ pub fn split(xp: u32, attack: &str, damage: [u32; 3], cost: [u32; 3]) -> Work<Ve
 }
 
 pub fn bestiary(tx: &mut Tx<'_>, player: &str, mob: &str, prefix: Option<&str>) -> Work<()> {
-    let now = tx.now;
-    tx.ask("INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at)
-        VALUES($1::text,$2::text,1,timestamp 'epoch'+$3::bigint*interval '1 ms')
-        ON CONFLICT(player_id,mob_template_id) DO UPDATE SET kills=player_bestiary.kills+1", &[&player, &mob, &now])?;
-    if let Some(name) = prefix.filter(|s| !s.is_empty()) {
-        tx.ask("INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_seen_at)
-            VALUES($1::text,$2::text,$3::text,1,timestamp 'epoch'+$4::bigint*interval '1 ms')
-            ON CONFLICT(player_id,mob_template_id,prefix) DO UPDATE SET kills=player_bestiary_prefixes.kills+1",
-            &[&player, &mob, &name, &now])?;
-    }
+    sighted(tx, player, mob, "", 1)?;
+    if let Some(name) = prefix.filter(|s| !s.is_empty()) { sighted(tx, player, mob, name, 1)?; }
     Ok(())
 }
 
-/// combatOrchestrationService.ts:238. A failed write aborts the entire settlement.
-/// Nothing is announced here since the guild is settled at the end. `_live` stays until no caller passes it any more.
-pub fn victory(tx: &mut Tx<'_>, player: &str, v: &Victory, _live: &mut Vec<Live>) -> Work<Rewards> {
-    let Loot { drops, overflow, pending_session, granted } =
-        loot(tx, player, &v.mob_id, v.level, v.drop_multiplier, true)?;
-    let mut rewards = Rewards { loot: drops, overflow, pending_session, granted, xp: Vec::new(),
-        quest_progress: Vec::new(), dues: Default::default() };
-    for (skill, amount) in grants(v)? {
-        rewards.xp.push(onlinegrowth::grant_skill_xp(tx, player, skill, amount, v.guild_xp_boost)?);
+// Without a prefix it is the page of the monster itself.
+fn sighted(tx: &mut Tx<'_>, player: &str, mob: &str, prefix: &str, kills: i32) -> Work<()> {
+    let now = tx.now;
+    if prefix.is_empty() {
+        return tx.tell("INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at)
+            VALUES($1::text,$2::text,$4::integer,timestamp 'epoch'+$3::bigint*interval '1 ms')
+            ON CONFLICT(player_id,mob_template_id) DO UPDATE SET kills=player_bestiary.kills+excluded.kills",
+            &[&player, &mob, &now, &kills]);
     }
-    if v.include_bestiary { bestiary(tx, player, &v.mob_id, v.prefix.as_deref())?; }
-    rewards.dues.kill();
-    let mut meta = onlineprogress::Metadata::default();
-    rewards.quest_progress = onlineprogress::track(tx, player, "kill_count", 1, &meta)?;
-    if let Some(prefix) = v.prefix.as_ref().filter(|s| !s.is_empty()) {
-        meta.prefix = Some(prefix.clone());
-        rewards.quest_progress.extend(onlineprogress::track(tx, player, "kill_prefix", 1, &meta)?);
-    }
+    tx.tell("INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_seen_at)
+        VALUES($1::text,$2::text,$3::text,$5::integer,timestamp 'epoch'+$4::bigint*interval '1 ms')
+        ON CONFLICT(player_id,mob_template_id,prefix) DO UPDATE SET kills=player_bestiary_prefixes.kills+excluded.kills",
+        &[&player, &mob, &prefix, &now, &kills])
+}
+
+/// The victory of a single fight, saved at once.
+pub fn victory(tx: &mut Tx<'_>, player: &str, v: &Victory) -> Work<Rewards> {
+    let mut hunt = Hunt::new(Prey::Mob(v.mob_id.clone()));
+    let rewards = hunt.win(tx, player, v)?;
+    hunt.save(tx, player)?;
+    hunt.quests.save(tx)?;
     Ok(rewards)
 }
 
 /// ../utils/routeHelpers.ts:213,243. Only with `home` does a knocked out player wake up in the home town.
 /// The caller counts the death, because a trip counts it together with its turns.
 pub fn defeat(tx: &mut Tx<'_>, player: &str, evasion: u32, mob_level: u32, max_hp: u32, home: bool) -> Work<Defeat> {
-    let rows = tx.ask("SELECT gold FROM players WHERE id=$1::text", &[&player])?;
-    let gold = rowbase::int(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?.max(0) as u32;
+    let gold = purse(tx, player)?;
     let end = escape::defeat(evasion, mob_level, max_hp, gold, core::num::MaybeNan::new(tx.rng.unit()));
-    if end.lost > 0 { tx.ask("UPDATE players SET gold=gold-$2::integer WHERE id=$1::text", &[&player, &end.lost])?; }
     let fallen = end.outcome == 0;
+    // Read everything before the first write, so that no answer is asked for twice.
+    let town = if fallen && home { Some(shelter(tx, player)?) } else { None };
+    if end.lost > 0 { tx.tell("UPDATE players SET gold=gold-$2::integer WHERE id=$1::text", &[&player, &end.lost])?; }
     if fallen { onlinepools::enter_recovering(tx, player, max_hp)?; } else { onlinepools::set_hp(tx, player, f64::from(end.hp))?; }
-    let town = if fallen && home { Some(respawn(tx, player)?) } else { None };
+    if let Some((id, _)) = &town {
+        tx.tell("UPDATE players SET current_zone_id=$2::text,last_travelled_from_zone_id=NULL WHERE id=$1::text", &[&player, id])?;
+    }
     let outcome = match end.outcome { 0 => "knockout", 1 => "wounded_escape", _ => "clean_escape" };
     Ok(Defeat { outcome, hp: end.hp, gold_lost: end.lost, recovery_cost: fallen.then_some(end.cost), town })
 }
 
-/// zoneDiscoveryService.ts:230
-fn respawn(tx: &mut Tx<'_>, player: &str) -> Work<(String, String)> {
+fn purse(tx: &mut Tx<'_>, player: &str) -> Work<u32> {
+    let rows = tx.ask("SELECT gold FROM players WHERE id=$1::text", &[&player])?;
+    Ok(rowbase::int(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?.max(0) as u32)
+}
+
+/// zoneDiscoveryService.ts:230. ID and name of the town where a knocked out player wakes up.
+fn shelter(tx: &mut Tx<'_>, player: &str) -> Work<(String, String)> {
     let zones = tx.ask("SELECT z.id,z.name FROM players p JOIN zones z ON z.id=p.home_town_id
         OR (p.home_town_id IS NULL AND z.is_starter) WHERE p.id=$1::text LIMIT 1", &[&player])?;
     let town = zones.get(0).ok_or(Fault::BadRow)?;
-    let id = rowbase::text(town, 0)?.ok_or(Fault::BadRow)?;
-    tx.ask("UPDATE players SET current_zone_id=$2::text,last_travelled_from_zone_id=NULL WHERE id=$1::text", &[&player, &id])?;
-    Ok((id, rowbase::text(town, 1)?.ok_or(Fault::BadRow)?))
+    Ok((rowbase::text(town, 0)?.ok_or(Fault::BadRow)?, rowbase::text(town, 1)?.ok_or(Fault::BadRow)?))
 }

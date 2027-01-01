@@ -54,6 +54,29 @@ If opening a connection fails, `connect` replaces the SQL. The state can be a SQ
 `replan`, `row` (unexpected data), `late`, `full` or `random` (seed failure).
 The worker can report `57014` before sending SQL if too little time remains.
 
+## Packets of an action
+
+In a `Write` statements can wait for the next packet of [the database boundary](../base/CONTRACT.md#packets).
+In all other modes `Tx::tell` and `Tx::one` are sent at once, and `Tx::soon` does nothing.
+
+- `Tx::tell` is for a change of which nobody needs the answer. A statement that the database can refuse for a reason the
+  rules expect needs `ask`, because the refusal of a `tell` comes out of a later call.
+  Nothing may wait when it is asked, or the refusal could be that of an earlier change. `aside` sees to that.
+- `Tx::one` is for an UPDATE or DELETE that has to hit exactly one row. Otherwise somebody has changed what the action has read,
+  and it starts again from its beginning, like after every `replan`.
+- `Tx::soon` runs a step that comes later up to its first question without an answer. This question travels with the next
+  packet, and the step stops there. It may compute and draw before it, but do nothing else: its draws are put back, and a
+  change, a callback, an optional step or a lock ends it. Its failures do not count, because the real call says them again.
+- `Act::ahead` does this for the first questions of `run`. They travel behind the statement that locks the players, so they see
+  what the previous holder has saved. What others may change without this lock, such as a guild's bonus or a world event,
+  counts as it was at that moment. `Tx::now` is 0 there, because the time is taken after the lock.
+
+The beginning of each transaction waits for its first question. A refused action throws away what waits, also a statement that
+would have failed. What waits goes out with the savepoint of an optional step, and what the step says goes out before its end.
+So a failure of an earlier change is never taken for its own, and the other way round. Changes travel with COMMIT, and a lost
+answer is settled by the receipt as before. Only a `View` that has become a `Write` sends them before it, because it can still
+show what is saved if one of them takes too long.
+
 ## A shared world
 
 All of this rests while `onlinelink::shared()` is `None`: a server alone sends the same statements in the same order.

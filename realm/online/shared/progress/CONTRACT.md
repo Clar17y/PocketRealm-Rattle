@@ -18,6 +18,8 @@ pub fn announce(tx: &mut Tx<'_>, unlocked: &[(String, Vec<Achievement>)], live: 
 `track` advances active quests of this kind. A prefix quest requires a match only if `filter_value` is nonempty.
 A quest that reaches its target stops there and is completed at the action's time. Updates follow the query's
 unspecified row order. An amount of zero does nothing.
+`Quests` holds the quests of one action over several such steps and saves each changed quest once. `track` is one step,
+saved at once.
 
 ## Counters
 

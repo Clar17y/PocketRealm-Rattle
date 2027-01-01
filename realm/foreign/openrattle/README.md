@@ -10,14 +10,18 @@ The server uses five third-party packages for PostgreSQL, Redis and other tasks.
 | `x509` | Checks that a certificate belongs to the server |
 | `crypto` | Does the arithmetic behind `tls` and `x509` |
 
-The 77 files in the `src` folders are unchanged. They come from the folder `stack` at commit
+The 77 files of these packages in the `src` folders come from the folder `stack` at commit
 `f9cd6f89d1423695806cc7320c71807d98fb471c` under the [Apache License 2.0](LICENSE) with this [notice](NOTICE).
 [SOURCES.json](SOURCES.json) has a hash of each file, and [our checks](#when-the-checks-run) compare them.
+We have changed one of them: three lines in [`postgres/src/lib.rs`](postgres/src/lib.rs) join our file
+[`postgres/src/batch.rs`](postgres/src/batch.rs), which [sends several statements at once](../../online/base/CONTRACT.md#packets).
+The checks take these lines out before they compare, and they have a hash of our file too.
 The five `BUILD.bazel` files are ours. Separate test files, scripts and build files were left out.
 
 ## What was checked
 
 Two independent automated reviews of each package in December 2026 reported no backdoor. No person read every line.
+They saw the files as they came, without our additions.
 The first build ran in a closed environment without network access. The first watched run could reach only
 a test database. It opened `/dev/urandom` and that connection, nothing else.
 The reviews and the log of that run are unpublished.
@@ -42,6 +46,8 @@ and references to those packages in the source. The [report](../../../online/ser
 | File under `realm/online` | Package | Use |
 |---|---|---|
 | [`base/src/lib.rt`](../../online/base/src/lib.rt) | `postgres` | Database sessions, queries and certificate roots |
+| [`base/src/line.rt`](../../online/base/src/line.rt) | `postgres` | Answers that came ahead |
+| [`base/trials/src/main.rt`](../../online/base/trials/src/main.rt) | `postgres` | Trial of statements that travel together |
 | [`app/src/entry.rt`](../../online/app/src/entry.rt) | `crypto` | Compare the supplied bot key by digest |
 | [`app/src/settings.rt`](../../online/app/src/settings.rt) | `crypto` | Digest of the configured bot key |
 | [`app/src/payments.rt`](../../online/app/src/payments.rt) | `crypto` | Random checkout idempotency keys |

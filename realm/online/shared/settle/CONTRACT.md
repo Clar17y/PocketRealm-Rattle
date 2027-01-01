@@ -23,6 +23,7 @@ settle(tx, player, &dues, &mut done.live)?;
 - An unknown kind in nonempty dues gives `Fault::BadRow`. Send all quest progress to `onlineprogress::track`.
 - `xp` includes project awards and excludes contract rewards. Count 1 per monster killed outside a site, 2 per crafted
   item, 50 per direct join or accepted application and 10 per boss round.
+- If the action chose the player as somebody of a certain guild, as in a boss round, name this guild in `guild`.
 - Set `joined` for direct joins and accepted applications to check guild size for all members.
 - A refusal earns no credit of its own. Still settle any boss round resolved before a signup fails.
 
@@ -35,9 +36,11 @@ this increment. A missing guild or overflow fails the whole transaction. Bosses 
 
 1. Skip dues with no positive amounts unless `joined` is set. If none remain, return without reading any rows.
    A player without a guild costs one query.
-2. Lock the remaining players' guilds by rising guild ID (`COLLATE "C"`, `FOR NO KEY UPDATE`).
-   Do not lock a player, a bank or a boss afterwards.
+2. Find the remaining players' guilds. Without one, nothing is owed. Lock these guilds by rising ID (`COLLATE "C"`,
+   `FOR NO KEY UPDATE`), and do not lock a player, a bank or a boss afterwards. Read them and their members again behind the
+   lock, because another action can change them while this one waits.
 3. Under the lock, read matching active contracts that start on or after this week's Monday and expire after `tx.now`.
+   The lock and what is read behind it travel in one packet.
 4. For each guild, calculate in memory all taxes, then the experience, then the contracts entry by entry. A finished
    contract pays its treasury turns, renown and experience before the next entry counts.
 5. Write the guild if it changed. If its level has risen in a shared world, one more query finds the members whose bonuses
@@ -56,11 +59,16 @@ this increment. A missing guild or overflow fails the whole transaction. Bosses 
 - Experience counts once per guild and call, with the largest amount that one of its players owes. This is the round
   against a boss, where each guild gets its points once. Taxes and contracts count for every player in the given order.
 - An XP award writes one guild log entry if the guild gains one or more levels. Otherwise it writes none.
-- For positive tax, `Fault::Replan` requests a retry if the guild lock query finds a different guild or none.
-  If it sees the old membership, only a positive tax credit prompts a second check. A missing member triggers a retry.
-- If a member disappears while the query waits, XP and contracts can still count for a surviving guild when no tax
-  is credited. Only remaining members can earn badges. A disbanded guild gets nothing.
-  See `removed` in [the trial](../../trial/settle.py).
+- `Fault::Replan` starts the action over in three cases. The player of a positive tax is not in the guild whose rate was
+  taken, or in none. The player is no longer in the guild that `guild` names. Or the guilds of all these players behind the
+  lock are not exactly those that were locked, because an action may only write a guild that it has locked.
+- Only who is a member behind the lock counts. A guild that the player has left, or that ended, gets nothing.
+  See `removed` and `moved` in [the trial](../../trial/settle.py). If this player owed the points of a round against a boss,
+  the next attempt finds another fighter of the guild for them. See `signup_kicked` in
+  [the trial of the rounds](../../trial/rounds.py).
+- This matters most in a [shared world](../../SHARED.md). PocketRealm's server takes only the guild when a member leaves
+  or is removed. The Rattle server locks the member's row too, so there the removal waits for an action of this member.
+  Both take no member when a guild ends.
 - Missing required numbers, negative levels or XP and failed arithmetic checks give `Fault::BadRow`.
   SQL errors such as overflow in a member's totals give `Fault::Db`.
 

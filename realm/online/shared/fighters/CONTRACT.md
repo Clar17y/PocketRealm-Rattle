@@ -15,12 +15,21 @@ A database or data error aborts settlement. The caller commits messages only wit
   Equipment rolls all bonuses even for overflow.
   Existing stacks accept drops with a full bag. Create stacks before individual items. A stack can be both
   created and updated. The bag lists it only as new in the reply. Store overflow once before awarding XP.
+  If a bag holds two stacks of one template, the drops of an action all go to one of them, and nobody says to which.
 - `shares` splits XP among melee, ranged and magic. The weight is twice the damage plus the resource cost.
   At zero XP grant once to the fallback or sole contributor, never to several contributors.
   Apply the daily window to each grant. Then update the optional bestiary and `kill_count` quests.
   A prefix also counts for `kill_prefix`. Zone fights update sightings separately.
 - Victory returns 1 guild XP and the `kill_count` and `kill_family` contract counts in `dues`.
   The action settles them last.
+- A `Hunt` keeps the fights of one action in memory: worn pieces, stacks, free places, XP, scrolls, sightings and quests.
+  It reads each row once, when a fight first needs it, and `save` writes each changed row once, in the order of the last
+  changes. Draws, answers and rows are those of single fights. Lists that the original leaves without an order, such as the
+  backpack, can still come in another one, because PostgreSQL chooses the place of each new version of a row.
+  Nothing else may write these rows between the first fight and `save`. The caller saves `Hunt::quests`, because its own
+  steps count for them too. Overflow is stored right away. `victory` is a hunt with a single fight.
+- `Hunt::ahead`, `prepare_ahead` and `potions_ahead` only name questions, so that they
+  [travel together](../../works/CONTRACT.md#packets-of-an-action). Leaving one out costs a wait and changes nothing else.
 - Bosses and expeditions call `loot` with `limited` false. It skips the bag limit but still adds to carried stacks.
 - `defeat` draws once. It takes the gold and sets health and its clock, or starts the recovery. Stamina and mana
   stay as they are. Only with `home` does a knocked out player wake up in the home town, or in the starter zone

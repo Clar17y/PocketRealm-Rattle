@@ -1,6 +1,6 @@
 //! One action from its first statement to a certain end.
 
-use onlinebase::{BEGIN, Base, COMMIT, ROLLBACK, Rows, SNAPSHOT, Source, ToParam, Trouble};
+use onlinebase::{BEGIN, Base, COMMIT, Rows, SNAPSHOT, Source, ToParam, Trouble};
 use onlinedesk::{Next, Reply, Step, after};
 use onlinelink::Store;
 use std::io::{self, Write};
@@ -45,7 +45,10 @@ pub struct Done {
 pub enum Fault { Db(Trouble), BadRow, Replan }
 
 impl From<Trouble> for Fault {
-    fn from(error: Trouble) -> Self { Self::Db(error) }
+    fn from(error: Trouble) -> Self {
+        // Somebody has changed what the action has read, as if it had counted the rows itself.
+        if error == Trouble::Missed { Self::Replan } else { Self::Db(error) }
+    }
 }
 
 pub type Work<T> = Result<T, Fault>;
@@ -79,8 +82,22 @@ impl Ends {
     }
 }
 
+/// What becomes of the questions of a step.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// They are asked.
+    Real,
+    /// `Tx::soon` looks for the first one without an answer.
+    Ahead,
+    /// It has found it. The rest of the step has to end.
+    Found,
+}
+
 pub struct Tx<'a> {
     ends: Ends,
+    look: Look,
+    /// Whether statements may wait for the next packet. Only a transaction that writes lets them.
+    packs: bool,
     base: &'a mut Base,
     clock: &'a Clock,
     pub now: u64,
@@ -97,10 +114,12 @@ impl Tx<'_> {
     /// Return messages and settlement entries from the step. Append them only on Some.
     pub fn aside<T>(&mut self, step: impl FnOnce(&mut Self) -> Work<T>) -> Work<Option<T>> {
         if self.ends.alone { return Err(Fault::BadRow); }
+        self.real()?;
+        // What waits goes out with this, so a failure of it is not one of the step.
         self.ask("SAVEPOINT optional_step", &[])?;
         let delivery = self.ends.delivery.len();
         let undone = self.ends.undone.is_some();
-        let result = match step(self) {
+        let result = match step(self).and_then(|value| { self.base.send()?; Ok(value) }) {
             Ok(value) => Some(value),
             Err(Fault::Db(error)) if local_refusal(&error) => {
                 self.refused("optional step", &error);
@@ -111,7 +130,7 @@ impl Tx<'_> {
             }
             Err(error) => return Err(error),
         };
-        self.ask("RELEASE SAVEPOINT optional_step", &[])?;
+        self.base.tell("RELEASE SAVEPOINT optional_step", &[]);
         Ok(result)
     }
 
@@ -123,6 +142,7 @@ impl Tx<'_> {
     }
 
     pub fn after_commit(&mut self, enqueue: impl FnOnce() + Send + 'static) -> Work<()> {
+        self.real()?;
         self.ends.delivery.push(Box::new(enqueue));
         Ok(())
     }
@@ -131,6 +151,7 @@ impl Tx<'_> {
     /// are saved or could be. An action without a transaction can't ask for it.
     pub fn if_undone(&mut self, tell: impl FnOnce() + Send + 'static) -> Work<()> {
         if self.ends.alone || self.ends.undone.is_some() { return Err(Fault::BadRow); }
+        self.real()?;
         self.ends.undone = Some(Box::new(tell));
         Ok(())
     }
@@ -140,7 +161,7 @@ impl Tx<'_> {
 
     /// Names one more key that the other servers of a shared world must read again once this is saved.
     pub fn forget(&mut self, key: String) {
-        if let Some(copies) = &mut self.ends.copies { copies.push(key); }
+        if let Some(copies) = &mut self.ends.copies && self.look == Look::Real { copies.push(key); }
     }
 
     /// Asks that everything this transaction has read stays true until it is saved, also against the other servers of a
@@ -151,8 +172,50 @@ impl Tx<'_> {
         self.ask(STRICT, &[]).map(|_| ())
     }
 
+    /// Sends everything that waits and then this, and waits for its answer.
     pub fn ask(&mut self, statement: &str, values: &[&dyn ToParam]) -> Work<Rows> {
-        Ok(self.base.ask(statement, values)?)
+        if self.look == Look::Real { return Ok(self.base.ask(statement, values)?); }
+        if self.look == Look::Ahead {
+            if let Some(rows) = self.base.known(statement, values) { return Ok(rows); }
+            self.base.note(statement, values);
+        }
+        self.look = Look::Found;
+        Err(Fault::BadRow)
+    }
+
+    /// Runs a step that comes later up to its first question without an answer, and lets that question travel with the
+    /// next packet. The step has to do nothing else before it. Its draws are put back, and its failures don't count:
+    /// the step says them again when it really runs.
+    pub fn soon<T>(&mut self, step: impl FnOnce(&mut Self) -> Work<T>) {
+        if !self.packs || self.look == Look::Found { return; }
+        let (look, x, count) = (self.look, self.rng.x, self.rng.count);
+        self.look = Look::Ahead;
+        let _ = step(self);
+        self.look = look;
+        self.rng = Draw { x, count };
+    }
+
+    /// A change of which nobody needs the answer. It travels with the next question or with COMMIT, and its failure
+    /// comes out there.
+    pub fn tell(&mut self, statement: &str, values: &[&dyn ToParam]) -> Work<()> {
+        self.real()?;
+        self.base.tell(statement, values);
+        if self.packs { Ok(()) } else { Ok(self.base.send()?) }
+    }
+
+    /// The same for an UPDATE or DELETE without RETURNING that has to hit exactly one row. Otherwise the action starts
+    /// again from its beginning (`Replan`), which also can come out later.
+    pub fn one(&mut self, statement: &str, values: &[&dyn ToParam]) -> Work<()> {
+        self.real()?;
+        self.base.one(statement, values);
+        if self.packs { Ok(()) } else { Ok(self.base.send()?) }
+    }
+
+    /// Ends a step that only looks ahead before it does anything.
+    fn real(&mut self) -> Work<()> {
+        if self.look == Look::Real { return Ok(()); }
+        self.look = Look::Found;
+        Err(Fault::BadRow)
     }
 }
 
@@ -189,6 +252,7 @@ impl Failure {
 fn state(error: &Trouble) -> &str {
     match error {
         Trouble::Lost => "lost",
+        Trouble::Missed => "replan",
         // It never left the program.
         Trouble::Refused(code) if code.is_empty() => "unsent",
         Trouble::Refused(code) => code.as_str(),
@@ -215,6 +279,10 @@ pub trait Act {
     fn enter(&self, _base: &mut Option<Base>, _source: &Source, _clock: &Clock, _end: Instant) -> Result<Option<Done>, Failure> { Ok(None) }
     /// Runs once after the last try. `known` is false if nobody knows whether the changes are saved.
     fn leave(&self, _known: bool) {}
+    /// Says with `Tx::soon` what `run` will ask first. In a transaction that writes these questions travel with the one
+    /// that takes the players, and come after it. The time is not known yet, so `Tx::now` is 0 here. What is asked for
+    /// guilds makes the answers untrue.
+    fn ahead(&self, _tx: &mut Tx<'_>) {}
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done>;
 }
 
@@ -308,40 +376,47 @@ struct Start { mode: Mode, strict: bool, shared: bool }
 
 fn body(act: &dyn Act, start: Start, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>, Ends)> {
     let mode = start.mode;
-    let mut players = act.players().to_vec();
-    let mut roots = Vec::new();
-    let mut guilds = Vec::new();
+    let mut tx = Tx {
+        ends: Ends { alone: mode == Mode::One, copies: start.shared.then(Vec::new), ..Ends::default() },
+        look: Look::Real, packs: mode == Mode::Write, base, clock, now: 0, rng: Draw { x: seed, count: 0 },
+        roots: Vec::new(), players: act.players().to_vec(), guilds: Vec::new(),
+    };
     let mut receipt = None;
-    let mut known = start.shared.then(Vec::new);
     match mode {
         Mode::One => {}
-        Mode::Snapshot | Mode::View => { base.ask(SNAPSHOT, &[])?; }
+        Mode::Snapshot | Mode::View => tx.base.tell(SNAPSHOT, &[]),
         Mode::Write => {
-            base.ask(BEGIN, &[])?;
-            if start.strict { base.ask(STRICT, &[])?; }
-            let plan = act.locks(base, clock())?;
-            roots = sorted(plan.roots);
-            if !lock(base, &roots, plan.due)? {
+            tx.base.tell(BEGIN, &[]);
+            if start.strict { tx.base.tell(STRICT, &[]); }
+            let plan = act.locks(tx.base, clock())?;
+            tx.roots = sorted(plan.roots);
+            if !lock(tx.base, &tx.roots, plan.due)? {
                 return Ok((Done { status: 204, ..Done::default() }, None, Ends::default()));
             }
-            players.extend(act.roster(base, &roots)?);
-            players = sorted(players);
-            let held = base.ask(HOLD, &[&players])?;
-            let row = held.get(0).ok_or(Fault::BadRow)?;
-            let number = row.get_text(0).ok().flatten().filter(|id| !id.is_empty()).ok_or(Fault::BadRow)?;
-            receipt = Some(number.to_string());
-            guilds = sorted(act.guilds(base, &players)?);
-            if !guilds.is_empty() { base.ask(GUILDS, &[&guilds])?; }
-            if start.shared { known = Some(copies(base, &players, &guilds)?); }
+            tx.players.extend(act.roster(tx.base, &tx.roots)?);
+            tx.players = sorted(std::mem::take(&mut tx.players));
+            tx.base.keep(HOLD, &[&tx.players]);
+            act.ahead(&mut tx);
+            tx.guilds = sorted(act.guilds(tx.base, &tx.players)?);
+            if !tx.guilds.is_empty() { tx.base.ask(GUILDS, &[&tx.guilds])?; }
+            if start.shared { tx.ends.copies = Some(copies(tx.base, &tx.players, &tx.guilds)?); }
+            tx.base.send()?;
+            let held = tx.base.kept().ok_or(Fault::BadRow)?;
+            let number = held.get(0).and_then(|row| row.get_text(0).ok().flatten()).filter(|id| !id.is_empty());
+            receipt = Some(number.ok_or(Fault::BadRow)?.to_string());
         }
     }
-    let ends = Ends { alone: mode == Mode::One, copies: known, ..Ends::default() };
-    let mut tx = Tx { ends, base, clock, now: clock(), rng: Draw { x: seed, count: 0 }, roots, players, guilds };
-    let result = act.run(&mut tx);
+    tx.now = clock();
+    let result = act.run(&mut tx).and_then(|done| {
+        let saves = receipt.is_some() && (done.status < 300 || done.save_refusal);
+        // Instead of waiting too long a page can show what is saved. So it has to hear of that before COMMIT.
+        if saves && act.mode() == Mode::View { tx.base.send()?; }
+        Ok((done, saves))
+    });
     let mut ends = tx.ends;
-    let saves = receipt.is_some() && result.as_ref().is_ok_and(|done| done.status < 300 || done.save_refusal);
+    let saves = matches!(result, Ok((_, true)));
     if !saves { ends.tell_undone(); }
-    let mut done = result?;
+    let (mut done, _) = result?;
     if !saves {
         done.live.clear();
         receipt = None;
@@ -351,13 +426,14 @@ fn body(act: &dyn Act, start: Start, base: &mut Base, clock: &Clock, seed: u32) 
 }
 
 fn restart(act: &dyn Act, start: Start, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>, Ends)> {
-    base.ask(ROLLBACK, &[])?;
+    base.undo()?;
     body(act, start, base, clock, seed)
 }
 
 fn reply(error: &Trouble) -> Reply {
     match error {
         Trouble::Lost => Reply::Lost,
+        Trouble::Missed => Reply::Clash,
         Trouble::Refused(code) => match code.as_str() {
             "40001" | "40P01" => Reply::Clash,
             "55P03" | "57014" => Reply::Slow,
@@ -376,7 +452,7 @@ fn refused<T>(result: &Work<T>, with: &str) -> bool {
 }
 
 fn undo(base: &mut Option<Base>) {
-    if base.as_mut().is_some_and(|open| open.is_open() && open.ask(ROLLBACK, &[]).is_err()) { *base = None; }
+    if base.as_mut().is_some_and(|open| open.undo().is_err()) { *base = None; }
 }
 
 /// How long an action has from its admission. Nothing of it begins later, not even its COMMIT.

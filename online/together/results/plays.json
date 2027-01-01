@@ -1,6 +1,6 @@
 {
- "commit": "52db285c279c10d9afa426334a81cd2a12a3992a",
- "program": "a55c57afe8663e879205dfa4a33b3b802acb6bfd6b6538650c3ef74369869139",
+ "commit": "71f4fd5fe62f0f0baf96cd15546bb9c530c23210",
+ "program": "7f03579b517e48f815662aa769c0f427dd0a6a1513cb93804abd0643570adbfa",
  "later": "e2cd7987a4bf57dd9d96787b65567ccd16eddcd4",
  "pairs": {
   "original-original": {
@@ -2139,7 +2139,7 @@
     },
     {
      "check": "bets that open a round in the same moment are all drawn",
-     "good": false
+     "good": true
     },
     {
      "check": "everybody hears every bet once",
