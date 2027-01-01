@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-//! World events, world bosses and guild expeditions.
+//! World events, world bosses, guild expeditions and the raids of one player with hired companions.
 
 mod admin;
 mod clock;
@@ -21,6 +21,7 @@ mod turn;
 mod events;
 mod orders;
 mod shop;
+mod solo;
 pub use shop::sold;
 mod expedition;
 mod layout;
@@ -66,6 +67,7 @@ enum Action {
     History(f64, u32),
     Launch(u32),
     Command(String, Command),
+    Solo(solo::Errand),
 }
 
 struct Rounds {
@@ -114,7 +116,11 @@ pub fn handles(route: &Route) -> bool {
         (Method::Get, "/api/v1/expedition/history") |
         (Method::Post, "/api/v1/expedition/launch") |
         (Method::Get, "/api/v1/expedition/shop") |
-        (Method::Post, "/api/v1/expedition/shop/purchase")
+        (Method::Post, "/api/v1/expedition/shop/purchase") |
+        (Method::Get, "/api/v1/raids") |
+        (Method::Post, "/api/v1/raids") |
+        (Method::Post, "/api/v1/raids/abandon") |
+        (Method::Post, "/api/v1/raids/fight")
     )
 }
 
@@ -168,6 +174,16 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Post, "/api/v1/admin/expedition/fill", Input::Empty) => Action::Fill,
         (Method::Get, "/api/v1/boss/:id/round/:num", Input::BossRound { id, num }) => Action::BossRound(id.clone(), *num),
         (Method::Get, "/api/v1/boss/history", Input::Pagination { page, page_size }) => Action::BossHistory(*page, *page_size as u32),
+        (Method::Get, "/api/v1/raids", Input::Empty) => Action::Solo(solo::Errand::Page),
+        (Method::Post, "/api/v1/raids", Input::NewRaid { theme_id, companion_ids }) =>
+            Action::Solo(solo::Errand::Start { theme: theme_id.clone(), companions: companion_ids.clone() }),
+        (Method::Post, "/api/v1/raids/abandon", Input::Id { id }) => Action::Solo(solo::Errand::Abandon(id.clone())),
+        (Method::Post, "/api/v1/raids/fight",
+            Input::RaidFight { mode, id, attempt, current_room, round_number, target_mob_id, heal_target_id }) =>
+            Action::Solo(solo::Errand::Fight(solo::Orders {
+                at_once: mode == "room", raid: id.clone(), seen: [*attempt, *current_room, *round_number],
+                target: target_mob_id.clone(), ally: heal_target_id.clone(),
+            })),
         _ => return Ok(None),
     };
     Ok(Some(Box::new(Rounds {
@@ -218,7 +234,7 @@ impl Act for Rounds {
             Action::EventsByZone(_) | Action::EventDetail(_) | Action::AdminEventTemplates
             | Action::AdminEventsActive => Mode::Snapshot,
             Action::AdminSchedulerStatus | Action::Shop(None) | Action::Cooldowns | Action::History(..) | Action::BossHistory(..)
-            | Action::BossRound(..) | Action::HistoryRefused(_) => Mode::Snapshot,
+            | Action::BossRound(..) | Action::HistoryRefused(_) | Action::Solo(solo::Errand::Page) => Mode::Snapshot,
             Action::BossActive | Action::BossRefused(_) => Mode::Snapshot,
             Action::Events | Action::BossDetail(_) | Action::RaidPage(_) | Action::SpawnClock => Mode::View,
             _ => Mode::Write,
@@ -340,6 +356,7 @@ impl Act for Rounds {
             Action::Launch(tier) => self.launch(tx, *tier),
             Action::Command(id, cmd) => self.command(tx, id, cmd),
             Action::Shop(buy) => shop::visit(tx, &self.player, buy.as_deref(), &self.request),
+            Action::Solo(errand) => self.solo(tx, errand),
         }
     }
 }
@@ -395,7 +412,7 @@ mod tests {
     #[test]
     fn owns_rounds_addresses() {
         let owned = api::routes::ROUTES.iter().filter(|route| super::handles(route)).count();
-        assert_eq!(owned, 31);
+        assert_eq!(owned, 35);
     }
 }
 

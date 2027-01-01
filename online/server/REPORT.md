@@ -192,7 +192,7 @@ boss go on while their price changes. The finds of thirteen trips must be exactl
 ### Bonuses of the raid sets
 
 The original sells three sets of armour for raids and promises a bonus for two and for four pieces, but no code gives one.
-This server gives them in guild raids, and since a later version the TypeScript server does too, by the same
+This server gives them in raids, and since a later version the TypeScript server does too, by the same
 [ten rules](../../realm/online/NUMBERS.md#bonuses-of-a-raid-set). Five percentages are rows of the table above.
 The rules also change raids for everybody whose gear has health: the maximum health follows the gear of each room,
 while in the original the one of the sign-up stays. One recorded walk shows this, as a named difference.
@@ -204,13 +204,25 @@ broken gear and with gear that comes off or goes on during a raid. Health, mana,
 11 of the runtime faults below belong to these trials, and 3 of the proof faults to the [counting rules](../../realm/online/shared/sets/CONTRACT.md).
 In the laboratory above two servers fight one raid in turns while the percentages change.
 
-### Three repairs
+### Raids for one player
+
+A later version also has raids that one player fights with hired companions, and this server has
+[the same ones](../../realm/online/COMPANIONS.md). That version recorded
+[five of them](../reference/later/README.md#what-the-raids-for-one-player-show), and this server repeats every answer and every row.
+
+[Seven trials](../../realm/online/trial/companions.py) look at what no recording shows: a world without the two new tables, two equal
+orders in the same moment, an order from a page that still shows an older raid, a raid that another server gives up during a round,
+a connection that breaks at `COMMIT`, a companion whose row has gone, and the end of a season. 8 of the runtime faults below belong to them.
+In the laboratory above two servers fight one raid in turns and get the same orders in the same moment.
+
+### Four repairs
 
 The original gives gear from hidden caches a rarity without its bonuses, and its raid shop sells nothing. A win over another
-player in the Arena ends in an error and counts for nothing. A later version repairs all three, and this server does
+player in the Arena ends in an error and counts for nothing. The raid bestiary never counts a kill. Later versions repair all four, and this server does
 [the same](../../realm/online/REPAIRS.md). The replay runs without the rows of the raid shop, so its list is empty there.
 No recorded cache holds such gear. Two recordings have a win over another player. In `push-matches` the replay shows the
-achievement and the notice, and `challenge-revenge-b-vs-a` shows only the saved answer. All are named differences.
+achievement and the notice, and `challenge-revenge-b-vs-a` shows only the saved answer. In `conquest` two members of a guild look at
+the raid bestiary after a raid. All are named differences.
 
 [Three trials](../../realm/online/trial/repairs.py) look at the caches and the shop. The first works out from the dice of 82 long trips
 what they find and when, and which items with which bonuses their caches hold. It compares all of that with the answers and
@@ -262,7 +274,7 @@ guilds get their points in the same way.
 
 ### Trials and faults
 
-46 [trial scripts](steps.py) run in 75 fresh databases.
+47 [trial scripts](steps.py) run in 76 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
@@ -311,7 +323,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 142 edits to fail at the intended proof clause,
-94 harmless edits to build and 210 runtime faults to be seen (23 by `beside.py`, 25 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 9 by `rounds.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
+94 harmless edits to build and 218 runtime faults to be seen (23 by `beside.py`, 25 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 9 by `rounds.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
@@ -498,7 +510,7 @@ after a lost reply can cost turns in the next room. Guild spending cannot exceed
 Saving a guild specialization now returns success.
 The original could not encode the guild's `xp` in JSON. An attacker who beats another player in the Arena now gets
 the saved result, and the win counts. The original tried to update a missing `pvpWins` field after saving the match.
-Gear from hidden caches has its bonuses, and the raid shop sells its items ([three repairs](#three-repairs)).
+Gear from hidden caches has its bonuses, the raid shop sells its items, and the raid bestiary counts ([four repairs](#four-repairs)).
 Some numbers can change while the game runs ([shared numbers](#shared-numbers)).
 Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on
 database locks, and in a shared world also on the locks of the original in Redis.
@@ -511,7 +523,7 @@ recruitment gives `NO_THEMES`.
 ### Named replay differences
 
 An [earlier run](results/observations.json) of 71 suites on `a04b8f78` had only differences listed
-at the time, before the service suites. In the default order the [current](differences.json) list has 1443 fields at 109
+at the time, before the service suites. In the default order the [current](differences.json) list has 1461 fields at 111
 steps. The earlier run had 1027 at 82, with `casino` (stored bets) and `seasons` (season tie) in the other order.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
@@ -551,6 +563,7 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `closed` | `bet-busy` | The late bet sees betting closed after settlement. |
 | `closed` | `bad-loot` | The malformed Redis session has no corresponding stored loot. |
 | `closed` | `bad-loot-restored` | The repeated claim still sees no session. |
+| `conquest` | `bestiary-a`, `bestiary-b` | Counts the monsters that the guild has defeated in its raid. The original saves every kill, but its page looks for each under another name and shows none. |
 | `conquest` | `tokens-a`, `tokens-b` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
 | `contention` | `competing-turns` | Three serialized exchanges spend 10, 11 and 12 turns in that order. Only the two intermediate replies change. Final gold and turns agree. |
 | `craftlimits` | `salvage-batch-race` | The first caller salvages the batch. The other finds no eligible items. |

@@ -3,33 +3,39 @@
 The original at `49b2bb4e` sells three raid sets and promises bonuses for them, but no code gives any. And whoever wants to change
 what an action costs or how much a trip finds has to change its code.
 A later version of the TypeScript server gives the bonuses and reads those numbers from a table, by [the same rules](../../../realm/online/NUMBERS.md) as our server.
-So here that later version is the yardstick. It played two cases, and other servers can play them again with the same clock and the same dice.
+An even later one has [raids for one player](../../../realm/online/COMPANIONS.md).
+So here those later versions are the yardstick. They played three cases, and other servers can play them again with the same clock and the same dice.
 
 | Recording | Steps | Play |
 | --- | --- | --- |
+| [later-companions](later-companions.mjs) | 58 | An archer begins five raids. Companions help to win two of them, the first round by round and the second room by room, and the third is given up. Alone the archer loses the fourth and gives the fifth up |
 | [later-costs](later-costs.mjs) | 42 | Everything that costs turns at other prices, two Arena fights with another K-factor, and four trips with other chances |
 | [later-raid-sets](later-raid-sets.mjs) | 53 | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 single rounds, the others with Auto-Resolve |
 
-The later version is the commit [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4).
-[lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and one more table for the
-[shared numbers](../../../realm/online/numbers.sql), so it compares the same things: answers, live messages and all changed rows. Every case begins with an empty
-table, and then the original's numbers count. [environment.json](environment.json) names the commit and the images that made the recordings.
+The later version is the commit [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4), and for
+`later-companions` it is [`e2bb7535`](https://github.com/Clar17y/PocketRealm/commit/e2bb7535e678e36c16064f05d87127edbab73c94).
+[lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and with three more tables: the
+[shared numbers](../../../realm/online/numbers.sql), the companions and [their raids](../../../realm/online/companions.sql). So it compares the same things:
+answers, live messages and all changed rows. Every case begins with empty tables. Without shared numbers the original's count, and the case adds the companions.
+[environment.json](environment.json) names both commits and the images that made the recordings.
 
 ## Run
 
 First build the image of the [reference laboratory](../README.md#run-from-the-rattle-repository-root).
-Then, from the root of this repository, with `GAME` as a repository that contains the original and for the first and the third
-command also the later commit:
+Then, from the root of this repository, with `GAME` as a repository that contains the original and for all but the second
+command also the later commits:
 
 ```
 python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets
-python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets
+python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets later-companions
 python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets
 python -B -m unittest online.reference.later.test_lab
 ```
 
 The first command lets the later version play its own recordings again. The second one compares another program with them.
-The third one records both cases anew. The image of the later version is built from the image of the original, without a network.
+The third one records both cases anew. `later-companions` needs calls of its own for both, because another version has recorded it.
+The image of the later version is built from the image of the original, without a network. The one for `later-companions` has newer packages
+and gets them from the registry, like the original's.
 The [complete check of our server](../../server/REPORT.md) plays these recordings too and accepts no difference.
 
 ## What the other prices and chances show
@@ -65,3 +71,17 @@ The monsters of the last three rooms begin with a third of their usual health, b
 One raid with one set of dice cannot show every case. [raid_sets.py](../../../realm/online/trial/raid_sets.py) tries other percentages, half a set,
 broken gear and gear that comes off or goes on during a raid. The [tests of the fight](../../../realm/online/shared/hand/raidfight/sets_tests.rt) try
 Counter, the second hit and the splash each by itself.
+
+## What the raids for one player show
+
+- Every refusal before a start: an unknown raid, an unknown companion, a level, a knock-out, a purse and a turn bank that are too small, and a raid that is under way.
+- An order that arrives again, and orders for another room, another attempt and another raid, change nothing. Nobody gives up a raid that they don't see.
+- The archer takes the hood off after two rounds and puts it on again after the room, and both count from the next round on. At the same time the numbers and the plan of a companion change in the table.
+- Single rounds name an enemy and somebody to heal. Potions are drunk until the bag is empty.
+- A room that is lost and then won, also with its tokens, and a last room with the reward for the whole raid.
+- The raid that was won is closed for a week. The one that was lost three times without a won room can begin again at once.
+- A raid without companions.
+- The raid bestiary counts every monster that fell, also those that a boss called and that fell within the same order. Six of them have fallen often enough to show their strength and their moves.
+
+The monsters of the last two rooms of the first raid have a third of their usual health, because the heroes of the original's world are weak.
+[companions.py](../../../realm/online/trial/companions.py) tries what no recording can show, such as two orders in the same moment.

@@ -144,7 +144,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/api` | 2 | 2 | 3,384 | 5 | 1 | 366 |
+| `realm/api` | 2 | 2 | 3,442 | 5 | 1 | 389 |
 | `realm/base64` | 5 | 4 | 91 | 59 | 174 | 45 |
 | `realm/bcrypt` | 14 | 13 | 322 | 140 | 363 | 95 |
 | `realm/frames` | 3 | 3 | 190 | 18 | 4 | 53 |
@@ -184,9 +184,9 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/parts/hero` | 0 | 0 | 767 | 0 | 1 | 51 |
 | `realm/online/parts/office` | 3 | 1 | 3,693 | 8 | 1 | 457 |
 | `realm/online/parts/people` | 1 | 1 | 1,773 | 5 | 1 | 187 |
-| `realm/online/parts/rounds` | 2 | 3 | 4,116 | 4 | 1 | 488 |
+| `realm/online/parts/rounds` | 2 | 3 | 4,587 | 4 | 1 | 550 |
 | `realm/online/parts` | 0 | 0 | 24 | 0 | 0 | 0 |
-| `realm/online/parts/world` | 2 | 1 | 2,644 | 4 | 1 | 177 |
+| `realm/online/parts/world` | 2 | 1 | 2,655 | 4 | 1 | 177 |
 | `realm/online/push/pure` | 7 | 4 | 187 | 0 | 1 | 55 |
 | `realm/online/push` | 0 | 0 | 323 | 0 | 0 | 147 |
 | `realm/online/rows/accounts` | 0 | 0 | 262 | 0 | 0 | 0 |

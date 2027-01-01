@@ -128,18 +128,19 @@ the last command to fill them once with zones, items and bots.
 ```
 
 That commit knows neither the [shared numbers](NUMBERS.md#the-table) nor the
-[items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items). Its later version has migrations for both.
+[items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items) nor the [raids for one player](COMPANIONS.md).
+Its later version has migrations for all three.
 The newest one also changes gear, monsters and four of the numbers to a
 [better balance](../../online/balance/README.md), and that page tells how to bring the original's values back.
-If you use neither of them, add the numbers and the items once with these two files. A world that is already open needs
+If you use neither of them, add the numbers, the items and the companions once with these three files. A world that is already open needs
 [another order](#from-a-version-without-the-shared-numbers).
 
 ```sh
-psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sql \
+psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sql -f realm/online/companions.sql \
   'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
 ```
 
-Then run this in the database `realm` as `realm_owner`, and once more after new migrations or after `numbers.sql`:
+Then run this in the database `realm` as `realm_owner`, and once more after new migrations or after one of these files:
 
 ```sql
 GRANT CREATE ON DATABASE realm TO realm_game;
@@ -865,6 +866,13 @@ sed -n '/^INSERT INTO "game_numbers"/,/;$/p' realm/online/numbers.sql | sed '$ s
 5. Update the website if the server sends mail or if somebody changes a price. The
    [letters](mail/CONTRACT.md#what-the-letters-say) show pictures that a website from before PocketRealm's pull request 396
    does not have, and a website from before its pull request 392 goes on showing the prices that it was built with.
+
+### From a version without the raids for one player
+
+1. Make the [two tables](COMPANIONS.md#the-two-tables), with the migration of the TypeScript server or else with
+   [companions.sql](companions.sql). Servers that are running do not mind new tables.
+2. Repeat the `GRANT` commands of [Roles and tables](#roles-and-tables).
+3. Update the servers in any order. One that does not know these raids yet answers with 404, and the website then says so.
 
 ### Take over a world with outside services
 

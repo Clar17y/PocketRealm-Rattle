@@ -599,6 +599,14 @@ class Records(unittest.TestCase):
             "program_sets": "AssertionError(('heals', 100, [('Heal Ally', '57a944dd', 150), ('Heal Ally (splash)', 'b24582f5', 45)]))",
             "no_mana": "AssertionError(('mana', 100, 33))",
             "no_crit": "AssertionError(('critical', 4, 4, 1))",
+            "no_companions": "AssertionError(('without the tables', ''))",
+            "free_companions": "AssertionError(('the price', (30000, 0)))",
+            "blind_order": "AssertionError('fought twice')",
+            "full_pay": "AssertionError(('the pay', 6, (20000, 6)))",
+            "any_raid": "AssertionError('fought in a newer raid')",
+            "open_raid": "AssertionError(('open again', 201))",
+            "blind_save": "AssertionError(('paid for a raid that was over', (20000, 2)))",
+            "ghost_guard": "AssertionError(('who has gone holds the room', 200, 'undecided'))",
             "first_bots": "AssertionError('bots of another level')",
             "any_season": "AssertionError('NULL')",
             "no_season": "AssertionError(\"'frost'\")",
@@ -1022,8 +1030,8 @@ class Records(unittest.TestCase):
         self.assertIn(f"In the replay {equal} steps match completely.", report)
         # No difference with a later version has a name.
         later = self.base["later"]
-        self.assertEqual(sorted(later), ["later-costs", "later-raid-sets"])
-        self.assertIn(f"all\n{sum(case['steps'] for case in later.values())} steps match completely", report)
+        self.assertEqual(sorted(later), ["later-companions", "later-costs", "later-raid-sets"])
+        self.assertIn(f"all {sum(case['steps'] for case in later.values())} steps match completely", report)
         for name in later:
             with self.subTest(name=name), patch.dict(replay, {name: dict(replay[name], fields=1, changed=1)}):
                 seal("replay")
