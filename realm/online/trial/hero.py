@@ -296,7 +296,65 @@ def shared_rules(s):
     print("ok level 20 with zero XP, two low thresholds, one boosted grant, knockout and resource floor")
 
 
-TESTS = (absence, expiry, concurrent, recovery, taxed_rest, tutorial, saved_balance, old_talents, lowered_level,
+def first_fight(s):
+    """Only a claim at the start of the tutorial prepares a fight, and it leaves alone what the player already has."""
+    fresh, later, settled = player(525), player(527), player(529)
+    sql(f"""INSERT INTO seasons(id,name,starts_at,ends_at) VALUES('helm-season','Helm season',{NOW},{NOW});
+        INSERT INTO item_templates(id,name,season_id,item_type,max_durability)
+        VALUES('starter_training_sword','Training Sword',NULL,'weapon',50),('starter_training_bow','Training Bow',NULL,'weapon',40),
+              ('season-helm','Copper Helm','helm-season','armor',1),('helm','Copper Helm',NULL,'armor',60);
+        INSERT INTO zones(id,name,travel_cost) VALUES('meadow','Meadow',1),('cellar','Cellar',1);
+        INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large)
+        VALUES('wolves','Wolf','Den','Den','Den'),('vermin','Vermin','Nest','Nest','Nest');
+        INSERT INTO zone_mob_families(zone_id,mob_family_id,discovery_weight,min_size,max_size)
+        VALUES('meadow','wolves',10,'small','small'),('meadow','vermin',90,'small','small'),('cellar','vermin',90,'small','small');
+        INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+        VALUES('mouse','Field Mouse','meadow',8,1,1,1,1,1,1),('rat','Forest Rat','meadow',8,1,1,1,1,1,1),
+              ('lonely-mouse','Field Mouse','cellar',8,1,1,1,1,1,1);
+        UPDATE players SET tutorial_step=1,current_zone_id='meadow' WHERE id='{fresh}';
+        UPDATE players SET tutorial_step=3,current_zone_id='meadow' WHERE id='{later}';
+        UPDATE players SET tutorial_step=0,current_zone_id='cellar' WHERE id='{settled}';
+        INSERT INTO items(id,owner_id,template_id) VALUES('own-helm','{settled}','helm');
+        INSERT INTO player_equipment(player_id,slot,item_id)
+        VALUES('{fresh}','main_hand',NULL),('{later}','main_hand',NULL),('{settled}','main_hand','own-helm');
+        INSERT INTO combat_templates(id,player_id,name,is_active,updated_at) VALUES('own-plan','{settled}','Own plan',false,{NOW})""")
+
+    def claim(who, kind):
+        return s.ask("POST", "/api/v1/player/starter-weapon", who, {"weaponType": kind})[:2]
+
+    def state(who):
+        """The items with their slots, the plans, the sites and the step of the tutorial."""
+        return (sql(f"""SELECT i.template_id,i.current_durability,i.max_durability,e.slot FROM items i
+                        LEFT JOIN player_equipment e ON e.item_id=i.id WHERE i.owner_id='{who}' ORDER BY i.template_id,e.slot"""),
+                sql(f"""SELECT t.name,t.is_active,string_agg(s.action_id,' ' ORDER BY s.sort_order) FROM combat_templates t
+                        LEFT JOIN combat_template_slots s ON s.template_id=t.id WHERE t.player_id='{who}' GROUP BY t.id"""),
+                [[name, size, family, zone, [(m["slot"], m["mobTemplateId"], m["room"], m["status"]) for m in json.loads(mobs)["mobs"]]]
+                 for name, size, family, zone, mobs in sql(f"""SELECT name,size,mob_family_id,zone_id,mobs FROM encounter_sites
+                                                              WHERE player_id='{who}'""")],
+                sql(f"SELECT tutorial_step FROM players WHERE id='{who}'")[0][0])
+
+    with ThreadPoolExecutor(2) as pool:
+        claims = [pool.submit(claim, fresh, "melee") for _ in range(2)]
+        success, refusal = sorted((c.result() for c in claims), key=lambda answer: answer[0])
+    weapon = sql(f"SELECT id FROM items WHERE owner_id='{fresh}' AND template_id='starter_training_sword'")[0][0]
+    assert success == (200, {"success": True, "itemId": weapon, "weaponType": "melee", "tutorialStep": 2}), success
+    assert refusal[0] == 400 and refusal[1]["error"]["code"] == "ALREADY_CLAIMED", refusal
+    assert state(fresh) == (
+        [["helm", "60", "60", ""], ["starter_training_sword", "50", "50", "main_hand"]],
+        [["First Strike", "t", "heavy_attack normal_attack normal_attack light_attack"]],
+        [["Small Vermin Nest", "small", "vermin", "meadow",
+          [(0, "mouse", 1, "alive"), (1, "mouse", 1, "alive"), (2, "rat", 1, "alive")]]], "2"), state(fresh)
+    status, body = claim(later, "ranged")
+    assert status == 200 and body.keys() == {"success", "itemId", "weaponType"}, body
+    assert state(later) == ([["starter_training_bow", "40", "40", ""]], [], [], "3"), state(later)
+    status, body = claim(settled, "melee")
+    assert status == 200 and body["tutorialStep"] == 2, body
+    assert state(settled) == ([["helm", "", "", "main_hand"], ["helm", "60", "60", ""], ["starter_training_sword", "50", "50", ""]],
+                              [["Own plan", "f", ""]], [], "2"), state(settled)
+    print("ok first weapon with a plan, headgear and three monsters once, a later claim, and a player with a plan and full hands")
+
+
+TESTS = (absence, expiry, concurrent, recovery, taxed_rest, tutorial, first_fight, saved_balance, old_talents, lowered_level,
          host_limits, views, equipment, shared_rules)
 
 if __name__ == "__main__":
