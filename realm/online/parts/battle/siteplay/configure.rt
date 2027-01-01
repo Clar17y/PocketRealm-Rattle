@@ -30,11 +30,3 @@ impl Hero {
         self.magic = mana;
     }
 }
-
-impl Fight {
-    /// What the next round will make of this action: the one that it plays and the one that is meant.
-    pub fn next(&self, action: u32) -> (u32, u32) {
-        let pick = choose(self, &rotations::plain(action));
-        (if has(&self.effects, "rooted") { DEFEND } else { pick.action }, pick.intended)
-    }
-}

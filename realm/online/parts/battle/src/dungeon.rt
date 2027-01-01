@@ -158,7 +158,7 @@ fn leave(act: &Battle, tx: &mut Tx<'_>) -> Step<Json> {
     let run = run::require(act, tx, &["ready", "fighting", "choosing"])?;
     // Only the server where a fight began knows its hits. Whoever leaves on another one saves the gear.
     let worn = match fight::stored(&run, tx.rng.x) {
-        Some((room, _)) => fight::wear(tx, player, &room.fight)?,
+        Some(room) => fight::wear(tx, player, &room.fight)?,
         None => Vec::new(),
     };
     let slots = onlinebag::state(tx, player)?.available_slots;

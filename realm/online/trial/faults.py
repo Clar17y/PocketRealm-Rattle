@@ -514,7 +514,11 @@ def change(path, text):
                       'store.ask(&[b"GET", key.as_bytes()], onlinelink::PATIENCE)')
     if path == "parts/battle/src/rounds.rt":
         text = either(text, "deaf_hand", 'target.is_some() && session::number(m, "slot").ok() == target', "false")
+        text = either(text, "blind_view", "template.wits().unwrap_or_else(onlineplans::simple)", "onlineplans::simple()")
         return either(text, "own_target", 'text(target, "mobId")?', 'text(m, "mobId")?')
+    if path == "parts/battle/src/session.rt":
+        text = either(text, "unseen_plan", "self.fight.rounds > 0 && course.template != content", "false")
+        return either(text, "early_plan", "self.fight.rounds > 0", "true")
     if path == "parts/battle/src/load.rt":
         return replace(text, "&plan, wits.as_ref(),", f'&plan, wits.as_ref().filter(|_| !({switch("old_hunt")})),')
     if path == "parts/battle/src/templates.rt":
@@ -551,18 +555,14 @@ def change(path, text):
     if path == "parts/battle/src/dungeon/fight.rt":
         text = either(text, "foreign_fight", "Ok(None)", "Err(Fault::BadRow)")
         text = either(text, "quiet_monsters", 'siteplay::first(uint(monster, "rank")?, MaybeNan::new(tx.rng.unit()))', "0")
-        text = either(text, "unseen_plan", 'room.fight.rounds > 0 && text(saved, "template").ok() != Some(template.as_str())', "false")
-        text = either(text, "early_plan", "room.fight.rounds > 0", "true")
-        decides = "siteplay::decide(f, &self.plan, {}, 0)"
-        text = either(text, "blind_view", decides.format("&self.wits"), decides.format("&onlineplans::simple()"))
         plays = "fight.room.play(tx, &own, Some({}), target)?"
-        text = either(text, "stubborn_plan", plays.format("&onlineplans::simple()"), plays.format("&fight.wits"))
+        text = either(text, "stubborn_plan", plays.format("&onlineplans::simple()"), plays.format("&wits(&fight.template)"))
         packs = "fight.pack(tx, player)?;"
         text = replace(text, packs + "\n        Ok(Some", f'if !({switch("drunk_twice")}) {{ {packs} }}\n        Ok(Some')
         text = ahead(text, "cheap_start", 'let turns = pay(act, tx, fight.cost()?)?;\n    run.state', "fight.cost()?", "1")
         text = ahead(text, "whole_defeat", "(payout, granted) = loot::pay(tx, player, &loot::kept(&run), slots)?;", "loot::kept(&run)", "run.loot.clone()")
-        taken, found = "let Room { base, fight: f, logs, consumed } = &fight.room;", "let found = if cleared {"
-        text = replace(text, taken, f'if {switch("endless_potions")} {{ fight.room.consumed.clear(); }}\n    {taken}')
+        text = either(text, "endless_potions", "onlinebag::deduct_potions(tx, player, consumed)?", "onlinebag::deduct_potions(tx, player, &[])?")
+        found = "let found = if cleared {"
         text = replace(text, found, f'let season = season.filter(|_| !({switch("plain_loot")}));\n    {found}')
         credit = 'dues.contracts.extend([("kill_count", killed), ("kill_family", killed)]);'
         return replace(text, credit, f'if !({switch("unpaid_kills")}) {{ {credit} }}')

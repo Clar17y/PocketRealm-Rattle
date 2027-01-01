@@ -114,8 +114,8 @@ attempts to settle the last round. Here the bank is held, so the other one waits
 All servers share the tables `dungeon_floors`, `dungeon_runs` and `dungeon_records`. The original makes them. Without that original
 run [dungeon.sql](../../trial/dungeon.sql) once. Nothing checks them at the start, so only the dungeon fails without them.
 
-A floor is a room of `siteplay` that always plays like one of a plan, also if the player picks the moves. So a double knockout
-clears the floor and after 100 rounds the monsters have won. The bonuses of the run change the hero before the fight, after the
+A floor is a room in which the player can pick moves, with the same code as in a camp. So it always plays like one of a plan: a double
+knockout clears the floor, and after 100 rounds the monsters have won. The bonuses of the run change the hero before the fight, after the
 bonuses of the guild, and the rounds know nothing about them. HP, stamina and mana of the run stay in the dungeon. Potions come
 from the backpack, which is read again at every request. As in a world raid, one with an amount that the rules don't know stays
 there. `nextAction` names what the round will play, also if a potion is no use or the plan reacts.

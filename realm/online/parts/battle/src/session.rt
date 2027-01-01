@@ -176,9 +176,7 @@ impl Room {
                 telegraphs: list(c, "telegraphs")?.to_vec() }),
             None => None,
         };
-        let base = state.get("base").ok_or(Fault::BadRow)?;
-        // The dungeon plays every round like one of a plan, also if the player picks the move.
-        let mut room = Self::open(base.clone(), seed, course.is_none() && base.get("dungeon").is_none())?;
+        let mut room = Self::open(state.get("base").ok_or(Fault::BadRow)?.clone(), seed, course.is_none())?;
         room.course = course;
         room.logs = list(state, "logs")?.to_vec();
         for id in list(state, "bottles")? {
