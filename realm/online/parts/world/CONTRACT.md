@@ -26,7 +26,8 @@ The actor and the guards come from the authenticated route. The eight admin rout
   order there, and PostgreSQL gives it this one. The trial `families` shows it for encounter sites. An event
   about a family and the administrator's list of a zone follow the same order without a trial of their own. The cut
   gems of a cache stand in the stored order of their recipes.
-  Roll cache equipment rarity with the character's Luck attribute. Mining still uses equipment luck for gems.
+  Roll cache equipment rarity with the character's Luck attribute. Mining uses the luck of the gear for gems, and as much of the
+  attribute as a [shared number](../../NUMBERS.md#what-attributes-give) says.
   The [bonuses of that rarity](../../GEAR.md) follow. The original [forgets them](../../REPAIRS.md#gear-from-hidden-caches-has-its-bonuses).
 - Ambushes retain fractional stamina and mana, HP and the remaining potions. Stop on defeat and refund the unused
   simulation turns. The unused-turn rule has a separate specification. Knockouts start recovery and send

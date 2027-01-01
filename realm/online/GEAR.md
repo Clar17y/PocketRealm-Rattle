@@ -55,5 +55,5 @@ a hidden cache, the workshop, the forge or an administrator.
 - The later original recorded [every way to a piece of gear with bonuses](../../online/reference/later/README.md#what-the-bonuses-of-gear-show). The Rattle server plays this
   game again without a difference.
 - The original's recordings have other bonuses. Every such step is listed one by one among the [known differences](../../online/server/differences.json).
-  In 23 of these 26 steps nothing else differs before them, so the later original can play them with the same dice. It rolled the same bonuses.
+  The later original has played these games with the same dice too. In the 23 steps that can be compared it rolled the same bonuses.
 - [repairs.py](trial/repairs.py) works out from the dice of long trips what the caches hold, with the bonuses of each piece. The workshop has the same check in [world.py](trial/world.py).

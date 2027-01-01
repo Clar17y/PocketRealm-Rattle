@@ -76,7 +76,7 @@ entire change, including rewards, and the board delivers messages after commit.
 * Expedition launch checks treasury under the guild lock. Admission, targets, recovery, early start,
   abandonment, bot fill, cooldown reset, shop purchases and gear grants are atomic. Active and detail
   reads can close recruitment or play due rounds. The level for a signup is a
-  [shared number](../../shared/numbers/CONTRACT.md), and bots come five levels above it.
+  [shared number](../../shared/numbers/CONTRACT.md), and bots come five levels above it with the health that 20 points of Vitality give there.
   An empty or unknown expedition status appears as `failed`. Reading it does not change the stored status.
 * The shop sells [fifteen items](../../REPAIRS.md#the-raid-shop-sells-its-fifteen-items) with the bonuses of their rows.
 * Worn pieces of a [raid set](../../NUMBERS.md#bonuses-of-a-raid-set) give their bonuses here and in no other fight.
@@ -106,7 +106,8 @@ entire change, including rewards, and the board delivers messages after commit.
 * Cooldown reset locks the guild's completed and failed expeditions before the administrator and
   guild, without locking former parties. A different set under the guild lock requires a new plan.
   Bot fill locks recruiting expeditions and their parties.
-* Each room caches stats for up to two hours. Timed and forced rounds reload plans and potions.
+* Each room caches stats for up to two hours, with what the [attributes](../../NUMBERS.md#what-attributes-give) add to them. What a dodge
+  leaves of a sure blow is the number of each round. Timed and forced rounds reload plans and potions.
   `auto-resolve` uses one plan and one supply of potions per fighter for the whole room.
   A potion restores its stored amount. One with an amount that the rules don't know stays in the bag.
   The rules report no health potion that heals nothing. After one, the log of the same room can give the name of another

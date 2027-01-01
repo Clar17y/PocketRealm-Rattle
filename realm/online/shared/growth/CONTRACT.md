@@ -10,6 +10,10 @@ Build combat badges from the pre-consumption snapshot, including the last charge
 snapshot after consumption belongs to the next fight. Pass the loaded guild XP bonus to each
 grant in a sequence so the guild is read just once.
 
+`Progression` has the level together with all nine attributes, because both make the maximum health. `Extra` are the three that
+only the [later original](../../NUMBERS.md#what-attributes-give) knows. A reply always names the original's six, and one of the three
+if players can put points into it or if it has some. Writing keeps to the same names.
+
 Bootstrap and skill-point replies use the same four talent trees. Keep catalogue order within
 each tree, put the first prerequisite before the second and omit absent gates, actions and
 passives. Zone fights, exploration ambushes and crafting share the 15 ordered fields of `grant_json`.

@@ -42,8 +42,10 @@ Decay and the room preview keep slot order. The next enemy and the party enterin
 (ordinary, elite, mini-boss), then slot. A target still names its original slot. After a chest grant the
 locked site is deleted by player and site ID, even if decay changed its occupants.
 Starting manual play resumes a stored room or snapshots its party,
-equipment, guild combat bonuses, pools, supplies and the price of each enemy (`turnCost`). A room that an older version
-has stored names no price and costs the original's 50 turns for each. Both modes use enemy stats from the table.
+equipment, guild combat bonuses, pools, supplies, the price of each enemy (`turnCost`) and what the
+[attributes](../../NUMBERS.md#what-attributes-give) give then (`edge`). A room that an older version
+has stored names no price and costs the original's 50 turns for each. Without `edge` it goes on by the original's rules.
+Both modes use enemy stats from the table.
 Apply the prefix, then zone events, then the role. A saved enemy keeps those values even if its template
 or events change later. Refresh the plan each manual round. Automatic play keeps the
 starting plan. A private snapshot expires 84 hours after the last save. Manual play
@@ -54,6 +56,8 @@ Only a terminal round charges turns. Automatic play first discards manual state 
 The board serializes a player's rounds. In the original, two ongoing rounds can read the same Redis state.
 The last save then wins. A terminal round deletes the session.
 Both modes use `siteplay`. If enemies survive, only automatic play records fallen enemies.
+A second hit has a line of its own after the first one, without a roll and without a cost. A sure blow that somebody dodges
+has `glanced` beside its roll.
 Each tick of a player's lasting attack names the skill that earned its damage, even on the last tick.
 Enemy poison has no player skill.
 An enemy left without a target after a knockout still names its move according to its damage type.

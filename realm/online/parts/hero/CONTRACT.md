@@ -27,6 +27,8 @@ No route of this part sets a header of its own or looks at the state before its 
   shared achievement cooldown allows another message.
 - Skills display the stored level and XP. An expired window displays zero without writing the row.
   Attribute allocation uses the named-character rule with the online allowance of up to 56 bonus points.
+  Spirit, Speed and Perception take points only while a [number](../../NUMBERS.md#what-attributes-give) gives these a use.
+  Otherwise the answer is 400 `ATTRIBUTE_NOT_AVAILABLE`.
   Skill points use the 15 stored levels and the talent catalogue.
   A purchase checks the requested node, duplicate ownership and the saved balance before the
   prerequisites and gate of the new talent. The balance uses the stored prices, also of talents that
@@ -68,6 +70,8 @@ No route of this part sets a header of its own or looks at the state before its 
 HP rest heals two points plus a fifth of the vitality level per turn after tax, up to full health. The gain can
 be fractional. The reply shows the fraction in `currentHp`. The row and `stateUpdates` keep the whole points.
 The original returns the fraction if the write to its integer column succeeds. No recording tests that write.
+This is the rule at the original's numbers. With a [share of the maximum](../../NUMBERS.md#what-attributes-give) for each turn
+a rest heals whole points and costs no more turns than they need.
 
 The closed database trial `trial/hero.py` checks bank limits, expiry, concurrent spends, recovery,
 taxed rest, announcement cooldown, the first weapon with and without its fight, talent purchases after a
