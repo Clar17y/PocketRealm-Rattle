@@ -22,7 +22,8 @@ succeeds and one returns `INSUFFICIENT_GOLD`.
 A registered account and its player have different IDs. The original spar validator
 looks for a player ID in columns holding account IDs. The distinct-ID case returns 404
 even with an accepted friendship. `spar/fight` uses aligned synthetic IDs to exercise
-the successful path. The blocked case deliberately retains the friendship after
+the successful path. The Rattle server [finds the friend by the account](../../realm/online/REPAIRS.md#friends-can-spar).
+The blocked case deliberately retains the friendship after
 adding a block. Ordinary blocking deletes it and a later spar cannot find it.
 
 ## Writes despite failure

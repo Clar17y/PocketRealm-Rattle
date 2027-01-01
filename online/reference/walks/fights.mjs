@@ -48,13 +48,14 @@ async function arena(w) {
   w.sequence = 0
   w.pairs = []
   // A spar takes the accounts of a friendship for players, so these accounts have the IDs of their players.
+  // A later version looks for the character that is active in the friend's account. So that is the same player.
+  await w.db.account.updateMany({ where: { id: { in: actors.map(key => w.users[key].accountId) } }, data: { activePlayerId: null } })
   await w.db.account.createMany({ data: actors.map(key => ({
-    id: w.users[key].id, email: key + '@spar.invalid', passwordHash: 'fixture', role: w.users[key].role,
+    id: w.users[key].id, email: key + '@spar.invalid', passwordHash: 'fixture', role: w.users[key].role, activePlayerId: w.users[key].id,
   })) })
-  await update(w, 'd', { accountId: w.users.d.id })
   for (const [i, who] of actors.entries()) {
     const { id: playerId, homeTownId } = w.users[who]
-    await update(w, who, { currentZoneId: homeTownId, currentHp: w.between(42, 100) })
+    await update(w, who, { accountId: playerId, currentZoneId: homeTownId, currentHp: w.between(42, 100) })
     // Keep this bracket clear of tied bot ratings.
     const rating = 3000 + i * 33 + w.below(23)
     await w.db.pvpRating.upsert({ where: { playerId }, create: { playerId, rating, bestRating: rating },

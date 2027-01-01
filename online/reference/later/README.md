@@ -30,7 +30,8 @@ python -B -m unittest online.reference.later.test_lab
 
 The first command lets the later version play its own recordings again. The second one compares another program with them.
 The third one records both cases anew. The image of the later version is built from the image of the original, without a network.
-The [complete check of our server](../../server/REPORT.md) plays these recordings too and accepts no difference.
+The [complete check of our server](../../server/REPORT.md) plays these recordings too. It accepts one [named difference](../../server/differences.json)
+in each of the three duels: our server and still later versions also say [what the opponent wears](../../../realm/online/parts/people/CONTRACT.md#sparring-and-arena).
 
 ## What the other prices and chances show
 

@@ -391,7 +391,7 @@ and a review to `found-twins`. Each guards repairs of the Rattle server.
 | Suite | What it keeps |
 | --- | --- |
 | `found-roads` | An elite monster on a journey and in an exploration. It is announced as elite, but the log of the blows leaves the word out. |
-| `found-fights` | The same for a hunted family and a fight plan. Then a spar of two players whose IDs are also those of accounts. |
+| `found-fights` | The same for a hunted family and a fight plan. Then a spar of two players whose IDs are also those of other people's accounts. Only the original fights it, because the Rattle server [goes by the accounts of both](../../realm/online/REPAIRS.md#friends-can-spar). |
 | `found-odd` | What is checked before an address that cannot be decoded, and before a place in a fight plan above 2,147,483,647. |
 | `found-trade` | The order of nodes that were found at the same moment. |
 | `found-old` | A world that was seeded in April 2026. Fights, a room and expeditions with stamina potions of 30, 60 and 100, families led by a `boss`, and talents from before the prices of March. It also has players with equal crowns whose names differ only in case or an underscore. |

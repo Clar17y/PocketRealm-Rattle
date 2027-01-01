@@ -24,7 +24,7 @@ export default async function ({ db, users, call, now }) {
   await call('ambush', 'a', 'POST /exploration/start', { zoneId, trackingFamilyId: mobFamilyId, turns: 100 },
     draws('d31b6d4c6428'))
 
-  // A spar takes the accounts of a friendship for players. Here they have the same IDs, but other owners.
+  // The original's spar takes the accounts of a friendship for players. Here they have the same IDs, but other owners.
   await db.account.createMany({ data: [c, d].map(({ id }, i) => ({
     id, email: i + '@spar.invalid', passwordHash: 'fixture',
   })) })
