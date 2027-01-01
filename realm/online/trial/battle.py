@@ -695,13 +695,14 @@ def views(s):
 
 
 def ranks(s):
-    """Slot zero goes last in combat, but remains first for decay."""
+    """Slot zero goes last in combat and in the list of its room, but remains first for decay."""
     for i, role in enumerate(("elite", "mini_boss"), 541):
         who, path = site(i, 3, power=1)
         sql(f"""UPDATE encounter_sites SET mobs=jsonb_set(jsonb_set(mobs,'{{mobs,0,role}}','"{role}"'),
             '{{mobs,2,prefix}}','"tough"') WHERE player_id='{who}'""")
         preview = s.ask("GET", "/api/v1/combat/sites", who)[1]["encounterSites"][0]
-        assert preview["nextMobRole"] == "trash" and [m["slot"] for m in preview["currentRoomMobs"]] == [0, 1, 2]
+        listed = [m["slot"] for m in preview["currentRoomMobs"]]
+        assert preview["nextMobRole"] == "trash" and listed == [1, 2, 0], ("the list", listed)
         status, start, _ = s.ask("POST", path + "start-room", who, {})
         assert status == 200, start
         status, reply, _ = s.ask("POST", path + "round", who, {"action": "template", "targetMobSlot": 1},
@@ -711,12 +712,19 @@ def ranks(s):
         attack = phases["playerAttacks"][0]
         assert attack["targetMobId"] == "encounter-mob-1" and attack["hitRollValue"] > attack["hitChance"], attack
         assert turns(who) == 1000
+        kept = sql(f"SELECT state#>>'{{logs,0,phases,playerAttacks,0,splashCascade}}' FROM rattle.room_fights WHERE player_id='{who}'")
         status, auto, _ = s.ask("POST", path + "auto-resolve", who, {}, headers={"x-request-id": player(3004)})
         assert status == 200, auto
         expected = ["encounter-mob-1", "encounter-mob-2", "encounter-mob-0"]
         for entries in (start["mobs"], phases["mobActions"], auto["initialMobs"]):
             assert [m["mobId"] for m in entries] == expected, (role, entries)
-        assert attack["splashCascade"][0]["targetMobName"] == "Tough Field Mouse", attack
+        # All of them are mice, so the log names each target by its id, also in the saved fight.
+        splash = attack["splashCascade"]
+        assert list(splash[0])[:2] == ["targetMobId", "targetMobName"] and splash[0]["targetMobName"] == "Tough Field Mouse", splash
+        assert splash[0]["targetMobId"] == "encounter-mob-2", ("the jump", splash[0]["targetMobId"])
+        assert json.loads(kept[0][0]) == splash, kept
+        kept = sql(f"SELECT result#>>'{{rounds,0,log,phases,playerAttacks,0,splashCascade,0,targetMobId}}' FROM activity_logs WHERE player_id='{who}'")
+        assert kept == [["encounter-mob-2"]], kept
         assert turns(who) == 850
         print(role, "slot order in preview, ranked start, targeted miss, jump, reply and automatic party")
 
