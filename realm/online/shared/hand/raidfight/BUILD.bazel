@@ -37,7 +37,7 @@ genrule(
         ! grep -Fq 'known(' $(location src/lib.rt)
         for call in 'pub splash: u32,' 'COUNTER && m.fighter.taunts' 'twice(who, action' 'splash(who, target' 'm.hp <= 1_000_000 ' \\
             'pub wits: Option<Wits>,' 'tells: Option<u32>,' 'linked: false, tells: None }' 'react(m, foes);' 'aimed(foes, m)' \\
-            'foe.tells = announced(theme, foe, round)?;' 'warning(foe, &step, party)' '= reached(foe);'; do
+            'foe.tells = announced(theme, foe, round)?;' 'warning(foe, &step, party, &turns)' '= reached(foe);'; do
             grep -Fq "$$call" $(location src/lib.rt)
         done
         grep -Fq 'use Rattle.onlinetactics.specs' $(location specs/Lib.antt)
