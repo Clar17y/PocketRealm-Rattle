@@ -36,7 +36,7 @@ genrule(
         done
         grep -Fq 'ATTACK | LIGHT => ' $(location src/data.rt)
         grep -Fq 'STAGGERED => "Staggered",' $(location src/data.rt)
-        grep -Fq 'first, hero, open,' $(location src/lib.rt)
+        grep -Fq 'first, hero, made, open,' $(location src/lib.rt)
         cat $(location configure.rt) $(location announced.rt) >> $(location src/round.rt)
     """,
 )

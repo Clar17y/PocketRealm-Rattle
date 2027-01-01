@@ -98,6 +98,11 @@ pub fn decide(f: &Fight, slots: &[Slot], wits: &onlineplans::Wits, chosen: u32) 
     (choice.action, place)
 }
 
+/// What comes of this move in the next round. Whoever is rooted or too tired for it defends.
+pub fn made(f: &Fight, action: u32) -> u32 {
+    if has(&f.effects, "rooted") { DEFEND } else { choose(f, &rotations::plain(action)).action }
+}
+
 #[cfg(test)]
 mod announced_tests {
     #![dialect(Rust)]

@@ -140,6 +140,25 @@ impl Template {
         if let Some(reactions) = &self.reactions { put(answer, "reactions", Json::List(reactions.clone())); }
     }
 
+    /// What it does, without the IDs of its parts. Whoever saves a template again without a change gets new ones.
+    pub fn content(&self) -> Json {
+        let mut content = Json::Object(Vec::new());
+        self.show(&mut content);
+        if let Json::Object(lists) = &mut content {
+            for (_, list) in lists {
+                let Json::List(parts) = list else { continue; };
+                for part in parts { if let Json::Object(fields) = part { fields.retain(|(name, _)| name != "id"); } }
+            }
+        }
+        content
+    }
+
+    /// Whether a step or a reaction plays this action.
+    pub(super) fn names(&self, id: &str) -> bool {
+        self.slots.iter().any(|s| s.action_id == id || s.then_action_id.as_deref() == Some(id))
+            || self.reactions.iter().flatten().any(|r| text(r, "actionId") == Some(id))
+    }
+
     pub(super) fn drinks(&self) -> bool {
         self.slots.iter().any(|s| potion_action(&s.action_id) ||
             (s.condition_type.is_some() && s.then_action_id.as_deref().is_some_and(potion_action)))

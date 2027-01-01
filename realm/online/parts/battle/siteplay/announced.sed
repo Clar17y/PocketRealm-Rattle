@@ -30,4 +30,4 @@ s/^                reply.result = 1;$/&\
                     foe.effects.push(data::lasting("Staggered", "staggered", 0, 0, 2));\
                 }/
 
-s/^    carries, casts, hero, open, played, resolve, round,$/    Warning, announces, carries, casts, decide, first, hero, open, played, resolve, round, warnings,/
+s/^    carries, casts, hero, open, played, resolve, round,$/    Warning, announces, carries, casts, decide, first, hero, made, open, played, resolve, round, warnings,/

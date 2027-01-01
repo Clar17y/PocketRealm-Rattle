@@ -53,10 +53,11 @@ fn guild_rounding_and_potion_percent() {
 
 #[test]
 fn a_plan_brings_its_own_actions() {
-    let plan = [Slot { action_id: "power_strike".into(), then_action_id: Some("fire_bolt".into()), ..Default::default() }];
-    let actions = wire::usable(&["cleave".to_string()], &plan).unwrap();
-    assert!(["defend", "cleave", "power_strike", "fire_bolt"].iter().all(|id| actions.get(id).is_some()));
+    let slot = Slot { action_id: "power_strike".into(), then_action_id: Some("fire_bolt".into()), ..Default::default() };
+    let plan = Template { slots: vec![slot], aims: vec![None], reactions: Some(vec![object! { "actionId": "frost_nova" }]) };
+    let actions = wire::usable(&["cleave".to_string()], Some(&plan)).unwrap();
+    assert!(["defend", "cleave", "power_strike", "fire_bolt", "frost_nova"].iter().all(|id| actions.get(id).is_some()));
     assert!(actions.get("meteor_strike").is_none());
-    let other = wire::usable(&[], &[]).unwrap();
+    let other = wire::usable(&[], None).unwrap();
     assert!(other.get("defend").is_some() && other.get("cleave").is_none() && other.get("power_strike").is_none());
 }
