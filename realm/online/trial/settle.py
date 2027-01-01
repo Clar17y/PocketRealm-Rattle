@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-from check import DATABASE, Proxy, Session, ids, player, receipts, server, sql, turns, waits, warm_visit
+from check import DATABASE, Proxy, Session, ids, player, receipts, server, soon, sql, turns, waits, warm_visit
 import world
 
 NOW = 1_781_697_600_000
@@ -298,6 +298,28 @@ def removed():
     print("ok a member removed at the same moment, or a guild that ends: nothing for the old guild")
 
 
+def moved():
+    """A member changes the guild while an action of this member waits for the old one. The points go to the new guild, and
+    only behind its lock, because somebody else changes it at the same moment."""
+    who = player(721)
+    old, new = guild("moved-from", who, player(722)), guild("moved-to", player(723))
+    here, there = Session(), Session()
+    here.ask(f"BEGIN; SELECT id FROM guilds WHERE id='{old}' FOR NO KEY UPDATE;")
+    there.ask(f"BEGIN; UPDATE guilds SET xp=xp+7 WHERE id='{new}';")
+    with ThreadPoolExecutor(1) as pool:
+        action = pool.submit(trial, act(owes(who, xp=5)))
+        waits()
+        pid, = there.ask("SELECT pg_backend_pid();")
+        here.ask(f"UPDATE guild_members SET guild_id='{new}' WHERE player_id='{who}'; COMMIT;")
+        soon(f"SELECT count(*) FROM pg_stat_activity WHERE {int(pid)}=ANY(pg_blocking_pids(pid))", [["1"]])
+        there.ask("COMMIT;")
+        answer, = action.result()
+    here.close()
+    there.close()
+    assert events(answer) == [] and (numbers(old), numbers(new)) == ([1, 0, 0, 0], [1, 12, 0, 0]), (answer, numbers(old), numbers(new))
+    print("ok a member who changed the guild at the same moment: the points for the new guild, and no lost ones")
+
+
 def party():
     """Players of two guilds in one action, and at the same moment two others with the guilds in the opposite order."""
     a, b, c, d, e = (player(n) for n in range(691, 696))
@@ -386,7 +408,7 @@ def site():
 
 
 if __name__ == "__main__":
-    cases = {case.__name__: case for case in (finish, rise, vault, alone, fifth, same, crowd, cross, lost, left, removed, party,
+    cases = {case.__name__: case for case in (finish, rise, vault, alone, fifth, same, crowd, cross, lost, left, removed, moved, party,
                                               expeditions, refused_news, mine, site)}
     for name in sys.argv[1:] or cases:
         cases[name]()

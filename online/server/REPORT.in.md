@@ -265,10 +265,11 @@ Of the runtime faults below @@PACKET_FAULTS@@ change the packets, and @@TRIP_FAU
 this release the same random heroes also compared this server with the released one before it: 99 worlds with 12,645 requests to
 act, some of them refused, ended the same. That comparison used an earlier build of these rules, and its logs are unpublished.
 
-One rule is new with this. If somebody is removed from a guild while an action of this player waits for the guild, the action
-starts again, as if the removal had come first. The release before could still count the points and the contracts of the removed
-member. Two trials show what the guild gets, `removed` in [`settle.py`](../../realm/online/trial/settle.py) and `signup_kicked` in
-[`rounds.py`](../../realm/online/trial/rounds.py).
+One rule is new with this, for a shared world. PocketRealm's server takes only the guild when a member leaves or is removed, so
+this can happen while an action of that member runs on the Rattle server. Then the action starts again, as if the member had left
+first. The release before could still count the points and contracts of the member for the old guild, or count the ten points of a
+round against a boss for nobody. Three trials show what the guilds get: `removed` and `moved` in
+[`settle.py`](../../realm/online/trial/settle.py), and `signup_kicked` in [`rounds.py`](../../realm/online/trial/rounds.py).
 
 ### Trials and faults
 

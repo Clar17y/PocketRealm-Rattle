@@ -25,7 +25,7 @@ def main(argv=None):
     parser.add_argument("--earlier", type=Path)
     parser.add_argument("--alone", action="store_true")
     more, argv = parser.parse_known_args(argv)
-    if (more.earlier or more.alone) and "--server" not in argv:
+    if (more.earlier or more.alone) and not any(word.split("=")[0] == "--server" for word in argv):
         parser.error("--earlier and --alone need --server")
     usual, checked, rival, play = lab.copy_code, lab.schema.validation, lab.candidate, lab.run_trials
     earlier = {}

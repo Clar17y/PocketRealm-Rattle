@@ -176,7 +176,7 @@ impl Goods {
         });
         let mut done = json(200, &answer);
         done.live = live;
-        let dues = onlinesettle::Dues { tax: Some(spent.tax), xp: 0, contracts: Vec::new(), joined: false };
+        let dues = onlinesettle::Dues { tax: Some(spent.tax), ..Default::default() };
         onlinesettle::settle(tx, p, &dues, &mut done.live)?;
         Ok(done)
     }

@@ -442,7 +442,7 @@ def play(world, names, program, settings):
         time.sleep(0.3)
         for who in world.heroes:
             ears[who].close()
-            seen.append((who, "LIVE", "", None, 0, ears[who].said))
+            seen.append((who, "LIVE", "LIVE", None, 0, ears[who].said))
     return before, seen, stored(names)
 
 
@@ -610,8 +610,8 @@ def count(tally, before, seen, after):
             for mark in MARKS:
                 tally[f"log {mark}"] += text.count(mark)
     for who, method, path, body, status, answer in seen:
+        kind = re.sub(r"/[0-9a-f-]{36}", "", path)
         if method == "POST":
-            kind = re.sub(r"/[0-9a-f-]{36}", "", path)
             code = answer.get("error", {}).get("code", "") if isinstance(answer, dict) and status >= 400 else ""
             tally[f"{kind} {status} {code}".strip()] += 1
             if status == 200 and isinstance(answer, dict):
@@ -625,6 +625,8 @@ def count(tally, before, seen, after):
         elif method == "LIVE":
             for name, *_ in answer:
                 tally[f"  live {name}"] += 1
+        elif status >= 500:
+            tally[f"{kind} {status}"] += 1
 
 
 def play_all(program, numbers, rival=None, **size):

@@ -57,7 +57,7 @@ impl Awards {
         for row in &guilds {
             let guild = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
             let player = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
-            let (_, dues) = self.guilds.entry(guild).or_insert((player, Dues::default()));
+            let (_, dues) = self.guilds.entry(guild.clone()).or_insert((player, Dues { guild: Some(guild), ..Dues::default() }));
             dues.xp = dues.xp.saturating_add(XP_PER_BOSS_ROUND);
         }
         Ok(())

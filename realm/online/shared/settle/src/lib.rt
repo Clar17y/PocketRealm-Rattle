@@ -18,6 +18,8 @@ pub struct Dues {
     /// The assessed tax of the debit, from `onlinetax::spend` or `onlinetax::assess`.
     pub tax: Option<onlinetax::Tax>,
     pub xp: u32,
+    /// The guild for which the action chose this player. If the player is no longer there, the action starts over.
+    pub guild: Option<String>,
     /// One entry for every call of trackProgress in the original, in its order. Never add entries up, because a
     /// contract stops counting at the entry that finishes it.
     pub contracts: Vec<(&'static str, u32)>,
@@ -45,8 +47,7 @@ const GUILDS: &str = "SELECT m.player_id,g.id,g.level,g.xp,g.treasury_turns,g.re
     FROM guild_members m JOIN guilds g ON g.id=m.guild_id WHERE m.player_id=ANY($1::text[]) \
     ORDER BY g.id COLLATE \"C\",m.player_id COLLATE \"C\"";
 
-const HOLD: &str = "SELECT 1 FROM guild_members m JOIN guilds g ON g.id=m.guild_id WHERE m.player_id=ANY($1::text[]) \
-    ORDER BY g.id COLLATE \"C\",m.player_id COLLATE \"C\" FOR NO KEY UPDATE OF g";
+const HOLD: &str = "SELECT 1 FROM guilds WHERE id=ANY($1::text[]) ORDER BY id COLLATE \"C\" FOR NO KEY UPDATE";
 
 const CONTRACTS: &str = "SELECT guild_id,id,contract_key,target_value,current_value,reward_guild_xp,\
     reward_treasury_turns,reward_renown FROM guild_contracts \
@@ -112,11 +113,11 @@ pub fn settle_all(tx: &mut Tx<'_>, dues: &[(&str, &Dues)], live: &mut Vec<Live>)
     if free.is_empty() { return Ok(()); }
     let ids: Vec<String> = free.iter().map(|(book, _)| book.id.clone()).collect();
     // The guild comes last in the lock order. It is read again after its lock, and its contracts too, so nobody else
-    // can count meanwhile. Somebody may have left it or joined it, and then another player may have to owe the experience.
-    tx.tell(HOLD, &[&players])?;
+    // can count meanwhile. Whoever has moved to another guild needs the lock of that one.
+    tx.tell(HOLD, &[&ids])?;
     if !kinds.is_empty() { tx.soon(|tx| contracts(tx, &ids, &kinds)); }
     let mut books = open(&guilds(tx, &players)?, &owed)?;
-    if seats(&books) != seats(&free) { return Err(Fault::Replan); }
+    if !books.iter().map(|(book, _)| &book.id).eq(ids.iter()) { return Err(Fault::Replan); }
     if !kinds.is_empty() { enter(&contracts(tx, &ids, &kinds)?, &mut books)?; }
     for (book, members) in &mut books {
         let before = book.sums.clone();
@@ -133,7 +134,8 @@ pub fn settle_all(tx: &mut Tx<'_>, dues: &[(&str, &Dues)], live: &mut Vec<Live>)
     unlock(tx, &books, live)
 }
 
-// A tax for a guild that the player has left meanwhile starts the action over. The next attempt reads the new rate.
+// A player may have left the guild of the tax, or the one for which the action chose this player. Then the action starts
+// over. The next attempt reads the new rate, and chooses again.
 fn open<'a>(rows: &Rows, owed: &[(&'a str, &'a Dues)]) -> Work<Vec<(Book, Vec<Member<'a>>)>> {
     let mut books: Vec<(Book, Vec<Member<'a>>)> = Vec::new();
     let mut guilds = Vec::new();
@@ -153,16 +155,12 @@ fn open<'a>(rows: &Rows, owed: &[(&'a str, &'a Dues)]) -> Work<Vec<(Book, Vec<Me
     for &(player, dues) in owed {
         let guild = guilds.iter().find(|(member, _)| member == player).map(|(_, guild)| guild);
         if dues.paid().is_some_and(|tax| tax.rate.guild_id.as_ref() != guild) { return Err(Fault::Replan); }
+        if dues.guild.is_some() && dues.guild.as_ref() != guild { return Err(Fault::Replan); }
         if let Some((_, members)) = books.iter_mut().find(|(book, _)| Some(&book.id) == guild) {
             members.push(Member { player, dues, credit: 0 });
         }
     }
     Ok(books)
-}
-
-/// Who of them belongs to which guild.
-fn seats<'a>(books: &[(Book, Vec<Member<'a>>)]) -> Vec<(String, Vec<&'a str>)> {
-    books.iter().map(|(book, members)| (book.id.clone(), members.iter().map(|member| member.player).collect())).collect()
 }
 
 fn guilds(tx: &mut Tx<'_>, players: &[String]) -> Work<Rows> {

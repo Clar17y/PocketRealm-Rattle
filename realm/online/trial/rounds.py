@@ -1119,39 +1119,44 @@ def signup_undone(program):
 
 
 def signup_kicked(program):
-    """A signup plays the round of two other members, and the guild gets its points through one of them. An officer removes
-    this one while the signup waits for the guild."""
+    """A signup plays the round of two other members, and the guild gets its points through one of them. This one leaves the
+    guild while the signup waits, first for its own place and then for the guild. PocketRealm's server takes only the guild
+    for that. Our own takes the player too, so it would wait for the signup."""
     path = signup_path()
-    sql("UPDATE boss_encounters SET current_hp=max_hp,round_number=1,next_round_at=TIMESTAMP '2099-01-01'")
     fighters = [who for who, in sql("SELECT player_id FROM boss_participants WHERE round_number=1 ORDER BY player_id COLLATE \"C\" LIMIT 2")]
     with (server(program, WORKERS=4) as s, ThreadPoolExecutor(1) as pool,
-          closing(Session()) as clock, closing(Session()) as officer):
+          closing(Session()) as clock, closing(Session()) as other):
         who = next(one for one in login(s) if one not in fighters)
         everyone = ids([who, *fighters])
         sql(f"""UPDATE players SET current_zone_id=(SELECT current_zone_id FROM players WHERE id='{fighters[0]}') WHERE id='{who}';
-            DELETE FROM guild_members WHERE player_id IN ({everyone});
-            INSERT INTO guilds(id,name,tag,leader_id) VALUES('kicked','Kicked','KICK','{who}');
-            INSERT INTO guild_members(guild_id,player_id,role) SELECT 'kicked',id,'member' FROM players WHERE id IN ({everyone})""")
-        for one in (who, *fighters):
-            put(one, 1000, last="TIMESTAMP '2099-01-01'")
+            DELETE FROM guild_members WHERE player_id IN ({everyone})""")
         warm_visit(s, who, *fighters, fixed=False)
-        for one in fighters:
-            status, body, _ = s.ask("POST", path, one, {})
-            assert status == 200 and body["participant"]["roundNumber"] == 2, (status, body)
-        # The round becomes due while the signup waits for the boss, so the server's own clock can't play it first.
-        clock.ask("BEGIN; UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01';")
-        order = s.arrive(pool, "POST", path, who, {})
-        waits()
-        pid, = officer.ask("SELECT pg_backend_pid();")
-        officer.ask("BEGIN; SELECT id FROM guilds WHERE id='kicked' FOR NO KEY UPDATE;")
-        clock.ask("COMMIT;")
-        soon(f"SELECT count(*) FROM pg_stat_activity WHERE {int(pid)}=ANY(pg_blocking_pids(pid))", [["1"]])
-        officer.ask(f"DELETE FROM guild_members WHERE player_id='{fighters[0]}'; COMMIT;")
-        status, body, _ = order.result()
-        assert status == 200 and body["participant"]["roundNumber"] == 3, (status, body)
-    points = sql("SELECT xp FROM guilds WHERE id='kicked'")
-    assert points == [["10"]], ("points", points)
-    print("  a fighter was removed while a signup waited for the guild, and another fighter earned the guild its points")
+        pid, = other.ask("SELECT pg_backend_pid();")
+        place = json.dumps({"id": "place", "player_id": who, "round_number": 3})
+        for wait in (f"""INSERT INTO boss_participants SELECT (jsonb_populate_record(p,'{place}')).* FROM boss_participants p
+                         WHERE round_number=1 LIMIT 1""", "SELECT 1 FROM guilds WHERE id='kicked' FOR NO KEY UPDATE"):
+            sql(f"""UPDATE boss_encounters SET current_hp=max_hp,round_number=1,next_round_at=TIMESTAMP '2099-01-01';
+                DELETE FROM boss_participants WHERE round_number>1; DELETE FROM guilds WHERE id='kicked';
+                INSERT INTO guilds(id,name,tag,leader_id) VALUES('kicked','Kicked','KICK','{who}');
+                INSERT INTO guild_members(guild_id,player_id,role) SELECT 'kicked',id,'member' FROM players WHERE id IN ({everyone})""")
+            for one in (who, *fighters):
+                put(one, 1000, last="TIMESTAMP '2099-01-01'")
+            for one in fighters:
+                status, body, _ = s.ask("POST", path, one, {})
+                assert status == 200 and body["participant"]["roundNumber"] == 2, (status, body)
+            clock.ask("BEGIN; UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01';")
+            order = s.arrive(pool, "POST", path, who, {})
+            waits()
+            other.ask(f"BEGIN; {wait};")
+            clock.ask("COMMIT;")
+            soon(f"SELECT count(*) FROM pg_stat_activity WHERE {int(pid)}=ANY(pg_blocking_pids(pid))", [["1"]])
+            sql(f"DELETE FROM guild_members WHERE player_id='{fighters[0]}'")
+            other.ask("ROLLBACK;")
+            status, body, _ = order.result()
+            assert status == 200 and body["participant"]["roundNumber"] == 3, (status, body)
+            points = sql("SELECT xp FROM guilds WHERE id='kicked'")
+            assert points == [["10"]], ("points", points)
+    print("  a fighter left the guild while a signup waited for its place or for the guild, and another one earned the points")
 
 
 def signup_lost(program):

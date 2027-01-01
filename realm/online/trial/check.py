@@ -181,6 +181,8 @@ class Proxy:
                         plan, self.plan = self.plan, "closed" if self.plan in ("gone", "saved", "unsaved") else None
             if isinstance(self.plan, tuple) and packet == self.plan[1] and self.plan[0].encode() in first:
                 plan, self.plan = self.plan, None
+            if b"COMMIT\0" in data or b"ROLLBACK\0" in data:
+                first = b""
             if not plan:
                 self.write(far, data)
                 continue

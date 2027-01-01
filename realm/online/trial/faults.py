@@ -312,7 +312,7 @@ def change(path, text):
         start = "    let hand = main_hand(tx, player)?;\n    let attack_skill"
         return replace(text, start, f'    let equipment = if {switch("second_look")} {{ onlinegear::stats(tx, player)? }} else {{ equipment }};\n{start}')
     if path == "shared/settle/src/lib.rt":
-        return either(text, "gone_fighter", "seats(&books) != seats(&free)", "!books.iter().map(|(book, _)| &book.id).eq(ids.iter())")
+        return either(text, "gone_fighter", "dues.guild.is_some() && dues.guild.as_ref() != guild", "false")
     if path == "shared/fighters/src/hunt.rt":
         text = either(text, "old_places", "self.free = Some(free)", "self.free = Some(room)")
         text = either(text, "second_stack", "stacks.insert(item.template_id.clone(), id.clone())", "None")
