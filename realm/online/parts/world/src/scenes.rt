@@ -220,7 +220,8 @@ fn are_there(tx: &mut Tx<'_>) -> Work<bool> {
 struct Waiting { scene: Scene, zone: String, name: String }
 
 impl World {
-    /// The scene that waits for this player's choice, or only if it is this one.
+    /// The scene that waits for this player's choice, or only if it is this one. Never ask for it ahead of a change of zone:
+    /// the trigger in `road_scenes.sql` then deletes the row, and none of our statements shows that.
     fn waiting(&self, tx: &mut Tx<'_>, key: Option<&str>) -> Work<Option<Waiting>> {
         let rows = tx.ask(&format!("SELECT {COLUMNS},z.id,z.name FROM player_road_scenes p JOIN road_scenes s ON s.key=p.scene_key
             JOIN zones z ON z.id=p.zone_id WHERE p.player_id=$1::text AND p.choice IS NULL
@@ -238,8 +239,8 @@ impl World {
         Ok(json(200, &object! { "scene": waiting.map(|it| it.scene.card((&it.zone, &it.name))) }))
     }
 
-    /// Lets the player meet a scene at the end of a trip, if chance has it. It waits until the player has chosen, and until
-    /// then there is no other one. Call it after all other draws of the trip.
+    /// Lets the player meet a scene at the end of a trip, if chance has it. It waits until the player has chosen or leaves the
+    /// zone, and until then there is no other one. Call it after all other draws of the trip, and after its change of zone.
     pub(super) fn meet(&self, tx: &mut Tx<'_>, place: &str, zone: &Zone, each: f64, turns: u32) -> Work<Option<Json>> {
         let chance = chance(each, turns);
         if chance == 0.0 || tx.rng.unit() >= chance || !are_there(tx)? { return Ok(None); }

@@ -97,7 +97,7 @@ if __name__ == "__main__":
     options.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     options.add_argument("parts", nargs="*", choices=["arena", "raids", []], default=["arena", "raids"])
     chosen = options.parse_args()
-    image = later.image(chosen.game)
+    image = later.image(chosen.game, later.VERSIONS[0])
     RESULTS.mkdir(exist_ok=True)
     with ThreadPoolExecutor(chosen.jobs) as crew:
         for part in chosen.parts:
