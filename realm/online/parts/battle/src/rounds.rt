@@ -378,7 +378,7 @@ mod tests {
             assert!(room.telegraphs().unwrap().is_empty());
         }
         let flag = |value| Some(Json::Flag(value));
-        assert_eq!(moves, [("trash_heavy_blow".to_string(), flag(true), flag(true)), ("staggered".to_string(), flag(false), None)]);
+        assert!(moves == [("trash_heavy_blow".to_string(), flag(true), flag(true)), ("staggered".to_string(), flag(false), None)]);
     }
 
     #[test]

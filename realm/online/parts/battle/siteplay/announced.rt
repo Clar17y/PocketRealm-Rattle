@@ -150,7 +150,7 @@ mod announced_tests {
     }
 
     /// A list of this one thing, or an empty list.
-    fn only<T>(is_there: bool, thing: T) -> Vec<T> {
+    fn only<T: Drop>(is_there: bool, thing: T) -> Vec<T> {
         let mut list = Vec::new();
         if is_there { list.push(thing); }
         list
@@ -198,7 +198,7 @@ mod announced_tests {
             let firsts: Vec<_> = items(case, "firstMoves").iter().map(|m| known(word(m))).collect();
             assert_eq!(f.foes.iter().map(|foe| planned(foe, 1)).collect::<Vec<_>>(), firsts);
             assert_eq!(announced(&f), told(case));
-            let (slots, aims) = planexamples::template(case, "slots").into_iter().unzip();
+            let (slots, aims): (Vec<_>, Vec<_>) = planexamples::template(case, "slots").into_iter().unzip();
             let reactions = planexamples::template(case, "reactions").into_iter().map(|(slot, aim)| onlineplans::Reaction { slot, aim }).collect();
             let wits = onlineplans::Wits { aims, reactions };
 

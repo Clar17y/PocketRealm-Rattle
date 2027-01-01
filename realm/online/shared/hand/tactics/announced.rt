@@ -209,7 +209,7 @@ mod announced_tests {
                 if mob.strong { announced.push(turn - 1); }
                 moves.push(id(mob.name, mob.spell, mob.strong));
             }
-            assert_eq!(moves, items(case, "moves").iter().map(word).collect::<Vec<_>>());
+            assert_eq!(moves, items(case, "moves").iter().map(|name| word(name).to_string()).collect::<Vec<_>>());
             assert_eq!(announced, planexamples::numbers(case.get("announced").unwrap()));
         }
     }
