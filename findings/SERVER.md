@@ -208,11 +208,11 @@ In [another measurement](../online/reference/measurements/README.md#how-much-wor
 | Written for the server | Lines |
 |---|---:|
 | The server itself, without tests | 45,355<!--=server_code_lines--> |
-| Its tests in Rattle | 6,674<!--=server_test_lines--> |
+| Its tests in Rattle | 8,551<!--=server_test_lines--> |
 | Its rules, and proofs that were written out | 267<!--=server_spec_lines--> and 348<!--=server_proof_lines--> |
 | Trials, comparison and release check in Python | 25,206<!--=server_driver_lines--> |
 | Programs for the trials in Rattle, no part of the server | 1,990<!--=server_trial_lines--> |
-| [Libraries](../online/base/REPORT.md) for it, most of them released before | 3,907<!--=online_code_lines-->, with 902<!--=online_spec_lines--> of rules and 1,749<!--=online_proof_lines--> of proofs |
+| [Libraries](../online/base/REPORT.md) for it, most of them released before | 5,330<!--=online_code_lines-->, with 902<!--=online_spec_lines--> of rules and 1,749<!--=online_proof_lines--> of proofs |
 | Taken over from others: the clients for PostgreSQL and Redis with their encryption | 33,930<!--=foreign_lines--> |
 
 The server is a little larger than the application of the local game with its 41,116<!--=app_code_lines--> lines, although it has no pages.

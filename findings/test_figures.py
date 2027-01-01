@@ -7,6 +7,7 @@ its figure, for example `690<!--=native_tests_last-->`.
 """
 import json
 import re
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -105,6 +106,15 @@ class Report(unittest.TestCase):
         for path in figures.ROOT.glob("realm/*/src/*.rt"):
             if not path.name.endswith("tests.rt"):
                 self.assertFalse("#[test]" in figures.without_tests(path.read_text(encoding="utf-8"))[0], path)
+
+    def test_files_in_folders_count_too(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(figures, "ROOT", Path(folder)):
+            for name, rows in {"lib.rt": 1, "flows/a.rt": 2, "tests/b.rt": 4, "act/tests.rt": 8}.items():
+                path = Path(folder, "crate/src", name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("fn a() {}\n" * rows, encoding="utf-8")
+            found = figures.crate(Path(folder, "crate"))
+        self.assertEqual((found["files"], found["code_lines"], found["test_lines"]), (2, 3, 12))
 
     def test_the_packages_without_clauses_are_named(self):
         text = (HERE / "README.md").read_text(encoding="utf-8")

@@ -144,7 +144,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/api` | 1 | 1 | 1,961 | 5 | 1 | 366 |
+| `realm/api` | 2 | 2 | 3,384 | 5 | 1 | 366 |
 | `realm/base64` | 5 | 4 | 91 | 59 | 174 | 45 |
 | `realm/bcrypt` | 14 | 13 | 322 | 140 | 363 | 95 |
 | `realm/frames` | 3 | 3 | 190 | 18 | 4 | 53 |
@@ -169,7 +169,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/link` | 0 | 0 | 963 | 0 | 0 | 352 |
 | `realm/online/link/wire` | 5 | 15 | 511 | 0 | 63 | 391 |
 | `realm/online/live/bridge` | 0 | 0 | 139 | 0 | 1 | 170 |
-| `realm/online/live` | 3 | 2 | 1,729 | 11 | 1 | 596 |
+| `realm/online/live` | 3 | 2 | 1,729 | 11 | 1 | 1,900 |
 | `realm/online/mail/pure` | 2 | 1 | 178 | 7 | 1 | 17 |
 | `realm/online/mail` | 0 | 0 | 99 | 0 | 1 | 13 |
 | `realm/online/parts/awards` | 4 | 2 | 2,436 | 7 | 1 | 289 |
@@ -222,7 +222,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/triage` | 0 | 0 | 41 | 0 | 0 | 0 |
 | `realm/online/turns` | 4 | 1 | 110 | 0 | 1 | 23 |
 | `realm/online/words` | 1 | 1 | 399 | 7 | 1 | 115 |
-| `realm/online/works` | 0 | 0 | 855 | 0 | 0 | 4 |
+| `realm/online/works` | 0 | 0 | 855 | 0 | 0 | 577 |
 
 ## The Discord bot under `realm/online/bot`
 
@@ -232,7 +232,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/bot/gate/pure` | 16 | 6 | 142 | 0 | 1 | 66 |
 | `realm/online/bot/gate` | 0 | 0 | 1,155 | 0 | 0 | 646 |
 | `realm/online/bot/rules` | 4 | 2 | 2,055 | 4 | 1 | 160 |
-| `realm/online/bot` | 0 | 0 | 1,076 | 0 | 0 | 704 |
+| `realm/online/bot` | 0 | 0 | 2,633 | 0 | 0 | 1,102 |
 
 ## Engine studies at the repository root
 
