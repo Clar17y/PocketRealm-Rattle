@@ -2,13 +2,13 @@
 
 //! Effects that only one player notices, because of a choice in a road scene. They are rows of `player_zone_effects`, a
 //! shared table that the original of the pinned commit does not have. Without it nobody has such effects.
-use crate::{Event, active, all_active};
+use crate::{Event, all_active, named};
 use onlineworks::{Fault, Tx, Work};
 use rows::Record;
-use rows::world_events::WorldEvent;
+use rows::world_events::{TABLE, WorldEvent};
 
-/// No row without the table, or without the right to read it.
-const THERE: &str = "SELECT 1 WHERE has_table_privilege(to_regclass('public.player_zone_effects'),'SELECT')";
+/// One row with the word `has`, and none without the table or without the right to read it.
+const HAS: &str = "SELECT true AS has WHERE has_table_privilege(to_regclass('public.player_zone_effects'),'SELECT')";
 
 fn personal(zone: String, zone_name: String, source: &str, row: WorldEvent) -> Event {
     let kind = if row.effect_type.starts_with("yield") { "resource" } else { "mob" };
@@ -18,7 +18,6 @@ fn personal(zone: String, zone_name: String, source: &str, row: WorldEvent) -> E
 
 /// The player's own effects, in one zone or in all.
 fn own(tx: &mut Tx<'_>, player: &str, zone: Option<&str>) -> Work<Vec<Event>> {
-    if tx.ask(THERE, &[])?.is_empty() { return Ok(Vec::new()); }
     let now = tx.now;
     let rows = tx.ask("SELECT e.zone_id,z.name,e.source,e.title,e.description,e.effect_type,e.effect_value,e.target_family,
             e.target_resource,(extract(epoch FROM e.started_at)*1000)::bigint,(extract(epoch FROM e.expires_at)*1000)::bigint
@@ -39,15 +38,23 @@ fn own(tx: &mut Tx<'_>, player: &str, zone: Option<&str>) -> Work<Vec<Event>> {
 
 /// worldEventService.ts:106. What this player notices in a zone: its events, then the player's own effects.
 pub fn noticed(tx: &mut Tx<'_>, player: &str, zone: &str) -> Work<Vec<Event>> {
-    let mut events = active(tx, Some(zone))?;
-    events.extend(own(tx, player, Some(zone))?);
+    // One statement also looks for the other table, so without it there is no second one. A row without an event says yes.
+    let select = format!("SELECT {} FROM (SELECT false AS has UNION ALL {HAS}) AS effects
+        LEFT JOIN public.world_events ON NOT has AND status='active' AND zone_id=$1::text
+        WHERE has OR world_events.id IS NOT NULL ORDER BY world_events.started_at DESC", TABLE.projection);
+    let (mut found, mut has) = (Vec::new(), false);
+    for row in &tx.ask(&select, &[&zone])? {
+        if rowbase::text(row, 0)?.is_some() { found.push(WorldEvent::read(row)?); } else { has = true; }
+    }
+    let mut events = named(tx, Some(zone), found)?;
+    if has { events.extend(own(tx, player, Some(zone))?); }
     Ok(events)
 }
 
 /// worldEventService.ts:291. All active events, then the player's own effects in every zone.
 pub fn all_noticed(tx: &mut Tx<'_>, player: &str) -> Work<Vec<Event>> {
     let mut events = all_active(tx)?;
-    events.extend(own(tx, player, None)?);
+    if !tx.ask(HAS, &[])?.is_empty() { events.extend(own(tx, player, None)?); }
     Ok(events)
 }
 

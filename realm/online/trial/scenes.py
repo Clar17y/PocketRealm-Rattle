@@ -27,8 +27,8 @@ PATH = {"key": "go", "label": "Go on", "outcomes": [{"chance": 100, "text": "You
 
 
 def scene(key, *options, place=None, zones=(), after=(None, None)):
-    """A scene with these options and one that is free for everybody."""
-    words = [key, f"The {key}", f"You meet the {key}.", place, json.dumps(zones), *after, json.dumps([*options, PATH])]
+    """A scene with these options and one that is free for everybody. It needs two."""
+    words = [key, f"The {key}", f"You meet the {key}.", place, json.dumps(zones), *after, json.dumps([*(options or [option("stay", {})]), PATH])]
     sql(f"INSERT INTO road_scenes VALUES ({','.join('NULL' if word is None else '$w$' + word + '$w$' for word in words)})")
 
 
@@ -49,12 +49,13 @@ def scenes():
 
 def grove():
     """Two hardy players in a wild zone with one family of weak monsters. The scheduler has just looked for new events, so it
-    takes no draws from a trip."""
+    takes no draws from a trip. A fight looks the names of the zone and of the monster up in the game's own list."""
     fresh_players()
     meadow()
     sql(f"""
+        UPDATE zones SET name='Forest Edge' WHERE id='{ZONE}';
         INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
-            VALUES ('{MOUSE}','Field Mouse','{ZONE}',20,1,0,0,1,1,1);
+            VALUES ('{MOUSE}','Field Mouse','{ZONE}',4,1,0,0,1,1,1);
         INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large) VALUES ('{MICE}','Mice','Nest','Nest','Nest');
         INSERT INTO mob_family_members(mob_family_id,mob_template_id,role) VALUES ('{MICE}','{MOUSE}','trash');
         INSERT INTO zone_mob_families(zone_id,mob_family_id,min_size,max_size) VALUES ('{ZONE}','{MICE}','small','small');
@@ -65,7 +66,8 @@ def grove():
             VALUES ('ran','mob','{ZONE}','Past','Past','hp_up',0,{battle.NOW},'expired','system');
         INSERT INTO player_skills(id,player_id,skill_type,level,last_xp_reset_at)
             SELECT 'blade-'||id,id,'melee',50,{battle.NOW} FROM players WHERE id IN ('{A}','{B}');
-        UPDATE players SET gold=100,attributes='{{"vitality":100}}',current_hp=600,last_hp_regen_at={battle.NOW} WHERE id IN ('{A}','{B}');
+        UPDATE players SET tutorial_step=12,gold=100,attributes='{{"vitality":100}}',current_hp=600,last_hp_regen_at={battle.NOW}
+            WHERE id IN ('{A}','{B}');
     """)
 
 
@@ -75,7 +77,7 @@ def explore(s, who, seed=1, spent=2500):
     sql(f"UPDATE players SET current_hp=600 WHERE id='{who}'")
     status, body, _ = s.ask("POST", "/api/v1/exploration/start", who, {"zoneId": ZONE, "turns": spent},
                             headers={"x-request-id": seeded(seed), "x-forwarded-for": f"192.0.2.{seed % 250}"})
-    assert status == 200 and not body["aborted"], (status, body.get("error"))
+    assert status == 200 and not body["aborted"], (status, body.get("error") or body["events"][-1])
     return body
 
 
@@ -123,7 +125,7 @@ def meets(program):
         scene("toll", option("pay", {"gold": 5}, cost={"gold": 1}))
         body = explore(s, A)
         card = body["roadScene"]
-        assert list(body)[-2:] == ["roadScene", "stateUpdates"] and card["zone"] == {"id": ZONE, "name": "Meadow"}, list(body)
+        assert list(body)[-2:] == ["roadScene", "stateUpdates"] and card["zone"] == {"id": ZONE, "name": "Forest Edge"}, list(body)
         assert (card["key"], card["title"], card["text"]) == ("toll", "The toll", "You meet the toll."), card
         assert card["options"] == [{"key": "pay", "label": "Pay", "cost": {"gold": 1}, "outcomes": [{"chance": 100, "gold": 5}]},
                                    {"key": "go", "label": "Go on", "outcomes": [{"chance": 100}]}], ("the card", card["options"])
@@ -167,7 +169,8 @@ def roads(program):
         for name in names:
             scene(name)
         scene("cave", place="explore")
-        sql(f"UPDATE players SET current_zone_id='{WOOD}',last_travelled_from_zone_id=NULL,current_hp=50,is_recovering=false WHERE id IN ({everybody})")
+        sql(f"""UPDATE players SET current_zone_id='{WOOD}',last_travelled_from_zone_id=NULL,tutorial_step=12,current_hp=50,is_recovering=false
+                WHERE id IN ({everybody})""")
         for i, who in enumerate(TRAVELLERS):
             seed = i * (2**32 // len(TRAVELLERS))
             status, body, _ = s.ask("POST", "/api/v1/zones/travel", who, {"zoneId": TOWN},
@@ -195,8 +198,10 @@ def refusals(program):
         for key, choice, answer in (("well", "go", (409, "SCENE_IS_OVER")), ("none", "go", (409, "SCENE_IS_OVER")),
                                     ("toll", "fly", (400, "INVALID_OPTION")), ("toll", "strong", (400, "INSUFFICIENT_LEVEL")),
                                     ("toll", "rich", (400, "INSUFFICIENT_GOLD")), ("toll", "slow", (400, "INSUFFICIENT_TURNS"))):
+            # A refusal keeps one thing: that the player is no longer at an encounter site that is gone.
+            sql(f"UPDATE players SET active_encounter_site_id='gone' WHERE id='{A}'")
             assert choose(s, A, key, choice) == answer, (choice, choose(s, A, key, choice))
-            assert state(A) == before, ("a refusal changed something", choice)
+            assert state(A) == before, ("a refusal changed something", choice, state(A))
         sql(f"UPDATE players SET current_hp=0,is_recovering=true WHERE id='{A}'")
         assert choose(s, A, "toll", "pay") == (400, "IS_RECOVERING")
         sql(f"UPDATE players SET current_hp=600,is_recovering=false WHERE id='{A}'")
@@ -248,8 +253,11 @@ def outcomes(program):
 
 
 def alone(program):
-    """An effect changes the zone for the player who chose it, until it ends. Nobody else sees or feels it."""
+    """An effect changes the zone for the player who chose it, until it ends. Nobody else sees or feels it. An event for everybody
+    stands beside it."""
     grove()
+    sql(f"""INSERT INTO world_events(id,type,zone_id,title,description,effect_type,effect_value,started_at,status,created_by)
+            VALUES ('fog','mob','{ZONE}','Fog','Fog','hp_up',0,{battle.NOW},'active','system')""")
     with server(standstill(program)) as s, scenes():
         scene("drum", option("beat", {"effect": {"title": "Drums", "type": "spawn_rate_up", "value": 0.5, "hours": 6}}),
               option("sing", {"effect": {"title": "Songs", "type": "hp_up", "value": 1, "family": "Mice", "hours": 24}}))
@@ -259,18 +267,18 @@ def alone(program):
         plain = chance(A)
         wait(A, "drum")
         effect = choose(s, A, "drum", "beat")[1]["effect"]
-        assert (effect["title"], effect["personal"], effect["zoneName"], effect["expiresAt"]) == ("Drums", True, "Meadow", "2026-06-17T18:00:00.000Z"), effect
-        assert seen(A) == [("Drums", True)] and seen(B) == [], (seen(A), seen(B))
+        assert (effect["title"], effect["personal"], effect["zoneName"], effect["expiresAt"]) == ("Drums", True, "Forest Edge", "2026-06-17T18:00:00.000Z"), effect
+        assert seen(A) == [("Drums", True), ("Fog", None)] and seen(B) == [("Fog", None)], (seen(A), seen(B))
         wait(A, "horn")
         assert choose(s, A, "horn", "blow")[0] == 200
         assert [round(chance(who) / plain, 9) for who in (A, B)] == [3, 1], "two effects multiply, for one player"
         # The same scene replaces what it did before, and its name of a family becomes the id.
         wait(A, "drum")
         assert choose(s, A, "drum", "sing")[0] == 200
-        assert seen(A) == [("Horns", True), ("Songs", True)], seen(A)
+        assert seen(A) == [("Fog", None), ("Horns", True), ("Songs", True)], seen(A)
         assert sql("SELECT target_family FROM player_zone_effects WHERE source='drum'") == [[MICE]]
         sql(f"UPDATE player_zone_effects SET expires_at={battle.NOW} WHERE source='horn'")
-        assert round(chance(A) / plain, 9) == 1 and seen(A) == [("Songs", True)], "an effect after its end"
+        assert round(chance(A) / plain, 9) == 1 and seen(A) == [("Fog", None), ("Songs", True)], "an effect after its end"
         # The same dice give both the same monster, apart from the effect.
         health = []
         for who in (A, B):

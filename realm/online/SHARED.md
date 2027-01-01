@@ -3,7 +3,8 @@
 These are the rules for every game server that shares one PostgreSQL database and one Redis with others.
 Most of them come from the original TypeScript server, which was written to run as several processes. The page says where it does less.
 The Rattle server follows them, and so can any later version of the game that wants to join.
-Some numbers of the game are rows in the same database, so that every server plays with the same ones. They have [a page of their own](NUMBERS.md).
+Some numbers of the game are rows in the same database, so that every server plays with the same ones. They have [a page of their own](NUMBERS.md),
+and so have the [scenes on the road](ROADS.md).
 Another page describes [three repairs](REPAIRS.md) that all servers of a world should have.
 
 "Server" always means a program behind one website. A "site" is a place with monsters inside the game.
@@ -43,6 +44,7 @@ even if a lock in Redis has run out.
 | Crowns | The key of player, category, week and realm is unique. Insert with `ON CONFLICT DO NOTHING`, and only if this category has no crowns yet for the week and the realm |
 | World event | Check the limits and insert in one `SERIALIZABLE` transaction ([original][event]). A failure with `40001` means that somebody else was first |
 | Discord notice | `dedup_key` is unique |
+| Choice in a [scene](ROADS.md) | Save it only `WHERE choice IS NULL` or under the lock of the player, in the same transaction as everything that it brings |
 
 Each raid room begins at round 0. For half a second between rooms Rattle saves the last round number plus one
 and clears the deadline. During that pause the original cannot claim the old room or save a forced round. Rattle restores

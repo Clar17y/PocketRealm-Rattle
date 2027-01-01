@@ -289,6 +289,12 @@ impl World {
                 return Ok(self.error(400, "INSUFFICIENT_LEVEL", "Insufficient skill level for this option"));
             }
         }
+        // `available` can save a refusal, so nothing may be written before the last one.
+        if choice.gold > 0
+            && tx.ask("SELECT 1 FROM players WHERE id=$1::text AND gold>=$2::integer", &[&player, &choice.gold])?.is_empty()
+        {
+            return Ok(self.error(400, "INSUFFICIENT_GOLD", "Not enough gold"));
+        }
 
         let outcome = pick(&mut tx.rng, &choice.outcomes, |outcome| f64::from(outcome.chance))
             .and_then(|i| choice.outcomes.get(i)).ok_or(Fault::BadRow)?;
@@ -301,11 +307,7 @@ impl World {
         let now = tx.now;
         tx.ask("UPDATE player_road_scenes SET choice=$3::text,chosen_at=TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms'
             WHERE player_id=$1::text AND scene_key=$2::text", &[&player, &key, &choice.key, &now])?;
-        if tx.ask("UPDATE players SET gold=gold-$2::integer+$3::integer WHERE id=$1::text AND gold>=$2::integer",
-            &[&player, &choice.gold, &outcome.gold])?.rows_affected() != Some(1)
-        {
-            return Ok(self.error(400, "INSUFFICIENT_GOLD", "Not enough gold"));
-        }
+        tx.ask("UPDATE players SET gold=gold-$2::integer+$3::integer WHERE id=$1::text", &[&player, &choice.gold, &outcome.gold])?;
         let mut health = 0.0;
         if outcome.health != 0.0 {
             let (old, most) = (f64::from(hp.current), f64::from(hp.max));

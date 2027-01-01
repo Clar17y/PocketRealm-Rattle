@@ -1,35 +1,43 @@
 # Rules that only a later version has
 
-The original at `49b2bb4e` sells three raid sets and promises bonuses for them, but no code gives any. And whoever wants to change
-what an action costs or how much a trip finds has to change its code.
-A later version of the TypeScript server gives the bonuses and reads those numbers from a table, by [the same rules](../../../realm/online/NUMBERS.md) as our server.
-So here that later version is the yardstick. It played two cases, and other servers can play them again with the same clock and the same dice.
+The original at `49b2bb4e` sells three raid sets and promises bonuses for them, but no code gives any. Whoever wants to change
+what an action costs or how much a trip finds has to change its code. And no trip ever asks the player for a decision.
+Later versions of the TypeScript server give the bonuses, read those numbers from a table and have scenes on the road, by the same rules as our
+server: [the numbers and the sets](../../../realm/online/NUMBERS.md), [the scenes](../../../realm/online/ROADS.md).
+So here those later versions are the yardstick. They played three cases, and other servers can play them again with the same clock and the same dice.
 
 | Recording | Steps | Play |
 | --- | --- | --- |
 | [later-costs](later-costs.mjs) | 42 | Everything that costs turns at other prices, two Arena fights with another K-factor, and four trips with other chances |
 | [later-raid-sets](later-raid-sets.mjs) | 53 | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 single rounds, the others with Auto-Resolve |
+| [later-scenes](later-scenes.mjs) | 67 | Explorations and journeys meet scenes, one option brings every kind of outcome, and two players fight and mine in the same zone, one of them under the effects of a scene |
 
-The later version is the commit [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4).
-[lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and one more table for the
-[shared numbers](../../../realm/online/numbers.sql), so it compares the same things: answers, live messages and all changed rows. Every case begins with an empty
-table, and then the original's numbers count. [environment.json](environment.json) names the commit and the images that made the recordings.
+The first two cases are by the commit [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4), the third one is by
+[`eb753a5a`](https://github.com/Clar17y/PocketRealm/commit/eb753a5a4035cdd530bd4f60e632390dacb15ddf).
+[lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and with the tables that each
+version has more: one for the [shared numbers](../../../realm/online/numbers.sql) and three for the [scenes](../../../realm/online/road_scenes.sql).
+So it compares the same things: answers, live messages and all changed rows. Every case begins with these tables empty,
+and then the original's numbers count and nobody meets a scene. [environment.json](environment.json) names the commits and the images that made the recordings.
+
+The second version works an action out in memory and reads the skills of a player before it changes one. The original reads them
+afterwards. Neither of them asks the database for an order, so in the case by that version their order does not count.
 
 ## Run
 
 First build the image of the [reference laboratory](../README.md#run-from-the-rattle-repository-root).
 Then, from the root of this repository, with `GAME` as a repository that contains the original and for the first and the third
-command also the later commit:
+command also the later commits:
 
 ```
-python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets
-python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets
-python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets
+python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets later-scenes
+python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets later-scenes
+python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets later-scenes
 python -B -m unittest online.reference.later.test_lab
 ```
 
-The first command lets the later version play its own recordings again. The second one compares another program with them.
-The third one records both cases anew. The image of the later version is built from the image of the original, without a network.
+The first command lets the later versions play their own recordings again. The second one compares another program with them.
+The third one records the cases anew. The image of a later version is built from the image of the original, without a network.
+Only if its packages are others, as in `eb753a5a`, it is built like the original, from the package registry.
 The [complete check of our server](../../server/REPORT.md) plays these recordings too and accepts no difference.
 
 ## What the other prices and chances show
@@ -65,3 +73,22 @@ The monsters of the last three rooms begin with a third of their usual health, b
 One raid with one set of dice cannot show every case. [raid_sets.py](../../../realm/online/trial/raid_sets.py) tries other percentages, half a set,
 broken gear and gear that comes off or goes on during a raid. The [tests of the fight](../../../realm/online/shared/hand/raidfight/sets_tests.rt) try
 Counter, the second hit and the splash each by itself.
+
+## What the scenes show
+
+Both chances are 0.01 for each turn, so nearly every trip meets a scene.
+
+- A scene that no server understands never comes, and neither do those for other zones, for journeys only, or after another decision.
+  A scene that waits is shown again and not replaced.
+- Nobody meets a scene after a defeat or in the middle of the tutorial.
+- Eight choices are refused and change nothing: another scene, an unknown one, an unknown option, too little skill, gold or turns, a hero who is
+  knocked out, and the same choice a second time.
+- Every kind of outcome: gold, turns, damage that never kills, healing up to the full health, a hidden cache, a camp of a family that lives here, and
+  one of a family that does not. Eight tosses of the same coin show all four outcomes of one option.
+- A member of a guild pays its tax on top of the price in turns. Loot that finds no room in the bag waits. A cache counts for the day's task.
+- What follows from a decision comes first, and only once for it. Then the scenes that the player has met least often have their turn.
+- One player's zone has more monsters, stronger vermin and later poorer ore. The same fights, trips and the same work of another player there stay as they were.
+  A second effect of the same scene takes the place of the first one.
+- A journey meets its scene in the wild zone where it ends, or else where it began. The way back for free meets none.
+
+One case with one set of dice cannot show every limit. [scenes.py](../../../realm/online/trial/scenes.py) tries them.

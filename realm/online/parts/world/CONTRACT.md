@@ -38,6 +38,10 @@ The actor and the guards come from the authenticated route. The eight admin rout
   Each fight costs zero additional turns. Exploration still returns each fight's log ID in its event.
   Under the player lock, exploration saves wounds by player, monster template and zone.
   It updates one matching row or inserts one. Full health removes all matches.
+- A trip or a paid road can end with a [scene](../../ROADS.md). Draw for it after everything else, so that the same dice give
+  the same trip with and without it. Ask for it last of all reads, in the same transaction. A scene with an unknown field or value
+  is left out and named in the log. At a chance of 0 or without the three tables nothing is drawn or asked.
+- A choice reads and checks everything before its first write, because a cleared site reference is saved even with a refusal.
 - Gathering lists apply decay before pagination. Mining uses one transaction and timestamp for decay and payment.
   The existing-stack exemption applies only outside the stash. Plan the batch with the gather kernel, gross up
   its actual cost, and charge, grant and log once. Empty nodes are removed even when depletion refuses the action.

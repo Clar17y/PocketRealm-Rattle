@@ -172,5 +172,6 @@ pub fn converted(input: Input) -> Option<(&'static str, Json)> {
         EditTemplate { id; name, slots },
         Training { mob_template_id, prefix },
         Vex { exchange_key; target_item_id },
+        Scene { key, option },
     )
 }

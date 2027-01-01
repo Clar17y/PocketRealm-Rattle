@@ -4,6 +4,11 @@ Read active events newest first in one zone, in the global scope, or across all 
 Apply zone multipliers before global ones, clamping each reduction factor at 0.1. A family match takes
 precedence over a resource match when both contexts exist. Filter badges independently by entity type.
 
+`noticed` and `all_noticed` add the effects that only one player has, because of a choice on the [road](../../ROADS.md). They
+multiply like one more event of the zone. Whoever acts for a player asks these two. The scheduler, its limits and the pages
+for administrators ask `active` and `all_active`, which never see such an effect. Without the table `player_zone_effects`, or
+without the right to read it, there are none, and then `noticed` takes no second statement.
+
 Spawning enforces per-zone cap (2), global ambient cap (4, excluding bosses) and per-zone effect-type
 uniqueness within the caller's transaction. Add the duration to the clock before dropping fractional
 milliseconds from the end time. At or after `expires_at`, mark active events and their

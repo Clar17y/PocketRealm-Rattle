@@ -48,6 +48,8 @@ but also a server when an administrator creates a season.
 | `EXPLORATION_CONSTANTS.ENCOUNTER_SITE_CHANCE_PER_TURN` | 0.0015 | 0 | 0.01 | no | The same for an encounter site |
 | `EXPLORATION_CONSTANTS.RESOURCE_NODE_CHANCE` | 0.0005 | 0 | 0.01 | no | The same for a resource node |
 | `EXPLORATION_CONSTANTS.HIDDEN_CACHE_CHANCE` | 0.0002 | 0 | 0.01 | no | The same for a hidden cache |
+| `EXPLORATION_CONSTANTS.SCENE_CHANCE_PER_TURN` | 0 | 0 | 0.01 | no | The same for a scene at the end, see [Scenes on the road](ROADS.md#who-meets-a-scene) |
+| `EXPLORATION_CONSTANTS.TRAVEL_SCENE_CHANCE_PER_TURN` | 0 | 0 | 0.01 | no | The same for each turn of the price of a road |
 | `COMBAT_CONSTANTS.ENCOUNTER_TURN_COST` | 50 | 1 | 1000 | yes | Turns for each monster in a fight, see [What actions cost](#what-actions-cost) |
 | `GATHERING_CONSTANTS.BASE_TURN_COST` | 30 | 1 | 1000 | yes | Turns for each action of gathering |
 | `WORLD_EVENT_CONSTANTS.BOSS_SIGNUP_TURN_COST` | 200 | 1 | 10000 | yes | Turns for one round against a world boss |
@@ -62,6 +64,7 @@ but also a server when an administrator creates a season.
 A key is the place of the number in the original's `gameConstants.ts`. The last part of a raid's level is the tier, counted from 1.
 The pinned original has no `EQUIPMENT_CONSTANTS`. It asks for no attribute, and that is what 0 means.
 It has no `EXPEDITION_SET_CONSTANTS` either. It shows these percentages in its raid shop, but nobody could buy a piece.
+And it has no scenes on the road, so their two chances are 0.
 Bots for testing a raid are five levels above the required level, and nobody is above level 100. So the level ends at 95.
 
 The [balanced version](../../online/balance/README.md) shows what the table is good for. It changes four of these numbers and many rows of gear,
@@ -245,6 +248,7 @@ If the server has no such answer, the website shows its own.
   with prices, the K-factor and the chances of exploring, also for a room and a boss that have already begun.
 - The later original recorded [a whole raid in raid sets, and everything that costs turns at other prices](../../online/reference/later/README.md). The Rattle
   server plays both again without a difference.
+- The two chances of a scene have [checks of their own](ROADS.md#how-it-is-checked).
 - [raid_sets.py](trial/raid_sets.py) fights raids with other percentages, half a set, broken gear and gear that comes off or goes on during a raid.
 - [shared_numbers.py](trial/shared_numbers.py) plays roads, sign-ups, raids and gear on the Rattle server alone: without the table, with each limit, with forbidden and missing values, and with other rows in the middle of a raid.
 - [shared_costs.py](trial/shared_costs.py) tries each price with one turn too few and with some to spare, also the lowest and the highest one. It changes prices between two actions
