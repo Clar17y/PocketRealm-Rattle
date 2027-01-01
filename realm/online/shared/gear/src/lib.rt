@@ -84,17 +84,41 @@ pub fn ensure_slots(tx: &mut Tx<'_>, player: &str) -> Work<()> {
     Ok(())
 }
 
-/// durabilityService.ts:48,64 Count non-evaded hits with defined damage. Update each item once.
-pub fn degrade(tx: &mut Tx<'_>, player: &str, landed: u32, received: u32, multiplier: f64) -> Work<Vec<Loss>> {
-    if !multiplier.is_finite() || multiplier < 0.0 {
-        return Err(Fault::BadRow);
+/// What one fight takes from a weapon and from each piece of armor.
+#[derive(Clone, Copy)]
+pub struct Strain { weapon: f64, armor: f64 }
+
+impl Strain {
+    /// durabilityService.ts:48 Count non-evaded hits with defined damage.
+    pub fn new(landed: u32, received: u32, multiplier: f64) -> Work<Self> {
+        if !multiplier.is_finite() || multiplier < 0.0 {
+            return Err(Fault::BadRow);
+        }
+        let weapon = round2(f64::from(landed) * 0.03 * multiplier);
+        let armor = round2(f64::from(received) * 0.03 * multiplier);
+        if !weapon.is_finite() || !armor.is_finite() { return Err(Fault::BadRow); }
+        Ok(Self { weapon, armor })
     }
-    let weapon_deg = round2(f64::from(landed) * 0.03 * multiplier);
-    let armor_deg = round2(f64::from(received) * 0.03 * multiplier);
-    if !weapon_deg.is_finite() || !armor_deg.is_finite() { return Err(Fault::BadRow); }
-    if weapon_deg <= 0.0 && armor_deg <= 0.0 {
-        return Ok(Vec::new());
-    }
+
+    pub fn is_none(&self) -> bool { self.weapon <= 0.0 && self.armor <= 0.0 }
+}
+
+/// A worn weapon or piece of armor. A new item has neither number, and its first hit writes both.
+#[derive(Clone)]
+pub struct Piece {
+    pub id: String,
+    name: String,
+    weapon: bool,
+    /// From the template.
+    limit: Option<i32>,
+    current: Option<f64>,
+    max: Option<i32>,
+    /// How both numbers stand in the table.
+    saved: (Option<f64>, Option<i32>),
+}
+
+/// Every weapon and piece of armor once, in the order of the slots.
+pub fn worn(tx: &mut Tx<'_>, player: &str) -> Work<Vec<Piece>> {
     let rows = tx.ask(
         "SELECT i.id, t.name, t.item_type, i.current_durability, i.max_durability, t.max_durability \
          FROM public.player_equipment e \
@@ -103,60 +127,79 @@ pub fn degrade(tx: &mut Tx<'_>, player: &str, landed: u32, received: u32, multip
          WHERE e.player_id = $1::text AND e.item_id IS NOT NULL ORDER BY e.ctid",
         &[&player],
     )?;
-    let mut seen: Vec<String> = Vec::new();
-    let mut losses = Vec::new();
+    let mut pieces: Vec<Piece> = Vec::new();
     for row in &rows {
         let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-        if seen.iter().any(|s| s == &id) {
+        if pieces.iter().any(|piece| piece.id == id) {
             continue;
         }
-        seen.push(id.clone());
         let name = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
         let item_type = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
-        let amount = match item_type.as_str() {
-            "weapon" => weapon_deg,
-            "armor" => armor_deg,
+        let weapon = match item_type.as_str() {
+            "weapon" => true,
+            "armor" => false,
             _ => continue,
         };
+        let saved = (rowbase::real(row, 3)?, rowbase::int(row, 4)?);
+        pieces.push(Piece { id, name, weapon, limit: rowbase::int(row, 5)?, current: saved.0, max: saved.1, saved });
+    }
+    Ok(pieces)
+}
+
+impl Piece {
+    /// durabilityService.ts:64 The flag says whether the item changes.
+    pub fn wear(&mut self, strain: Strain) -> Work<Option<(Loss, bool)>> {
+        let amount = if self.weapon { strain.weapon } else { strain.armor };
         if amount <= 0.0 {
-            continue;
+            return Ok(None);
         }
-        let cur_opt = rowbase::real(row, 3)?;
-        let max_opt = rowbase::int(row, 4)?;
-        let tpl_max = rowbase::int(row, 5)?.ok_or(Fault::BadRow)?;
-        let max_dur = max_opt.unwrap_or(tpl_max);
-        let cur_dur = cur_opt.unwrap_or(f64::from(max_dur));
+        let limit = self.limit.ok_or(Fault::BadRow)?;
+        let max_dur = self.max.unwrap_or(limit);
+        let cur_dur = self.current.unwrap_or(f64::from(max_dur));
         let new_cur = round2((cur_dur - amount).max(0.0));
         let was_broken = cur_dur <= 0.0;
         let now_broken = new_cur <= 0.0;
         let warning_threshold = f64::from(max_dur) * 0.10;
         let crossed_warning = rules::warning(now_broken, cur_dur > warning_threshold, new_cur <= warning_threshold);
-        losses.push(Loss {
-            item_id: id.clone(),
-            item_name: name,
+        let changed = self.max.is_none() || self.current.is_none() || new_cur != cur_dur;
+        self.max = Some(max_dur);
+        self.current = Some(new_cur);
+        Ok(Some((Loss {
+            item_id: self.id.clone(),
+            item_name: self.name.clone(),
             amount: round2(amount),
             new_durability: new_cur,
             max_durability: f64::from(max_dur),
             is_broken: now_broken && !was_broken,
             crossed_warning_threshold: crossed_warning,
-        });
-        if max_opt.is_none() || cur_opt.is_none() {
-            let res = tx.ask(
-                "UPDATE public.items SET max_durability=$2::integer, current_durability=$3::double precision WHERE id=$1::text",
-                &[&id, &max_dur, &new_cur],
-            )?;
-            if res.rows_affected() != Some(1) {
-                return Err(Fault::BadRow);
-            }
-        } else if new_cur != cur_dur {
-            let res = tx.ask(
-                "UPDATE public.items SET current_durability=$2::double precision WHERE id=$1::text",
-                &[&id, &new_cur],
-            )?;
-            if res.rows_affected() != Some(1) {
-                return Err(Fault::BadRow);
-            }
+        }, changed)))
+    }
+
+    /// Writes what has been worn off since the piece was read.
+    pub fn save(&self, tx: &mut Tx<'_>) -> Work<()> {
+        let (current, max) = self.saved;
+        if current.is_none() || max.is_none() {
+            tx.one("UPDATE public.items SET max_durability=$2::integer, current_durability=$3::double precision
+                WHERE id=$1::text AND current_durability IS NOT DISTINCT FROM $4::double precision",
+                &[&self.id, &self.max, &self.current, &current])
+        } else {
+            tx.one("UPDATE public.items SET current_durability=$2::double precision
+                WHERE id=$1::text AND current_durability=$3::double precision", &[&self.id, &self.current, &current])
         }
+    }
+}
+
+/// The wear of one fight, saved at once.
+pub fn degrade(tx: &mut Tx<'_>, player: &str, landed: u32, received: u32, multiplier: f64) -> Work<Vec<Loss>> {
+    let strain = Strain::new(landed, received, multiplier)?;
+    if strain.is_none() {
+        return Ok(Vec::new());
+    }
+    let mut losses = Vec::new();
+    for mut piece in worn(tx, player)? {
+        let Some((loss, changed)) = piece.wear(strain)? else { continue };
+        losses.push(loss);
+        if changed { piece.save(tx)?; }
     }
     Ok(losses)
 }
@@ -198,6 +241,35 @@ mod tests {
         assert_eq!(stats.attack, 5.0);
         assert_eq!(stats.health, 2.0);
         assert_eq!(stats.crit_chance, 0.05);
+    }
+
+    fn piece(weapon: bool, current: Option<f64>, max: Option<i32>) -> Piece {
+        Piece { id: "i".to_string(), name: "Thing".to_string(), weapon, limit: Some(10), current, max, saved: (current, max) }
+    }
+
+    #[test]
+    fn a_new_piece_gets_both_numbers() {
+        let mut new = piece(true, None, None);
+        let (loss, changed) = new.wear(Strain::new(10, 50, 1.0).unwrap()).unwrap().unwrap();
+        assert!(changed && !loss.is_broken && !loss.crossed_warning_threshold);
+        assert_eq!((loss.amount, loss.new_durability, loss.max_durability), (0.3, 9.7, 10.0));
+        assert_eq!((new.current, new.max, new.saved), (Some(9.7), Some(10), (None, None)));
+        assert!(new.wear(Strain::new(0, 50, 1.0).unwrap()).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_piece_breaks_once_and_stays_at_zero() {
+        let mut old = piece(false, Some(1.5), Some(10));
+        let strain = Strain::new(0, 20, 1.0).unwrap();
+        let (first, changed) = old.wear(strain).unwrap().unwrap();
+        assert!(changed && first.crossed_warning_threshold && !first.is_broken);
+        assert_eq!(first.new_durability, 0.9);
+        let (second, changed) = old.wear(strain).unwrap().unwrap();
+        assert!(changed && !second.crossed_warning_threshold && !second.is_broken);
+        let (third, changed) = old.wear(strain).unwrap().unwrap();
+        assert!(changed && third.is_broken && third.new_durability == 0.0);
+        let (fourth, changed) = old.wear(strain).unwrap().unwrap();
+        assert!(!changed && !fourth.is_broken && fourth.amount == 0.6);
     }
 
     #[test]

@@ -3,10 +3,17 @@
 //! One connection of one worker to the PostgreSQL that has the original's tables.
 //! The package that speaks to it is not ours. This says for each failure whether
 //! the statement has certainly done nothing.
+//!
+//! Every answer costs the way to the database and back. So a statement can wait until somebody needs an answer, and
+//! then all that wait go out together. The database runs them in the order in which they were said.
 
-use postgres::{Config, Connection, Error, Options, Tls, TxStatus};
+mod line;
+
+use line::{Line, Role};
+use postgres::{Config, Connection, Error, Options, Order, Tls, TxStatus};
 pub use postgres::{Row, Rows, ToParam};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use storageclient::Address;
 
@@ -18,6 +25,18 @@ pub enum Trouble {
     Refused(String),
     /// There is no complete answer, so nobody knows what the statement did. The connection is over.
     Lost,
+    /// The statement of `one` did not hit exactly one row. The transaction can only be undone.
+    Missed,
+}
+
+/// For comparisons: every answer that came ahead is asked once more when somebody takes it. If it differs by more than an
+/// order that nobody asked for, the statement is refused with the code `ahead`.
+pub static AGAIN: AtomicBool = AtomicBool::new(false);
+
+/// PostgreSQL chooses the order of rows that nobody asked to sort, and it can plan the same question differently the next time.
+fn same(statement: &str, one: &Rows, two: &Rows) -> bool {
+    let sorted = |rows: &Rows| { let mut all: Vec<String> = rows.iter().map(|row| format!("{row:?}")).collect(); all.sort(); all };
+    one == two || !statement.contains("ORDER BY") && sorted(one) == sorted(two)
 }
 
 /// How long the database works for us before it stops by itself, in milliseconds.
@@ -48,6 +67,7 @@ pub struct Base {
     deadline: Option<Instant>,
     // Some texts are put together from the fixed names of a table, so this is a copy.
     last: String,
+    line: Line,
 }
 
 /// How much of a statement `last` shows.
@@ -115,7 +135,7 @@ impl Source {
         })?;
         self.ready(connection, self.options, None).map_err(|problem| match problem {
             Trouble::Refused(_) => "The database refuses the settings of a session.".to_string(),
-            Trouble::Lost => "The connection broke after the sign-in, or there was no answer in time.".to_string(),
+            Trouble::Lost | Trouble::Missed => "The connection broke after the sign-in, or there was no answer in time.".to_string(),
         })
     }
 
@@ -124,7 +144,7 @@ impl Source {
     }
 
     fn ready(&self, connection: Connection, options: Options, deadline: Option<Instant>) -> Result<Base, Trouble> {
-        let mut base = Base { connection, timeout: options.timeout, deadline, last: String::new() };
+        let mut base = Base { connection, timeout: options.timeout, deadline, last: String::new(), line: Line::default() };
         let Limits { statement, lock, idle, .. } = self.limits;
         base.ask("SELECT set_config('statement_timeout', $1::text, false), set_config('lock_timeout', $2::text, false), \
             set_config('idle_in_transaction_session_timeout', $3::text, false), \
@@ -159,6 +179,8 @@ fn trouble(error: Error) -> Trouble {
 
 fn expired() -> Trouble { Trouble::Refused("57014".to_string()) }
 
+fn texts(values: &[&dyn ToParam]) -> Vec<Option<String>> { values.iter().map(|value| value.to_param()).collect() }
+
 impl Base {
     pub fn until(&mut self, end: Instant) { self.deadline = Some(end); }
 
@@ -168,30 +190,116 @@ impl Base {
     /// The beginning of the last statement. It has none of the values, so it may go into a log.
     pub fn last(&self) -> &str { &self.last }
 
-    /// Sends one statement and waits a limited time for its answer. The values travel as text
-    /// beside the statement, never inside it.
-    pub fn ask(&mut self, statement: &str, values: &[&dyn ToParam]) -> Result<Rows, Trouble> {
+    fn show(&mut self, statement: &str) {
         self.last.clear();
         self.last.extend(statement.chars().take(SHOWN).map(|c| if c.is_control() { ' ' } else { c }));
+    }
+
+    /// Sends one statement behind all that wait, and waits a limited time for its answer. The values travel as text
+    /// beside the statement, never inside it. A failure can come from a statement before it, and `last` names that one.
+    ///
+    /// A question that was asked ahead has its answer already, unless something since then can have changed it.
+    pub fn ask(&mut self, statement: &str, values: &[&dyn ToParam]) -> Result<Rows, Trouble> {
+        if self.line.is_empty() {
+            self.show(statement);
+            let open = self.may_go([statement].into_iter())?;
+            let rows = self.connection.query(statement, values).map_err(trouble)?;
+            return self.ended(statement, rows, open);
+        }
+        let values = texts(values);
+        if self.line.waits(statement, &values) { self.send()?; }
+        let ahead = self.line.find(statement, &values);
+        if let Some(rows) = ahead && !AGAIN.load(Ordering::Relaxed) { return Ok(rows.clone()); }
+        let ahead = ahead.cloned();
+        self.line.said(statement);
+        let rows = self.packet(Some((statement, &values)))?.ok_or(Trouble::Lost)?;
+        if ahead.is_some_and(|ahead| !same(statement, &ahead, &rows)) { return Err(Trouble::Refused("ahead".to_string())); }
+        Ok(rows)
+    }
+
+    /// Lets a statement wait for the next packet. Nobody needs its answer, and its failure comes out there.
+    pub fn tell(&mut self, statement: &str, values: &[&dyn ToParam]) { self.line.put(statement, texts(values), Role::Tell); }
+
+    /// The same for an UPDATE or DELETE without RETURNING that has to hit exactly one row.
+    pub fn one(&mut self, statement: &str, values: &[&dyn ToParam]) {
+        self.line.said(statement);
+        self.line.put(&format!("WITH hit AS ({statement} RETURNING 1) SELECT 1/(count(*)=1)::int FROM hit"), texts(values), Role::One);
+    }
+
+    /// The same for a question that somebody will ask soon. Anything else is not noted.
+    pub fn note(&mut self, statement: &str, values: &[&dyn ToParam]) {
+        let values = texts(values);
+        if line::asks(statement) && !self.line.waits(statement, &values) { self.line.put(statement, values, Role::Question); }
+    }
+
+    /// The same for a statement of which `kept` gives the answer back after the packet.
+    pub fn keep(&mut self, statement: &str, values: &[&dyn ToParam]) { self.line.put(statement, texts(values), Role::Keep); }
+
+    pub fn kept(&mut self) -> Option<Rows> { self.line.kept.take() }
+
+    /// The answer of a question that was asked ahead, if it is here and still true.
+    pub fn known(&self, statement: &str, values: &[&dyn ToParam]) -> Option<Rows> {
+        if self.line.is_empty() { None } else { self.line.find(statement, &texts(values)).cloned() }
+    }
+
+    /// Sends everything that waits.
+    pub fn send(&mut self) -> Result<(), Trouble> { self.packet(None).map(|_| ()) }
+
+    /// Forgets what waits and undoes the transaction, if one is open.
+    pub fn undo(&mut self) -> Result<(), Trouble> {
+        self.line = Line::default();
+        if self.is_open() { self.ask(ROLLBACK, &[])?; }
+        Ok(())
+    }
+
+    /// Whether a transaction is open after these statements. An error if there is no time for them, or nothing to commit.
+    fn may_go<'s>(&self, statements: impl Iterator<Item = &'s str>) -> Result<bool, Trouble> {
         // The driver fixes its timeout at connect. Reserve that much before each call, even COMMIT.
         // If there is no time for ROLLBACK the caller drops the connection.
         if self.deadline.is_some_and(|end| end.saturating_duration_since(Instant::now()) < self.timeout) {
             return Err(expired());
         }
-        let connection = &mut self.connection;
-        let open = connection.tx_status() != TxStatus::Idle;
-        // Without a transaction the answer is COMMIT too, whatever has become of the changes.
-        if statement == COMMIT && !open { return Err(Trouble::Lost); }
-        let rows = connection.query(statement, values).map_err(trouble)?;
-        // Nothing else begins or ends a transaction.
-        let expected = match statement { BEGIN | SNAPSHOT => true, COMMIT | ROLLBACK => false, _ => open };
-        if (connection.tx_status() != TxStatus::Idle) != expected { return Err(Trouble::Lost); }
+        let mut open = self.is_open();
+        for statement in statements {
+            // Without a transaction the answer is COMMIT too, whatever has become of the changes.
+            if statement == COMMIT && !open { return Err(Trouble::Lost); }
+            // Nothing else begins or ends a transaction.
+            open = match statement { BEGIN | SNAPSHOT => true, COMMIT | ROLLBACK => false, _ => open };
+        }
+        Ok(open)
+    }
+
+    fn ended(&self, statement: &str, rows: Rows, open: bool) -> Result<Rows, Trouble> {
+        if self.is_open() != open { return Err(Trouble::Lost); }
         // The database says ROLLBACK to a COMMIT after a refused statement.
         if statement == COMMIT && rows.tag() != COMMIT { return Err(Trouble::Refused(String::new())); }
         Ok(rows)
     }
 
-    /// Whether a transaction is open.
+    /// The answer of `asked`, which goes out last.
+    fn packet(&mut self, asked: Option<(&str, &[Option<String>])>) -> Result<Option<Rows>, Trouble> {
+        let waiting = std::mem::take(&mut self.line.waiting);
+        let mut orders: Vec<Order> = waiting.iter().map(|one| Order {
+            sql: &one.statement, values: &one.values, short: one.is_short(),
+        }).collect();
+        orders.extend(asked.map(|(sql, values)| Order { sql, values, short: false }));
+        let Some(last) = orders.last() else { return Ok(None) };
+        self.show(last.sql);
+        let open = self.may_go(orders.iter().map(|one| one.sql))?;
+        let answers = self.connection.together(&orders).map_err(trouble)?;
+        if let Some(error) = answers.failed {
+            let at = answers.rows.len();
+            if let Some(one) = orders.get(at) { self.show(one.sql); }
+            let missed = error.sqlstate == "22012" && waiting.get(at).is_some_and(|one| one.role == Role::One);
+            return Err(if missed { Trouble::Missed } else { trouble(Error::Server(error)) });
+        }
+        let mut rows = answers.rows.into_iter();
+        for one in waiting { self.line.answered(one, rows.next().ok_or(Trouble::Lost)?); }
+        let Some((statement, _)) = asked else { return if self.is_open() == open { Ok(None) } else { Err(Trouble::Lost) } };
+        self.ended(statement, rows.next().ok_or(Trouble::Lost)?, open).map(Some)
+    }
+
+    /// Whether a transaction is open in the database.
     pub fn is_open(&self) -> bool { self.connection.tx_status() != TxStatus::Idle }
 
     /// The process that serves this connection in the database.

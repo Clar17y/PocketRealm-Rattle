@@ -1,6 +1,6 @@
 # PocketRealm online server
 
-**The complete run matched the listed exceptions.**
+**Draft. The release check has not run. Results below come from the earlier runs that the text names.**
 
 The original website can use one Rattle program and PostgreSQL in place of the Express API,
 its workers and Redis. [Hosting instructions](../../realm/online/HOSTING.md) cover setup and shutdown.
@@ -24,7 +24,7 @@ It queues the letter only after commit.
 
 ## What the checks establish
 
-The build requires 62 passing test targets, each server and bot program byte-for-byte equal to its verdict,
+The build requires 63 passing test targets, each server and bot program byte-for-byte equal to its verdict,
 and no verdict axiom files. The [queue rules](../../realm/online/desk/src/lib.rt) specify which job
 may run and when a write may be retried. Other proofs cover selected calculations such as turn
 bounds, bag space and email limits. Proofs apply to those functions under their stated assumptions.
@@ -42,24 +42,12 @@ and generated cases. Other probes run the original's code for game mail, friends
 The account emails are [those of the later original](../../realm/online/mail/CONTRACT.md#what-the-letters-say).
 A probe compares them with emails that its code wrote.
 
-A complete match covers the selected values after mapping IDs, sorting two inventory lists and comparing
-ETags by kind. In the replay 7009 steps match completely.
-The API probe checks 2103 early refusals, 4927 routing decisions and 2265 generated cases.
-Of 163 requests needing state, the probe checks 4 for deferred field errors and skips the rest. It also
-skips 43 handled before field validation. A complete comparison requires 2503 live cases,
-48 email bodies, 899 game mail cases, 851 friendship cases and 20918 player combat cases.
+Follows with the release.
 
 The [live probe](../../realm/checks/live_compare.mjs) leaves out deliveries to outside services.
 The server replay checks those separately.
 
-For these inputs the run counts were `sources` 1, `prove` 1, `compare` 1, `trials` 1, `replay` 1, `bot` 1, `faults` 1.
-The folder label tells whether the build cache folder already existed. After preparation, the latest `prove`
-run, including the build, proofs, tests and program checks, took 239 seconds in a folder with results of earlier builds, so a clean build can take longer.
-Its programs `online` with 12,244,680 bytes and `standstill` with 12,137,832 bytes ran in the trials.
-Replay used `standstill`. The fault checks also used modified copies of both server programs.
-The trials, replay, paired bot and fault checks used PostgreSQL image `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d`.
-In the [first speed tests](../reference/measurements/README.md) the two on Alpine ran only the original. The eight that tested
-Rattle used another build of `standstill`. The [later ones](../speed/README.md) name their own program.
+Follows with the release.
 
 On the earlier commit `89128ba6` a build with all proofs and tests from an empty folder took 2,385 seconds. A build of
 that commit in another folder gave the same two programs, byte for byte. The logs of these two builds are unpublished.
@@ -102,8 +90,7 @@ They cannot establish delivery to a live browser or guild.
   Trials exercise competing claims, repeated receipts and [support forwarding](../../realm/online/triage/CONTRACT.md)
   after commit. A lost connection can still undo a duel during the final read. The original reads after commit.
 
-The [Discord field trial](../../realm/online/trial/outside_fields.py) matched 106 recorded field refusals,
-including the error code and message.
+Follows with the release.
 
 The [joint delivery trial](../../realm/online/trial/outside.py) requests the events page twice. It checks two HTTP 200
 responses, one scheduled boss in the database, one browser push request and one Discord notice.
@@ -149,10 +136,7 @@ but it fails after every successful query, because it loops over a page and not 
 (`apps/api/scripts/export-support-tickets.ts`, line 48). The recording keeps this failure. For a successful query
 our output must equal what the original's own service gives for the same tickets.
 
-The build produced `discordbot` with 2,118,888 bytes and `botstandstill` with 2,118,920 bytes.
-The bot met the expectations for 424 standalone steps, 666 pure calls and 166 paired steps.
-The paired comparison used named changes in 4 steps of `pair-trouble`.
-The export of support tickets matched in all 20 steps.
+Follows with the release.
 
 ### Several servers in one world
 
@@ -190,9 +174,7 @@ server of the database reads. Somebody can change them while the game runs. The 
 too, as for all other monsters. The original at `49b2bb4e` has these numbers in its code, asks for no points and knows no such
 table. So the replay runs without it, and this server then uses the original's numbers. The table begins with them too.
 
-A later version of the TypeScript server reads the same table. It recorded [two cases](../reference/later/README.md), one with
-other prices, another K-factor and other chances, and one with a whole raid. This server plays both again, and all
-95 steps match completely: every answer, message and changed row.
+Follows with the release.
 
 [Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
 every ambush of 40 roads for each of four chances with the dice, sign up below and at a raised level, and fight raids
@@ -238,33 +220,66 @@ the rows. The third runs the start check. 14 of the runtime faults below belong 
 Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
 (`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)).
 
+### Explorations in one go
+
+An exploration asks for nearly everything that it needs with its first two packets, is worked out in memory and saves each
+changed row once. [The one that we count](../../realm/online/trial/STATEMENTS.md) sends 71 statements in 4 packets.
+Before, it sent 90 and waited after almost every one. [These rules](../../realm/online/works/CONTRACT.md#packets-of-an-action)
+say which statements may travel together and how long an answer may be remembered. Other actions wait less often than before,
+but still for most of their statements.
+
+No clause covers this layer, nor the sums that a trip keeps in memory. Trials do:
+
+- [`packets`](../../realm/online/trial/check.py) sends random lists of statements to PostgreSQL, some with failures and some
+  with long answers. Every list must say and store the same as its statements one by one.
+- `packed` in the same file plays random actions that name questions ahead and leave changes waiting. They must hear and store
+  the same as with a wait after each statement.
+- [Random heroes](../../realm/online/trial/trips.py) of all levels explore, travel, fight and do what else touches the same
+  rows, and each of them does it twice. The first time the server saves every fight and every cache of a trip before the next one
+  begins, and asks for each remembered answer once more. The second time it works as always. Every answer, every live message and
+  every row of the game's 87 tables must be the same, and so must the fights, cooldowns and loot in the server's own tables
+  and the number of saved actions. Messages about who is online come by the clock and are left out. Another order of a list, of
+  rows or of messages is no failure, but the trial prints where it saw one.
+- [`lost`](../../realm/online/trial/world.py) cuts the connection with each packet of a trip in turn. Its turns, its fight,
+  its log and its receipt must be saved once.
+- A boss seldom wakes during a trip. So `found` in the same file makes long trips until a boss and an ordinary event have each
+  woken between two fights of one trip. It compares their rows, the chat and the number of kills.
+
+Of the runtime faults below 11 change the packets, and 11 change what a trip keeps in memory. Before
+this release the same random heroes also compared this server with the released one before it: 102 worlds with 13,052 requests to
+act, some of them refused, ended the same. That comparison used an earlier build of the same rules with all its proofs, and its
+logs are unpublished.
+
+One rule is new with this, for a shared world. PocketRealm's server takes only the guild when a member leaves or is removed, so
+this can happen while an action of that member runs on the Rattle server. Then the old guild gets nothing for this member. The
+action starts again if it took the tax of that guild, if it chose the member as the fighter of that guild in a round against a
+boss, or if the guilds that it has locked are not the right ones any more. Bonuses of the guild that it has used already can stay.
+The release before could still count the points and contracts of the member for the old guild, or count the ten points of a
+round for nobody. Three trials play the other server with SQL: `removed` and `moved` in
+[`settle.py`](../../realm/online/trial/settle.py), and `signup_kicked` in [`rounds.py`](../../realm/online/trial/rounds.py).
+The last one runs on a server that is alone, where a signup can play the round. In a shared world the clock plays it, and the
+guilds get their points in the same way.
+
 ### Trials and faults
 
-45 [trial scripts](steps.py) run in 74 fresh databases.
+46 [trial scripts](steps.py) run in 75 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
 monster families appear in order across 9 wild zones.
-The 52 [core checks](../../realm/online/trial/check.py) race requests for the same player,
+The 54 [core checks](../../realm/online/trial/check.py) race requests for the same player,
 cut connections before, during and after commit and verify receipts and balances.
 
-While one player waited for a lock, another completed 50 actions. The slowest took about 20 ms.
-The trial counts each request to end a connection as a success without checking the result.
-During 1,223 actions it reported that it ended 22 connections in five cuts. 1,223 of the actions
-returned `200`, and the receipt count rose by the same number. 0 returned `503 BUSY`.
-Each player finished with 1,000 turns minus one per success, plus zero to 30 turns.
-When the database stayed unreachable, the server reported an unknown result after about 15 seconds.
-The mixed game runs recorded 4 receipt probes after lost replies.
-The totals include requests the clients abandoned. In those runs 40 players made 3020 requests (slowest 1.403 s), 200 players made 9848 requests (slowest 2.054 s).
+Follows with the release.
 
-The logs must contain 14 specific [recovery results](steps.py) across registration,
+The logs must contain 15 specific [recovery results](steps.py) across registration,
 exploration, battle, guild settlement, mail and season transfers. The checks include a failed
 transfer rolling back while another stays committed, and lost replies to the transfer and its final audit.
 An optional step can fail on its own. The trials refuse a verification link, a kill announcement and
 one automatic signup. They check the surviving writes, including recovery after a lost commit reply.
 
-The [SQL trial](../../realm/online/trial/statements.py) counts the statements of 22 requests, and
-the [hosting trial](near.py) those of full rosters and season transfers. The release requires exactly the
+The [SQL trial](../../realm/online/trial/statements.py) counts the statements of 22 requests and the
+waits for them, and the [hosting trial](near.py) those of full rosters and season transfers. The release requires exactly the
 [published counts](../../realm/online/trial/STATEMENTS.md), on which the network times in the hosting instructions rest.
 
 Ten clients share one address in the [load trial](../../realm/online/trial/measure.py).
@@ -272,21 +287,7 @@ Warm-up also counts against the request limit, so its timings cannot establish t
 The trial-only spend route is exempt. The trials do not establish capacity limits.
 Long lock waits, a costly character or a large ranking scan can still miss a deadline.
 
-Of 39821 timed reads, 39821 hit the request limit.
-All 8581 writes that began and ended in the timed phase returned 200. Their 95th percentile was 2.76 ms.
-In the [scale trial](../../realm/online/trial/awards_scale.py) the first public ranking summary took 21.5 ms at 1,000, 79.6 ms at 5,000, 303.3 ms at 20,000
-characters. With 20,000 permanent characters the slower of its two weekly jobs took 5.743 seconds. The
-[flood trial](../../realm/online/trial/awards_flood.py) compares a weekly job running alone with one running
-while one address keeps asking for rankings.
-Closing a separate season of the size of the scale trial took 2 requests.
-The trial delayed ranking inserts during the first request and restarted the server between requests.
-Merging a season of 1,000 characters took 2 requests. The slowest took 6.01 seconds.
-The trial held a lock on one player during the first request.
-With 3,000 characters blocked by existing bets, the server transferred the remaining
-50 in 0.588 seconds of merge requests. With only blocked characters left, the next
-request waited for the expedition lock and ran 14 statements without transferring anyone.
-In a separate [roulette trial](../../realm/online/trial/office.py), paying 3,000 winners
-took 26 statements and 0.389 seconds. The trial checked balances, payouts and new achievements.
+Follows with the release.
 
 On `2e673563` the [earlier run](results/scale-sample.json) measured the public summary after a full weekly job.
 It took 64.8 ms at 1,000, 657.6 ms at 5,000, 2,423.5 ms at 20,000 characters. Each time covers one read. The new page trial seeds five baselines instead, so
@@ -310,14 +311,14 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 142 edits to fail at the intended proof clause,
-93 harmless edits to build and 186 runtime faults to be seen (23 by `beside.py`, 14 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
+94 harmless edits to build and 210 runtime faults to be seen (23 by `beside.py`, 25 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 9 by `rounds.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
 the handling of broken expeditions, the rules for a shared world and the shared numbers.
-The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
-reward and a level change logged before the contract that earned it. The storm faults change
-stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
+The [settlement trial](../../realm/online/trial/settle.py) must detect a doubled treasury
+reward, a level change logged before the contract that earned it, and points for a guild without its lock. The storm
+faults change stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
 
 ### What each method found
 
@@ -439,15 +440,7 @@ and saw no status of 500 or above. Two pages of one player asked to renew the si
 We think the browser kept the old token. The original also allows only one renewal per refresh token
 (`apps/api/src/services/authRouteService.ts`, lines 373 to 383). The token still works for access until it expires.
 
-On 29 December they played for 52 minutes on `online` of `5ce763b9`. It has another SHA-256 than
-the program of the trials. Payments, push messages and the [Discord bot](../../realm/online/bot/README.md) of the
-same commit took part, with stand-ins for the payment processor, the push service and Discord. The browsers sent 61,306
-requests, and 5,847 of them changed something. A second script acted for the same players. It bought Champion time
-78 times, wrote 64 support tickets and sent 281 duel challenges in Discord. 155 of them were accepted in time.
-We restarted the server twice and the bot once, paused the database and broke connections. We found nothing lost, no
-request that counted twice and nothing that the wrong player got. Each accepted duel was decided once, each ticket had one
-card in Discord and each notice one direct message. In one comparison six pages showed five to seven turns less than the
-tables. A turn bank grows by one a second and the computer was busy, so we take this for the time between the two readings.
+Follows with the release.
 
 During the pause one request of the bot got `503 BUSY`. Another 14 requests got 500. For twelve tickets the cause was
 our script, which had moved players to new account IDs while they were signed in. The other two showed a fault: the
@@ -689,6 +682,8 @@ The foreign libraries disable their own build-time proofs. Their correctness and
 | File under `realm/online` | Package | Use |
 |---|---|---|
 | [`base/src/lib.rt`](../../realm/online/base/src/lib.rt) | `postgres` | Database sessions, queries and certificate roots |
+| [`base/src/line.rt`](../../realm/online/base/src/line.rt) | `postgres` | Answers that came ahead |
+| [`base/trials/src/main.rt`](../../realm/online/base/trials/src/main.rt) | `postgres` | Trial of statements that travel together |
 | [`app/src/entry.rt`](../../realm/online/app/src/entry.rt) | `crypto` | Compare the supplied bot key by digest |
 | [`app/src/settings.rt`](../../realm/online/app/src/settings.rt) | `crypto` | Digest of the configured bot key |
 | [`app/src/payments.rt`](../../realm/online/app/src/payments.rt) | `crypto` | Random checkout idempotency keys |

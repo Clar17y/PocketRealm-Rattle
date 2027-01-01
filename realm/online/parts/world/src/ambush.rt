@@ -5,6 +5,7 @@ use super::*;
 use core::num::MaybeNan as F;
 use onlinefighters as fighters;
 use onlineworks::{Draw, Live};
+use rowbase::Rows;
 use rows::mob_templates::MobTemplate as Mob;
 
 pub(super) struct Context<'a> {
@@ -21,29 +22,43 @@ pub(super) struct Context<'a> {
 
 struct Candidate { mob: Mob, family: Option<String>, weight: f64 }
 
+// A road knows every family of a monster, an exploration only those that live in the zone.
+fn homes(tx: &mut Tx<'_>, zone: &str, road: bool) -> Work<Rows> {
+    tx.ask("SELECT f.mob_template_id,f.mob_family_id FROM mob_family_members f JOIN mob_templates m
+        ON m.id=f.mob_template_id WHERE m.zone_id=$1::text AND ($2::boolean OR EXISTS
+        (SELECT 1 FROM zone_mob_families z WHERE z.zone_id=$1::text AND z.mob_family_id=f.mob_family_id))", &[&zone, &road])
+}
+
+fn mobs(tx: &mut Tx<'_>, zone: &str) -> Work<Rows> {
+    let sql = rows::mob_templates::TABLE.select() + " WHERE zone_id=$1::text";
+    tx.ask(&sql, &[&zone])
+}
+
+/// Names the questions of all ambushes in this zone, so that they travel together.
+pub(super) fn ahead(tx: &mut Tx<'_>, player: &str, zone: &str, road: bool) {
+    tx.soon(|tx| homes(tx, zone, road));
+    tx.soon(|tx| mobs(tx, zone));
+    fighters::Hunt::ahead(tx, player, &fighters::Prey::Zone(zone.to_string()));
+}
+
 impl Context<'_> {
     fn pool(&self, tx: &mut Tx<'_>) -> Work<Vec<Candidate>> {
         let mut all = Vec::new();
-        let sql = rows::mob_templates::TABLE.select() + " WHERE zone_id=$1::text";
         let mut families = std::collections::HashMap::new();
-        // A road knows every family of a monster, an exploration only those that live in the zone.
-        for r in &tx.ask("SELECT f.mob_template_id,f.mob_family_id FROM mob_family_members f JOIN mob_templates m
-            ON m.id=f.mob_template_id WHERE m.zone_id=$1::text AND ($2::boolean OR EXISTS
-            (SELECT 1 FROM zone_mob_families z WHERE z.zone_id=$1::text AND z.mob_family_id=f.mob_family_id))",
-            &[&self.zone.id, &self.road])? {
+        for r in &homes(tx, &self.zone.id, self.road)? {
             families.insert(string(r, 0)?, string(r, 1)?);
         }
         let rates = onlineevents::spawn_rate_modifiers(self.here, self.global)?;
         let unlocked: Vec<_> = self.tiers.iter().filter(|p| self.progress >= p.1).map(|p| p.0).collect();
         let highest = unlocked.last().copied().unwrap_or_default();
-        let mut mobs = Vec::new();
-        for r in &tx.ask(&sql, &[&self.zone.id])? {
+        let mut open = Vec::new();
+        for r in &mobs(tx, &self.zone.id)? {
             let mob = Mob::read(r)?;
             let tier = mob.exploration_tier.max(0) as u32;
-            if self.guided || unlocked.contains(&tier) { mobs.push((mob, tier)); }
+            if self.guided || unlocked.contains(&tier) { open.push((mob, tier)); }
         }
-        let several = mobs.first().is_some_and(|first| mobs.iter().any(|m| m.1 != first.1));
-        for (mob, tier) in mobs {
+        let several = open.first().is_some_and(|first| open.iter().any(|m| m.1 != first.1));
+        for (mob, tier) in open {
             let family = families.remove(&mob.id);
             let raw = F::new(f64::from(mob.encounter_weight));
             let weight = spawns::weight(tier, highest, u32::from(several), raw);
@@ -81,7 +96,10 @@ pub(super) struct Party {
     stamina: F<f64>,
     mana: F<f64>,
     buffs: onlinegrowth::CombatBuffs,
+    /// The scrolls as they were read.
+    scrolls: onlinegrowth::CombatBuffs,
     shield: f64,
+    pub hunt: fighters::Hunt,
     pool: Option<Vec<Candidate>>,
     potions: Vec<String>,
     history: Vec<(usize, Json)>,
@@ -121,19 +139,28 @@ fn injury(tx: &mut Tx<'_>, player: &str, mob: &Mob, hp: u32, max: u32) -> Work<(
 }
 
 impl Party {
-    pub fn new(prep: fighters::Prepared, hp: onlinepools::Hp, buffs: Option<onlinegrowth::CombatBuffs>) -> Self {
+    pub fn new(prep: fighters::Prepared, hp: onlinepools::Hp, buffs: Option<onlinegrowth::CombatBuffs>, zone: &str) -> Self {
         let buffs = buffs.unwrap_or_default();
         Self { stamina: F::new(f64::from(prep.resources.stamina.current)), mana: F::new(f64::from(prep.resources.mana.current)),
-            prep, max: hp.max, hp: hp.current, shield: buffs.durability.bonus, buffs, pool: None, potions: Vec::new(), history: Vec::new(),
+            prep, max: hp.max, hp: hp.current, shield: buffs.durability.bonus, buffs, scrolls: buffs,
+            hunt: fighters::Hunt::new(fighters::Prey::Zone(zone.to_string())), pool: None, potions: Vec::new(), history: Vec::new(),
             stopped: None, respawn: None, kills: 0, granted: Default::default(), sessions: Vec::new(),
             overflow: Vec::new(), quests: Vec::new(), families: Vec::new() }
     }
 
     pub fn luck(&self) -> f64 { f64::from(self.prep.progression.attributes.luck) }
 
+    /// Everything but the quests and the logs. Those of an exploration wait for its other finds.
     pub fn save(&self, tx: &mut Tx<'_>, player: &str) -> Work<()> {
+        self.fights(tx, player)?;
+        // After the loot, because its stack is in the bag by now.
         if !self.potions.is_empty() { onlinebag::deduct_potions(tx, player, &self.potions)?; }
         onlinepools::set_all(tx, player, f64::from(self.hp), f64::from_bits(self.stamina.to_bits()), f64::from_bits(self.mana.to_bits()))
+    }
+
+    fn fights(&self, tx: &mut Tx<'_>, player: &str) -> Work<()> {
+        self.hunt.save(tx, player)?;
+        self.buffs.save(tx, player, &self.scrolls)
     }
 
     // Only exploration puts the individual log IDs into the response.
@@ -153,8 +180,7 @@ impl Party {
     pub fn logs(&self, tx: &mut Tx<'_>, player: &str) -> Work<Vec<(usize, String)>> {
         let mut ids = Vec::new();
         for (index, record) in &self.history {
-            let log = action::log(tx, player, "combat", 0, record)?;
-            ids.push((*index, log.id));
+            ids.push((*index, onlineprogress::note(tx, player, "combat", 0, record)?));
         }
         Ok(ids)
     }
@@ -206,14 +232,14 @@ impl Party {
         let mut badges = if family.is_some() { effects.badges } else { Vec::new() };
         let wear = if self.buffs.durability.uses > 0 { Vec::new() } else {
             let rate = if prefix != 0 || elite == 1 { 1.5 } else { 1.0 };
-            onlinegear::degrade(tx, player, fight.player_hits, fight.mob_hits, rate)?
+            self.hunt.wear(tx, player, fight.player_hits, fight.mob_hits, rate)?
         };
         if !area.road {
             // A used up shield stays on show as long as nothing wears out.
             let mut shown = self.buffs;
             shown.durability.bonus = if wear.is_empty() { self.shield } else { 0.0 };
             badges.extend(onlinegrowth::badges(&shown)?);
-            onlinegrowth::consume_combat(tx, player, &mut self.buffs, true)?;
+            self.buffs.spend(true);
         }
         self.granted.updated_item_ids.extend(wear.iter().map(|l| l.item_id.clone()));
         let wear: Vec<_> = wear.iter().map(loss).collect();
@@ -232,12 +258,12 @@ impl Party {
         let xp = if win { stats.xp } else { 0 };
         let description = if win {
             self.hp = fight.hp;
-            let rewards = fighters::victory(tx, player, &fighters::Victory {
+            let rewards = self.hunt.win(tx, player, &fighters::Victory {
                 mob_id: mob.id.clone(), level: mob.level, drop_multiplier: f64::from_bits(stats.drop_rate.to_bits()),
                 xp_reward: i32::try_from(xp).map_err(|_| Fault::BadRow)?, prefix: key.clone(),
                 attack_skill: self.prep.attack_skill.clone(), damage: Some(by_skill(result.battle.damage)),
                 cost: Some(by_skill(result.battle.cost)), guild_xp_boost: Some(self.prep.guild.xp_boost), include_bestiary: true,
-            }, live)?;
+            })?;
             self.kills = self.kills.saturating_add(1);
             if let Some(id) = family {
                 if area.road || !self.families.contains(&id) { self.families.push(id); }
@@ -250,7 +276,7 @@ impl Party {
             loot = rewards.loot;
             if !area.road {
                 let mut named = loot.clone();
-                names(tx, &mut named)?;
+                for (drop, name) in named.iter_mut().zip(rewards.names) { put(drop, "itemName", Json::from(name)); }
                 onlinenews::rare_loot(tx, &world.player, &world.username, &area.zone.id, &named, live)?;
             }
             let gain = rewards.xp.iter().fold(0u32, |n, g| n.saturating_add(g.boosted_xp_after_efficiency));
@@ -288,13 +314,17 @@ impl Party {
         self.history.push((events.len(), history));
         let kind = if win { "ambush_victory" } else { "ambush_defeat" };
         events.push(object! { "turn": turn, "type": kind, "description": description, "details": details });
+        if SINGLY.load(Ordering::Relaxed) {
+            self.fights(tx, player)?;
+            self.hunt.quests.save(tx)?;
+            self.scrolls = self.buffs;
+            self.hunt = fighters::Hunt::new(fighters::Prey::Zone(area.zone.id.clone()));
+        }
         Ok(())
     }
 }
 
 pub(super) use onlinegear::loss;
-
-pub(super) use onlinebag::names;
 
 #[cfg(test)]
 mod tests {

@@ -37,11 +37,15 @@ fn event(name: &str, room: &str, value: Json) -> Input {
 
 fn say(name: &str, room: &str) -> Input { event(name, room, Json::Null) }
 
-fn foreign(rooms: &[&str], except: &[&str], name: &str, value: Json) -> (String, Vec<u8>) {
+fn message(from: &str, rooms: &[&str], except: &[&str], name: &str, value: Json) -> (String, Vec<u8>) {
     let list = |names: &[&str]| names.iter().map(|it| it.to_string()).collect::<Vec<String>>();
     linkwire::message(Message {
-        from: "orig".to_string(), rooms: list(rooms), except: list(except), event: name.to_string(), values: vec![value],
+        from: from.to_string(), rooms: list(rooms), except: list(except), event: name.to_string(), values: vec![value],
     })
+}
+
+fn foreign(rooms: &[&str], except: &[&str], name: &str, value: Json) -> (String, Vec<u8>) {
+    message("orig", rooms, except, name, value)
 }
 
 fn order(rooms: &[&str], wish: Wish) -> (String, Vec<u8>) {
@@ -51,7 +55,12 @@ fn order(rooms: &[&str], wish: Wish) -> (String, Vec<u8>) {
     (linkwire::REQUESTS.to_string(), linkwire::request(request))
 }
 
-fn presence(value: Json) -> (String, Vec<u8>) { foreign(&["chat:world"], &[], "chat:presence", value) }
+/// How many people a server has.
+fn report(from: &str, value: Json) -> (String, Vec<u8>) { message(from, &["chat:world"], &[], "chat:presence", value) }
+
+fn presence(value: Json) -> (String, Vec<u8>) { report("orig", value) }
+
+fn anna() -> linkwire::Person { linkwire::Person { id: "n1".to_string(), player: "p".to_string(), rooms: Vec::new() } }
 
 impl World {
     fn new(names: &[&'static str]) -> Self
@@ -634,7 +643,7 @@ fn a_lost_update_is_corrected_after_five_minutes()
 }
 
 #[test]
-fn a_change_during_a_break_is_told_right_after_it()
+fn a_change_during_a_break_is_told_after_it()
     panics_only_if { ⊤ }
 {
     let mut world = World::new(&["one", "two"]);
@@ -686,10 +695,9 @@ fn count(others: &mut Others, now: u64, servers: &[&str], answers: &[(&str, usiz
     let work = others.step(now, &hub);
     let Some(Work::Ask { id, .. }) = work.iter().find(|it| matches!(it, Work::Ask { .. })) else { panic!("a question") };
     others.heard(now, Heard::Echo(id.clone()));
-    let anna = linkwire::Person { id: "n1".to_string(), player: "p".to_string(), rooms: Vec::new() };
     for (name, people) in answers {
         let from = if name.is_empty() { None } else { Some(name.to_string()) };
-        others.heard(now, Heard::People(id.clone(), vec![anna.clone(); *people], from));
+        others.heard(now, Heard::People(id.clone(), vec![anna(); *people], from));
     }
     others.counted(id, listeners);
     others.step(now, &hub)
@@ -702,10 +710,7 @@ fn list(servers: &[&str]) -> Vec<String> { ["one"].iter().chain(servers).map(|it
 fn tell(others: &mut Others, now: u64, name: &str, people: u32)
     panics_only_if { ⊤ }
 {
-    let (channel, body) = linkwire::message(Message {
-        from: name.to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(), event: "chat:presence".to_string(),
-        values: vec![object! { "worldOnline": people, "zoneOnline": object! {} }],
-    });
+    let (channel, body) = report(name, object! { "worldOnline": people, "zoneOnline": object! {} });
     others.heard(now, heard("one", &channel, &body).unwrap());
 }
 
@@ -1020,8 +1025,7 @@ fn numbers_that_come_during_a_count_are_newer_than_it()
     let work = others.step(1_000, &hub);
     let [Work::Ask { id, .. }] = work.as_slice() else { panic!("a question") };
     others.heard(1_000, Heard::Echo(id.clone()));
-    let anna = linkwire::Person { id: "n1".to_string(), player: "p".to_string(), rooms: Vec::new() };
-    others.heard(1_000, Heard::People(id.clone(), vec![anna], None));
+    others.heard(1_000, Heard::People(id.clone(), vec![anna()], None));
     // One was there when it answered. Two more have come before the count ends.
     let (channel, body) = presence(object! { "worldOnline": 3u32, "zoneOnline": object! {} });
     others.heard(1_001, heard("one", &channel, &body).unwrap());
@@ -1041,11 +1045,10 @@ fn a_report_during_a_count_takes_no_answer_from_a_quiet_server()
     let work = others.step(1_000, &hub);
     let Some(Work::Ask { id, .. }) = work.iter().find(|it| matches!(it, Work::Ask { .. })) else { panic!("a question") };
     others.heard(1_000, Heard::Echo(id.clone()));
-    let anna = linkwire::Person { id: "n1".to_string(), player: "p".to_string(), rooms: Vec::new() };
-    others.heard(1_000, Heard::People(id.clone(), vec![anna.clone(); 2], None));
+    others.heard(1_000, Heard::People(id.clone(), vec![anna(); 2], None));
     // Somebody comes to `two`. Now it has as many people as `three`, which has not answered yet.
     tell(&mut others, 1_001, "two", 3);
-    others.heard(1_002, Heard::People(id.clone(), vec![anna; 3], None));
+    others.heard(1_002, Heard::People(id.clone(), vec![anna(); 3], None));
     others.counted(id, Some(3));
     assert!(total(&others.step(1_003, &hub)) == Some(&Json::from(6u32)));
 }
@@ -1058,10 +1061,7 @@ fn a_sum_has_only_so_many_servers_and_zones()
     let mut others = Others::new(Some("one".to_string()));
     let zones = |from: usize, to: usize| Json::Object((from..to).map(|i| (format!("z{i}"), Json::from(1u32))).collect());
     let mut tell_zones = |name: &str, count: u32, zones: Json| panics_only_if { ⊤ } {
-        let (channel, body) = linkwire::message(Message {
-            from: name.to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(), event: "chat:presence".to_string(),
-            values: vec![object! { "worldOnline": count, "zoneOnline": zones }],
-        });
+        let (channel, body) = report(name, object! { "worldOnline": count, "zoneOnline": zones });
         others.heard(0, heard("one", &channel, &body).unwrap());
     };
     tell_zones("a", 5, zones(0, 600));
