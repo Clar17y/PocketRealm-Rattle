@@ -268,7 +268,7 @@ Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/tr
 ### Explorations in one go
 
 An exploration asks for nearly everything that it needs with its first two packets, is worked out in memory and saves each
-changed row once. [The one that we count](../../realm/online/trial/STATEMENTS.md) sends 72 statements in 4 packets.
+changed row once. [The one that we count](../../realm/online/trial/STATEMENTS.md) sends 70 statements in 4 packets.
 Before, it sent 90 and waited after almost every one. [These rules](../../realm/online/works/CONTRACT.md#packets-of-an-action)
 say which statements may travel together and how long an answer may be remembered. Other actions wait less often than before,
 but still for most of their statements.

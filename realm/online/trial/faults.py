@@ -567,8 +567,9 @@ def change(path, text):
         text = either(text, "free_target", "target.is_some()", "false")
         text = either(text, "late_hand", "room.course.is_none()", "false")
         text = either(text, "any_move", "fresh.actions.get(name).is_none()", "false")
-        text = either(text, "fresh_start", "manual || fighters::has_parts(tx)?", "manual")
-        text = replace(text, "if goes_on && displaced(", f'if goes_on && (manual || !({switch("blind_auto")})) && displaced(')
+        text = replace(text, "else { taken }", f'else if {switch("fresh_start")} {{ None }} else {{ taken }}')
+        query = '"' + text.split('let ended = tx.ask("', 1)[1].split('"', 1)[0] + '"'
+        text = either(text, "blind_auto", query, replace(query, "$4::boolean", "false AND $4::boolean"))
         text = either(text, "bare_hand", "manual && picks_moves", "false")
         text = replace(text, "rounds = room.logs.clone();", f'if !({switch("short_story")}) {{ rounds = room.logs.clone(); }}')
         text = replace(text, "let fresh = fighters::fresh(", f'if {switch("late_rules")} {{ for foe in &mut room.fight.foes {{ foe.start = Some(0); }} }}\n'

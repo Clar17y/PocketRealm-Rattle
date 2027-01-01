@@ -117,8 +117,8 @@ for every server: what makes a fight one by hand, what that costs, requests, ans
   what was announced for the first one. Its stored rounds are those of automatic play. It goes by the rules of automatic play too,
   so fallen enemies stay down after a defeat and the enemies win after 100 rounds.
 - A room without a `course` goes on as above to its end, whatever tables come. Nobody can pick a move there.
-- Automatic play no longer discards an open fight of ours. It plays the rest and answers with all rounds. First it asks, like `start-room`,
-  whether the player has left the site or cleared this room elsewhere. Then it drops the fight and begins the next room.
+- Automatic play takes our open fight out of the table and plays the rest. It answers with all rounds. The same statement looks, like
+  `start-room`, whether the player has left the site or cleared this room elsewhere. Then that fight is dropped and the next room begins.
 - A manual start stores all potions of the bag, and not only those that the plan drinks.
 - The reply names the next move of the template by the same code that then plays it. An action of the player becomes a plan of one step for
   that round.
