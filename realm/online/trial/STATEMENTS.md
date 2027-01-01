@@ -72,6 +72,6 @@ Larger inventories or a missing ranking board can change the cost.
 | merge 2 | 64 | 55 | 15 |
 | merge 3 | 85 | 74 | 19 |
 | boss 64 | 406 | 400 | 681 |
-| boss 40 renewed | 386 | 380 | 527 |
-| boss 64 renewed | 602 | 596 | 899 |
-| expedition 64 | 1430 | 1427 | 1732 |
+| boss 40 renewed | 386 | 380 | 529 |
+| boss 64 renewed | 602 | 596 | 901 |
+| expedition 64 | 1430 | 1427 | 1734 |
