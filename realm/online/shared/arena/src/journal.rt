@@ -24,22 +24,29 @@ fn interaction(a: u32, b: u32) -> Work<String> {
 
 fn check(row: &mut Json, e: &Event) {
     let Some(c) = e.check else { return };
-    put(row, "roll", c.face);
-    put(row, "hitChance", f64::from_bits(c.chance));
-    put(row, "hitRollValue", f64::from_bits(c.sample));
-    put(row, "attackerHitScore", c.accuracy.max(1) as f64);
-    put(row, "defenderAvoidScore", c.dodge.saturating_add(c.evasion));
-    if e.kind == Kind::Hit {
+    // A second hit has no roll of its own.
+    let again = e.kind == Kind::Again;
+    let landed = again || e.kind == Kind::Hit;
+    if again { put(row, "doubleHit", true); } else {
+        put(row, "roll", c.face);
+        put(row, "hitChance", f64::from_bits(c.chance));
+        put(row, "hitRollValue", f64::from_bits(c.sample));
+        put(row, "attackerHitScore", c.accuracy.max(1) as f64);
+        put(row, "defenderAvoidScore", c.dodge.saturating_add(c.evasion));
+    }
+    if landed {
         put(row, "damage", e.damage);
         put(row, "rawDamage", c.raw);
         put(row, "isCritical", c.critical);
         if c.critical { put(row, "critMultiplier", f64::from_bits(c.multiplier)); }
         if e.healed > 0 { put(row, "leechHeal", e.healed); }
     }
-    put(row, "accuracyModifier", c.accuracy as f64);
-    put(row, "targetDodge", c.dodge);
-    put(row, "targetEvasion", c.evasion);
-    if e.kind == Kind::Hit {
+    if !again {
+        put(row, "accuracyModifier", c.accuracy as f64);
+        put(row, "targetDodge", c.dodge);
+        put(row, "targetEvasion", c.evasion);
+    }
+    if landed {
         put(row, if c.magic { "targetMagicDefence" } else { "targetDefence" }, c.defence);
         put(row, if c.magic { "magicDefenceReduction" } else { "armorReduction" }, c.reduction);
     }
@@ -74,8 +81,9 @@ fn message(row: &mut Json, e: &Event, who: &str, target: &str, name: &str) -> St
         Kind::Fall => format!("{target} falls defeated!"),
         Kind::Avoided => format!("{target} avoids {who}'s {name}!"),
         Kind::Miss => format!("{who} uses {name} but misses {target}!"),
-        Kind::Hit => {
-            let mut text = format!("{who} uses {name} on {target} for {} damage!", e.damage);
+        Kind::Hit | Kind::Again => {
+            let start = if e.kind == Kind::Hit { format!("{who} uses {name} on {target}") } else { format!("{who} hits {target} again") };
+            let mut text = format!("{start} for {} damage!", e.damage);
             if e.critical { text.push_str(" CRITICAL HIT!"); }
             if e.healed > 0 { text.push_str(&format!(" Leeches {} HP!", e.healed)); }
             text

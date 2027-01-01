@@ -87,17 +87,17 @@ impl Fight {
 }
 
 /// Sets up the fight on the next floor of a run.
-fn prepare(act: &Battle, tx: &mut Tx<'_>, run: &Run) -> Step<Fight> {
+fn prepare(act: &Battle, tx: &mut Tx<'_>, run: &Run, shared: &Numbers) -> Step<Fight> {
     let player = act.player.as_str();
-    let hp = able(act, tx)?;
+    let hp = able(act, tx, shared)?;
     let floor = floors::floor(tx, &run.week, run.floor)?;
     let mut party = floors::party(tx, &floor, run.level)?;
     for monster in &mut party {
         let start = siteplay::first(uint(monster, "rank")?, MaybeNan::new(tx.rng.unit()));
         put(monster, "start", start);
     }
-    let cost = floors::cost(tx, &party)?;
-    let prep = fighters::prepare(tx, player, None, &hp)?;
+    let cost = floors::cost(&party, shared);
+    let prep = fighters::prepare(tx, player, None, &hp, shared)?;
     let levels = prep.scaling.levels;
     let (mask, worn) = fighters::gear(&prep);
     let s = prep.progression.attributes;
@@ -106,7 +106,8 @@ fn prepare(act: &Battle, tx: &mut Tx<'_>, run: &Run) -> Step<Fight> {
         "marks": Json::List(Vec::new()), "party": party,
         "attributes": vec![s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion],
         "skills": vec![levels.melee as u32, levels.ranged as u32, levels.magic as u32, 0], "mask": mask, "worn": worn.to_vec(),
-        "attackSkill": prep.attack_skill, "boost": prep.guild.xp_boost, "stock": Json::List(Vec::new()), "bottles": Json::List(Vec::new()),
+        "edge": session::gifts(&prep), "attackSkill": prep.attack_skill, "boost": prep.guild.xp_boost,
+        "stock": Json::List(Vec::new()), "bottles": Json::List(Vec::new()),
         "guildDamage": prep.guild.combat_damage, "guildDefence": prep.guild.defense_boost, "hp": hp.max,
         "stamina": run.now.stamina.min(prep.resources.stamina.max), "mana": run.now.mana.min(prep.resources.mana.max),
         "dungeon": object! { "bonuses": names(&run.bonuses), "level": run.level, "floor": run.floor, "hp": run.now.hp }
@@ -137,20 +138,20 @@ fn pay(act: &Battle, tx: &mut Tx<'_>, cost: u32) -> Step<Json> {
 
 /// Begins the fight for a player who wants to choose the moves. It costs its turns now, so nobody can leave a fight that
 /// looks bad and begin it again for nothing.
-pub(super) fn start(act: &Battle, tx: &mut Tx<'_>) -> Step<Json> {
+pub(super) fn start(act: &Battle, tx: &mut Tx<'_>, shared: &Numbers) -> Step<Json> {
     let mut run = run::require(act, tx, &["ready"])?;
-    let fight = prepare(act, tx, &run)?;
+    let fight = prepare(act, tx, &run, shared)?;
     let turns = pay(act, tx, fight.cost()?)?;
     run.state = "fighting".into();
     run.fight = Some(fight.saved());
     run::save(tx, &act.player, &run)?;
-    Ok(object! { "run": run::view(tx, &act.player, &run, Some(&fight))?, "turns": turns })
+    Ok(object! { "run": run::view(tx, &act.player, &run, Some(&fight), shared)?, "turns": turns })
 }
 
 /// Plays one round, with the next move of the plan or with one of the player's own. That takes the place of a step of
 /// the plan, which goes on after it.
 pub(super) fn round(act: &Battle, tx: &mut Tx<'_>, action: Option<&str>, target: Option<f64>, season: Option<&str>,
-    dues: &mut Dues) -> Step<Json>
+    dues: &mut Dues, shared: &Numbers) -> Step<Json>
 {
     let run = run::require(act, tx, &["fighting"])?;
     let mut fight = begun(act, tx, &run)?;
@@ -161,26 +162,26 @@ pub(super) fn round(act: &Battle, tx: &mut Tx<'_>, action: Option<&str>, target:
     };
     if let Some(course) = &mut fight.room.course { course.by_hand |= action.is_some() || target.is_some(); }
     let round = fight.room.play(tx, &plan, Some(&wits), target)?;
-    settle(act, tx, run, fight, vec![round], None, season, dues)
+    settle(act, tx, run, fight, vec![round], None, season, dues, shared)
 }
 
 /// Lets the plan play the next floor, or what is left of a fight that has begun.
-pub(super) fn finish(act: &Battle, tx: &mut Tx<'_>, season: Option<&str>, dues: &mut Dues) -> Step<Json> {
+pub(super) fn finish(act: &Battle, tx: &mut Tx<'_>, season: Option<&str>, dues: &mut Dues, shared: &Numbers) -> Step<Json> {
     let run = run::require(act, tx, &["ready", "fighting"])?;
     let (mut fight, turns) = if run.state == "fighting" { (begun(act, tx, &run)?, None) } else {
-        let fight = prepare(act, tx, &run)?;
+        let fight = prepare(act, tx, &run, shared)?;
         let turns = pay(act, tx, fight.cost()?)?;
         (fight, Some(turns))
     };
     let (plan, wits) = (fight.template.plan()?, wits(&fight.template));
     let mut rounds = Vec::new();
     while fight.room.fight.outcome == 0 { rounds.push(fight.room.play(tx, &plan, Some(&wits), None)?); }
-    settle(act, tx, run, fight, rounds, turns, season, dues)
+    settle(act, tx, run, fight, rounds, turns, season, dues, shared)
 }
 
 /// Saves what these rounds have done, and what follows if they have decided the fight.
 fn settle(act: &Battle, tx: &mut Tx<'_>, mut run: Run, fight: Fight, rounds: Vec<Json>, turns: Option<Json>,
-    season: Option<&str>, dues: &mut Dues) -> Step<Json>
+    season: Option<&str>, dues: &mut Dues, shared: &Numbers) -> Step<Json>
 {
     let player = act.player.as_str();
     let Room { base, fight: f, logs, consumed, .. } = &fight.room;
@@ -240,7 +241,7 @@ fn settle(act: &Battle, tx: &mut Tx<'_>, mut run: Run, fight: Fight, rounds: Vec
     }
 
     let shown = if over && !cleared { None } else {
-        Some(run::view(tx, player, &run, if over { None } else { Some(&fight) })?)
+        Some(run::view(tx, player, &run, if over { None } else { Some(&fight) }, shared)?)
     };
     let mut reply = object! { "outcome": outcome, "floor": floor, "initialMobs": mobs, "telegraphs": fight.telegraphs(),
         "rounds": rounds, "byHand": by_hand,
@@ -252,7 +253,7 @@ fn settle(act: &Battle, tx: &mut Tx<'_>, mut run: Run, fight: Fight, rounds: Vec
     let mut fields = Vec::new();
     if over { fields.extend([Field::Hp, Field::Resources, Field::Buffs, Field::Skills, Field::CharacterProgression]); }
     if !drunk.fully_consumed_ids.is_empty() { fields.extend([Field::InventoryUsedSlots, Field::MaterialTotals]); }
-    let mut updates = onlinebag::updates(tx, player, &fields)?;
+    let mut updates = onlinebag::updates_at(tx, player, &fields, shared)?;
     if !drunk.fully_consumed_ids.is_empty() { put(&mut updates, "inventoryRemoved", drunk.fully_consumed_ids); }
     onlinebag::merge_loot(tx, player, &granted, &mut updates)?;
     put(&mut reply, "stateUpdates", updates);

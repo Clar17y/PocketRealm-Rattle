@@ -4,6 +4,7 @@
 //! All websites of one world share its tables. Only a fight that is going on stays with the server that began it.
 use super::*;
 use numbers::{Bonuses, Vitals};
+use onlinenumbers::Numbers;
 use run::Run;
 use session::{Room, list, real, uint};
 
@@ -81,13 +82,14 @@ fn week(now: u64) -> (String, String) {
 
 impl Battle {
     pub(super) fn dungeon(&self, tx: &mut Tx<'_>, visit: &Visit, season: Option<&str>, dues: &mut Dues) -> Work<Done> {
+        let shared = onlinenumbers::read(tx)?;
         let answer = match visit {
-            Visit::Look => look(self, tx, season),
-            Visit::Enter => enter(self, tx),
-            Visit::Fight => fight::finish(self, tx, season, dues),
-            Visit::Start => fight::start(self, tx),
-            Visit::Round { action, target } => fight::round(self, tx, action.as_deref(), *target, season, dues),
-            Visit::Bonus(id) => choose(self, tx, id),
+            Visit::Look => look(self, tx, season, &shared),
+            Visit::Enter => enter(self, tx, &shared),
+            Visit::Fight => fight::finish(self, tx, season, dues, &shared),
+            Visit::Start => fight::start(self, tx, &shared),
+            Visit::Round { action, target } => fight::round(self, tx, action.as_deref(), *target, season, dues, &shared),
+            Visit::Bonus(id) => choose(self, tx, id, &shared),
             Visit::Leave => leave(self, tx),
         };
         match answer {
@@ -99,21 +101,21 @@ impl Battle {
 }
 
 /// What stops a player everywhere: a recovery, or a backpack that is too heavy.
-fn able(act: &Battle, tx: &mut Tx<'_>) -> Step<onlinepools::Hp> {
-    let hp = onlinepools::hp(tx, &act.player)?.ok_or(Stop::Failed(Fault::BadRow))?;
+fn able(act: &Battle, tx: &mut Tx<'_>, shared: &Numbers) -> Step<onlinepools::Hp> {
+    let hp = onlinepools::hp(tx, &act.player, shared)?.ok_or(Stop::Failed(Fault::BadRow))?;
     if hp.recovering { return refuse(400, "IS_RECOVERING", "Cannot perform action while recovering"); }
     if let Err(refusal) = onlinebag::assert_not_over_encumbered(tx, &act.player)? { return Err(Stop::Refused(refusal)); }
     Ok(hp)
 }
 
 /// This week's dungeon as the player sees it: their own run, and who has been deepest.
-fn look(act: &Battle, tx: &mut Tx<'_>, season: Option<&str>) -> Step<Json> {
+fn look(act: &Battle, tx: &mut Tx<'_>, season: Option<&str>, shared: &Numbers) -> Step<Json> {
     let player = act.player.as_str();
     let (week, end) = week(tx.now);
     let run = match run::find(tx, player)? {
         Some(run) => {
             let fight = fight::Fight::resume(tx, player, &run)?;
-            Some(run::view(tx, player, &run, fight.as_ref())?)
+            Some(run::view(tx, player, &run, fight.as_ref(), shared)?)
         }
         None => None,
     };
@@ -122,34 +124,34 @@ fn look(act: &Battle, tx: &mut Tx<'_>, season: Option<&str>) -> Step<Json> {
 }
 
 /// Everybody comes in rested. What happens to their HP, stamina and mana in the dungeon stays there.
-fn enter(act: &Battle, tx: &mut Tx<'_>) -> Step<Json> {
+fn enter(act: &Battle, tx: &mut Tx<'_>, shared: &Numbers) -> Step<Json> {
     let player = act.player.as_str();
-    able(act, tx)?;
+    able(act, tx, shared)?;
     let level = onlinepools::load(tx, player)?.ok_or(Stop::Failed(Fault::BadRow))?.character_level;
-    let most = run::maximums(tx, player)?;
+    let most = run::maximums(tx, player, shared)?;
     let (week, _) = week(tx.now);
     let begun = tx.ask("INSERT INTO dungeon_runs(player_id,week,level,hp,stamina,mana)
         VALUES($1::text,$2::text,$3::integer,$4::integer,$5::integer,$6::integer) ON CONFLICT DO NOTHING",
         &[&player, &week, &level, &(most.hp as i32), &(most.stamina as i32), &(most.mana as i32)])?;
     if begun.rows_affected() != Some(1) { return refuse(409, "DUNGEON_RUN_EXISTS", "You are in the dungeon already"); }
     let run = run::require(act, tx, &["ready"])?;
-    Ok(object! { "run": run::view(tx, player, &run, None)? })
+    Ok(object! { "run": run::view(tx, player, &run, None, shared)? })
 }
 
 /// Takes one of the three bonuses after a floor, which opens the way to the next one.
-fn choose(act: &Battle, tx: &mut Tx<'_>, id: &str) -> Step<Json> {
+fn choose(act: &Battle, tx: &mut Tx<'_>, id: &str, shared: &Numbers) -> Step<Json> {
     let player = act.player.as_str();
     let mut run = run::require(act, tx, &["choosing"])?;
     let offer = floors::floor(tx, &run.week, run.floor)?.offer;
     let Some(chosen) = offer.into_iter().find(|b| b.id == id) else {
         return refuse(400, "BONUS_NOT_OFFERED", "This bonus is not on offer");
     };
-    run.now = numbers::take(run.now, run::maximums(tx, player)?, &run.bonuses, chosen);
+    run.now = numbers::take(run.now, run::maximums(tx, player, shared)?, &run.bonuses, chosen);
     run.state = "ready".into();
     run.floor = numbers::below(run.floor);
     run.bonuses.push(chosen);
     run::save(tx, player, &run)?;
-    Ok(object! { "run": run::view(tx, player, &run, None)? })
+    Ok(object! { "run": run::view(tx, player, &run, None, shared)? })
 }
 
 /// Ends the run with all of its loot. Whoever runs away from a fight pays for it like after a defeat.

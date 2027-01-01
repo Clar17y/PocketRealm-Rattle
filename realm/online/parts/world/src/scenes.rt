@@ -278,7 +278,8 @@ impl World {
 
     pub(super) fn choose(&self, tx: &mut Tx<'_>, key: &str, option: &str, dues: &mut Dues) -> Work<Done> {
         let player = self.player.as_str();
-        let Some(hp) = onlinepools::hp(tx, player)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
+        let numbers = onlinenumbers::read(tx)?;
+        let Some(hp) = onlinepools::hp(tx, player, &numbers)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
         if hp.recovering { return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering")); }
         if let Err(error) = onlinebag::assert_not_over_encumbered(tx, player)? { return Ok(refused(&error, &self.request)); }
         let waiting = if are_there(tx)? { self.waiting(tx, Some(key))? } else { None };

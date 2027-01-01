@@ -1,0 +1,119 @@
+
+use core::num::MaybeNan;
+use onlinestats::Edge;
+
+/// The Eldritch Abomination stands for several rounds: as an ordinary monster, an elite and a mini-boss.
+fn tough(prefix: u32) -> [Place; 3] { [0, 1, 2].map(|role| Place { mob: 106, role, prefix, room: 1 }) }
+
+fn enter(evasion: u32, edge: Edge, glancing: f64, party: &[Place], seed: u32) -> Fight {
+    let vitality = (160 - evasion).min(104);
+    let stats = attributes::Stats { vitality, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion };
+    let form = styles::award_snapshot(0, &BARE, 97, 97, 0).unwrap();
+    let h = hero(&stats, 80 + 5 * vitality, 97, 0, &BARE, form).unwrap().gifted(edge, MaybeNan::new(glancing));
+    let (stamina, mana) = (h.stamina, h.mana);
+    open(h, &[], party, stamina, mana, &[0; 17], seed, true).unwrap()
+}
+
+fn chance(double: f64) -> Edge { Edge { double: MaybeNan::new(double), ..onlinestats::plain() } }
+
+#[test]
+fn without_the_later_attributes_a_room_is_the_same() {
+    for seed in 0..20 {
+        let h = someone(104, 600);
+        let (stamina, mana) = (h.stamina, h.mana);
+        let mut old = open(h, &[], &tough(8), stamina, mana, &[0; 17], seed, true).unwrap();
+        let mut new = enter(0, onlinestats::plain(), 1.0, &tough(8), seed);
+        for action in [0, 14, 3, 0, 14] {
+            if old.outcome != 0 { break; }
+            for f in [&mut old, &mut new] { round(f, &plain(action), 0).unwrap(); }
+            assert_eq!((old.seed, old.hp, old.stamina, old.mana, old.damage), (new.seed, new.hp, new.stamina, new.mana, new.damage));
+            let (a, b) = (old.log.last().unwrap(), new.log.last().unwrap());
+            assert!(a.strikes == b.strikes && a.replies == b.replies && a.marks == b.marks);
+            assert!(a.strikes.iter().all(|s| s.aim.word.is_some()) && a.replies.iter().all(|r| r.result < 4));
+        }
+    }
+}
+
+#[test]
+fn a_hit_lands_twice_on_an_enemy_that_still_stands() {
+    let (mut seconds, mut felled, mut jumped) = (0, 0, 0);
+    for seed in 0..40 {
+        let party = if seed < 20 { tough(0) } else { [RAT; 3] };
+        let mut f = enter(0, chance(1.0), 1.0, &party, seed);
+        let (mut dealt, mut hits) = (0, 0);
+        for action in [0, 14, 0, 14, 0, 14] {
+            if f.outcome != 0 { break; }
+            round(&mut f, &plain(action), 0).unwrap();
+            let row = f.log.last().unwrap();
+            for (i, s) in row.strikes.iter().enumerate() {
+                dealt += s.damage;
+                hits += if !s.landed { 0 } else if s.jumped { 2 } else { 1 };
+                jumped += u32::from(s.jumped && s.landed);
+                if s.aim.word.is_none() { continue; }
+                let next = row.strikes.get(i + 1);
+                if s.landed && !s.jumped && s.after > 0 {
+                    let n = next.unwrap();
+                    assert_eq!((n.foe, n.landed, n.jumped, n.magic, n.defence), (s.foe, true, false, s.magic, s.defence));
+                    assert_eq!((n.aim.word, n.after), (None, s.after.saturating_sub(n.damage)));
+                    assert!(n.raw > 0 && n.damage > 0);
+                    seconds += 1;
+                    felled += u32::from(n.after == 0);
+                } else {
+                    assert!(next.is_none_or(|n| n.aim.word.is_some()));
+                }
+            }
+            dealt += row.ticks.iter().filter(|t| t.foe > 0 && t.skill < 3).map(|t| t.damage).sum::<u32>();
+        }
+        assert_eq!((f.damage.iter().sum::<u32>(), f.player_hits), (dealt, hits));
+    }
+    assert!(seconds > 60 && felled > 0 && jumped > 0, "{seconds} {felled} {jumped}");
+}
+
+#[test]
+fn a_dodge_softens_a_blow_that_always_hits() {
+    let (mut glanced, mut marked) = (0, 0);
+    for seed in 0..40 {
+        let mut f = enter(100, onlinestats::plain(), 0.5, &tough(8), seed);
+        let mut hurt_by = 0;
+        while f.outcome == 0 && f.rounds < 10 {
+            round(&mut f, &plain(3), 0).unwrap();
+            let row = f.log.last().unwrap();
+            for r in &row.replies {
+                let role = f.foes[r.foe as usize - 1].role;
+                assert_eq!(r.aim.word.is_some(), r.result > 1);
+                match r.result {
+                    2 => assert_eq!((r.kind, r.damage), (data::ATTACK, 0)),
+                    3 | 4 => {
+                        hurt_by += 1;
+                        let (power, share) = force(r.kind, role);
+                        let full = hurt(arena::spike(r.raw, power, share), r.defence, false, true);
+                        assert_eq!(r.damage, if r.result == 3 { full } else { onlinestats::glancing(full, MaybeNan::new(0.5)) });
+                        glanced += u32::from(r.result == 4);
+                        if let Some(e) = data::aftermath(r.kind, role == 2).filter(|_| r.after > 0) {
+                            assert!(f.hp == 0 || row.marks.iter().any(|m| m.foe == 0 && m.name == e.name));
+                            marked += u32::from(r.result == 4);
+                        }
+                    }
+                    _ => (),
+                }
+                assert!(r.result != 4 || r.kind != data::ATTACK);
+            }
+        }
+        assert_eq!(f.mob_hits, hurt_by);
+    }
+    assert!(glanced > 50 && marked > 20, "{glanced} {marked}");
+}
+
+#[test]
+fn spirit_gives_a_room_larger_pools_that_fill_faster() {
+    let (small, large) = (enter(0, onlinestats::plain(), 1.0, &[RAT], 7), enter(0, Edge { pool: 50, regen: MaybeNan::new(4.5),
+        ..onlinestats::plain() }, 1.0, &[RAT], 7));
+    assert_eq!((large.hero.stamina, large.hero.mana), (small.hero.stamina + 50, small.hero.mana + 50));
+    let after = |mut f: Fight| {
+        (f.stamina, f.mana) = (fp(20), fp(20));
+        round(&mut f, &plain(3), 0).unwrap();
+        (f.stamina, f.mana)
+    };
+    let ((stamina, mana), (more, magic)) = (after(small), after(large));
+    assert!(more == stamina + MaybeNan::new(4.5) && magic == mana + MaybeNan::new(4.5));
+}

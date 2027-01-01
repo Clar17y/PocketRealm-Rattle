@@ -25,8 +25,9 @@ such address. So [the application](../../app/src/entry.rt) asks for it after its
 - `Numbers::asks` names the attribute and the points that a piece asks for, or nothing instead of 0 points. The kinds are
   those of [Gear that asks for an attribute](../../NUMBERS.md#gear-that-asks-for-an-attribute).
 - `Numbers::percents` are the five percentages of the raid sets. [`onlinesets`](../sets/CONTRACT.md) says what they do.
+- `Numbers::rules` are the 14 numbers for [attributes](../../NUMBERS.md#what-attributes-give). [`onlinestats`](../stats/CONTRACT.md) says what they do.
 - `Numbers::finds` are the four chances for a turn of [exploring](../../NUMBERS.md#what-exploring-finds), with the factors of
-  the zone, the prospector and the Champion. Each is a product of doubles from left to right.
+  the zone, the prospector, the Champion and the Perception of the hero. Each is a product of doubles from left to right.
 - `Numbers::cost` is the price of an [action](../../NUMBERS.md#what-actions-cost).
 - `unit_cost` is the price of one action of gathering during events: the base, or the base divided by a factor below 1 and
   rounded up. The [proved plan for gathering](../../../../events/src/lib.rt) has 30 turns built in. A server gives it the turns

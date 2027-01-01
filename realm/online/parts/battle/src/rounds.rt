@@ -155,7 +155,7 @@ impl Room {
         if f.by_hand && f.rounds >= siteplay::MANUAL_ROUNDS && f.hp > 0 && f.foes.iter().any(|m| m.hp > 0) {
             f.outcome = 0;
         }
-        // The kernel exposes its cursor. Each strike or reply takes at most three draws.
+        // The kernel exposes its cursor. Each of five enemies takes at most six draws from the hero and two for its own move.
         for _ in 0..64 {
             if tx.rng.x == f.seed { break; }
             tx.rng.unit();
@@ -246,10 +246,17 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
             put(&mut attack, "hitChance", real(s.aim.chance()));
             put(&mut attack, "hitRollValue", real(wilds::draw(word)));
         }
-        put(&mut attack, "attackerHitScore", s.aim.score);
-        put(&mut attack, "defenderAvoidScore", s.aim.avoid);
-        put(&mut attack, "staminaCost", a.stamina);
-        put(&mut attack, "manaCost", a.mana);
+        // A second hit follows the first one. It had no roll and costs nothing.
+        let second = s.landed && s.aim.word.is_none();
+        if second {
+            put(&mut attack, "actionLabel", format!("{} (double hit)", a.name));
+        } else {
+            put(&mut attack, "attackerHitScore", s.aim.score);
+            put(&mut attack, "defenderAvoidScore", s.aim.avoid);
+        }
+        let (stamina, mana) = if second { (0, 0) } else { (a.stamina, a.mana) };
+        put(&mut attack, "staminaCost", stamina);
+        put(&mut attack, "manaCost", mana);
         put(&mut attack, "hit", s.landed);
         put(&mut attack, "crit", s.critical);
         if s.landed {
@@ -287,13 +294,14 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
         if r.result != 0 {
             let mut target = object! { "playerId": id, "username": user, "damageTaken": r.damage,
                 "blocked": r.result == 1, "dodged": r.result == 2, "knockedOut": r.after == 0 };
+            if r.result == 4 { put(&mut target, "glanced", true); }
             if let Some(word) = r.aim.word {
                 put(&mut target, "hitChance", real(r.aim.chance()));
                 put(&mut target, "hitRollValue", real(wilds::draw(word)));
             }
             put(&mut target, "mobHitScore", r.aim.score);
             put(&mut target, "playerAvoidScore", r.aim.avoid);
-            if r.result == 3 { put(&mut target, "damageRoll", r.raw); }
+            if r.result > 2 { put(&mut target, "damageRoll", r.raw); }
             targets.push(target);
         }
         moves.push(object! { "mobId": text(m, "mobId")?, "mobName": text(m, "display")?,
@@ -507,6 +515,39 @@ mod tests {
         let named = |key| jumps.iter().map(|j| text(j, key).unwrap()).collect::<Vec<_>>();
         assert_eq!(named("targetMobId"), ["encounter-mob-0", "encounter-mob-2"]);
         assert_eq!(named("targetMobName"), ["Tough Elite Field Mouse"; 2]);
+    }
+
+    #[test]
+    fn the_log_names_second_hits_and_glancing_blows() {
+        let mut base = fixture(1);
+        put(&mut base, "attributes", vec![0u32, 0, 0, 0, 0, 160]);
+        put(&mut base, "edge", object! { "pool": 10u32, "regen": 1.5, "double": 1.0, "glancing": 0.5 });
+        let (mut seconds, mut glanced) = (0, 0);
+        for seed in 0..40 {
+            let mut room = Room::open(base.clone(), seed, true).unwrap();
+            assert_eq!(room.fight.hero.stamina, Room::open(fixture(1), seed, true).unwrap().fight.hero.stamina + 10);
+            for action in [3, 3, 3, 0] {
+                let f = &mut room.fight;
+                if f.outcome != 0 { break; }
+                siteplay::round(f, &rotations::plain(action), 1).unwrap();
+                let log = journal(&room.base, f, f.log.last().unwrap(), 1, "").unwrap();
+                let phases = log.get("phases").unwrap();
+                for a in list(phases, "playerAttacks").unwrap() {
+                    if text(a, "actionLabel").unwrap() != "Light Attack (double hit)" { continue; }
+                    assert_eq!((uint(a, "staminaCost").unwrap(), uint(a, "manaCost").unwrap()), (0, 0));
+                    assert!(a.get("hitChance").is_none() && a.get("attackerHitScore").is_none());
+                    assert!(uint(a, "damageRoll").unwrap() > 0 && uint(a, "totalDamage").unwrap() > 0);
+                    seconds += 1;
+                }
+                for target in list(phases, "mobActions").unwrap().iter().flat_map(|m| list(m, "targets").unwrap()) {
+                    if target.get("glanced").is_none() { continue; }
+                    assert!(matches!(target.get("dodged"), Some(Json::Flag(false))) && target.get("hitChance").is_some());
+                    assert!(uint(target, "damageRoll").unwrap() > 0 && uint(target, "damageTaken").unwrap() > 0);
+                    glanced += 1;
+                }
+            }
+        }
+        assert!(seconds > 0 && glanced > 0);
     }
 
     #[test]

@@ -4,7 +4,8 @@ These are the rules for every game server that shares one PostgreSQL database an
 Most of them come from the original TypeScript server, which was written to run as several processes. The page says where it does less.
 The Rattle server follows them, and so can any later version of the game that wants to join.
 Some numbers of the game are rows in the same database, so that every server plays with the same ones. They have [a page of their own](NUMBERS.md),
-and so have the [scenes on the road](ROADS.md) and the [announced attacks](ANNOUNCED.md) of monsters with what combat templates do about them.
+and so have the [scenes on the road](ROADS.md), the [announced attacks](ANNOUNCED.md) of monsters with what combat templates do about them,
+and the [bonuses that gear gets with its rarity](GEAR.md).
 Another page describes [five repairs](REPAIRS.md) that all servers of a world should have, and one more the
 [raids for one player](COMPANIONS.md).
 

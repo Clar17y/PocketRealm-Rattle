@@ -78,7 +78,7 @@ fn companions(tx: &mut Tx<'_>) -> Work<Vec<Companion>> {
                 magical: u32::from(kind == "magic"), crit_chance: MaybeNan::new(crit_chance), crit_damage: MaybeNan::new(crit_damage),
             },
             stamina, mana, energy: MaybeNan::new(f64::from(energy)), magic: MaybeNan::new(f64::from(magic)),
-            taunts: false, double: 0, splash: 0,
+            taunts: false, double: MaybeNan::new(0.0), splash: 0,
         };
         let slots = actions.iter().map(|action| {
             let known = match action { Json::Text(id) => rotations::lookup(id), _ => rotations::COUNT };
@@ -247,7 +247,7 @@ impl Rounds {
         if whole(row, 1)? < least {
             return Ok(self.fail(400, "LEVEL_TOO_LOW", &format!("Character level {least} required for this raid")));
         }
-        if onlinepools::hp(tx, &self.player)?.ok_or(Fault::BadRow)?.recovering {
+        if onlinepools::hp(tx, &self.player, &numbers)?.ok_or(Fault::BadRow)?.recovering {
             return Ok(self.fail(400, "IS_RECOVERING", "Cannot start a raid while recovering"));
         }
         let past = history(tx, &self.player)?;
@@ -290,15 +290,16 @@ impl Rounds {
     }
 
     /// The player with the gear, the template and the potions of this moment, and the companions with their current numbers.
-    fn solo_party(&self, tx: &mut Tx<'_>, standing: &[&Json], target: u32, ally: Option<&str>) -> Work<Party> {
+    fn solo_party(&self, tx: &mut Tx<'_>, standing: &[&Json], target: u32, ally: Option<&str>, numbers: &onlinenumbers::Numbers)
+        -> Work<Party>
+    {
         let mut hired = companions(tx)?;
-        let numbers = onlinenumbers::read(tx)?;
         let announces = onlinefighters::has_parts(tx)?;
         let mut party = Party { names: Vec::new(), fighters: Vec::new(), bags: Vec::new() };
         for member in standing {
             let id = text(member, "playerId")?;
             let (fighter, slots, wits, stock, bag) = if id == self.player {
-                let (fighter, template, potions) = raid_stats::fresh(tx, id, &numbers)?;
+                let (fighter, template, potions) = raid_stats::fresh(tx, id, numbers)?;
                 let (stock, bag) = raid_party::supplies(potions)?;
                 (fighter, combat::slots(&template.slots), template.wits(), stock, bag)
             } else {
@@ -307,7 +308,7 @@ impl Rounds {
                 // A companion never reacts. But it fights under the same rules.
                 (companion.fighter, companion.slots, announces.then(onlineplans::simple), [0; 17], Vec::new())
             };
-            let pool = |key| MaybeNan::new(f64::from(number(member, key).min(1_000)));
+            let pool = |key| MaybeNan::new(f64::from(number(member, key).min(100_000)));
             let threat = match member.get("threatValue") { Some(Json::Number(n)) => (*n * 2.0) as i64, _ => 0 };
             party.names.push((id.into(), text(member, "username")?.into()));
             party.bags.push(bag);
@@ -335,9 +336,10 @@ impl Rounds {
         let mut foes = raid_party::enemies(&room, theme)?;
         let target = foes.iter().map(|f| f.id).find(|&id| orders.target.as_ref() == Some(&raid_log::mob_id(raid.room, id)));
         let standing: Vec<_> = raid.party.iter().filter(|m| stands(m)).collect();
-        let mut party = self.solo_party(tx, &standing, target.unwrap_or(NOBODY), orders.ally.as_deref())?;
+        let numbers = onlinenumbers::read(tx)?;
+        let mut party = self.solo_party(tx, &standing, target.unwrap_or(NOBODY), orders.ally.as_deref(), &numbers)?;
         let callable = raid_party::callable(tx, &self.player, theme, &foes)?;
-        let area = raid_party::area(&room, theme, &callable)?;
+        let area = raid_party::area(&room, theme, &callable, numbers.rules().glancing)?;
         let most = if orders.at_once { PATIENCE.saturating_sub(raid.round) } else { 1 };
         let mut called = Vec::new();
         // Nobody fights if only companions stand whose rows have gone.

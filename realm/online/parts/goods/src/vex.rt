@@ -54,11 +54,12 @@ struct NamedTemplate {
     id: String,
     name: String,
     max_durability: i32,
+    base_stats: String,
 }
 
 fn find_template_by_name(tx: &mut Tx<'_>, name: &str, season_id: Option<&str>) -> Work<Result<NamedTemplate, Refusal>> {
     let rows = tx.ask(
-        "SELECT id, name, max_durability FROM public.item_templates
+        "SELECT id, name, max_durability, base_stats::text FROM public.item_templates
          WHERE name=$1::text AND (season_id=$2::text OR season_id IS NULL)
          ORDER BY season_id IS NULL, CASE WHEN season_id IS NULL THEN id END, ctid LIMIT 1",
         &[&name, &season_id],
@@ -68,6 +69,7 @@ fn find_template_by_name(tx: &mut Tx<'_>, name: &str, season_id: Option<&str>) -
             id: rowbase::text(row, 0)?.ok_or(Fault::BadRow)?,
             name: rowbase::text(row, 1)?.ok_or(Fault::BadRow)?,
             max_durability: rowbase::int(row, 2)?.ok_or(Fault::BadRow)?,
+            base_stats: rowbase::text(row, 3)?.ok_or(Fault::BadRow)?,
         }));
     }
     Ok(Err(api::refusal(500, "CONFIG_ERROR", &format!("Item template not found for Vex exchange: {name}"))))
@@ -85,6 +87,20 @@ fn to_numeric_stats(raw: Option<&str>) -> Work<Json> {
         }
     }
     Ok(Json::Object(out))
+}
+
+/// What an item gives, such as "Accuracy +10, Armor +4".
+pub(super) fn worth(raw: &str) -> Work<String> {
+    let stats = to_numeric_stats(Some(raw))?;
+    let mut parts = Vec::new();
+    for (key, name) in [("attack", "Attack"), ("rangedPower", "Ranged Power"), ("magicPower", "Magic Power"),
+        ("accuracy", "Accuracy"), ("armor", "Armor"), ("magicDefence", "Magic Defence"), ("health", "Health"),
+        ("dodge", "Dodge"), ("luck", "Luck")]
+    {
+        let Some(Json::Number(n)) = stats.get(key) else { continue };
+        if *n > 0.0 { parts.push(format!("{name} +{}", *n as i64)); }
+    }
+    Ok(parts.join(", "))
 }
 
 fn merge_stats(raw: Option<&str>, bonuses: &[(&str, f64)]) -> Work<Json> {
@@ -202,14 +218,20 @@ impl Goods {
                 4 => Some("No eligible target item without this augment".to_string()),
                 _ => return Err(Fault::BadRow),
             };
-            let details_json = ex.details.iter().filter(|s| !s.is_empty()).map(|s| Json::from(*s)).collect();
+            let mut details: Vec<Json> = ex.details.iter().filter(|s| !s.is_empty()).map(|s| Json::from(*s)).collect();
+            if matches!(effect, Effect::Create | Effect::Transform) {
+                // The database says what the shield gives. The program only knows the numbers of the original.
+                if let Ok(shield) = find_template_by_name(tx, ex.name, season_id.as_deref())? {
+                    if let Some(first) = details.first_mut() { *first = Json::from(worth(&shield.base_stats)?); }
+                }
+            }
             exchanges_json.push(object! {
                 "key": ex.key,
                 "name": ex.name,
                 "description": ex.description,
                 "preview": object! {
                     "summary": ex.summary,
-                    "details": Json::List(details_json),
+                    "details": Json::List(details),
                 },
                 "category": ex.category,
                 "goldCost": f64::from(cost),

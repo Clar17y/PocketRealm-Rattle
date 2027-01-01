@@ -156,11 +156,12 @@ class Records(unittest.TestCase):
 
     def test_the_table_keeps_a_remark_on_its_own_step(self):
         locked = [row.split(" | ") for row in check.table(expected()).splitlines() if "The original ran out of retries." in row]
-        self.assertEqual(len(locked), 4)
+        self.assertEqual(len(locked), 5)
         alone = {steps: reason for _, steps, reason in locked if "," not in steps}
         self.assertIn("names what the defender wears.", alone["`pvp-challenge-a-vs-b-retry-2`"])
         self.assertIn("in reversed deletion order in this run.", alone["`crafting-forge-upgrade-no-turns-retry-3`"])
         self.assertIn("names the monster without its role.", alone["`travel-wild-travel`"])
+        self.assertIn("The bonus follows the rule in GEAR.md.", alone["`crafting-forge-reroll-no-turns-retry-3`"])
 
     def test_the_counts_of_the_earlier_run_name_what_came_out_in_the_other_order(self):
         suites = {"casino": dict(fields=16, changed=1, other_order=["simultaneous bets", "stored bets"]),
@@ -562,6 +563,8 @@ class Records(unittest.TestCase):
             "unseen_plan": "AssertionError(('another template', [(False, False), (False, False), (False, False), (False, False)]))",
             "early_plan": "AssertionError(('another template', [(True, True), (True, True), (True, True), (True, True)]))",
             "fixed_floor": "AssertionError(('the next floor', {'floor': 1, 'mobFamilyName': 'Rats', 'turnCost': 100}))",
+            "fixed_run": "AssertionError(('the table', [170, 103, 53]))",
+            "bare_hero": "AssertionError(('start', None, 500, 'INTERNAL_ERROR'))",
             "endless_potions": "AssertionError(('bottles', 1))",
             "drunk_twice": "AssertionError({'outcome': 'ongoing', 'stateUpdates': {'inventoryUsedSlots': 0, 'inventoryRemoved': ['bottles']}})",
             "whole_flight": "AssertionError(('fighting', {'payout': {'loot': [{'itemTemplateId': 'tail', 'quantity': 9}], 'pendingLootSessionId': None}}))",
@@ -657,7 +660,8 @@ class Records(unittest.TestCase):
             "silent_scene": "AssertionError('left out in silence')",
             "plain_gear": "AssertionError(('uncommon', None, False))",
             "epic_rolls": "AssertionError(('common', (('health', 9), ('luck', 3)), False))",
-            "no_slot": "AssertionError('not from these dice after the wait')",
+            "level_one": "AssertionError('not from these dice')",
+            "twice_rolled": "AssertionError('not from these dice after the wait')",
             "last_recipe": "AssertionError('not from these dice')",
             "first_recipe": "AssertionError('not from these dice')",
             "bare_waiting": "AssertionError(('rare', None, True))",
@@ -677,6 +681,28 @@ class Records(unittest.TestCase):
             "high_threshold": "AssertionError(('no reaction at its threshold', [{'entryType': 'attack', 'actionId': 'normal_attack'}]))",
             "deaf_hand": "AssertionError(('the strongest, the chosen one, the weakest', ['0', '0', '1']))",
             "old_hunt": "AssertionError('an enemy that announces nothing')",
+            "open_attributes": "AssertionError('a closed attribute took points')",
+            "hidden_points": "AssertionError(('the names', {'vitality': 0}, {'vitality': 2}))",
+            "fixed_health": "AssertionError(('the recovery', {'currentHp': 75, 'maxHp': 300, 'turnsSpent': 10}))",
+            "old_rest": "AssertionError(('the health', 240, 20, {'currentHp': 28, 'maxHp': 240, 'regenPerSecond': 2}))",
+            "fixed_wells": "AssertionError(('the wells', 5, 0.3, [103, 10.2, 5.3, 1.02], (253, 19.2, 14.3, 1.02)))",
+            "blind_finds": "AssertionError(('the finds', 1.3))",
+            "blind_estimate": "AssertionError(('the estimate', 1.3))",
+            "gear_luck": "AssertionError(('the workshop', 0.51, ['common']))",
+            "gear_gems": "AssertionError(('the rock', 0.49, {'gemsFound': 6, 'critChance': 0.03}))",
+            "gear_crit": "AssertionError(('a fight', 8, 7, 2))",
+            "plain_training": "AssertionError(('training', 18, 0, 0))",
+            "plain_room": "AssertionError(('a room', 9, 0, 9))",
+            "one_sided": "AssertionError(('a friend', 69, 37, 106))",
+            "plain_duel": "AssertionError(('Discord', 163, 0, 5))",
+            "sure_room": "AssertionError(('the numbers of its start', [58, 53, 48, 61], [], 16))",
+            "dry_signup": "AssertionError(('sign-up', [[340, 199, 110]]))",
+            "old_helpers": "AssertionError(('the helpers', [[200, 130, 80]]))",
+            "plain_raid": "AssertionError(('the first room', 0.05, 3, 0, 3))",
+            "sure_raid": "AssertionError(('the spray', 0.5, 40, {(False, 40)}))",
+            "plain_boss": "AssertionError(('second hits', [(139, 110, 6, 0, 12)], [(139, 110, 6, 0, 12)]))",
+            "calm_boss": "AssertionError(('its strength', [(139, 110, 6, 0, 12)], [(139, 110, 6, 0, 117)]))",
+            "sure_boss": "AssertionError('no blow missed')",
             "left_behind": "AssertionError('what waited for the database is lost')",
             "surplus_auth": "AssertionError('a surplus OK granted a lock')",
             "late_join": "AssertionError('still listening during stop')",
@@ -1079,14 +1105,15 @@ class Records(unittest.TestCase):
                     check.validate(entries, self.base, "test")
         equal = sum(replay[name]["steps"] - replay[name]["changed"] for name in self.base["suites"])
         self.assertIn(f"In the replay {equal} steps match completely.", report)
-        # A later version lacks only the gear of the opponent, in three duels.
+        # Two later versions lack only the gear of the opponent, in seven duels.
         later = self.base["later"]
         self.assertEqual({name: replay[name]["changed"] for name in later},
-                         {"later-announced": 0, "later-companions": 0, "later-costs": 3, "later-dungeon": 0, "later-raid-sets": 0, "later-scenes": 0})
+                         {"later-announced": 0, "later-attributes": 4, "later-bonuses": 0, "later-companions": 0, "later-costs": 3,
+                          "later-dungeon": 0, "later-dungeon-attributes": 0, "later-raid-sets": 0, "later-scenes": 0})
         steps_of_later = sum(case["steps"] for case in later.values())
-        self.assertIn(f"Of their {steps_of_later} steps {steps_of_later - 3} match completely", report)
-        self.assertIn("The other 3 are duels", report)
-        self.assertIn("steps, and 3 more for the [later version](#shared-numbers)", report)
+        self.assertIn(f"Of their {steps_of_later} steps {steps_of_later - 7} match completely", report)
+        self.assertIn("The other 7 are duels", report)
+        self.assertIn("steps, and 7 more for the [later versions](#shared-numbers)", report)
         for name in later:
             more = {key: replay[name][key] + 1 for key in ("fields", "changed")}
             with self.subTest(name=name), patch.dict(replay, {name: replay[name] | more}):

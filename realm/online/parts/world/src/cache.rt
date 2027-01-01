@@ -14,7 +14,7 @@ pub(super) struct Cache {
 }
 
 /// The name of the rarity and its number of bonus rolls.
-fn rarity(draw: f64, luck: f64) -> (&'static str, usize) {
+fn rarity(draw: f64, luck: f64) -> (&'static str, u32) {
     let bonus = luck * 0.005;
     let common = (50.0 - bonus * 100.0).max(5.0);
     let uncommon = common + (30.0 + bonus * 30.0);
@@ -52,10 +52,11 @@ fn cut_gems(tx: &mut Tx<'_>, names: &Vec<String>) -> Work<Vec<(String, String)>>
 
 // The original names no order. PostgreSQL answered it family by family in our tests, so with this order the same draw means the same item.
 fn recipes(tx: &mut Tx<'_>, zone: &str, family: Option<&str>) -> Work<Rows> {
-    tx.ask("SELECT t.id,t.name,t.item_type,t.max_durability,t.slot,t.base_stats::text FROM crafting_recipes r
+    let sql = format!("SELECT {} FROM crafting_recipes r
         JOIN item_templates t ON t.id=r.result_template_id JOIN mob_families f ON f.id=r.mob_family_id WHERE r.soulbound AND
         (f.id=$1::text OR ($1::text IS NULL AND f.id IN
-          (SELECT mob_family_id FROM zone_mob_families WHERE zone_id=$2::text))) ORDER BY f.ctid,r.ctid", &[&family, &zone])
+          (SELECT mob_family_id FROM zone_mob_families WHERE zone_id=$2::text))) ORDER BY f.ctid,r.ctid", onlinebag::TEMPLATE_COLS);
+    tx.ask(&sql, &[&family, &zone])
 }
 
 /// Template and ID of everything in the bag.
@@ -78,24 +79,20 @@ impl Pack<'_> {
         let recipes = recipes(tx, zone, family)?;
         if recipes.is_empty() { return Ok(None); }
         let row = recipes.get((tx.rng.unit() * recipes.len() as f64) as usize).ok_or(Fault::BadRow)?;
-        let id = string(row, 0)?;
-        let name = string(row, 1)?;
+        let t = onlinebag::read_template(row, 0)?;
         let (quality, picks) = rarity(tx.rng.unit(), luck);
-        let kind = string(row, 2)?;
-        let (wear, bonus_stats) = if matches!(kind.as_str(), "weapon" | "armor") {
+        let (wear, bonus_stats) = if matches!(t.item_type.as_str(), "weapon" | "armor") {
             // The pinned original forgets the bonuses. REPAIRS.md
-            let slot = rowbase::text(row, 4)?;
-            let bonus = onlinefighters::bonus(&mut tx.rng, kind == "weapon", slot.as_deref(), &string(row, 5)?, picks)?;
-            (rowbase::int(row, 3)?.map(f64::from), bonus)
+            (Some(f64::from(t.max_durability)), onlinebag::bonus(&mut tx.rng, &t, picks, &Json::Null)?)
         } else { (None, None) };
-        let item = Pending { template_id: id.clone(), template_name: name.clone(), rarity: quality.into(), quantity: 1,
+        let item = Pending { template_id: t.id.clone(), template_name: t.name.clone(), rarity: quality.into(), quantity: 1,
             bonus_stats, current_durability: wear, max_durability: wear };
         if self.slots > 0 {
             self.granted.new_item_ids.push(self.haul.keep(self.player, &item)?);
             self.slots = self.slots.saturating_sub(1);
         } else { self.overflow.push(item); }
-        let summary = object! { "itemTemplateId": id, "name": name.as_str(), "rarity": quality };
-        Ok(Some((name, quality.into(), summary)))
+        let summary = object! { "itemTemplateId": t.id, "name": t.name.as_str(), "rarity": quality };
+        Ok(Some((t.name, quality.into(), summary)))
     }
 
     fn materials(&mut self, rng: &mut Draw, gems: &[(String, String)], premium: bool) -> Work<Vec<(String, String, u32)>> {

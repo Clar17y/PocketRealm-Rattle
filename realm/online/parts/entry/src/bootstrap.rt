@@ -25,10 +25,10 @@ fn energy(pool: onlinepools::Pool) -> Json {
         "regenPerSecond": pool.regen_per_second, "restHealPerTurn": pool.rest_heal_per_turn }
 }
 
-fn pools(tx: &mut Tx<'_>, id: &str) -> Work<(Json, Json)> {
+fn pools(tx: &mut Tx<'_>, id: &str, numbers: &onlinenumbers::Numbers) -> Work<(Json, Json)> {
     let player = onlinepools::load(tx, id)?.ok_or(Fault::BadRow)?;
-    let h = onlinepools::hp_from(tx, &player)?;
-    let r = onlinepools::resources_from(tx, &player, None)?;
+    let h = onlinepools::hp_from(tx, &player, numbers)?;
+    let r = onlinepools::resources_from(tx, &player, None, numbers)?;
     let hp = object! { "currentHp": h.current, "maxHp": h.max, "regenPerSecond": h.regen_per_second,
         "lastHpRegenAt": iso_ms(h.last)?, "isRecovering": h.recovering, "recoveryCost": h.recovery_cost.map(f64::from) };
     let resources = object! { "stamina": energy(r.stamina), "mana": energy(r.mana),
@@ -40,7 +40,8 @@ impl Request {
     pub(super) fn bootstrap(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let id = self.player()?;
         let now = tx.now;
-        let Some(player) = profile::profile(tx, id)? else { return Ok(self.error(refusal(404, "NOT_FOUND", "Player not found"))) };
+        let numbers = onlinenumbers::read(tx)?;
+        let Some(player) = profile::profile(tx, id, &numbers.rules())? else { return Ok(self.error(refusal(404, "NOT_FOUND", "Player not found"))) };
         onlinegear::ensure_slots(tx, id)?;
         let points = onlinegrowth::skill_points(tx, id)?;
         let Some((map, current)) = zones::map(tx, id)? else {
@@ -61,7 +62,7 @@ impl Request {
         let templates = catalogue::templates(tx)?;
         let (inventory, equipment) = catalogue::inventory(tx, id, &templates)?;
         let crafting = catalogue::crafting(tx, id, &current, &templates)?;
-        let (hp, resources) = pools(tx, id)?;
+        let (hp, resources) = pools(tx, id, &numbers)?;
         let (guild, cooldowns) = guild::read(tx, id)?;
         let events = zone_events(tx, id, current.as_deref())?;
         let combat = object! { "templates": onlinefighters::templates(tx, id, None)? };

@@ -1,0 +1,32 @@
+
+impl Hero {
+    /// What the later attributes of the character give, and what a dodge leaves of a blow that always hits.
+    pub fn gifted(mut self, edge: onlinestats::Edge, glancing: F) -> Hero {
+        self.stamina = self.stamina.saturating_add(edge.pool);
+        self.mana = self.mana.saturating_add(edge.pool);
+        self.energy = self.energy + edge.regen;
+        self.magic = self.magic + edge.regen;
+        self.double = edge.double;
+        self.glancing = glancing;
+        self
+    }
+}
+
+/// A hit can land once more on an enemy that still stands. The second one has its own damage and its own chance of a
+/// critical hit against the same armour. It needs no roll, costs nothing and leaves no effect. Its aim has no word.
+fn twice(foe: &mut Foe, hero: &Hero, swing: &Swing, first: Strike, seed: u32) -> (Option<Strike>, u32) {
+    if foe.hp == 0 { return (None, seed); }
+    let (lands, word) = onlinestats::again(hero.double, seed);
+    if !lands { return (None, word); }
+    let own = &hero.stats;
+    let damage_word = next(word);
+    let last = next(damage_word);
+    let sample = draw(last);
+    let raw = roll(own.low, own.high, damage_word);
+    let damage = damage::mitigate_scaled_with_bonuses(
+        scale(raw, swing.rule.power, fp(1)), first.defence, sample, own.crit_chance, own.crit_damage,
+    );
+    foe.hp = foe.hp.saturating_sub(damage);
+    let critical = damage::compute_critical(own.crit_chance, sample) == 1;
+    (Some(Strike { critical, aim: Aim { score: 0, avoid: 0, word: None }, after: foe.hp, raw, damage, ..first }), last)
+}

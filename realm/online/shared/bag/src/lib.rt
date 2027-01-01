@@ -3,10 +3,14 @@
 //! Items and partial state updates. Json values are the original wire objects.
 //! Source locations below are relative to apps/api/src/services.
 
+mod bonus;
 mod rules;
+
+pub use bonus::{add_stats, bonus};
 
 use json::{Json, object};
 use onlineparts::encode;
+use onlinenumbers::Numbers;
 use onlinepools::Levels;
 use onlineturns::iso_ms as date;
 use onlineworks::{Fault, Tx, Work};
@@ -46,6 +50,11 @@ pub const JOINED_ITEM_COLS: &str = "\
     t.id,t.name,t.season_id,t.item_type,t.weight_class,t.set_id,t.slot,t.tier,\
     t.base_stats::text,t.required_skill,t.required_level,t.max_durability,t.stackable,\
     t.consumable_effect::text,t.sell_price,t.flavor_text";
+
+/// What `read_template` reads.
+pub const TEMPLATE_COLS: &str = "\
+    t.id,t.name,t.season_id,t.item_type,t.weight_class,t.set_id,t.slot,t.tier,t.base_stats::text,t.required_skill,\
+    t.required_level,t.max_durability,t.stackable,t.consumable_effect::text,t.sell_price,t.flavor_text";
 
 pub fn read_joined(row: &rowbase::Row, offset: usize) -> Work<(Item, ItemTemplate)> {
     let item = Item {
@@ -670,6 +679,14 @@ pub fn updates_ahead(tx: &mut Tx<'_>, player: &str, fields: &[Field]) {
 /// stateUpdateHelpers.ts:372 (154,178,204,218,302) Only requested fields.
 pub fn updates(tx: &mut Tx<'_>, player: &str, fields: &[Field]) -> Work<Json> {
     updates_ahead(tx, player, fields);
+    let counts = fields.iter().any(|f| matches!(f, Field::Hp | Field::Resources));
+    let numbers = if counts { onlinenumbers::read(tx)? } else { Numbers::default() };
+    updates_at(tx, player, fields, &numbers)
+}
+
+/// The same for an action that has read the shared numbers.
+pub fn updates_at(tx: &mut Tx<'_>, player: &str, fields: &[Field], numbers: &Numbers) -> Work<Json> {
+    updates_ahead(tx, player, fields);
     let has = |f: Field| fields.contains(&f);
     let mut result = Json::Object(Vec::new());
     let mut preloaded_levels: Option<Levels> = None;
@@ -682,7 +699,7 @@ pub fn updates(tx: &mut Tx<'_>, player: &str, fields: &[Field]) -> Work<Json> {
     if has(Field::Hp) || has(Field::Resources) || has(Field::CharacterProgression) || has(Field::Gold) {
         let p = onlinepools::load(tx, player)?.ok_or(Fault::BadRow)?;
         if has(Field::Hp) {
-            let h = onlinepools::hp_from(tx, &p)?;
+            let h = onlinepools::hp_from(tx, &p, numbers)?;
             set_field(&mut result, "hp", object! {
                 "currentHp": h.current,
                 "maxHp": h.max,
@@ -693,7 +710,7 @@ pub fn updates(tx: &mut Tx<'_>, player: &str, fields: &[Field]) -> Work<Json> {
             })?;
         }
         if has(Field::Resources) {
-            let r = onlinepools::resources_from(tx, &p, preloaded_levels)?;
+            let r = onlinepools::resources_from(tx, &p, preloaded_levels, numbers)?;
             set_field(&mut result, "resources", object! {
                 "stamina": object! {
                     "current": r.stamina.current,

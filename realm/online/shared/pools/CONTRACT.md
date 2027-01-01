@@ -4,6 +4,9 @@ Call with the same transaction as the action. Reads do not write projections bac
 its own clock. Negative ages count as zero. The rules see at most 31,536,000,999 milliseconds and
 at most the derived cap for the stored amount. The projection specification states this minimum.
 
+The caller passes the [shared numbers](../numbers/CONTRACT.md) of its action, because level and attributes make the maxima and
+the rates as [the table](../../NUMBERS.md#what-attributes-give) says. With the original's numbers all of it is as in the original.
+
 Use vitality up to 160 and integral equipment health up to 65,535, including rerolled awards
 above the usual 137. Larger bonuses fail the load with 500. Combat keeps its separate equipment limit.
 Combat skills range from 1 through 100.
@@ -17,7 +20,8 @@ Knockout sets HP to zero and saves the current maximum as the cost. HP does not 
 recovery. Paying that cost tax-free restores a quarter of the current maximum, rounded down.
 
 Resting all pools rejects recovery and charges for the longest heal. It reports fractional
-healing but saves only whole HP.
+healing but saves only whole HP. While a turn of rest heals a share of the maximum, HP comes back in whole points,
+also in the reply, and costs no more turns than these points need.
 Single-pool rest updates just the selected pool and clock. A read of a full pool cannot by itself
 spend turns. Domain refusals precede writes. The returned bank and pool snapshots use the same
 rows as the debit. The guild's rate is read once. The result carries the assessed tax, and the caller

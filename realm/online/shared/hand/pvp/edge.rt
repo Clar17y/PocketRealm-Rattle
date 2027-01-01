@@ -1,0 +1,35 @@
+
+/// As [`fighter`], with what the later attributes add.
+pub fn gifted(l: &Loadout, edge: onlinestats::Edge) -> Result<Fighter, &'static str> {
+    let mut f = fighter(l)?;
+    f.stamina = f.stamina.saturating_add(edge.pool);
+    f.mana = f.mana.saturating_add(edge.pool);
+    f.energy = f.energy + edge.regen;
+    f.magic = f.magic + edge.regen;
+    f.hero.speed = f.hero.speed.saturating_add(edge.speed);
+    f.double = edge.double;
+    Ok(f)
+}
+
+/// A hit can land once more on an opponent who still stands. The second one has its own damage and its own chance of a
+/// critical hit against the same armour. It needs no roll, costs nothing and leaves no effect.
+fn twice(state: &mut State, f: &Fighter, leech: u32, attack: Attack, first: Event) {
+    let me = at(first.defender);
+    let foe = at(!first.defender);
+    if state.hp[foe] == 0 { return; }
+    let (lands, word) = onlinestats::again(f.double, state.seed);
+    state.seed = word;
+    if !lands { return; }
+    let blow = land(attack, 0, fp(0), word);
+    state.seed = blow.last;
+    state.hp[foe] = state.hp[foe].saturating_sub(blow.damage);
+    state.hits[me] = state.hits[me].saturating_add(1);
+    state.damage[me] = state.damage[me].saturating_add(blow.damage);
+    let healed = heal(state, me, f.hp, blow.damage.saturating_mul(leech) / 100);
+    let critical = blow.critical == 1;
+    let mut check = None;
+    if let Some(c) = first.check {
+        check = Some(c.landed(blow.raw, critical, f.hero.crit_damage, c.magic, c.defence, attack.5));
+    }
+    note(state, Event { kind: Kind::Again, check, raw: blow.raw, damage: blow.damage, critical, healed, applied: None, ..first });
+}

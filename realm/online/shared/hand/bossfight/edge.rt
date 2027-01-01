@@ -1,0 +1,45 @@
+
+/// The most health, stamina or mana that a round accepts.
+pub const MOST: u32 = 100_000;
+/// The first move that always hits.
+const WEAKEN: u32 = 3;
+
+/// How a boss hits: its damage, whether somebody can dodge it, and what a dodge leaves of a blow that always hits.
+#[derive(Clone, Copy)]
+pub struct Fury {
+    pub low: u32,
+    pub high: u32,
+    pub misses: bool,
+    pub glancing: MaybeNan<f64>,
+}
+
+impl Fighter {
+    /// What the later attributes of the character give.
+    pub fn gifted(mut self, edge: onlinestats::Edge) -> Fighter {
+        self.stamina = self.stamina.saturating_add(edge.pool);
+        self.mana = self.mana.saturating_add(edge.pool);
+        self.energy = self.energy + edge.regen;
+        self.magic = self.magic + edge.regen;
+        self.double = edge.double;
+        self
+    }
+}
+
+/// A hit can land once more, also on a boss that it has just felled. The second one has its own damage and its own chance
+/// of a critical hit. It needs no roll, and both count as one attack.
+fn twice(chance: F, a: Attack, first: (u32, u32, u32)) -> (u32, u32, u32) {
+    let (hit, critical, seed) = first;
+    if hit == 0 { return first; }
+    let (lands, word) = onlinestats::again(chance, seed);
+    if !lands { return (hit, critical, word); }
+    let (more, other, last) = land(a, word);
+    (hit.saturating_add(more), critical.max(other), last)
+}
+
+/// Whether somebody gets out of the way, and the last word drawn. Nobody draws one for a boss that never misses.
+fn evaded(fury: Fury, accuracy: u32, avoid: u32, seed: u32) -> (bool, u32) {
+    if !fury.misses { return (false, seed); }
+    let word = next(seed);
+    let chance = curves::chance(3, power::key_bits(fp(accuracy)), power::key_bits(fp(avoid))).value;
+    (!(draw(word) < chance), word)
+}

@@ -6,12 +6,6 @@ mod worn;
 
 pub use worn::Bonuses;
 
-use core::num::MaybeNan;
-use core::num::casts::FloatCast;
-use wilds::{draw, next};
-
-type F = MaybeNan<f64>;
-
 /// So many percent of a number, rounded down, and never more than the number.
 #[total]
 pub fn part(whole: u32, percent: u32) -> u32
@@ -19,16 +13,4 @@ pub fn part(whole: u32, percent: u32) -> u32
     ensures bound { result ≤ whole }
 {
     (whole as u64 * percent as u64 / 100).min(whole as u64) as u32
-}
-
-/// Whether a hit lands a second time, and the last word drawn. At 0 percent nobody draws a word.
-#[total]
-pub fn again(percent: u32, seed: u32) -> (bool, u32)
-    ensures exact { result ≡ specs.again percent seed }
-{
-    if percent == 0 { return (false, seed); }
-    let word = next(seed);
-    let share: F = FloatCast::cast(percent);
-    let hundred: F = FloatCast::cast(100u32);
-    (draw(word) < share / hundred, word)
 }

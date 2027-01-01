@@ -13,6 +13,7 @@ from pathlib import Path
 import time
 
 from announced import COUNTER, save, steps, tables, when
+from attributes import DOUBLE, GROWTH, HEALTH, WELLS
 from awards import NEXT_DAY, WEEK_END, WEEK_START
 from battle import NOW
 from check import dice, held, ids, player, put, put_many, run_tests, seeded, server, sql, standstill, token, turns, waits
@@ -282,6 +283,37 @@ def prices(program):
             before, spent = turns(A), ok(s, step)["turns"]["spent"]
             assert spent == before - turns(A) == price * (number + 1), (step, price, spent)
             change(FIGHT, 70)
+
+
+def strengths(program):
+    """The numbers for attributes count here too. A fight by hand keeps what they gave at its start, and the way between two floors
+    follows the table."""
+    cellar()
+    sql(f"""UPDATE players SET attributes='{{"vitality":20,"spirit":20,"speed":20}}' WHERE id='{A}'""")
+    most = lambda answer: [answer["run"]["player"][name] for name in ("maxHp", "maxStamina", "maxMana")]
+    blows = lambda answer: [attack["actionLabel"] for one in answer["rounds"] for attack in one["log"]["phases"]["playerAttacks"]]
+    with table(), dungeon(), server(standstill(program)) as s:
+        for number in (1, 2):
+            floor(number, "tough")
+        health, *wells = most(ok(s, "enter"))
+        assert health == 200, health
+        for key, value in (HEALTH, 3), (GROWTH, 10), (WELLS, 5), (DOUBLE, 0.05):
+            change(key, value)
+        better = [170, *(well + 100 for well in wells)]
+        assert most(ok(s)) == better, ("the table", most(ok(s)))
+        ok(s, "leave")
+        assert ok(s, "enter")["run"]["player"]["stamina"] == better[1]
+        ok(s, "start")
+        # Each hit lands twice. Now Speed and Spirit are worth nothing again.
+        change(DOUBLE, 0)
+        change(WELLS, 0)
+        struck = ok(s, "round", {"action": "light_attack"})
+        assert (blows(struck), most(struck)) == (["Light Attack", "Light Attack (double hit)"], better), ("a fight that has begun", blows(struck), most(struck))
+        rest = ok(s, "fight")
+        assert rest["outcome"] == "cleared" and "Light Attack (double hit)" in blows(rest) and most(rest) == [170, *wells], (blows(rest), most(rest))
+        ok(s, "bonus", {"bonusId": "keen_edge"})
+        fresh = blows(ok(s, "fight"))
+        assert set(fresh) == {"Light Attack"}, ("a new fight", fresh)
 
 
 def potions(program):
@@ -602,7 +634,7 @@ def absent(program):
             assert ok(s, "enter")["run"]["state"] == "ready", "the tables came later"
 
 
-TESTS = descends, by_hand, announces, prices, potions, leaves, flees, full, defeats, twice, elsewhere, floors, refused, earns, ranking, seasons, absent
+TESTS = descends, by_hand, announces, prices, strengths, potions, leaves, flees, full, defeats, twice, elsewhere, floors, refused, earns, ranking, seasons, absent
 
 
 if __name__ == "__main__":

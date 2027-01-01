@@ -5,8 +5,8 @@ const IRON = { main_hand: 'Iron Longsword', head: 'Iron Helm', chest: 'Iron Brea
   boots: 'Iron Boots' }
 const LEATHER = { main_hand: 'Willow Warbow', head: 'Warg Hide Cap', chest: 'Warg Hide Coat', gloves: 'Warg Hide Gloves',
   legs: 'Warg Hide Leggings', boots: 'Warg Hide Boots' }
-const below = (resource, threshold, thenActionId, actionId) => ({ actionId, conditionType: 'resource_below', resource, threshold, thenActionId })
-const when = (conditionType, threshold, actionId) => ({ actionId, conditionType, threshold })
+export const below = (resource, threshold, thenActionId, actionId) => ({ actionId, conditionType: 'resource_below', resource, threshold, thenActionId })
+export const when = (conditionType, threshold, actionId) => ({ actionId, conditionType, threshold })
 const WARD = when('magic_announced', 1, 'ward'), COUNTER = when('physical_announced', 1, 'counter')
 const HEROES = {
   // The plan alone gets far. Its blows strike every monster.
@@ -24,25 +24,25 @@ const HEROES = {
 // 109.2 stamina where ours still has 109.19999999999999. So every number that a fight by hand keeps has to fit: the dice,
 // the stamina and, through the points for evasion, the chances to hit.
 const fits = number => Number(number.toPrecision(16)) === number
-/** The same generator as in `determinism.cjs`. A round by hand needs fewer than twenty numbers. */
-function short(seed) {
-  for (let i = 0, x = seed; i < 20; i++) if (!fits((x = Math.imul(x, 1664525) + 1013904223 >>> 0) / 2 ** 32)) return false
+/** The same generator as in `determinism.cjs`. */
+function short(seed, numbers) {
+  for (let i = 0, x = seed; i < numbers; i++) if (!fits((x = Math.imul(x, 1664525) + 1013904223 >>> 0) / 2 ** 32)) return false
   return true
 }
 
-/** One goes down with a plan until nothing helps any more, one fights by hand, and one is too weak for the first floor. */
-export default async function ({ db, users, call, refuse, now }) {
-  const { a, b, c } = users
-  const { setTurns, setLevel, setRecovering } = stateFixtures(db)
+export const inOrder = parts => parts.map((part, sortOrder) => ({ ...part, sortOrder }))
+
+/** What the visits have in common: their heroes, and requests with dice of their own. A round by hand needs fewer `numbers` than this. */
+export function visitors({ db, users, call, refuse }, numbers = 20) {
+  const { setLevel } = stateFixtures(db)
   const { findTemplate, giveItem } = itemFixtures(db)
-  const inOrder = parts => parts.map((part, sortOrder) => ({ ...part, sortOrder }))
   const plan = (playerId, slots, reactions = []) => db.combatTemplate.create({ data: { playerId, name: 'Dungeon', isActive: true,
     slots: { create: inOrder(slots) }, reactions: { create: inOrder(reactions) } } })
   // Every request has dice of its own.
   let asked = 0
   const dice = () => {
     let seed
-    do seed = Math.imul(++asked, 0x9e3779b1) >>> 0; while (!short(seed))
+    do seed = Math.imul(++asked, 0x9e3779b1) >>> 0; while (!short(seed, numbers))
     return draws(seed.toString(16).padStart(12, '0'))
   }
   const route = step => step ? 'POST /dungeon/' + step : 'GET /dungeon'
@@ -54,13 +54,7 @@ export default async function ({ db, users, call, refuse, now }) {
     return answer
   }
   const no = (status, code, name, who, step, body) => refuse(status, code, name, who, route(step), body, dice())
-  // Between two fights the case can change a run. During one every server keeps the fight in a form of its own.
-  const give = (who, data) => db.dungeonRun.update({ where: { playerId: users[who].id }, data })
-
-  // The server keeps what it reads for ten seconds, and here the clock stands still. So the price of a monster comes first.
-  await db.gameNumber.create({ data: {
-    key: 'COMBAT_CONSTANTS.ENCOUNTER_TURN_COST', value: 45, lowest: 0, highest: 5000, whole: true, note: 'Trial' } })
-  for (const [who, { level, gear, points, skill, learned, moves, reactions }] of Object.entries(HEROES)) {
+  const arrive = async (who, { level, gear, points, skill, learned, moves, reactions }) => {
     const user = users[who], playerId = user.id
     await setLevel(user, level)
     await db.player.update({ where: { id: playerId }, data: {
@@ -76,6 +70,22 @@ export default async function ({ db, users, call, refuse, now }) {
     user.plan = (await plan(playerId, moves, reactions)).id
     await giveItem(playerId, (await findTemplate('Minor Health Potion')).id, { quantity: 5 })
   }
+  return { ok, no, plan, arrive }
+}
+
+/** One goes down with a plan until nothing helps any more, one fights by hand, and one is too weak for the first floor. */
+export default async function (stage) {
+  const { db, users, call, now } = stage, { a, b, c } = users
+  const { setTurns, setRecovering } = stateFixtures(db)
+  const { findTemplate } = itemFixtures(db)
+  const { ok, no, plan, arrive } = visitors(stage)
+  // Between two fights the case can change a run. During one every server keeps the fight in a form of its own.
+  const give = (who, data) => db.dungeonRun.update({ where: { playerId: users[who].id }, data })
+
+  // The server keeps what it reads for ten seconds, and here the clock stands still. So the price of a monster comes first.
+  await db.gameNumber.create({ data: {
+    key: 'COMBAT_CONSTANTS.ENCOUNTER_TURN_COST', value: 45, lowest: 0, highest: 5000, whole: true, note: 'Trial' } })
+  for (const [who, hero] of Object.entries(HEROES)) await arrive(who, hero)
   const tomorrow = new Date(now.getTime() + 86400_000)
   // A task that counts kills, a guild whose members learn faster, and an event that only the world above feels.
   await db.playerQuest.create({ data: { playerId: a.id, questKey: 'kill_mobs', cadence: 'daily', targetValue: 10, rewardAmount: 5,

@@ -43,8 +43,10 @@ Decay keeps slot order. The next enemy, the room preview and the party entering 
 in slot order, and a later version of it like here. A target still names its original slot. After a chest grant the
 locked site is deleted by player and site ID, even if decay changed its occupants.
 Starting manual play resumes a stored room or snapshots its party,
-equipment, guild combat bonuses, pools, supplies and the price of each enemy (`turnCost`). A room that an older version
-has stored names no price and costs the original's 50 turns for each. Both modes use enemy stats from the table.
+equipment, guild combat bonuses, pools, supplies, the price of each enemy (`turnCost`) and what the
+[attributes](../../NUMBERS.md#what-attributes-give) give then (`edge`). A room that an older version
+has stored names no price and costs the original's 50 turns for each. Without `edge` it goes on by the original's rules.
+Both modes use enemy stats from the table.
 With the two tables of the [announced attacks](../../ANNOUNCED.md) the snapshot also draws the move with which each enemy begins (`start`).
 Enemies without it keep the original's moves to the end of their room, and only a mini-boss announces its finishing blow. An older server
 can go on with a room that has `start`, by the original's moves. It answers 500 while an enemy is staggered.
@@ -58,6 +60,8 @@ Only a terminal round charges turns. Automatic play first discards manual state 
 The board serializes a player's rounds. In the original, two ongoing rounds can read the same Redis state.
 The last save then wins. A terminal round deletes the session.
 Both modes use `siteplay`. If enemies survive, only automatic play records fallen enemies.
+A second hit has a line of its own after the first one, without a roll and without a cost. A sure blow that somebody dodges
+has `glanced` beside its roll.
 Each tick of a player's lasting attack names the skill that earned its damage, even on the last tick.
 Enemy poison has no player skill.
 An enemy left without a target after a knockout still names its move according to its damage type.
@@ -129,6 +133,8 @@ alone leaves the reactions.
 A fight keeps what the plan does, without the IDs of its parts. Another plan after the first round counts like a move by hand.
 Otherwise somebody could write a new one before every round and still be paid for a plan. The same one saved again is no
 other one, and a look at the fight keeps nothing. So whoever puts the old plan back before the next round has changed nothing.
+As in a room, it also keeps what the [attributes](../../NUMBERS.md#what-attributes-give) gave at its start. Between two floors the numbers of
+that moment count.
 
 The fight by hand is in `dungeon_runs.fight` with `"server": "rattle"`, and only this form is read here. A fight of another server is
 shown without its rounds, can't go on here (409 `DUNGEON_FIGHT_ELSEWHERE`) and can be left. So it is with a fight of an older

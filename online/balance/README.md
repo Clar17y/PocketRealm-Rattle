@@ -13,6 +13,9 @@ Nobody has to use them. Without them everything stays as faithful as before.
 
 The newest version of PocketRealm has the same values since [its pull request 391](https://github.com/Clar17y/PocketRealm/pull/391). In a database
 with its migrations everything is balanced already. `balanced.sql` refuses there, and `original.sql` brings back the faithful values.
+PocketRealm went on from there. Since [its pull request 413](https://github.com/Clar17y/PocketRealm/pull/413) 92 pieces of gear have yet other
+values, some at another level, and the [numbers for attributes](../../realm/online/NUMBERS.md#what-attributes-give) are not the original's either.
+`original.sql` knows only the rows of this page. After it, 44 of these pieces, all new levels and those numbers keep PocketRealm's values.
 
 ## How to use it
 

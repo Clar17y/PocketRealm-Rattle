@@ -226,6 +226,7 @@ def render(base, records):
               "SHARED_FAULTS": sum(len(plan[k]) for k in ("link.py", "shared_world.py", "beside.py")),
               "REPAIR_FAULTS": len(plan["repairs.py"]), "NUMBER_FAULTS": len(plan["shared_numbers.py"]),
               "COST_FAULTS": len(plan["shared_costs.py"]), "SCENE_FAULTS": len(plan["scenes.py"]),
+              "ATTRIBUTE_FAULTS": len(plan["attributes.py"]), "STAT_PROOFS": sum(name.startswith("shared/stats") for name in plan["proof"]),
               "COMPANION_FAULTS": len(plan["companions.py"]), "TRIP_FAULTS": len(plan["trips.py"]),
               "ANNOUNCED_FAULTS": len(plan["announced.py"]), "DUNGEON_FAULTS": len(plan["dungeon.py"]),
               "PACKET_FAULTS": sum(case in ("packets", "packed", "view") for case in plan["check.py"].values()),

@@ -262,6 +262,8 @@ fn empty(_call: &Call) -> Checked {
 }
 
 const ATTRIBUTES: &[&str] = &["vitality", "strength", "dexterity", "intelligence", "luck", "evasion"];
+/// Attributes that the original does not have. The shared numbers say whether they count, so the part refuses them.
+const LATER: &[&str] = &["spirit", "speed", "perception"];
 
 fn string(value: &Json, key: &str) -> Option<String> {
     match value.get(key) {

@@ -299,7 +299,8 @@ impl Goods {
             _ => return Ok(self.error(400, "NO_EFFECT", "This consumable has no usable effect yet")),
         }
 
-        let Some(hp) = pools::hp(tx, p)? else {
+        let numbers = onlinenumbers::read(tx)?;
+        let Some(hp) = pools::hp(tx, p, &numbers)? else {
             return Ok(self.error(404, "NOT_FOUND", "Player not found"));
         };
         if hp.recovering {
@@ -329,7 +330,7 @@ impl Goods {
             None
         };
 
-        let fields = bag::updates(tx, p, &[bag::Field::Hp, bag::Field::Resources, bag::Field::Buffs])?;
+        let fields = bag::updates_at(tx, p, &[bag::Field::Hp, bag::Field::Resources, bag::Field::Buffs], &numbers)?;
         let totals = bag::material_totals(tx, p)?;
         let mut state_updates = object! {
             "hp": fields.get("hp").cloned().unwrap_or(Json::Null),

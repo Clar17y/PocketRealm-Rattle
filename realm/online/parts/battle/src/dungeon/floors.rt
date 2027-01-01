@@ -139,14 +139,14 @@ pub(super) fn healthy(party: &[Json]) -> Work<Vec<Json>> {
 
 pub(super) fn ranks(party: &[Json]) -> Work<Vec<u32>> { party.iter().map(|m| uint(m, "rank")).collect() }
 
-pub(super) fn cost(tx: &mut Tx<'_>, party: &[Json]) -> Work<u32> {
-    Ok(onlinenumbers::read(tx)?.cost(onlinenumbers::Cost::Fight).saturating_mul(party.len() as u32))
+pub(super) fn cost(party: &[Json], shared: &Numbers) -> u32 {
+    shared.cost(onlinenumbers::Cost::Fight).saturating_mul(party.len() as u32)
 }
 
-pub(super) fn view(tx: &mut Tx<'_>, floor: &Floor, level: u32) -> Work<Json> {
+pub(super) fn view(tx: &mut Tx<'_>, floor: &Floor, level: u32, shared: &Numbers) -> Work<Json> {
     let party = party(tx, floor, level)?;
     Ok(object! { "floor": floor.number, "mobFamilyName": floor.family_name.clone(), "mobs": healthy(&party)?,
-        "turnCost": cost(tx, &party)? })
+        "turnCost": cost(&party, shared) })
 }
 
 #[cfg(test)]

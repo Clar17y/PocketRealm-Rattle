@@ -70,15 +70,15 @@ pub(super) fn end(tx: &mut Tx<'_>, player: &str, run: &Run) -> Work<()> {
 }
 
 /// The player's own maximums, without the bonuses of a run.
-pub(super) fn maximums(tx: &mut Tx<'_>, player: &str) -> Work<Vitals> {
+pub(super) fn maximums(tx: &mut Tx<'_>, player: &str, shared: &Numbers) -> Work<Vitals> {
     let p = onlinepools::load(tx, player)?.ok_or(Fault::BadRow)?;
-    let pools = onlinepools::resources_from(tx, &p, None)?;
-    Ok(Vitals { hp: onlinepools::hp_from(tx, &p)?.max, stamina: pools.stamina.max, mana: pools.mana.max })
+    let pools = onlinepools::resources_from(tx, &p, None, shared)?;
+    Ok(Vitals { hp: onlinepools::hp_from(tx, &p, shared)?.max, stamina: pools.stamina.max, mana: pools.mana.max })
 }
 
 /// A run as the player sees it. `fight` is missing if it goes on at another website, which alone can end it.
-pub(super) fn view(tx: &mut Tx<'_>, player: &str, run: &Run, fight: Option<&Fight>) -> Step<Json> {
-    let most = match fight { Some(fight) => fight.maximums()?, None => maximums(tx, player)? };
+pub(super) fn view(tx: &mut Tx<'_>, player: &str, run: &Run, fight: Option<&Fight>, shared: &Numbers) -> Step<Json> {
+    let most = match fight { Some(fight) => fight.maximums()?, None => maximums(tx, player, shared)? };
     let cap = numbers::max_hp(most.hp, &run.bonuses);
     let choosing = run.state == "choosing";
     let depth = if choosing { run.floor } else { run.floor.saturating_sub(1) };
@@ -89,6 +89,6 @@ pub(super) fn view(tx: &mut Tx<'_>, player: &str, run: &Run, fight: Option<&Figh
         "player": object! { "hp": run.now.hp.min(cap), "maxHp": cap, "stamina": run.now.stamina.min(most.stamina),
             "maxStamina": most.stamina, "mana": run.now.mana.min(most.mana), "maxMana": most.mana },
         "bonuses": names(&run.bonuses), "bonusOffer": names(&offer), "loot": loot::describe(tx, &run.loot)?,
-        "nextFloor": floors::view(tx, &next, run.level)?, "fight": fight.map(|fight| fight.view()).transpose()?
+        "nextFloor": floors::view(tx, &next, run.level, shared)?, "fight": fight.map(|fight| fight.view()).transpose()?
     })
 }

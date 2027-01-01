@@ -40,6 +40,19 @@ fn both_actors_null_pools_and_ticks() {
 }
 
 #[test]
+fn a_second_hit_names_its_action_and_costs_nothing() {
+    let hit = object! { "actor": "combatantA", "combatantAAction": "light_attack", "combatantAStaminaAfter": 50u32, "doubleHit": true };
+    let once = map_log(&[hit]).unwrap();
+    for log in [map_log(&once).unwrap(), once] {
+        let row = log.first().unwrap();
+        assert!(matches!(row.get("actionName"), Some(Json::Text(s)) if s == "Light Attack (double hit)"));
+        assert!(matches!(row.get("staminaAfter"), Some(Json::Number(n)) if *n == 50.0));
+        assert!(matches!(row.get("doubleHit"), Some(Json::Flag(true))));
+        assert!(row.get("staminaCost").is_none() && row.get("manaCost").is_none());
+    }
+}
+
+#[test]
 fn guild_rounding_and_potion_percent() {
     let mut stats = object! { "damageMin": 5u32, "damageMax": 15u32, "defence": 2u32, "magicDefence": 6u32 };
     apply_guild(&mut stats, &onlinetax::Modifiers { combat_damage: 0.1, defense_boost: 0.25, ..Default::default() }).unwrap();

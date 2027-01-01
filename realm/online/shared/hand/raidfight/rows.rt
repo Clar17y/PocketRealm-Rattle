@@ -13,7 +13,7 @@ fn duel(own: Enemy, trial: u32) -> (u32, u32) {
     let mut party = [member(125)];
     party[0].slots = vec![rotations::plain(0)];
     party[0].fighter.stats.accuracy = 20;
-    advance(&Room { theme: 0, hazard: false, calls: calls(0) }, 1, &mut foes, &mut party, seed).unwrap();
+    advance(&Room { theme: 0, hazard: false, calls: calls(0), glancing: fp(1) }, 1, &mut foes, &mut party, seed).unwrap();
     (party[0].hp, foes.first().map_or(0, |f| f.hp))
 }
 

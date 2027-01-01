@@ -138,7 +138,7 @@ mod announced_tests {
                     low: n("damageMin"), high: n("damageMax"), speed: n("speed"), magical: 0,
                     crit_chance: real(stats, "critChance"), crit_damage: real(stats, "critDamage") },
                 stamina, mana, energy: real(&all[0], "staminaRegenPerRound"), magic: real(&all[0], "manaRegenPerRound"),
-                taunts: false, double: 0, splash: 0,
+                taunts: false, double: fp(0), splash: 0,
             },
             slots, wits: Some(Wits { aims: Vec::new(), reactions }), aim: WEAKEST, stock: [0; 17], target: NOBODY, ally: NOBODY,
             hp: n("hp"), stamina: fp(stamina), mana: fp(mana), threat: 0, taunt: 0, turn: 1, active: Vec::new(), dealt: 0, healed: 0,
@@ -152,7 +152,7 @@ mod announced_tests {
         Reaction { slot, aim }
     }
 
-    fn spider() -> Room { Room { theme: 0, hazard: false, calls: [5, 6].map(|kind| enemy(0, kind).unwrap()) } }
+    fn spider() -> Room { Room { theme: 0, hazard: false, calls: [5, 6].map(|kind| enemy(0, kind).unwrap()), glancing: fp(1) } }
 
     /// The last boss of the spiders in the round before it strikes, in its second or third pattern.
     fn queen(phase: u32) -> Foe {

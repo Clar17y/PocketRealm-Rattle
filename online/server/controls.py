@@ -96,9 +96,6 @@ EDITS = {
     "parts/battle": {"seconds.exact": ("1000", "1001")},
     "parts/entry": {"default_lifetime.access": ("900", "901"), "default_lifetime.rotation": ("2_592_000", "900")},
     "parts/goods": {
-        "bounded.offense": ("b.0.min(1_000_000)", "b.0"),
-        "bounded.defense": ("b.3.min(1_000_000)", "b.3"),
-        "bounded.utility": ("b.9.min(1_000_000)", "b.9"),
         "repair_price.exact": ("75", "76"), "repair_price.bounds": ("50u32", "49u32"),
         "decay.bounds": ("kit::decay(limit, word)", "0"),
         "decay.legendary": ("kit::decay(limit, word)", "2"),
@@ -143,10 +140,14 @@ EDITS = {
         "swing.down": (" - one / two)", ")"),
         "swing.most": ("(up.min(k), ", "(up, "),
     },
-    "shared/pools": {"projected.exact": ("{ stored }", "{ 0 }"), "projected.bounded": ("{ cap }", "{ stored }")},
+    "shared/pools": {"projected.exact": ("{ stored }", "{ 0 }"), "projected.bounded": ("{ cap }", "{ stored }"),
+                     "regained.bounded": ("(gain), cap)", "(gain), gain)")},
     "shared/sets": {"part.exact": ("/ 100)", "/ 101)"),
-                    "part.bound": (".min(whole as u64)", ".min(4_294_967_295)"),
-                    "again.exact": ("(false, seed)", "(false, next(seed))")},
+                    "part.bound": (".min(whole as u64)", ".min(4_294_967_295)")},
+    "shared/stats": {"fp.exact": ("cast(n)", "cast(0u32)"),
+                     "again.exact": ("(false, seed)", "(false, word)"),
+                     "glancing.exact": ("max(1)", "max(2)"),
+                     "glancing.least": ("part.max(1)", "part")},
     "turns": {"known.bound": ("31_535_990_000", "31_536_000_000"),
               "known.same": ("{ elapsed }", "{ 0 }"),
               "known.full": ("31_535_990_000", "31_535_980_000"),
@@ -304,7 +305,7 @@ def trial_edits():
              "parts/people/src/friends.rt", "parts/world/src/travel.rt", "parts/world/src/cache.rt", "parts/rounds/src/shop.rt",
              "parts/rounds/src/admin.rt", "parts/rounds/src/layout.rt", "parts/rounds/src/raid_party.rt", "parts/rounds/src/solo.rt",
              "parts/world/src/scenes.rt", "shared/events/src/personal.rt",
-             *helper.REPAIRS, *outside)
+             *helper.REPAIRS, *helper.RULES, *outside)
     for name in dict.fromkeys(paths):
         text = (ONLINE / name).read_text(encoding="utf8")
         changed = helper.change(name, text)
