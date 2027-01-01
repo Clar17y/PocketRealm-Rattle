@@ -130,10 +130,12 @@ fn item(row: &Row) -> Work<Option<&'static str>> {
     let known = if rowbase::flag(row, 4)? == Some(true) {
         (0..artisan::PARTS).filter_map(|i| artisan::part(artisan::part_key(i))).any(|part| part.name == name)
     } else {
-        let required = rowbase::int(row, 2)?.and_then(|level| u32::try_from(level).ok());
+        // The later original moves pieces to other levels and has a name of its own for the second of two crowns.
+        // The game reads the level from the row.
+        let first = if name == "Goblin Hoarder's Crown" { "Goblin King's Crown" } else { name };
+        let level = rowbase::int(row, 2)?.is_some_and(|level| (1..=100).contains(&level));
         let slot = rowbase::text(row, 3)?;
-        (1..=wardrobe::COUNT).filter_map(wardrobe::piece)
-            .any(|p| p.name == name && Some(p.required) == required && slot.as_deref() == Some(p.slot))
+        level && (1..=wardrobe::COUNT).filter_map(wardrobe::piece).any(|p| p.name == first && slot.as_deref() == Some(p.slot))
             || slot.is_some_and(|slot| onlinerounds::sold(name, &slot))
     };
     Ok((!known).then_some("item_templates.name/level/slot"))

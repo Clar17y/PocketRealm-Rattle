@@ -237,7 +237,7 @@ def shop(program):
 
 
 def known(program):
-    """`online check` knows the fifteen items by name and slot."""
+    """`online check` knows the fifteen items by name and slot, and a crown by the name that the later original gives it."""
     def strange():
         return [line.split('"')[1] for line in database_check(program)[1] if line.startswith("item_templates.")]
 
@@ -246,6 +246,8 @@ def known(program):
     sql(Path("raid_shop.sql").read_text())
     unknown = strange()
     assert not unknown, f"{len(unknown)} unknown items"
+    assert sql("""UPDATE item_templates SET name='Goblin Hoarder''s Crown',required_level=15 WHERE id='achievement_goblins_helm' RETURNING 1""") == [["1"]]
+    assert strange() == [], strange()
     sql("UPDATE item_templates SET slot='head' WHERE name='Vanguard Cuirass'")
     assert strange() == ["expedition_vanguard_chest"], strange()
 

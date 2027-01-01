@@ -296,13 +296,15 @@ If the server has no such answer, the website shows its own.
 - The scene [`numbers`](../../online/together/scenarios/numbers.mjs) changes the table and the rows while two servers play, for every pair of the Rattle server and a later original. The [laboratory](../../online/together/README.md) has the results.
 - The scene [`sets`](../../online/together/scenarios/sets.mjs) does the same with the bonuses of the raid sets, and [`costs`](../../online/together/scenarios/costs.mjs)
   with prices, the K-factor and the chances of exploring, also for a room and a boss that have already begun.
-- The later original recorded [a whole raid in raid sets, and everything that costs turns at other prices](../../online/reference/later/README.md). The Rattle
-  server plays both again without a difference.
+- The later original recorded [a whole raid in raid sets, everything that costs turns at other prices, and what the nine attributes
+  give](../../online/reference/later/README.md). The Rattle server plays these games again without a difference.
 - [raid_sets.py](trial/raid_sets.py) fights raids with other percentages, half a set, broken gear and gear that comes off or goes on during a raid.
 - [shared_numbers.py](trial/shared_numbers.py) plays roads, sign-ups, raids and gear on the Rattle server alone: without the table, with each limit, with forbidden and missing values, and with other rows in the middle of a raid.
 - [shared_costs.py](trial/shared_costs.py) tries each price with one turn too few and with some to spare, also the lowest and the highest one. It changes prices between two actions
   and in the middle of a room and a boss, and works out all finds of thirteen trips from their dice.
-- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value of the numbers that they concern: a road has exactly the ambushes of its dice, its chance, the levels and the points stay within their limits, and the price of gathering during an event and the points of a fight follow their rules. The chances of exploring and the number of gathering actions are tested and not proved. Tests also compare the exact chances, levels and points. The parts of a number for the raid sets and the draw for a second hit have [proofs](shared/sets/CONTRACT.md) too.
+- [attributes.py](trial/attributes.py) changes the numbers for attributes between two actions and works out what each of them must give then: for health and rest, stamina and mana,
+  trips, mining and the workshop, in every kind of fight, in a raid and against world bosses.
+- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value of the numbers that they concern: a road has exactly the ambushes of its dice, its chance, the levels and the points stay within their limits, and the price of gathering during an event and the points of a fight follow their rules. The chances of exploring and the number of gathering actions are tested and not proved. Tests also compare the exact chances, levels and points. The parts of a number for the [raid sets](shared/sets/CONTRACT.md), the draw for a second hit and what a [glancing blow](shared/stats/CONTRACT.md) leaves have proofs too. The other rules for attributes are tested.
 
 ## What this does not do
 
