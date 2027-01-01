@@ -335,8 +335,12 @@ impl Rounds {
         let area = raid_party::area(&room, theme, &callable)?;
         let most = if orders.at_once { PATIENCE.saturating_sub(raid.round) } else { 1 };
         let mut called = Vec::new();
-        let report = raidfight::resume(&area, raid.round, most, &mut foes, &mut party.fighters, tx.rng.x, &mut called)
-            .map_err(|_| Fault::BadRow)?;
+        // Nobody fights if only companions stand whose rows have gone.
+        let report = if party.fighters.is_empty() {
+            raidfight::Report { rounds: 0, seed: tx.rng.x, log: Vec::new() }
+        } else {
+            raidfight::resume(&area, raid.round, most, &mut foes, &mut party.fighters, tx.rng.x, &mut called).map_err(|_| Fault::BadRow)?
+        };
         tx.rng.x = report.seed;
         let mut killed = raid_party::update_room(&mut room, theme, &foes, &callable)?;
         // The room has never held whoever came and fell during this order.
@@ -371,7 +375,7 @@ impl Rounds {
         }
 
         let cleared = foes.is_empty();
-        let lost = !cleared && (raid.round >= PATIENCE || !raid.party.iter().any(stands));
+        let lost = !cleared && (raid.round >= PATIENCE || party.fighters.iter().all(|m| m.hp == 0));
         let tokens = if cleared { raid.pay(orders.at_once && untouched)? } else { 0 };
         raid.tokens += tokens;
         if cleared || lost { raid.proceed(cleared)?; }

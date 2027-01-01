@@ -19,7 +19,7 @@ raids are there as soon as the tables are. No server needs a restart, also not w
 2. A start costs the gold of the companions and the turns of a sign-up (`EXPEDITION_CONSTANTS.SIGNUP_TURN_COST`). It needs the level of the first tier, and nobody can start while recovering or during another raid of this kind.
 3. Nobody has to hire anybody, and four different companions are the most.
 4. Everybody begins at full health, stamina and mana.
-5. The fight is the one of a guild raid, with the bonuses of the [raid sets](NUMBERS.md#bonuses-of-a-raid-set). But nothing is kept for a whole room: each order reads the gear, the plan and the potions of the player and the numbers of the companions again. A companion whose row has gone stays behind.
+5. The fight is the one of a guild raid, with the bonuses of the [raid sets](NUMBERS.md#bonuses-of-a-raid-set). But nothing is kept for a whole room: each order reads the gear, the plan and the potions of the player and the numbers of the companions again. A companion whose row has gone stays behind and can't hold a room alone.
 6. An order plays one round or the rest of the room. It can name one enemy for everybody and one member for all heals, and both count for this order only.
 7. An order names the raid, attempt, room and round that the player has seen, and whoever gives up names the raid. If that is not where the player stands by then, the answer is 409 `CONCURRENT_MODIFICATION` and nothing happens. So an order that arrives twice is fought once, and an old page never touches a newer raid.
 8. A room is lost when nobody stands any more, or after 100 rounds. It begins again with its monsters and the whole party at full strength. The third lost room of a raid ends it, and so does giving up.

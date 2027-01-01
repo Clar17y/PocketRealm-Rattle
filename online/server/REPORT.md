@@ -212,7 +212,7 @@ A later version also has raids that one player fights with hired companions, and
 
 [Seven trials](../../realm/online/trial/companions.py) look at what no recording shows: a world without the two new tables, two equal
 orders in the same moment, an order from a page that still shows an older raid, a raid that another server gives up during a round,
-a connection that breaks at `COMMIT`, a companion whose row has gone, and the end of a season. 6 of the runtime faults below belong to them.
+a connection that breaks at `COMMIT`, a companion whose row has gone, and the end of a season. 7 of the runtime faults below belong to them.
 In the laboratory above two servers fight one raid in turns and get the same orders in the same moment.
 
 ### Four repairs
@@ -283,7 +283,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 142 edits to fail at the intended proof clause,
-93 harmless edits to build and 192 runtime faults to be seen (23 by `beside.py`, 14 by `check.py`, 6 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
+93 harmless edits to build and 193 runtime faults to be seen (23 by `beside.py`, 14 by `check.py`, 7 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,

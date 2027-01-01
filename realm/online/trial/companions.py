@@ -31,9 +31,9 @@ def latest():
     return sql("SELECT id FROM companion_raids ORDER BY started_at DESC LIMIT 1")[0][0]
 
 
-def order(mode="round", room=0, raid=None):
-    """For the first round of a room that nobody has lost."""
-    return "/fight", {"id": raid or latest(), "mode": mode, "attempt": 1, "currentRoom": room, "roundNumber": 0}
+def order(mode="round", room=0, raid=None, attempt=1):
+    """For the first round of a room."""
+    return "/fight", {"id": raid or latest(), "mode": mode, "attempt": attempt, "currentRoom": room, "roundNumber": 0}
 
 
 def leave(raid=None):
@@ -192,7 +192,7 @@ def lost(program):
 
 
 def dismissed(program):
-    """A companion whose row has gone stays behind, and the others go on."""
+    """A companion whose row has gone stays behind, and the others go on. Alone they can't hold a room."""
     with hero(program) as (s, who):
         assert ask(s, who, "", START)[0] == 201
         weaken()
@@ -207,6 +207,14 @@ def dismissed(program):
         status, code, _ = refusal(ask(s, who, "", {"themeId": "bandit_camp", "companionIds": ["ragna", "torvin"]}))
         assert (status, code) == (400, "INVALID_COMPANION") and purse(who)[0] == 20000
         assert ask(s, who, "", {"themeId": "bandit_camp", "companionIds": ["ragna"]})[0] == 201 and purse(who)[0] == 17500
+        # Nobody but a companion who has gone stands after the hero falls, and then already before the fight.
+        sql("DELETE FROM companions")
+        for attempt, health, down in (1, 1, "false"), (2, 0, "true"):
+            sql(f"""UPDATE companion_raids SET party=jsonb_set(jsonb_set(party,'{{0,currentHp}}','{health}'),'{{0,isKnockedOut}}','{down}')
+                    WHERE status='in_progress'""")
+            status, body, _ = ask(s, who, *order("room", attempt=attempt))
+            assert status == 200 and body["outcome"] == "lost", ("who has gone holds the room", status, body.get("outcome"))
+            assert raids()[-1][:5] == ["in_progress", attempt + 1, 0, 0, 0] and bool(body["raid"]["roundLogs"]) == bool(health), raids()
 
 
 def season(program):

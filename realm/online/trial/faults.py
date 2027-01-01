@@ -162,6 +162,7 @@ CASES = {
         "any_raid": ("outdated", r"AssertionError\('fought in a newer raid'\)"),
         "open_raid": ("twice", r"AssertionError\(\('open again', 201\)\)"),
         "blind_save": ("overtaken", r"AssertionError\(\('paid for a raid that was over', \(20000, 6\)\)\)"),
+        "ghost_guard": ("dismissed", r"AssertionError\(\('who has gone holds the room', 200, 'undecided'\)\)"),
     },
     "repairs.py": {
         "plain_gear": ("caches", r"AssertionError\(\('(uncommon|rare|epic|legendary)', None, False\)\)"),
@@ -372,6 +373,7 @@ def change(path, text):
         text = either(text, "open_raid", "opens_at(&past, theme, tx.now).is_some()", "false")
         text = either(text, "blind_order", "orders.seen != seen.map(f64::from)", "false")
         text = either(text, "any_raid", "orders.raid != raid.id", "false")
+        text = either(text, "ghost_guard", "party.fighters.iter().all(|m| m.hp == 0)", "!raid.party.iter().any(stands)")
         return either(text, "blind_save", "saved.rows_affected() != Some(1)", "false")
     if path == "parts/rounds/src/raid_party.rt":
         text = either(text, "program_sets", READ, ORIGINAL)

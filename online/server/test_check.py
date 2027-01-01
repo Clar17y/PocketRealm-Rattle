@@ -586,6 +586,7 @@ class Records(unittest.TestCase):
             "any_raid": "AssertionError('fought in a newer raid')",
             "open_raid": "AssertionError(('open again', 201))",
             "blind_save": "AssertionError(('paid for a raid that was over', (20000, 6)))",
+            "ghost_guard": "AssertionError(('who has gone holds the room', 200, 'undecided'))",
             "first_bots": "AssertionError('bots of another level')",
             "any_season": "AssertionError('NULL')",
             "no_season": "AssertionError(\"'frost'\")",
