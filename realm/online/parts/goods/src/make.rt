@@ -170,11 +170,10 @@ impl Goods {
             changes.stack(stack);
             append(&mut audit, "stackable", Json::from(true));
         } else {
-            let pool = roll::Pool::read(&t)?;
             let rank = roll::rank(rarity).ok_or(Fault::BadRow)?;
             let mut items = Vec::new();
             for _ in 0..qty {
-                let stats = pool.bonus(tx, rank);
+                let stats = bag::bonus(&mut tx.rng, &t, rank, &Json::Null)?;
                 let item = piece(tx, p, id, rarity, Some(t.max_durability), stats.as_ref(), false)?;
                 items.push(raw_item(&item)?);
                 changes.added.push(item.id);
@@ -279,13 +278,12 @@ impl Goods {
             let own = growth::progression(tx, p)?.ok_or(Fault::BadRow)?.attributes.luck;
             let luck = onlinenumbers::read(tx)?.rules().profession(gear::stats(tx, p)?.luck, own)
                 + ((guild.crafting_crit + scroll).max(0.0) / 0.002).floor();
-            let pool = roll::Pool::read(&t)?;
             for _ in 0..qty {
-                let tier = pool.critical(tx, level.clamp(0, 100) as u32, need.clamp(0, 100) as u32, luck as u32, champion);
+                let tier = roll::crafted(&mut tx.rng, &t.item_type, level.clamp(0, 100) as u32, need.clamp(0, 100) as u32, luck as u32, champion);
                 let rarity = roll::rarity(tier)?;
-                let bonus = pool.bonus(tx, tier);
+                let bonus = bag::bonus(&mut tx.rng, &t, tier, &Json::Null)?;
                 let item = piece(tx, p, &t.id, rarity, max, bonus.as_ref(), false)?;
-                let mut detail = object! { "id": item.id.as_str(), "isCrit": bonus.is_some(), "rarity": rarity };
+                let mut detail = object! { "id": item.id.as_str(), "isCrit": tier > 0, "rarity": rarity };
                 if let Some(b) = bonus { append(&mut detail, "bonusStats", b); }
                 details.push(detail);
                 tiers.push(tier);

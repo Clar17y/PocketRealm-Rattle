@@ -12,7 +12,7 @@ A database or data error aborts settlement. The caller commits messages only wit
 - Guild bonuses round both damage endpoints and both defences. The log keeps every original entry and
   adds actor-relative fields for resolved choices, preserving null enemy pools and zero costs.
 - Victory rolls positive drop chances in `ctid` order. Only successes get a quantity roll.
-  Equipment rolls all bonuses even for overflow.
+  Equipment rolls all its [bonuses](../../GEAR.md) even for overflow.
   Existing stacks accept drops with a full bag. Create stacks before individual items. A stack can be both
   created and updated. The bag lists it only as new in the reply. Store overflow once before awarding XP.
 - `shares` splits XP among melee, ranged and magic. The weight is twice the damage plus the resource cost.

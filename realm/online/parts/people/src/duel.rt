@@ -121,7 +121,9 @@ fn power(tx: &mut Tx<'_>, player: &str) -> Work<f64> {
         WHERE player_id=$1 AND skill_type IN ('melee','ranged','magic')", &[&player])?;
     let levels = rowbase::big(skill.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
     let base = [a.vitality, a.strength, a.dexterity, a.intelligence, a.luck, a.evasion, p.extra.spirit, p.extra.speed, p.extra.perception];
-    let value = g.attack + g.ranged_power + g.magic_power + g.armor + g.magic_defence + g.health + g.dodge + g.accuracy
+    // Gear for every style has all three powers, but an attack uses only one of them.
+    let power = g.attack.max(g.ranged_power).max(g.magic_power);
+    let value = power + g.armor + g.magic_defence + g.health + g.dodge + g.accuracy
         + base.into_iter().map(f64::from).sum::<f64>() + levels as f64;
     if !value.is_finite() { return Err(Fault::BadRow); }
     Ok(value)

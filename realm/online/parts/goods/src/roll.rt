@@ -1,12 +1,13 @@
 #![dialect(Rust)]
 
-//! Feed the same stat pools as smith and forge from live templates, including seasonal equipment.
+//! The rarity of a piece, by its name and by its number.
 use super::*;
+use core::num::MaybeNan;
+use onlineworks::Draw;
 
-const SLOTS: [&str; 13] = [
-    "", "main_hand", "off_hand", "head", "chest", "legs", "boots", "gloves", "neck", "belt", "ring", "charm", "backpack",
-];
 const RANKS: [&str; 5] = ["common", "uncommon", "rare", "epic", "legendary"];
+/// The chances do not ask what a piece gives.
+const BARE: craft::Bases = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
 pub(super) fn rank(name: &str) -> Option<u32> {
     RANKS.iter().position(|&r| r == name).map(|n| n as u32)
@@ -16,57 +17,40 @@ pub(super) fn rarity(tier: u32) -> Work<&'static str> {
     RANKS.get(tier as usize).copied().ok_or(Fault::BadRow)
 }
 
-// Preview the stream. Only the draws reported by the kernel advance the transaction.
-fn tape(mut seed: u32) -> craft::Tape {
-    let mut draw = || {
-        seed = wilds::next(seed);
-        wilds::draw(seed)
-    };
-    (draw(), draw(), draw(), draw(), draw(), draw(), draw(), draw())
+/// The rarity of a crafted item, from one draw. The rule of the original also picks a bonus that nobody gets, with two more.
+pub(super) fn crafted(draw: &mut Draw, item_type: &str, level: u32, need: u32, luck: u32, champion: bool) -> u32 {
+    let kind = match item_type { "weapon" => 1, "armor" => 2, _ => 0 };
+    decide(kind, level, need, luck, champion, draw.unit()).tier
 }
 
-pub(super) struct Pool {
-    kind: u32,
-    slot: u32,
-    bases: craft::Bases,
+fn decide(kind: u32, level: u32, need: u32, luck: u32, champion: bool, unit: f64) -> craft::Crit {
+    let word = MaybeNan::new(unit);
+    let tape = (word, word, word, word, word, word, word, word);
+    craft::crit(kind, 0, BARE, level, need, luck.min(1_000_000), 1, smith::factor(champion), 0, 0, 0, tape, tape)
 }
 
-impl Pool {
-    pub(super) fn read(t: &ItemTemplate) -> Work<Self> {
-        let stats = json::read(t.base_stats.as_bytes()).ok_or(Fault::BadRow)?;
-        let base = |key: &str| match stats.get(key) {
-            Some(Json::Number(value)) => *value as u32,
-            _ => 0,
-        };
-        let bases = (base("attack"), base("magicPower"), base("rangedPower"), base("armor"), base("health"),
-            base("dodge"), base("accuracy"), base("luck"), base("magicDefence"), base("inventorySlots"));
-        let kind = match t.item_type.as_str() { "weapon" => 1, "armor" => 2, _ => 0 };
-        let slot = SLOTS.iter().position(|&s| Some(s) == t.slot.as_deref()).unwrap_or(0) as u32;
-        Ok(Self { kind, slot, bases })
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    pub(super) fn critical(&self, tx: &mut Tx<'_>, level: u32, need: u32, luck: u32, champion: bool) -> u32 {
-        let t = tape(tx.rng.x);
-        let result = craft::crit(self.kind, self.slot, rules::bounded(self.bases), level, need, luck.min(1_000_000),
-            1, smith::factor(champion), 0, 0, 0, t, t);
-        for _ in 0..result.used { tx.rng.unit(); }
-        result.tier
-    }
-
-    pub(super) fn bonus(&self, tx: &mut Tx<'_>, tier: u32) -> Option<Json> {
-        let t = tape(tx.rng.x);
-        let b = craft::bonus(self.kind, self.slot, rules::bounded(self.bases), tier.min(4), 0, t, t);
-        for _ in 0..b.used { tx.rng.unit(); }
-        let mut fields = Vec::new();
-        for (key, value) in [
-            ("attack", b.attack), ("magicPower", b.magic_power), ("rangedPower", b.ranged_power), ("armor", b.armor),
-            ("health", b.health), ("dodge", b.dodge), ("accuracy", b.accuracy), ("luck", b.luck),
-            ("magicDefence", b.magic_defence), ("critChance", b.crit_chance), ("critDamage", b.crit_damage),
-            ("inventorySlots", b.inventory_slots),
-        ] {
-            let amount = f64::from_bits(value.to_bits());
-            if amount != 0.0 { fields.push((key.to_string(), Json::Number(amount))); }
+    #[test]
+    fn one_draw_decides_the_rarity_of_a_crafted_item() {
+        for (level, need, luck, champion) in [(1, 1, 0, false), (60, 20, 50, false), (100, 1, 400, true)] {
+            let mut found = [0u32; 4];
+            for start in (0..2000).map(|i| i * 2_000_003) {
+                let mut draw = Draw { x: start, count: 0 };
+                let unit = draw.unit();
+                let chances = decide(1, level, need, luck, champion, 0.999);
+                let below = |chance: craft::F| MaybeNan::new(unit) < chance;
+                let tier = if below(chances.epic) { 3 } else if below(chances.rare) { 2 } else if below(chances.crit) { 1 } else { 0 };
+                for kind in ["weapon", "armor", "resource"] {
+                    let mut draw = Draw { x: start, count: 0 };
+                    let expected = if kind == "resource" { 0 } else { tier };
+                    assert_eq!((crafted(&mut draw, kind, level, need, luck, champion), draw.count), (expected, 1), "{kind} {start}");
+                }
+                found[tier as usize] += 1;
+            }
+            assert!(found[0] > found[1] && found[1] > found[2], "{found:?}");
         }
-        if fields.is_empty() { None } else { Some(Json::Object(fields)) }
     }
 }

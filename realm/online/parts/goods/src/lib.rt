@@ -356,6 +356,15 @@ mod tests {
     }
 
     #[test]
+    fn a_shield_says_what_it_gives() {
+        for (stats, told) in [(r#"{"accuracy":14,"magicDefence":8,"armor":5,"health":12}"#, "Accuracy +14, Armor +5, Magic Defence +8, Health +12"),
+            (r#"{"health":5,"armor":3,"accuracy":8,"dodge":0,"critChance":0.02}"#, "Accuracy +8, Armor +3, Health +5"), ("{}", "")]
+        {
+            assert_eq!(vex::worth(stats).unwrap(), told);
+        }
+    }
+
+    #[test]
     fn route_claims_goods_endpoints() {
         assert_eq!(api::routes::ROUTES.iter().filter(|r| handles(r)).count(), 28);
         let (r, _) = api::routes::find(Method::Get, "/api/v1/inventory").unwrap();

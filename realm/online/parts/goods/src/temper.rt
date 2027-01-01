@@ -4,23 +4,6 @@
 use super::*;
 use make::{extend, owned_gear, quotes, turns};
 
-fn upgrade(previous: &Json, added: &Json) -> Work<(Json, Json)> {
-    let Json::Object(pick) = added else { return Err(Fault::BadRow) };
-    let Some((key, Json::Number(value))) = pick.first() else { return Err(Fault::BadRow) };
-    let mut fields = Vec::new();
-    let mut total = *value;
-    if let Json::Object(old) = previous {
-        for (name, field) in old {
-            if let Json::Number(n) = field {
-                if !n.is_finite() || *n == 0.0 { continue; }
-                if name == key { total += *n; } else { fields.push((name.clone(), field.clone())); }
-            }
-        }
-    }
-    fields.push((key.clone(), Json::Number(total)));
-    Ok((Json::Object(fields), object! { "addedBonusStat": key.as_str(), "addedBonusValue": *value }))
-}
-
 impl Goods {
     fn sacrifice(&self, tx: &mut Tx<'_>, item: &Item, t: &ItemTemplate, other: &str, reroll: bool) -> Work<Result<Item, Done>> {
         let invalid = |message: &str| self.error(400, "FORGE_INVALID_SACRIFICE", message);
@@ -73,7 +56,6 @@ impl Goods {
             Some(raw) => json::read(raw.as_bytes()).ok_or(Fault::BadRow)?,
             None => Json::Null,
         };
-        let pool = roll::Pool::read(&t)?;
         let mut result = object! {
             "itemId": id, "templateId": t.id.as_str(),
             "sacrificialItem": object! { "itemId": other, "templateId": s.template_id, "rarity": s.rarity },
@@ -86,7 +68,7 @@ impl Goods {
         let mut replacement = None;
         let kind = if reroll { "forge_reroll" } else { "forge_upgrade" };
         if reroll {
-            let stats = pool.bonus(tx, k).unwrap_or(Json::Null);
+            let stats = bag::bonus(&mut tx.rng, &t, k, &Json::Null)?.unwrap_or(Json::Null);
             let change = object! { "rarity": item.rarity.as_str(), "bonusStats": stats.clone() };
             extend(&mut result, change.clone());
             extend(&mut answer, change);
@@ -119,9 +101,9 @@ impl Goods {
             });
             onlineprogress::achieve(tx, p, &[("totalForgeUpgrades", 1)], None, &[], &mut live)?;
             if success {
-                let added = pool.bonus(tx, 1).ok_or(Fault::BadRow)?;
-                let (stats, mut change) = upgrade(&old, &added)?;
-                append(&mut change, "bonusStats", stats.clone());
+                let added = bag::bonus(&mut tx.rng, &t, 1, &old)?.ok_or(Fault::BadRow)?;
+                let stats = bag::add_stats(&old, &added)?;
+                let change = object! { "addedBonusStats": added, "bonusStats": stats.clone() };
                 extend(&mut result, change.clone());
                 extend(&mut answer, change);
                 item.rarity = next.to_string();

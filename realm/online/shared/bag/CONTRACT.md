@@ -21,6 +21,8 @@ All operations use the caller's transaction. The caller holds the player for wri
   scoped to its owner and expires after 600 seconds. Startup installs the private table before any claims.
   Reading leaves the session intact. Taking deletes and returns one unexpired session in the caller's transaction.
   A rollback restores it. Expired sessions are invisible. Physical removal is a maintenance concern.
+- `bonus` rolls the [bonuses of a rarity](../../GEAR.md) for a piece that may already have some, and `add_stats` puts both together.
+  Each bonus takes two draws. A piece whose slot has no bonuses takes none.
 - `keep` turns a rolled drop into an item, right after the fight or from a session. It rounds fractional bonus
   values to 16 significant digits before saving the item. Pending loot keeps the full precision.
 

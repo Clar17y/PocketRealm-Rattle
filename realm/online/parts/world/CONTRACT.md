@@ -27,7 +27,7 @@ The actor and the guards come from the authenticated route. The eight admin rout
   about a family and the administrator's list of a zone follow the same order without a trial of their own. The cut
   gems of a cache stand in the stored order of their recipes.
   Roll cache equipment rarity with the character's Luck attribute. Mining still uses equipment luck for gems.
-  The [bonuses of that rarity](../../REPAIRS.md#gear-from-hidden-caches-has-its-bonuses) follow. The original forgets them.
+  The [bonuses of that rarity](../../GEAR.md) follow. The original [forgets them](../../REPAIRS.md#gear-from-hidden-caches-has-its-bonuses).
 - Ambushes retain fractional stamina and mana, HP and the remaining potions. Stop on defeat and refund the unused
   simulation turns. The unused-turn rule has a separate specification. Knockouts start recovery and send
   players home. Without a home they go to a starter zone in any season. If none exists, the action fails.

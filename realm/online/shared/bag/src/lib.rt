@@ -3,7 +3,10 @@
 //! Items and partial state updates. Json values are the original wire objects.
 //! Source locations below are relative to apps/api/src/services.
 
+mod bonus;
 mod rules;
+
+pub use bonus::{add_stats, bonus};
 
 use json::{Json, object};
 use onlineparts::encode;
@@ -46,6 +49,11 @@ pub const JOINED_ITEM_COLS: &str = "\
     t.id,t.name,t.season_id,t.item_type,t.weight_class,t.set_id,t.slot,t.tier,\
     t.base_stats::text,t.required_skill,t.required_level,t.max_durability,t.stackable,\
     t.consumable_effect::text,t.sell_price,t.flavor_text";
+
+/// What `read_template` reads.
+pub const TEMPLATE_COLS: &str = "\
+    t.id,t.name,t.season_id,t.item_type,t.weight_class,t.set_id,t.slot,t.tier,t.base_stats::text,t.required_skill,\
+    t.required_level,t.max_durability,t.stackable,t.consumable_effect::text,t.sell_price,t.flavor_text";
 
 pub fn read_joined(row: &rowbase::Row, offset: usize) -> Work<(Item, ItemTemplate)> {
     let item = Item {
