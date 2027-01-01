@@ -36,7 +36,7 @@ class Version(NamedTuple):
 
 VERSIONS = (
     Version("e2cd7987a4bf57dd9d96787b65567ccd16eddcd4", ("later-costs", "later-raid-sets"), ("numbers.sql",)),
-    Version("57454bf0dba20f8b2b9f43237ea98d0f1e4be5c4", ("later-attributes",), ("numbers.sql",), (), ("skills",)),
+    Version("57454bf0dba20f8b2b9f43237ea98d0f1e4be5c4", ("later-attributes", "later-bonuses"), ("numbers.sql",), (), ("skills", "equipment")),
 )
 
 

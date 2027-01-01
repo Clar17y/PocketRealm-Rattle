@@ -24,15 +24,14 @@ const NOBODY = { vitality: 0, strength: 0, dexterity: 0, intelligence: 0, luck: 
 const LEARNED = { melee_cleave: 1, ranged_aimed_shot: 1, ranged_barbed_arrow: 1, magic_fire_bolt: 1, magic_minor_heal: 1 }
 const HEROES = {
   // An archer with quick hands, good luck and sharp eyes.
-  a: { gear: { main_hand: 'Willow Warbow', ring: 'Sprite Dust Ring' }, plan: ['aimed_shot', 'normal_attack', 'barbed_arrow'],
+  a: { weapon: 'Willow Warbow', plan: ['aimed_shot', 'normal_attack', 'barbed_arrow'],
     points: { vitality: 30, dexterity: 40, luck: 20, speed: 40, perception: 20 } },
   // Hardly any blow hits this one, and the blunt sword makes long fights.
-  b: { gear: { main_hand: 'Wooden Sword' }, plan: ['defend', 'normal_attack'],
-    points: { vitality: 40, strength: 10, evasion: 80, speed: 12 } },
+  b: { weapon: 'Wooden Sword', plan: ['defend', 'normal_attack'], points: { vitality: 40, strength: 10, evasion: 80, speed: 12 } },
   // A mage with deep wells.
-  c: { gear: { main_hand: 'Elderwood Staff' }, plan: ['fire_bolt', 'minor_heal', 'ward'],
+  c: { weapon: 'Elderwood Staff', plan: ['fire_bolt', 'minor_heal', 'ward'],
     points: { vitality: 30, intelligence: 40, luck: 10, spirit: 50, perception: 9 } },
-  d: { gear: { main_hand: 'Iron Longsword' }, plan: ['cleave', 'counter', 'normal_attack'],
+  d: { weapon: 'Iron Longsword', plan: ['cleave', 'counter', 'normal_attack'],
     points: { vitality: 60, strength: 40, evasion: 30, spirit: 10, speed: 15 } },
 }
 
@@ -54,14 +53,13 @@ export default async function ({ db, users, call, now }) {
   // The server keeps what it reads for a while, and here the clock stands still. So numbers, gear and plans come first.
   await db.gameNumber.createMany({ data: Object.entries(NUMBERS).map(([key, value]) =>
     ({ key, value, lowest: 0, highest: 10000, whole: Number.isInteger(value), note: 'Trial' })) })
-  for (const [who, { gear, plan }] of Object.entries(HEROES)) {
+  for (const [who, { weapon, plan }] of Object.entries(HEROES)) {
     const { id: playerId } = users[who]
-    for (const [slot, name] of Object.entries(gear)) {
-      const { id: itemId } = await giveItem(playerId, (await findTemplate(name)).id, { currentDurability: 200, maxDurability: 200 })
-      // A new row has the same place in the table for every way of reading it. A changed one does not.
-      await db.playerEquipment.delete({ where: { playerId_slot: { playerId, slot } } })
-      await db.playerEquipment.create({ data: { playerId, slot, itemId } })
-    }
+    // Fights list the gear that they wear off in no certain order. So everybody has a single piece, which also brings some Luck.
+    const { id: itemId } = await giveItem(playerId, (await findTemplate(weapon)).id,
+      { rarity: 'uncommon', bonusStats: { luck: 3 }, currentDurability: 200, maxDurability: 200 })
+    await db.playerEquipment.updateMany({ where: { playerId }, data: { itemId: null } })
+    await db.playerEquipment.update({ where: { playerId_slot: { playerId, slot: 'main_hand' } }, data: { itemId } })
     await db.skillPointAllocation.create({ data: { playerId, allocations: LEARNED } })
     await db.combatTemplate.create({ data: { playerId, name: 'Plan', isActive: true,
       slots: { create: plan.map((actionId, sortOrder) => ({ actionId, sortOrder })) } } })
@@ -124,23 +122,24 @@ export default async function ({ db, users, call, now }) {
   assert.equal(await fight('fall', 'a', 'Treant Patriarch'), 'defeat')
   await ok('get-up', 'a', 'POST /hp/recover', {})
 
-  // A room at once and one by hand.
+  // A room at once and one by hand. An elite and a mini-boss have blows that never miss, but these can glance off.
   const { id: alpha, zoneId: plains } = await monster('Pack Alpha')
   const { mobFamilyId } = await db.mobFamilyMember.findFirstOrThrow({ where: { mobTemplateId: alpha } })
-  const site = async who => {
+  const site = async (who, role) => {
     await setZone(users[who], plains)
     await fresh(who)
     const { id } = await db.encounterSite.create({ data: {
       playerId: users[who].id, zoneId: plains, mobFamilyId, name: 'Wolf Den', size: 'small', discoveredAt: now, currentRoom: 1, totalRooms: 1,
-      mobs: { mobs: [1, 2].map(slot => ({ slot, mobTemplateId: alpha, role: 'trash', prefix: null, status: 'alive', room: 1 })) },
+      mobs: { mobs: ['trash', role].map((role, n) =>
+        ({ slot: n + 1, mobTemplateId: alpha, role, prefix: null, status: 'alive', room: 1 })) },
     } })
     return 'POST /combat/sites/' + id
   }
-  note('room', await ok('room', 'b', await site('b') + '/auto-resolve'))
-  const den = await site('a')
-  await ok('by-hand', 'a', den + '/start-room')
+  note('room', await ok('room', 'b', await site('b', 'elite') + '/auto-resolve'))
+  const den = await site('d', 'mini_boss')
+  await ok('by-hand', 'd', den + '/start-room')
   for (let n = 1; ; n++) {
-    const answer = await ok('by-hand-' + n, 'a', den + '/round', { action: 'template', targetMobSlot: 1 })
+    const answer = await ok('by-hand-' + n, 'd', den + '/round', { action: 'template', targetMobSlot: 2 })
     note('by hand', answer)
     if (answer.outcome !== 'ongoing') break
   }
@@ -180,14 +179,16 @@ export default async function ({ db, users, call, now }) {
         await ok(`${name}-${round}-${who}`, who, `POST /boss/${id}/signup`, {})
       }
       await db.bossEncounter.update({ where: { id }, data: { nextRoundAt: new Date(now.getTime() - 60000) } })
-      note('boss', await ok(`${name}-${round}`, 'a', 'GET /boss/' + id))
+      const { participants } = await ok(`${name}-${round}`, 'a', 'GET /boss/' + id)
+      // In its fourth round the wolf strikes at everybody.
+      if (name === 'wolf' && round === 4 && participants.some(hero => hero.roundNumber === 4 && hero.currentHp === 200)) seen.add('boss missed')
     }
     // One boss at a time in a zone.
     await db.worldEvent.update({ where: { id: (await db.bossEncounter.update({ where: { id }, data: { status: 'expired' } })).eventId },
       data: { status: 'expired' } })
   }
 
-  // Trips: the archer finds the most that Perception can add, the mage some more than usual, and the fighter nothing more.
+  // Trips: the archer finds the most that Perception can add, the mage some more than usual, and the dodger nothing more.
   const explore = async (name, who, seed) => {
     await fresh(who)
     await setTurns(users[who], 10000)
@@ -195,11 +196,9 @@ export default async function ({ db, users, call, now }) {
     await ok(name, who, 'POST /exploration/start', { zoneId: woods, turns: 1000 }, draws(seed))
   }
   for (const who of ['a', 'b', 'c']) await explore('explore-' + who, who, '0000a77b0001')
-  for (const [name, zone] of Object.entries({ away: 'Deep Forest', back: 'Forest Edge' })) {
-    const { id: zoneId } = await db.zone.findFirstOrThrow({ where: { name: zone } })
-    await db.playerZoneDiscovery.upsert({ where: { playerId_zoneId: { playerId: a.id, zoneId } }, create: { playerId: a.id, zoneId }, update: {} })
-    await ok('travel-' + name, 'a', 'POST /zones/travel', { zoneId }, draws('0000a77b0002'))
-  }
+  const { id: zoneId } = await db.zone.findFirstOrThrow({ where: { name: 'Deep Forest' } })
+  await db.playerZoneDiscovery.create({ data: { playerId: a.id, zoneId } })
+  await ok('travel', 'a', 'POST /zones/travel', { zoneId }, draws('0000a77b0007'))
 
   // Luck helps at the rock and in the workshop.
   await fresh('a')
@@ -207,11 +206,15 @@ export default async function ({ db, users, call, now }) {
   await setZone(a, woods)
   await ok('mine', 'a', 'POST /gathering/mine', { playerNodeId, turns: 600 })
   await setZone(a, a.homeTownId)
-  for (const [name, result, quantity] of [['swords', 'Wooden Sword', 10], ['potions', 'Minor Health Potion', 10]]) {
+  const craft = async (name, result, quantity, more) => {
     const recipe = await findRecipeByResult(result)
     for (const { templateId, quantity: each } of recipe.materials) await giveItem(a.id, templateId, { quantity: each * quantity })
-    await ok(name, 'a', 'POST /crafting/craft', { recipeId: recipe.id, quantity })
+    return ok(name, 'a', 'POST /crafting/craft', { recipeId: recipe.id, quantity }, more)
   }
+  // Without the points the same dice make a rare sword and three common ones.
+  const { stateUpdates } = await craft('swords', 'Wooden Sword', 4, draws('0000c5af0034'))
+  assert.deepEqual(stateUpdates.inventoryAdded.map(item => item.rarity).sort(), ['common', 'rare', 'uncommon', 'uncommon'])
+  await craft('potions', 'Minor Health Potion', 10)
 
   // A raid. Helpers fill the party up.
   await db.guild.create({ data: { name: 'Hill Watch', tag: 'HILL', leaderId: a.id, treasuryTurns: 200000, members: {
@@ -236,7 +239,7 @@ export default async function ({ db, users, call, now }) {
   note('raid', roundSummaries)
   note('raid at once', await ok('raid-at-once', 'a', raid + '/auto-resolve'))
 
-  const places = ['fight', 'room', 'by hand', 'duel', 'raid', 'raid at once']
-  console.error([...seen].sort().join(', '))
-  for (const place of places) assert(seen.has(place + ' twice'), 'no second hit: ' + place)
+  const shown = ['fight', 'room', 'by hand', 'training', 'duel', 'raid', 'raid at once'].map(place => place + ' twice')
+  shown.push('fight critical', 'duel critical', 'room glanced', 'by hand glanced', 'raid glanced', 'boss missed')
+  assert.deepEqual(shown.filter(sign => !seen.has(sign)), [])
 }
