@@ -18,8 +18,8 @@ opening an unread letter marks it read. Deletion hides only that side until both
 Mail and Arena history return an empty page if the offset exceeds the signed 64-bit range.
 The original passes the offset to Prisma. Commit 2097ee21 reports a 500 for oversized pages.
 
-The worker locks players and banks in ID order. Friendship, block and mail writes include players from
-both accounts, found through the row for requests by ID. Spars and Arena contests use player IDs.
+The worker locks players and banks in ID order. Friendship, block and mail writes and spars include players from
+both accounts, found through the row for requests by ID. Arena contests use player IDs.
 A challenge checks the bracket both before and after locking. Two simultaneous opposite requests leave one pending
 row. A second removal sees a missing friendship. If a block wins the lock, no postage is taken.
 
@@ -58,12 +58,15 @@ It submits the write once for `chat:send`. Other event names return `None`.
 
 ## Sparring and Arena
 
-Spar checks the accepted friendship as the legacy endpoint does, using player IDs in the
-account columns. It spends turns and sends the result by system letter. It leaves ratings alone.
+Spar finds the accepted friendship by the account of the attacker and fights the active character of the other one.
+The original looks for player IDs in the account columns and so finds nobody. This is [one of the repairs](../../REPAIRS.md#friends-can-spar).
+If the friend begins to play a new character while the spar waits for the locks, it starts again with that one.
+It spends turns and sends the result by system letter. It leaves ratings alone.
 The prices of all four actions and the K-factor of the ratings are [shared numbers](../../NUMBERS.md#what-actions-cost).
 On a draw, the letter tells the defender that the attacker lost, as in the original.
-If the friend has no character with that ID, the answer is 500 before anything is paid. The original takes
-the turns first and then fails.
+The answers of a spar and of a challenge name what the opponent wears in `defenderGear`, from the slot to the name of the item.
+A broken item is in it, an empty slot is not. The website draws the opponent with it. The original has no such field,
+but a later version of it has the same one.
 Scout and challenge check activity lockout before field errors. Ratings are created on demand.
 Bracket and turn refusals retain the applicable initialization writes. A challenge that moves
 outside the bracket while waiting for the bank gets 409, also if the turns are too few. The original checks
@@ -116,4 +119,5 @@ lab's run directory, put `people_trial` in `bin/` and both servers side by side.
 `python3 people.py ./online` against the disposable database. The trial checks simultaneous
 requests and removals, delivery against a block, postage, folder limits, interrupted commits,
 friendly duels (with too few turns, twice at once, against each other, beside the end of the friendship,
-with a lost COMMIT), chat and NPC reactions, ladder expansion, rival challenges, privacy, notifications and guild wins.
+with a lost COMMIT, with each refusal and with a friend who changes the character), what an opponent wears,
+chat and NPC reactions, ladder expansion, rival challenges, privacy, notifications and guild wins.

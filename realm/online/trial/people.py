@@ -11,7 +11,8 @@ import uuid
 
 from gear import SCORE, armed, ring
 from hall import NOW, meet
-from check import Proxy, Server, player, put_many, receipts, run_tests, server, sql, standstill, token, turns, warm_visit
+from check import (Proxy, Server, Session, player, put_many, receipts, run_tests, server, sql, standstill, token, turns, waits,
+                   warm_visit)
 
 
 def setup_active_players() -> None:
@@ -270,28 +271,34 @@ def lost_commit(program: str) -> None:
 
 def friendly_duels(program: str) -> None:
     """A duel costs 200 turns and sends the friend one letter. It meets too few turns, a second duel, a duel in return,
-    the end of the friendship and a lost COMMIT."""
+    the end of the friendship and a lost COMMIT. As in every registration the accounts have other IDs than their players."""
+    setup_active_players()
     a, b = pair = player(141), player(142)
+    home = {a: "account-141", b: "account-142"}
     path = f"/api/v1/friends/{uuid.uuid4()}"
     duel, back, part = ("POST", path + "/spar", a), ("POST", path + "/spar", b), ("DELETE", path, b)
-    # A duel compares the players' IDs with the accounts of the friendship, so here both are the same.
-    sql(f"UPDATE accounts SET id=p.id FROM players p WHERE p.account_id=accounts.id AND p.id IN ('{a}','{b}');")
     armed(a)
+    names = dict(sql(f"SELECT id,username FROM players WHERE id IN ('{a}','{b}')"))
+    gear = {a: {"main_hand": "Mithril Blade", "gloves": "Ratcatcher's Gloves", "head": "Sharpshooter Hood"}, b: {}}
 
     def fight(servers, asks, amount, codes, left):
         put_many(pair, amount, 0, NOW)
-        sql(f"""DELETE FROM friend_mails WHERE sender_id IN ('{a}','{b}');
+        sql(f"""DELETE FROM friend_mails WHERE sender_id IN ('{home[a]}','{home[b]}');
             DELETE FROM skill_point_allocations WHERE player_id IN ('{a}','{b}');
             INSERT INTO friendships(id,sender_id,receiver_id,status,accepted_at)
-                VALUES('{path[-36:]}','{a}','{b}','accepted',now()) ON CONFLICT DO NOTHING;""")
+                VALUES('{path[-36:]}','{home[a]}','{home[b]}','accepted',now()) ON CONFLICT DO NOTHING;""")
         before = receipts()
         answers = meet(servers, asks, f"players WHERE id='{a}'")
         assert [status if status == 200 else body["error"]["code"] for status, body, _ in answers] == codes, answers
         assert [turns(who) for who in pair] == left and receipts() == before + codes.count(200), (codes, left)
+        duels = [(who, b if who == a else a, body) for (_, _, who), (_, body, _) in zip(asks, answers) if "winnerId" in body]
+        for who, other, body in duels:
+            assert list(body)[3:5] == ["defenderName", "defenderGear"] and body["winnerId"] in (None, who, other), list(body)
+            assert (body["defenderName"], body["defenderGear"]) == (names[other], gear[other]), (other, body["defenderGear"])
         # Every letter tells of the fight in the answer. A refused duel leaves nothing, not even the first row of the skill points.
-        won = [[who, "t" if body["winnerId"] == who else "f"] for (_, _, who), (_, body, _) in zip(asks, answers) if "winnerId" in body]
-        assert sql(f"""SELECT sender_id,body LIKE '% beat you %' FROM friend_mails WHERE sender_id IN ('{a}','{b}')
-            AND subject='Friendly Spar Result' AND is_system ORDER BY sender_id;""") == won, won
+        won = [[home[who], home[other], "t" if body["winnerId"] == who else "f"] for who, other, body in duels]
+        assert sql(f"""SELECT sender_id,recipient_id,body LIKE '% beat you %' FROM friend_mails
+            WHERE sender_id IN ('{home[a]}','{home[b]}') AND subject='Friendly Spar Result' AND is_system ORDER BY sender_id;""") == won, won
         assert sql(f"SELECT count(*) FROM skill_point_allocations WHERE player_id IN ('{a}','{b}')") == [["2" if won else "0"]], won
 
     program, proxy = standstill(program), Proxy()
@@ -307,6 +314,69 @@ def friendly_duels(program: str) -> None:
             proxy.plan = plan
             fight([s], [duel], 500, [200], [300, 500])
             assert proxy.plan is None, f"nothing was cut {plan} the COMMIT"
+
+
+def duel_partners(program: str) -> None:
+    """A friendship is between two accounts, so a duel is against the character that the friend plays at that moment."""
+    setup_active_players()
+    a, b, c = 143, 144, 145
+    winter = str(uuid.uuid4())
+    reset_social([a, b, c])
+    path, waiting, foreign = [f"/api/v1/friends/{uuid.uuid4()}" for _ in range(3)]
+    sql(f"""
+        INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('frost','Frost','active',now()-interval '1 day',now()+interval '1 day');
+        INSERT INTO friendships(id,sender_id,receiver_id,status) VALUES ('{path[-36:]}','account-{a}','account-{b}','accepted'),
+            ('{waiting[-36:]}','account-{c}','account-{a}','pending'),('{foreign[-36:]}','account-{b}','account-{c}','accepted');
+        INSERT INTO player_blocks(id,blocker_id,blocked_id) VALUES ('{uuid.uuid4()}','account-{b}','account-{a}');
+        UPDATE players SET is_recovering=true WHERE id='{player(a)}';
+        INSERT INTO item_templates(id,name,item_type,slot,max_durability) VALUES ('frost','Frost Helm','armor','head',50);
+        INSERT INTO items(id,template_id,owner_id,current_durability) VALUES ('frost','frost','{player(b)}',0);
+        INSERT INTO player_equipment(player_id,slot,item_id) VALUES ('{player(b)}','head','frost'),('{player(b)}','belt',NULL);
+    """)
+    put_many([player(a)], 199, 0, NOW)
+    gate = Session()
+    with server(standstill(program), WORKERS=2) as s, ThreadPoolExecutor(1) as pool:
+        def duel(where=path, who=a):
+            status, body, _ = call(s, "POST", where + "/spar", who)
+            if status == 200:
+                return body["defenderName"], body["defenderGear"]
+            return status, body["error"]["code"], body["error"]["message"]
+
+        gone = 404, "NOT_FOUND", "Friendship not found"
+        for where, who in ((f"/api/v1/friends/{uuid.uuid4()}", a), (waiting, a), (waiting, c), (foreign, a), (path, c)):
+            assert duel(where, who) == gone, (where, who)
+        # Every refusal hides the next one.
+        found = duel()
+        assert found == (400, "IS_RECOVERING", "Cannot spar while recovering"), ("recovering", found)
+        sql(f"UPDATE players SET is_recovering=false WHERE id='{player(a)}'")
+        found = duel()
+        assert found == (400, "BLOCKED", "Cannot spar with this player"), ("blocked", found)
+        # The block of the attacker does not count.
+        sql(f"UPDATE player_blocks SET blocker_id='account-{a}',blocked_id='account-{b}' WHERE blocker_id='account-{b}'")
+        found = duel()
+        assert found[:2] == (400, "INSUFFICIENT_TURNS"), ("too few turns", found)
+        put_many([player(a)], 1000, 0, NOW)
+        sql(f"UPDATE accounts SET active_player_id=NULL WHERE id='account-{b}'")
+        found = duel()
+        assert found == gone and turns(player(a)) == 1000, ("no active character", found)
+        # A broken item is still worn, and an empty slot has no name.
+        sql(f"UPDATE accounts SET active_player_id='{player(b)}' WHERE id='account-{b}'")
+        found = duel()
+        assert found == (f"Trial{b}", {"head": "Frost Helm"}), ("a broken item", found)
+        # While the duel waits, the friend begins a season. The new character was not among the players of the plan.
+        try:
+            gate.ask(f"BEGIN; SELECT id FROM players WHERE id='{player(a)}' FOR NO KEY UPDATE;")
+            job = pool.submit(duel)
+            waits()
+            gate.ask(f"""INSERT INTO players(id,account_id,username,season_id) VALUES ('{winter}','account-{b}','Winter','frost');
+                UPDATE accounts SET active_player_id='{winter}' WHERE id='account-{b}'; COMMIT;""")
+        finally:
+            gate.close()
+        found = job.result()
+        assert found == ("Winter", {}) and turns(player(a)) == 600, ("the new character", found)
+        # One account has one postbox for all its characters.
+        letters = sql(f"SELECT recipient_id FROM friend_mails WHERE subject='Friendly Spar Result' AND sender_id='account-{a}'")
+        assert letters == [[f"account-{b}"]] * 2, letters
 
 
 def chat_history_and_npc_reactions(program: str) -> None:
@@ -529,6 +599,8 @@ def arena(program: str) -> None:
     )
     ring(player(c))
     armed(player(c))
+    sql(f"""UPDATE items SET current_durability=0 WHERE id='twice';
+        INSERT INTO player_equipment(player_id,slot,item_id) VALUES ('{player(c)}','belt',NULL);""")
     # The first attacker has an ordinary craft, the second has a working boss stone.
     sql(f"""
         INSERT INTO player_skills(id,player_id,skill_type,level,xp) VALUES
@@ -551,6 +623,10 @@ def arena(program: str) -> None:
         results = [job.result() for job in jobs]
         for status, body, _ in results:
             assert status == 200 and body["turnsSpent"] == 500, (status, str(body)[:250])
+            # Everything that the defender wears, also the broken ring, but not the empty belt.
+            assert body["defenderGear"] == {"ring": "Copper Ring", "main_hand": "Mithril Blade", "gloves": "Ratcatcher's Gloves",
+                                            "head": "Sharpshooter Hood"}, body["defenderGear"]
+            assert list(body)[14:16] == ["defenderStyle", "defenderGear"], list(body)
         first, second = [r[1]["matchId"] for r in results]
         assert first != second
         counts = sql(f"SELECT count(*),sum(turns_spent) FROM pvp_matches WHERE defender_id='{player(c)}';")
@@ -604,6 +680,7 @@ TESTS = (
     last_postage,
     lost_commit,
     friendly_duels,
+    duel_partners,
     chat_history_and_npc_reactions,
     arena,
     ladder,

@@ -80,11 +80,6 @@ const FRIENDSHIP_PLAYERS: &str = "SELECT p.id FROM friendships f \
     JOIN players p ON p.account_id = f.sender_id OR p.account_id = f.receiver_id \
     WHERE f.id = $1::text";
 
-// A spar takes the two accounts of a friendship for players, as the original does.
-const SPAR_PLAYERS: &str = "SELECT p.id FROM friendships f \
-    JOIN players p ON p.id = f.sender_id OR p.id = f.receiver_id \
-    WHERE f.id = $1::text";
-
 const BLOCK_PLAYERS: &str = "SELECT p.id FROM player_blocks b \
     JOIN players p ON p.account_id = b.blocker_id OR p.account_id = b.blocked_id \
     WHERE b.id = $1::text";
@@ -156,8 +151,8 @@ impl Act for PeopleAct {
             PeopleAction::SendRequest { .. }
             | PeopleAction::BlockPlayer { .. }
             | PeopleAction::SendMail { .. } => return expand_accounts(db, ids),
-            PeopleAction::Spar(friendship_id) => collect_ids(db, SPAR_PLAYERS, friendship_id, &mut ids)?,
-            PeopleAction::AcceptRequest { friendship_id }
+            PeopleAction::Spar(friendship_id)
+            | PeopleAction::AcceptRequest { friendship_id }
             | PeopleAction::DeclineRequest { friendship_id }
             | PeopleAction::Unfriend { friendship_id } => {
                 collect_ids(db, FRIENDSHIP_PLAYERS, friendship_id, &mut ids)?;
