@@ -84,13 +84,13 @@ Forcing a round while an original saves it can lose a knockout or count a potion
 On these pages "the original" is the game at `49b2bb4e`. Since [`ea843a74`](https://github.com/Clar17y/PocketRealm/commit/ea843a74794829a9a2fb65efd00d895ce25c5300),
 PocketRealm's own server takes turns in the same way as Rattle. Inside one process the requests of an account that change
 something wait for each other. In the database they lock the same rows in the same [order](#locks) as ours. An exploration
-is worked out in memory and saved in one transaction, also under its player's lock. So beside that version the table above
-no longer holds. In [a trial](https://github.com/Clar17y/PocketRealm/pull/399) 74 kinds of requests met in the same moment,
-many times each. They kept the rules on one such server, on two, and beside a Rattle server. The version before broke them
-in 63 of these cases on its own.
+is worked out in memory and saved in one transaction, also under its player's lock. So on one such server the cases of the
+table above no longer happen. In [a trial](https://github.com/Clar17y/PocketRealm/pull/399) 74 kinds of requests met in the
+same moment, many times each. They kept the rules on one such server, on two, and beside a Rattle server. The version before
+broke them in 63 of these cases on its own.
 
-Some gaps stay open when one account acts on two websites in the same moment. Two rests can charge for one refill of stamina
-or mana, and one last potion or scroll can help twice. The forge can work on an old reading of the piece. A camp fight that
+Beside another website some gaps stay open, which that trial does not show. They need one account that acts on both in the
+same moment. Two rests can charge for one refill of stamina or mana, and one last potion or scroll can help twice. The forge can work on an old reading of the piece. A camp fight that
 starts while another one ends there can begin with old health or without the lock. A raid that fails in the moment of a
 sign-up can still cost the latecomer's turns.
 

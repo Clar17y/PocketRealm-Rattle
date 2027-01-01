@@ -58,8 +58,8 @@ run, including the build, proofs, tests and program checks, took @@BUILD@@ secon
 Its programs `online` with @@ONLINE@@ bytes and `standstill` with @@STANDSTILL@@ bytes ran in the trials.
 Replay used `standstill`. The fault checks also used modified copies of both server programs.
 The trials, replay, paired bot and fault checks used PostgreSQL image `@@IMAGE@@`.
-The two Alpine [speed tests](../reference/measurements/README.md) ran only the original. The eight that tested Rattle used
-@@MEASURED@@ `standstill`.
+In the [first speed tests](../reference/measurements/README.md) the two on Alpine ran only the original. The eight that tested
+Rattle used @@MEASURED@@ `standstill`. The [later ones](../speed/README.md) name their own program.
 
 On the earlier commit `89128ba6` a build with all proofs and tests from an empty folder took 2,385 seconds. A build of
 that commit in another folder gave the same two programs, byte for byte. The logs of these two builds are unpublished.

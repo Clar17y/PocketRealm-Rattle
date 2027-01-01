@@ -198,7 +198,9 @@ class Report(unittest.TestCase):
         self.assertGreater(self.data["alpine_ms"], self.data["ubuntu_ms"], "the text says that the original is slower on Alpine")
         self.assertGreater(self.data["hurry_ms_server"], self.data["hurry_ms_typescript"], "the text says where the Rattle server is slower")
         self.assertEqual([self.data[f"hurry_failed_{who}"] for who in ("typescript", "server")], [0, 0], "the text says that both answered every request")
-        self.assertGreater(self.data["explore_ms_server"], self.data["explore_ms_typescript"], "the text says where the Rattle server is slower")
+        self.assertEqual(self.data["hurry_typical_later"], ["memory_100", "memory_1000", "disk_1000"], "the text says when a typical answer comes later")
+        for key, slower in (("explore_ms", "server"), ("explore_half_ms", "server"), ("explore_most_ms", "typescript")):
+            self.assertEqual(max(("typescript", "server"), key=lambda who: self.data[f"{key}_{who}"]), slower, f"the text says who is slower: {key}")
 
     def test_a_crowd_above_which_nobody_measured_is_called_or_more(self):
         for page in PAGES:

@@ -35,9 +35,13 @@ class Page(unittest.TestCase):
             tables.main(["--check"])
 
     def test_every_run_used_the_named_program(self):
-        programs = {plan["servers"]["candidate"]["sha256"] for plan in map(timings.read_plan, (tables.HERE / "runs").iterdir())
-                    if "candidate" in plan["servers"]}
+        plans = {folder.name: timings.read_plan(folder)["servers"] for folder in (tables.HERE / "runs").iterdir()}
+        programs = {plan["candidate"]["sha256"] for plan in plans.values() if "candidate" in plan}
         self.assertEqual(programs, set(re.findall(r"\b[0-9a-f]{64}\b", TEXT)))
+        for before, commit in ((False, "760b0c8f"), (True, "bd047778")):
+            images = {image for name, plan in plans.items() if ("-before-" in name) == before for image in plan["original"]["image"].items()}
+            self.assertEqual([name for name, _ in images], [f"pocketrealm-hosted:{commit}"])
+            self.assertIn(f"`{commit}`", SECTIONS["How fast are today's servers?"])
 
     def test_the_list_of_runs_is_complete(self):
         machines = {"`--cpus 0.5 --memory 512`": {"cpus": 0.5, "memoryMiB": 512}, "`--cpus 1 --memory 2048`": {"cpus": 1, "memoryMiB": 2048},
@@ -70,7 +74,9 @@ class Claims(unittest.TestCase):
                 self.assertGreater(told / failed, 0.95)
         for trial in above("Rattle"):
             self.assertGreater(trial["successes"] / trial["requests"], 0.98, "nearly all")
-            self.assertLessEqual(set(trial["statuses"]), {"200", "503:BUSY", "unsent"})
+            others = {status: count for status, count in trial["statuses"].items() if status != "200"}
+            self.assertLessEqual(set(others), {"503:BUSY", "unsent"})
+            self.assertTrue(not others or others["503:BUSY"] > others["unsent"], "it refused most of the others")
 
     def test_what_the_same_crowd_costs(self):
         for size in tables.SIZES:
@@ -86,7 +92,11 @@ class Claims(unittest.TestCase):
     def test_the_shared_world(self):
         reports = tables.runs("half-shared")[0]["candidate"]
         best, _ = timings.highest(reports)
-        self.assertEqual((best, min(n for n, _ in reports if n > best)), (tables.bears("half", "Rattle")[0], 1400))
+        larger = min(n for n, _ in reports if n > best)
+        self.assertEqual((best, larger), (tables.bears("half", "Rattle")[0], 1400))
+        told = re.search(r"took up to ([\d,]+) and ([\d,]+) ms, where\nit had been (\d+) and (\d+) ms alone", TEXT).groups()
+        took = [round(trial["p95Ms"]) for found in (reports, tables.crowds("half", "Rattle")) for trial in tables.trials(found, larger)]
+        self.assertEqual([int(number.replace(",", "")) for number in told], took)
         self.assertTrue(all(trial["use"]["redis"] for trial in tables.trials(reports, best)), "it used Redis")
         self.assertFalse(any(trial["use"]["redis"] for trial in tables.trials(tables.crowds("half", "Rattle"), best)))
 
@@ -109,6 +119,11 @@ class Claims(unittest.TestCase):
         told = re.search(r"took up to (\d+) ms on PocketRealm's server and (\d+) ms on the Rattle server. Before, .+? needed (\d+) ms", text)
         took = {name: round(reports[100]["routes"]["POST /api/v1/exploration/start"]) for name, reports in tables.hurry("disk").items()}
         self.assertEqual([*map(int, told.groups())], [took["PocketRealm"], took["Rattle"], took["PocketRealm before"]])
+        people, *told = map(int, re.search(r"For (\d+) people on half a processor, half of them took up to (\d+) ms there and (\d+) ms on the "
+                                           r"Rattle server, but 95% of them up to (\d+) ms there and (\d+) ms on the Rattle server", text).groups())
+        self.assertEqual(people, tables.common("half"))
+        self.assertEqual(told, [round(max(trial["byRoute"]["POST /api/v1/exploration/start"][key] for trial in tables.trials(tables.crowds("half", name), people)))
+                                for key in ("p50Ms", "p95Ms") for name in ("PocketRealm", "Rattle")])
         counted = (tables.HERE.parents[1] / "realm/online/trial/STATEMENTS.md").read_text(encoding="utf-8")
         self.assertEqual(re.search(r"^\| explore \| (\d+) ", counted, re.M)[1], re.search(r"\[(\d+) commands\]", text)[1])
 

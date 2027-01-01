@@ -7,7 +7,7 @@ today. On 1 January 2027 we measured the newest versions with the same laborator
 
 | Name on this page | Program |
 | --- | --- |
-| PocketRealm | The TypeScript server at [`ea843a74`](https://github.com/Clar17y/PocketRealm/commit/ea843a74794829a9a2fb65efd00d895ce25c5300), which is online since that day. We measured it shortly before the merge, from exactly the same files |
+| PocketRealm | The TypeScript server at [`ea843a74`](https://github.com/Clar17y/PocketRealm/commit/ea843a74794829a9a2fb65efd00d895ce25c5300), which is online since that day. We measured it shortly before the merge as our own commit `760b0c8f`. Both commits have the Git tree `7f9d2690ecd960f08ff993e311f3ab0a8810cc9f`, so all their files are the same |
 | PocketRealm before | The same server at [`bd047778`](https://github.com/Clar17y/PocketRealm/commit/bd04777838e85ff7c49ba561c8c9a0d5d66e0bf8), without the last two changes: [explorations that are worked out in memory](https://github.com/Clar17y/PocketRealm/pull/398) and [one action at a time for each player](https://github.com/Clar17y/PocketRealm/pull/399) |
 | Rattle | `standstill`, the laboratory's version of the Rattle server, from [pull request 102](https://github.com/Clar17y/PocketRealm-Rattle/pull/102). That server was online on the same day. All runs used the program that the [complete check](https://github.com/Clar17y/PocketRealm-Rattle/blob/f3fdef57b2cd807f0ca058267e6ec182b2dea493/online/server/results/prove.json) had proved. Its SHA-256 is `954684385265aa9144094812127bcc0dbb44591958bfb4eafaa582ccb6769d58` |
 
@@ -48,7 +48,7 @@ The next larger crowd was too much. A dash means that fewer than 95% of the requ
 
 PocketRealm's server answered only about half of the requests of such a crowd. The others got no answer within ten seconds
 or an error 500, or they were never sent because the person was still waiting. The Rattle server answered nearly all of
-them, but late, and refused the rest at once with 503.
+them, but late. It refused most of the others with 503, and a few were never sent.
 
 ### What the same crowd costs
 
@@ -83,7 +83,8 @@ used no Redis. So we measured it once more with `SHARED_WORLD=1` on half a proce
 | 1,200 | Rattle in a shared world | 3.8 and 3.7 ms | 24 and 22 ms | 39% | 85% and 84% | 24 and 22 MiB |
 <!-- end -->
 
-It bore the same crowd as alone, and 1,400 people were too many again.
+It bore the same crowd as alone. 1,400 people were too many again: 95% of the answers took up to 1,106 and 1,159 ms, where
+it had been 764 and 525 ms alone.
 
 ## How much work a server gets done
 
@@ -137,6 +138,8 @@ earlier version had any.
   sends [90 commands](../../realm/online/trial/STATEMENTS.md) to the database for the exploration that we counted, one
   after the other. With 100 players and the data on disk, 95% of the explorations took up to 119 ms on PocketRealm's server and
   231 ms on the Rattle server. Before, PocketRealm's server needed 462 ms. The farther the database is away, the more this counts.
+  When people pause, only the typical exploration is quicker on PocketRealm's server. For 600 people on half a processor,
+  half of them took up to 12 ms there and 14 ms on the Rattle server, but 95% of them up to 124 ms there and 25 ms on the Rattle server.
 * **Short requests in a large crowd that never pauses.** With 1,000 players half of the answers came much sooner from
   PocketRealm's server. Its longest ones took much longer. The
   [first measurement](../reference/measurements/README.md#where-the-rattle-server-is-slower) says what we think about the reason.
@@ -161,6 +164,8 @@ simulated people and their random numbers.
   longer, and a small database can be the limit long before the server is. The [hosting guide](../../realm/online/HOSTING.md#database-distance)
   says how many commands some actions of the Rattle server need.
 * Each server was alone. Nobody played on another website at the same time.
+* PocketRealm before ran by itself, while the other two took turns. So a small difference between the two versions of
+  PocketRealm's server says little.
 * [What differed in the first measurement](../reference/measurements/README.md#what-still-differs) still does. Above all
   `standstill` runs no periodic jobs, while PocketRealm's server runs its own.
 * A rented processor can be slower than ours.

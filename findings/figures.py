@@ -498,6 +498,7 @@ def server(game: list[dict], own: list[dict]) -> dict:
 
 
 NAMES = {"PocketRealm before": "before", "PocketRealm": "typescript", "Rattle": "server"}  # What online/speed and the figures call the servers.
+EXPLORE = "POST /api/v1/exploration/start"
 
 
 def people() -> dict:
@@ -530,6 +531,8 @@ def people() -> dict:
         data[f"crowd_ms_{who}"] = round(max(trial["p50Ms"] for trial in trials), 1)
         data[f"crowd_cpu_{who}"] = round(max(100 * sum(use["cpuMs"] for use in part) / trial["useMs"] for trial, part in zip(trials, uses)))
         data[f"crowd_mib_{who}"] = round(max(sum(use["memoryMiB"] for use in part) for part in uses))
+        for share, key in (("half", "p50Ms"), ("most", "p95Ms")):
+            data[f"explore_{share}_ms_{who}"] = round(max(trial["byRoute"][EXPLORE][key] for trial in trials))
     return data
 
 
@@ -540,12 +543,14 @@ def failed(result: dict) -> float:
 
 def hurry() -> dict:
     """What the largest crowd got whose players never pause. There the Rattle server is not always the quicker one."""
-    data = {}
+    data = {"hurry_typical_later": []}
     for storage in ("memory", "disk"):
         servers = {who: speed.hurry(storage)[name] for name, who in NAMES.items()}
         theirs, own = (servers[who][max(servers[who])] for who in ("typescript", "server"))
         assert theirs["players"] == own["players"], "both servers need the same crowd"
         data[f"hurry_routes_slower_{storage}"] = sum(own["routes"][route] > ms for route, ms in theirs["routes"].items())
+        data["hurry_typical_later"] += [f"{storage}_{players}" for players, report in servers["server"].items()
+                                        if report["combined"]["p50Ms"] >= servers["typescript"][players]["combined"]["p50Ms"]]
     # The page gives the other results for the data on disk.
     data |= {"hurry_players": own["players"], "hurry_routes": len(own["routes"]), "explore_players": 100}
     for who, reports in servers.items():
@@ -553,7 +558,7 @@ def hurry() -> dict:
         data[f"hurry_ms_{who}"] = round(largest["p50Ms"])
         data[f"hurry_answers_s_{who}"] = round(largest["successesPerSec"])
         data[f"hurry_failed_{who}"] = largest["requests"] - largest["successes"]
-        data[f"explore_ms_{who}"] = round(reports[data["explore_players"]]["routes"]["POST /api/v1/exploration/start"])
+        data[f"explore_ms_{who}"] = round(reports[data["explore_players"]]["routes"][EXPLORE])
     return data
 
 

@@ -58,8 +58,8 @@ run, including the build, proofs, tests and program checks, took 239 seconds in 
 Its programs `online` with 12,244,680 bytes and `standstill` with 12,137,832 bytes ran in the trials.
 Replay used `standstill`. The fault checks also used modified copies of both server programs.
 The trials, replay, paired bot and fault checks used PostgreSQL image `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d`.
-The two Alpine [speed tests](../reference/measurements/README.md) ran only the original. The eight that tested Rattle used
-another build of `standstill`.
+In the [first speed tests](../reference/measurements/README.md) the two on Alpine ran only the original. The eight that tested
+Rattle used another build of `standstill`. The [later ones](../speed/README.md) name their own program.
 
 On the earlier commit `89128ba6` a build with all proofs and tests from an empty folder took 2,385 seconds. A build of
 that commit in another folder gave the same two programs, byte for byte. The logs of these two builds are unpublished.
