@@ -13,6 +13,7 @@ BOT = ROOT / "online/bot"
 ARCHIVE = Path("recordings/malformed.json.gz")
 STATUS = Path("recordings/support-status.json.gz")
 TROUBLE = Path("pairs/recordings/pair-trouble.json.gz")
+NOTICES = Path("pairs/recordings/pair-notices.json.gz")
 
 
 def rows(path):
@@ -35,14 +36,34 @@ class NamedReplies(unittest.TestCase):
         self.assertIn("last 2 scanned messages", json.dumps(target[12]))
         self.assertEqual(original, rows(BOT / TROUBLE))
 
-    def test_stale_recovery_changes_are_refused(self):
+    def test_a_challenge_also_names_what_the_defender_wears(self):
+        original = rows(BOT / NOTICES)
+        target = bot_replay.paired(BOT, "pair-notices")
+        self.assertEqual(list(target), ["pair-notices"])
+        answer = target["pair-notices"][14]["web"]["json"]
+        self.assertEqual(answer.pop("defenderGear"), {"off_hand": "Wayfinder Buckler"})
+        self.assertEqual(target["pair-notices"], original)
+        for change in (lambda row: row.update(name="another step"),
+                       lambda row: row["web"].update(route="POST /pvp/scout"),
+                       lambda row: row["web"]["json"].update(defenderGear={})):
+            stale = rows(BOT / NOTICES)
+            change(stale[14])
+            with self.assertRaises(ValueError):
+                bot_replay.named_gear(stale)
+
+    def test_stale_changes_of_the_pair_are_refused(self):
         changes = json.loads(bot_replay.DIFFERENCES.read_text(encoding="utf8"))
         contract = bot_replay.CONTRACT.read_text(encoding="utf8")
-        with self.assertRaises(ValueError):
-            bot_replay.check_paired(changes, contract.replace(bot_replay.TROUBLE["reference"], ""))
-        for key in ("steps", "reference", "before", "after"):
-            with self.subTest(key=key), self.assertRaises(ValueError):
-                bot_replay.check_paired([*changes[:-1], dict(changes[-1], **{key: "other"})], contract)
+        bot_replay.check_paired(changes, contract)
+        for named in (bot_replay.WORN, bot_replay.TROUBLE):
+            with self.assertRaises(ValueError):
+                bot_replay.check_paired(changes, contract.replace(named["reference"], ""))
+            with self.assertRaises(ValueError):
+                bot_replay.check_paired([change for change in changes if change != named], contract)
+            for key in ("steps", "reference", "before", "after"):
+                stale = [dict(change, **{key: "other"}) if change == named else change for change in changes]
+                with self.subTest(suite=named["suite"], key=key), self.assertRaises(ValueError):
+                    bot_replay.check_paired(stale, contract)
         for change in (lambda data: data[8]["lanes"]["support"][-1].update(path="another card"),
                        lambda data: data[10]["lanes"]["support"][2].update(drop="after"),
                        lambda data: data[11]["lanes"]["support"].append(data[11]["lanes"]["support"][1]),

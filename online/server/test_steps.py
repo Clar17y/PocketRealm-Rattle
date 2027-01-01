@@ -118,6 +118,7 @@ class Bot(unittest.TestCase):
     def test_native_suite_lengths(self):
         suites = steps.bot_catalogue()
         self.assertEqual(suites["fatal"], {"steps": 2})
+        self.assertEqual(suites["pair-notices"], {"steps": 30, "named": 1})
         self.assertEqual(suites["pair-trouble"], {"steps": 13, "named": 4})
         self.assertEqual(suites["pure-config"], {"calls": 135})
         self.assertFalse(any(name.startswith("redis-") for name in suites))
@@ -193,8 +194,8 @@ class Bot(unittest.TestCase):
                     "steps", "differences" if name.startswith("pair-") else "exceptions")
                 lines.append(f"{name} {count} {unit} 0 {status}")
                 expected[name] = {unit: count}
-                if name == "pair-trouble":
-                    expected[name]["named"] = 4
+                if named := {"pair-notices": 1, "pair-trouble": 4}.get(name):
+                    expected[name]["named"] = named
         with TemporaryDirectory() as temp, patch.object(record, "inputs", return_value="now"):
             path = Path(temp) / "bot-1.log"
             path.write_text("\n".join(lines))
