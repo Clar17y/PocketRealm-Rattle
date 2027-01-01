@@ -156,10 +156,11 @@ class Records(unittest.TestCase):
 
     def test_the_table_keeps_a_remark_on_its_own_step(self):
         locked = [row.split(" | ") for row in check.table(expected()).splitlines() if "The original ran out of retries." in row]
-        self.assertEqual(len(locked), 3)
+        self.assertEqual(len(locked), 4)
         alone = {steps: reason for _, steps, reason in locked if "," not in steps}
         self.assertIn("in reversed deletion order in this run.", alone["`crafting-forge-upgrade-no-turns-retry-3`"])
         self.assertIn("names the monster without its role.", alone["`travel-wild-travel`"])
+        self.assertIn("The bonus follows the rule in GEAR.md.", alone["`crafting-forge-reroll-no-turns-retry-3`"])
 
     def test_the_counts_of_the_earlier_run_name_what_came_out_in_the_other_order(self):
         suites = {"casino": dict(fields=16, changed=1, other_order=["simultaneous bets", "stored bets"]),
@@ -587,7 +588,8 @@ class Records(unittest.TestCase):
             "program_guards": "AssertionError([{'id': 'mob-summon-5-0', 'name': 'Bandit Grunt', 'hp': 90}])",
             "plain_gear": "AssertionError(('uncommon', None, False))",
             "epic_rolls": "AssertionError(('common', (('health', 9), ('luck', 3)), False))",
-            "no_slot": "AssertionError('not from these dice after the wait')",
+            "level_one": "AssertionError('not from these dice')",
+            "twice_rolled": "AssertionError('not from these dice after the wait')",
             "last_recipe": "AssertionError('not from these dice')",
             "first_recipe": "AssertionError('not from these dice')",
             "bare_waiting": "AssertionError(('rare', None, True))",
@@ -599,6 +601,28 @@ class Records(unittest.TestCase):
             "other_twin": "AssertionError(('another row', ['Arcanist Wraps']))",
             "twice_counted": "AssertionError('bonuses beside those of the row')",
             "unknown_gear": "AssertionError('15 unknown items')",
+            "open_attributes": "AssertionError('a closed attribute took points')",
+            "hidden_points": "AssertionError(('the names', {'vitality': 0}, {'vitality': 2}))",
+            "fixed_health": "AssertionError(('the recovery', {'currentHp': 75, 'maxHp': 300, 'turnsSpent': 10}))",
+            "old_rest": "AssertionError(('the health', 240, 20, {'currentHp': 28, 'maxHp': 240, 'regenPerSecond': 2}))",
+            "fixed_wells": "AssertionError(('the wells', 5, 0.3, [103, 10.2, 5.3, 1.02], (253, 19.2, 14.3, 1.02)))",
+            "blind_finds": "AssertionError(('the finds', 1.3))",
+            "blind_estimate": "AssertionError(('the estimate', 1.3))",
+            "gear_luck": "AssertionError(('the workshop', 0.51, ['common']))",
+            "gear_gems": "AssertionError(('the rock', 0.49, {'gemsFound': 6, 'critChance': 0.03}))",
+            "gear_crit": "AssertionError(('a fight', 8, 7, 2))",
+            "plain_training": "AssertionError(('training', 18, 0, 0))",
+            "plain_room": "AssertionError(('a room', 9, 0, 9))",
+            "one_sided": "AssertionError(('a friend', 69, 37, 106))",
+            "plain_duel": "AssertionError(('Discord', 163, 0, 5))",
+            "sure_room": "AssertionError(('the numbers of its start', [58, 53, 48, 61], [], 16))",
+            "dry_signup": "AssertionError(('sign-up', [[340, 199, 110]]))",
+            "old_helpers": "AssertionError(('the helpers', [[200, 130, 80]]))",
+            "plain_raid": "AssertionError(('the first room', 0.05, 3, 0, 3))",
+            "sure_raid": "AssertionError(('the spray', 0.5, 40, {(False, 40)}))",
+            "plain_boss": "AssertionError(('second hits', [(139, 110, 6, 0, 12)], [(139, 110, 6, 0, 12)]))",
+            "calm_boss": "AssertionError(('its strength', [(139, 110, 6, 0, 12)], [(139, 110, 6, 0, 117)]))",
+            "sure_boss": "AssertionError('no blow missed')",
             "left_behind": "AssertionError('what waited for the database is lost')",
             "surplus_auth": "AssertionError('a surplus OK granted a lock')",
             "late_join": "AssertionError('still listening during stop')",
@@ -974,7 +998,7 @@ class Records(unittest.TestCase):
         seal("trials")
         self.assertIn(f"`{IMAGE}`", report)
         self.assertIn("took 5,400 seconds in an empty folder.\nIts programs `online` with 9,950,456 bytes", report)
-        self.assertIn("used\nanother build of `standstill`.", report)
+        self.assertIn("The eight that tested\nRattle used another build of `standstill`.", report)
         self.assertIn("It has another SHA-256 than\nthe program of the trials.", report)
         with patch.dict(proof, programs=dict(PROGRAMS, online=check.EVENING)):
             self.assertIn("It has the same SHA-256 as\nthe program of the trials.", check.render(self.base, entries))

@@ -184,14 +184,16 @@ name the rest. Rattle looks back one day for unpaid roulette rounds with bets.
 
 ### Shared numbers
 
-The chance of an ambush on a road, the levels for raids, the attribute points that gear asks for, what actions cost, how much a
+The chance of an ambush on a road, the levels for raids, the attribute points that gear asks for, what a point of each attribute
+gives, what actions cost, how much a
 trip finds and how far a fight moves the ratings of the Arena are [rows of a table](../../realm/online/NUMBERS.md) that every
 server of the database reads. Somebody can change them while the game runs. The strength of a raid monster comes from its row
 too, as for all other monsters. The original at `49b2bb4e` has these numbers in its code, asks for no points and knows no such
 table. So the replay runs without it, and this server then uses the original's numbers. The table begins with them too.
 
-A later version of the TypeScript server reads the same table. It recorded [two cases](../reference/later/README.md), one with
-other prices, another K-factor and other chances, and one with a whole raid. This server plays both again, and all
+Later versions of the TypeScript server read the same table. They recorded [four cases](../reference/later/README.md): one with
+other prices, another K-factor and other chances, one with a whole raid, one with nine attributes and one with the bonuses
+of gear. This server plays all four again, and all
 @@LATER_STEPS@@ steps match completely: every answer, message and changed row.
 
 [Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
@@ -221,6 +223,21 @@ In the [recorded raid](../reference/later/README.md) of that later version four 
 broken gear and with gear that comes off or goes on during a raid. Health, mana, heals and the number of hits must be the ones that the rules give.
 @@SET_FAULTS@@ of the runtime faults below belong to these trials, and @@SET_PROOFS@@ of the proof faults to the [counting rules](../../realm/online/shared/sets/CONTRACT.md).
 In the laboratory above two servers fight one raid in turns while the percentages change.
+
+### Attributes and the bonuses of gear
+
+In the original a point of Vitality is worth more than any other, and Luck does nothing in a fight. A later version of the
+TypeScript server has [14 more numbers](../../realm/online/NUMBERS.md#what-attributes-give) in the table for that, and three attributes that
+the original does not know: Spirit, Speed and Perception. It also rolls [other bonuses](../../realm/online/GEAR.md) for gear. This server does both.
+With the original's numbers a point gives what it gives there, so the replay needs no exception for attributes.
+The bonuses have no such number. So the steps of the replay in which a piece gets one are named differences.
+
+[Nine trials](../../realm/online/trial/attributes.py) change the numbers between two actions and work out what each of them must give then: for
+health and rest, stamina and mana, the finds of a trip, gems and the workshop. Their heroes fight monsters on the road, in training and in
+rooms, duel with others, and meet raids and two world bosses. The trials count critical and second hits, blows that glance and blows that miss.
+A room that is fought by hand must keep the numbers of its start, and a raid those of each room's first round.
+@@ATTRIBUTE_FAULTS@@ of the runtime faults below belong to these trials, and @@STAT_PROOFS@@ of the proof faults to
+[a second hit and a glancing blow](../../realm/online/shared/stats/CONTRACT.md). The bonuses of gear have their trial with the next three.
 
 ### Three repairs
 
@@ -312,7 +329,7 @@ The [checks](controls.py) in the [saved plan](results/baseline.json) require @@P
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
-the handling of broken expeditions, the rules for a shared world and the shared numbers.
+the handling of broken expeditions, the rules for a shared world, the shared numbers and what attributes give.
 The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
 reward and a level change logged before the contract that earned it. The storm faults change
 stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
@@ -393,8 +410,8 @@ Nine of the 180 walks are published as suites, recorded again. Eight have at lea
 One of them, `walk-odd-limits`, follows a fixed list and no
 dice. We chose walks without a difference, so they do not show how often one differs. For the guilds we made 38 more
 recordings of 150 steps each. Our separate tally shows three without a difference. The original repeats
-one of these, `walk-guild-26`, our tenth published suite. Later repairs gave it, `walk-odd-6` and `walk-trade-2`
-[named differences](differences.json) in one to three steps. In the other 35 we counted one to 15 differing steps
+one of these, `walk-guild-26`, our tenth published suite. Later repairs and other [bonuses of gear](#attributes-and-the-bonuses-of-gear) gave it,
+`walk-fights-5`, `walk-odd-6` and `walk-trade-2` [named differences](differences.json) in one to seven steps. In the other 35 we counted one to 15 differing steps
 each for reasons of the same kinds. In three we also found the Death Mark fault.
 
 Four of the `found-*` suites keep short examples of faults from the walks. We saw each of them differ at the affected
@@ -504,6 +521,7 @@ Saving a guild specialization now returns success.
 The original could not encode the guild's `xp` in JSON. An attacker who beats another player in the Arena now gets
 the saved result, and the win counts. The original tried to update a missing `pvpWins` field after saving the match.
 Gear from hidden caches has its bonuses, and the raid shop sells its items ([three repairs](#three-repairs)).
+Gear gets other bonuses with its rarity ([attributes and the bonuses of gear](#attributes-and-the-bonuses-of-gear)).
 Some numbers can change while the game runs ([shared numbers](#shared-numbers)).
 Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on
 database locks, and in a shared world also on the locks of the original in Redis.
