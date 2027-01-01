@@ -107,6 +107,12 @@ impl Battle {
             named.push(Slot { action_id: reaction.action_id.clone(), ..Default::default() });
         }
         if let Some(error) = check(&named, &points.unlocked_actions) { return Ok(saved(refused(&error, &self.request))); }
+        // The website offers neither until the answers have reactions.
+        let more = named.len() > slots.unwrap_or_default().len() || slots.unwrap_or_default().iter().any(|(_, aim)| aim.is_some());
+        let has_parts = fighters::has_parts(tx)?;
+        if more && !has_parts {
+            return Ok(saved(self.error(400, "INVALID_INPUT", "This server has no reactions and targets yet")));
+        }
         let row = if let Some(key) = id {
             if let Some(name) = name {
                 let now = tx.now;
@@ -127,8 +133,7 @@ impl Battle {
                 tx.ask("INSERT INTO combat_template_slot_aims(slot_id,aim) VALUES($1::text,$2::text::\"Aim\")", &[&step, aim])?;
             }
         }
-        // Without their tables only an empty list can be saved.
-        if reactions.is_some() && fighters::has_parts(tx)? {
+        if reactions.is_some() && has_parts {
             tx.ask("DELETE FROM combat_template_reactions WHERE template_id=$1::text", &[&row.id])?;
         }
         for (order, r) in (0i32..).zip(reactions.unwrap_or_default()) {

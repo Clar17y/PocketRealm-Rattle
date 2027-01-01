@@ -16,12 +16,13 @@ pub struct Template {
     pub reactions: Option<Vec<Json>>,
 }
 
-/// Whether the two tables are there. They stay once they are.
+/// Whether the two tables are there and this server may use them. That stays so once it is.
 pub fn has_parts(tx: &mut Tx<'_>) -> Work<bool> {
     static THERE: AtomicBool = AtomicBool::new(false);
     if !THERE.load(Ordering::Relaxed) {
-        let found = tx.ask("SELECT 1 WHERE has_table_privilege(to_regclass('public.combat_template_reactions'),'INSERT')
-            AND has_table_privilege(to_regclass('public.combat_template_slot_aims'),'INSERT')", &[])?;
+        let found = tx.ask("SELECT 1 FROM unnest(ARRAY['combat_template_slot_aims','combat_template_reactions']) name
+            CROSS JOIN unnest(ARRAY['SELECT','INSERT','DELETE']) operation
+            HAVING bool_and(coalesce(has_table_privilege(to_regclass('public.'||name),operation),false))", &[])?;
         THERE.store(!found.is_empty(), Ordering::Relaxed);
     }
     Ok(THERE.load(Ordering::Relaxed))

@@ -4,6 +4,9 @@ Call on the caller's transaction with the player and bank held. No nested reques
 A database or data error aborts settlement. The caller commits messages only with the action.
 
 - The first active plan supplies slots in ascending order. Without one use a single light attack.
+  `Template` also has the targets of the slots and the reactions. `wits` is `None` without [the two tables](../../ANNOUNCED.md#the-two-tables-are-the-switch)
+  that hold them, and then a fight goes by the original's rules. `has_parts` looks for them until they are there. That is one more
+  statement whenever a template is read, and after that none.
   A broken main hand still chooses the attack skill. Only working equipment contributes bonuses.
   Without a weapon, preparation reports the requested skill or melee. Missing levels are one.
   Unarmed attacks that scale with the weapon use the best skill in direct combat and melee in rooms.

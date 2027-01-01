@@ -605,6 +605,14 @@ class Records(unittest.TestCase):
             "other_twin": "AssertionError(('another row', ['Arcanist Wraps']))",
             "twice_counted": "AssertionError('bonuses beside those of the row')",
             "unknown_gear": "AssertionError('15 unknown items')",
+            "blind_parts": "AssertionError((500, {'error': {'message': 'Internal server error', 'code': 'INTERNAL_ERROR'}}))",
+            "silent_loss": "AssertionError(('lost in silence', 500, {'error': {'code': 'INTERNAL_ERROR'}}))",
+            "late_rules": "AssertionError(('a room changed its rules', [('mini_boss_execution_strike', True)]))",
+            "one_part_right": "AssertionError((500, {'error': {'message': 'Internal server error', 'code': 'INTERNAL_ERROR'}}))",
+            "lost_reactions": "AssertionError(('reactions after a new name', []))",
+            "high_threshold": "AssertionError(('no reaction at its threshold', [{'entryType': 'attack', 'actionId': 'normal_attack'}]))",
+            "deaf_hand": "AssertionError(('the strongest, the chosen one, the weakest', ['0', '0', '1']))",
+            "old_hunt": "AssertionError('an enemy that announces nothing')",
             "left_behind": "AssertionError('what waited for the database is lost')",
             "surplus_auth": "AssertionError('a surplus OK granted a lock')",
             "late_join": "AssertionError('still listening during stop')",
@@ -1004,7 +1012,7 @@ class Records(unittest.TestCase):
         self.assertIn(f"In the replay {equal} steps match completely.", report)
         # A later version lacks only the gear of the opponent, in three duels.
         later = self.base["later"]
-        self.assertEqual({name: replay[name]["changed"] for name in later}, {"later-costs": 3, "later-raid-sets": 0})
+        self.assertEqual({name: replay[name]["changed"] for name in later}, {"later-announced": 0, "later-costs": 3, "later-raid-sets": 0})
         steps_of_later = sum(case["steps"] for case in later.values())
         self.assertIn(f"{steps_of_later} steps {steps_of_later - 3} match completely", report)
         self.assertIn("The other 3 are duels", report)

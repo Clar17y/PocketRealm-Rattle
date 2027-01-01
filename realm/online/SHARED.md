@@ -3,7 +3,8 @@
 These are the rules for every game server that shares one PostgreSQL database and one Redis with others.
 Most of them come from the original TypeScript server, which was written to run as several processes. The page says where it does less.
 The Rattle server follows them, and so can any later version of the game that wants to join.
-Some numbers of the game are rows in the same database, so that every server plays with the same ones. They have [a page of their own](NUMBERS.md).
+Some numbers of the game are rows in the same database, so that every server plays with the same ones. They have [a page of their own](NUMBERS.md),
+and so have the [announced attacks](ANNOUNCED.md) of monsters and what combat templates do about them.
 Another page describes [four repairs](REPAIRS.md) that all servers of a world should have.
 
 "Server" always means a program behind one website. A "site" is a place with monsters inside the game.

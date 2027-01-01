@@ -176,6 +176,16 @@ CASES = {
         "twice_counted": ("shop", r"AssertionError\('bonuses beside those of the row'\)"),
         "unknown_gear": ("known", r"AssertionError\('15 unknown items'\)"),
     },
+    "announced.py": {
+        "blind_parts": ("update", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}\)\)"),
+        "silent_loss": ("update", r"AssertionError\(\('lost in silence', 500, .*\)\)"),
+        "late_rules": ("update", r"AssertionError\(\('a room changed its rules', .*\)\)"),
+        "one_part_right": ("rights", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}\)\)"),
+        "lost_reactions": ("saved", r"AssertionError\(\('reactions after a new name', \[\]\)\)"),
+        "high_threshold": ("rooms", r"AssertionError\(\('no reaction at its threshold', .*\)\)"),
+        "deaf_hand": ("rooms", r"AssertionError\(\('the strongest, the chosen one, the weakest', \['0', '0', '1'\]\)\)"),
+        "old_hunt": ("single", r"AssertionError\('an enemy that announces nothing'\)"),
+    },
     "beside.py": {
         "unchecked_seat": ("unanswered", r"AssertionError\(\('unchecked seat', 200, 800\)\)"),
         "wait_expiry": ("expiry", r"AssertionError\('kill waits behind expiry'\)"),
@@ -396,7 +406,18 @@ def change(path, text):
         return either(text, "whole_fight", "onlinelink::sample(store, &key)",
                       'store.ask(&[b"GET", key.as_bytes()], onlinelink::PATIENCE)')
     if path == "parts/battle/src/rounds.rt":
+        text = either(text, "deaf_hand", 'target.is_some() && session::number(m, "slot").ok() == target', "false")
         return either(text, "own_target", 'text(target, "mobId")?', 'text(m, "mobId")?')
+    if path == "parts/battle/src/load.rt":
+        return replace(text, "&plan, wits.as_ref(),", f'&plan, wits.as_ref().filter(|_| !({switch("old_hunt")})),')
+    if path == "parts/battle/src/templates.rt":
+        text = either(text, "silent_loss", "more && !has_parts", "false")
+        return either(text, "lost_reactions", "reactions.is_some() && has_parts", "has_parts")
+    if path == "shared/fighters/src/template.rt":
+        text = either(text, "blind_parts", "found.is_empty()", "false")
+        rights = literal(text, "SELECT 1 FROM unnest(")
+        text = replace(text, rights, f'(if {switch("one_part_right")} {{ {replace(rights, "'SELECT','INSERT','DELETE'", "'INSERT'")} }} else {{ {rights} }})')
+        return either(text, "high_threshold", "*n as u32", "(*n as u32).saturating_add(1)")
     if path == "parts/battle/src/sites.rt":
         text = either(text, "fixed_list", READ, ORIGINAL)
         text = either(text, "stored_order", "onlineground::living(&state.mobs, row.current_room)",
@@ -412,6 +433,8 @@ def change(path, text):
         text = either(text, "blind_delete", "onlinelink::delete_if(store, &key, &value)",
                       '{ let _ = store.ask(&[b"DEL", key.as_bytes()], onlinelink::PATIENCE); }')
         text = either(text, "blind_round", "self.elsewhere.get().is_err()", "false")
+        text = replace(text, "let fresh = fighters::fresh(", f'if {switch("late_rules")} {{ for foe in &mut room.fight.foes {{ foe.start = Some(0); }} }}\n'
+                       "        let fresh = fighters::fresh(")
         return replace(text, "self.occupied() { return Ok(refusal); }",
                        f'self.occupied().filter(|_| !({switch("stray_round")})) {{ return Ok(refusal); }}')
     if path == "parts/rounds/src/rest.rt":

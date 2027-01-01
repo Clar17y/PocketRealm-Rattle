@@ -45,6 +45,9 @@ locked site is deleted by player and site ID, even if decay changed its occupant
 Starting manual play resumes a stored room or snapshots its party,
 equipment, guild combat bonuses, pools, supplies and the price of each enemy (`turnCost`). A room that an older version
 has stored names no price and costs the original's 50 turns for each. Both modes use enemy stats from the table.
+With the two tables of the [announced attacks](../../ANNOUNCED.md) the snapshot also draws the move with which each enemy begins (`start`).
+Enemies without it keep the original's moves to the end of their room, and only a mini-boss announces its finishing blow. An older server
+can go on with a room that has `start`, by the original's moves. It answers 500 while an enemy is staggered.
 Apply the prefix, then zone events, then the role. A saved enemy keeps those values even if its template
 or events change later. Refresh the plan each manual round. Automatic play keeps the
 starting plan. A private snapshot expires 84 hours after the last save. Manual play
@@ -113,6 +116,9 @@ Both servers return 400 for an action ID inherited from JavaScript's `Object.pro
 This server reports `UNKNOWN_ACTION`. The original reports `ACTION_UNAVAILABLE`.
 Replacement edits delete old slots together. A player can only edit or activate their own plans
 and cannot delete their active plan. Without a plan use a light attack.
+The targets of the steps and the reactions are in [two tables of their own](../../ANNOUNCED.md#the-two-tables-are-the-switch). New steps bring
+their own targets and leave the reactions alone. A list of reactions replaces the old ones. Actions of reactions are checked after those of
+the steps. Without the tables answers have neither, and a request with a reaction or a target gets 400 `INVALID_INPUT` before the first write.
 
 Town training checks cooldown and bestiary first. At zero HP it returns 400 `NO_HP` without starting a cooldown.
 The original lets the player act at zero HP, which the combat kernel cannot do.

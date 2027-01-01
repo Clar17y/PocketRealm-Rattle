@@ -190,10 +190,11 @@ server of the database reads. Somebody can change them while the game runs. The 
 too, as for all other monsters. The original at `49b2bb4e` has these numbers in its code, asks for no points and knows no such
 table. So the replay runs without it, and this server then uses the original's numbers. The table begins with them too.
 
-A later version of the TypeScript server reads the same table. It recorded [two cases](../reference/later/README.md), one with
-other prices, another K-factor and other chances, and one with a whole raid. This server plays both again. Of their
-@@LATER_STEPS@@ steps @@LATER_EQUAL@@ match completely: every answer, message and changed row. The other @@LATER_NAMED@@ are duels. There
-this server also [names the opponent's gear](../../realm/online/parts/people/CONTRACT.md#sparring-and-arena), as a still later version does.
+Later versions of the TypeScript server read the same table. They recorded [three cases](../reference/later/README.md): one with
+other prices, another K-factor and other chances, one with a whole raid, and one with [announced attacks](#announced-attacks). This server
+plays them again. Of their @@LATER_STEPS@@ steps @@LATER_EQUAL@@ match completely: every answer, message and changed row. The other
+@@LATER_NAMED@@ are duels of the first case. There this server also
+[names the opponent's gear](../../realm/online/parts/people/CONTRACT.md#sparring-and-arena), as the version of the third case does.
 
 [Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
 every ambush of 40 roads for each of four chances with the dice, sign up below and at a raised level, and fight raids
@@ -222,6 +223,21 @@ In the [recorded raid](../reference/later/README.md) of that later version four 
 broken gear and with gear that comes off or goes on during a raid. Health, mana, heals and the number of hits must be the ones that the rules give.
 @@SET_FAULTS@@ of the runtime faults below belong to these trials, and @@SET_PROOFS@@ of the proof faults to the [counting rules](../../realm/online/shared/sets/CONTRACT.md).
 In the laboratory above two servers fight one raid in turns while the percentages change.
+
+### Announced attacks
+
+In a later version of the original every monster of a camp, an ambush or a practice fight announces its strong attack. A combat
+template can react to that, and each of its steps can choose whom to hit. This server fights by
+[the same rules](../../realm/online/ANNOUNCED.md) as soon as it finds the two tables in which that version keeps these parts of a
+template. The replay runs without them, so there it fights as the original does.
+
+In [the case](../reference/later/README.md#what-the-announced-attacks-show) that the later version recorded, four heroes fight in
+camps, on trips, in practice, in duels, in two raids and against a world boss. This server repeats every roll of them.
+
+[Six trials](../../realm/online/trial/announced.py) let the tables come under a running server and take one right to them away after
+another. They save, change and refuse templates, and try a reaction at its threshold and one below. A counter has to cost a monster its
+next move, and the target that somebody chose by hand goes before the one of the template.
+@@ANNOUNCED_FAULTS@@ of the runtime faults below belong to these trials. None of the new rules has a proof.
 
 ### Four repairs
 

@@ -4,7 +4,7 @@ from pathlib import Path
 import office
 from check import recording, server, sql, token
 from rows import load, tables
-from statements import Meter, prepare
+from statements import Meter, newer, prepare
 
 
 def report(label, meter):
@@ -48,10 +48,12 @@ def rounds(meter):
     actor = recording("players")["users"]["a"]
     who = actor["id"]
     load(names)
-    sql(Path("numbers.sql").read_text())
+    newer(names)
     with server("./standstill", meter.url, WORKERS=1) as app:
         app.tokens[who] = token(who, accountId=actor["accountId"], username=actor["username"])
         warm(app, who)
+        # The server looks for the tables of the templates until it has found them.
+        assert app.ask("GET", "/api/v1/templates/active", who)[0] == 200
         # Where everybody has automatic renewal, each fighter also pays for the next round and gets a place in it.
         for count, again in ((40, False), (64, False), (40, True), (64, True)):
             request, _ = prepare(names, "boss 40", "bossfall", "finish-wolf-1-resolve", who)

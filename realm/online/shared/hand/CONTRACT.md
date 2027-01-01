@@ -50,6 +50,20 @@ splash of a heal. `raidfight/sets.sed` calls them in the rules of `realm/raidfig
 Without a set a fight draws the same words and has the same end and log as before. All tests of the original rules still run and say so.
 A member can now begin a round with up to a million health in place of 1,037, because gear of a database and a set can give more.
 
+## Announced attacks
+
+For [announced attacks](../../ANNOUNCED.md) and templates with reactions, a file `.sed` puts calls into the rules of `realm/`, and the file
+`.rt` beside it has what is new. Every kind of fight asks [one package](../plans/CONTRACT.md) for the hero's next move.
+
+| Rules | Switched on by | What is new |
+| --- | --- | --- |
+| `tactics` | `wits` of `hunt_announced` and `ambush_announced` | The enemy has light and strong attacks, and its first move is drawn before the initiative. A round with a strong one begins with an event `Kind::Warning`. Whoever blocks it costs the enemy its next move |
+| `raidfight` | `Member::wits` | A member reacts, and picks its target when its turn comes. A warning says what kind of attack comes, and for a lone member how hard it strikes |
+| `pvp` | `wits` of a loadout, empty without reactions | Nobody announces anything. Reactions to health, effects and the number of enemies count, and one enemy is always there |
+
+Without the switch a fight draws the same words and has the same end and log as before. All tests of the original rules still run and say so.
+Here too the build stops when a replaced text is gone.
+
 ## Tests
 
 Unit tests cover packing, skill selection, an empty hand and invalid inputs. At skill level 100 the tests compare
