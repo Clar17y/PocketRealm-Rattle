@@ -211,9 +211,9 @@ boss go on while their price changes. The finds of thirteen trips must be exactl
 
 An exploration or a journey can end with a scene that asks the player for a decision. The scenes, what a player has decided and
 the effects of it are rows of [three more tables](../../realm/online/ROADS.md), which the original does not have. Without them,
-or while both chances are 0, this server answers as before.
+without a right to them, or while both chances are 0, this server answers as before.
 
-[Eight trials](../../realm/online/trial/scenes.py) make the tables and drop them again. They compare the scenes of 40 journeys and the
+[Nine trials](../../realm/online/trial/scenes.py) make the tables and drop them again. They compare the scenes of 40 journeys and the
 outcome of an option with unequal chances with the dice. A refused choice changes nothing, and six taps at the same moment buy an
 option once. Effects count for one player and for nobody else, until they end. A scene that only a newer server understands
 stays out. @@SCENE_FAULTS@@ of the runtime faults below belong to these trials.

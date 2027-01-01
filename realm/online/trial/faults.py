@@ -174,6 +174,7 @@ CASES = {
     "scenes.py": {
         "blind_tables": ("without", r"AssertionError\('a scene from nowhere'\)"),
         "blind_effects": ("without", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}\)\)"),
+        "one_right": ("rights", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}\)\)"),
         "second_scene": ("meets", r"AssertionError\('a second scene'\)"),
         "tutorial_scene": ("meets", r"AssertionError\('a scene in the tutorial'\)"),
         "town_scene": ("roads", r"AssertionError\('a scene in the town'\)"),
@@ -313,8 +314,9 @@ def change(path, text):
         text = replace(text, '|zone| zone.zone_type == "wild"', f'|zone| {switch("town_scene")} || zone.zone_type == "wild"')
         return either(text, "fixed_road", READ, ORIGINAL)
     if path == "parts/world/src/scenes.rt":
-        there = "has_table_privilege(to_regclass('public.player_road_scenes'),'INSERT')"
-        text = either(text, "blind_tables", literal(text, "SELECT 1 WHERE has"), f'"SELECT 1 WHERE {there} IS NOT NULL OR true"')
+        rights = literal(text, "SELECT 1 FROM unnest(")
+        some = replace(rights, "count(*)=4", "count(*)>0")
+        text = replace(text, rights, f'(if {switch("blind_tables")} {{ "SELECT 1" }} else if {switch("one_right")} {{ {some} }} else {{ {rights} }})')
         text = replace(text, "self.waiting(tx, None)? { return", f'self.waiting(tx, None)?.filter(|_| !({switch("second_scene")})) {{ return')
         text = either(text, "tutorial_scene", "(0..12)", "(99..100)")
         text = either(text, "flat_chance", "chance(each, turns)", "chance(each, 1)")

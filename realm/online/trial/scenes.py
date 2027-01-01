@@ -15,6 +15,7 @@ import tempfile
 import battle
 from check import dice, ids, player, put, put_many, run_tests, seeded, server, sql, standstill, turns
 from faults import fresh_players
+from hosted import INDEXES, build, guest
 from shared_numbers import CHANCE, TOWN, TRAVELLERS, WOOD, change, table
 from world import A, B, MOUSE, ZONE, meadow
 
@@ -115,6 +116,22 @@ def without(program):
         with scenes():
             scene("toll")
             quiet()
+
+
+def rights(program):
+    """A server whose role lacks one of the rights to the tables answers as before, too. Another role owns them."""
+    grove()
+    with scenes(), guest() as url:
+        for name in INDEXES:
+            build(name)
+        with server(standstill(program), url) as s:
+            change(EXPLORING, 0.01)
+            scene("toll")
+            for right in "SELECT ON road_scenes", "UPDATE ON player_road_scenes", "SELECT ON player_zone_effects", "DELETE ON player_zone_effects":
+                sql(f"REVOKE {right} FROM guest")
+                assert "roadScene" not in explore(s, A), ("a scene without", right)
+                sql(f"GRANT {right} TO guest")
+            assert explore(s, A)["roadScene"]["key"] == "toll"
 
 
 def meets(program):
@@ -320,7 +337,7 @@ def newer(program):
         assert "does not understand the road scene moon" in log.read(), "left out in silence"
 
 
-TESTS = without, meets, roads, refusals, outcomes, alone, stories, newer
+TESTS = without, rights, meets, roads, refusals, outcomes, alone, stories, newer
 
 
 if __name__ == "__main__":

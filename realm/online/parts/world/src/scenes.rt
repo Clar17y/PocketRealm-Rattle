@@ -209,9 +209,12 @@ fn possible<'a>(scenes: &'a [Scene], met: &[Met], place: &str, zone: &str) -> Ve
 /// The chance that at least one of these turns brings a scene.
 fn chance(each: f64, turns: u32) -> f64 { 1.0 - (1.0 - each).powf(f64::from(turns)) }
 
-/// A database that only the pinned original has migrated has no scenes. Nor has a server whose role got no rights to them.
+/// A database that only the pinned original has migrated has no scenes. Nor has a server whose role lacks a right to them.
 fn are_there(tx: &mut Tx<'_>) -> Work<bool> {
-    Ok(!tx.ask("SELECT 1 WHERE has_table_privilege(to_regclass('public.player_road_scenes'),'INSERT')", &[])?.is_empty())
+    Ok(!tx.ask("SELECT 1 FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS may
+        WHERE has_table_privilege(to_regclass('public.road_scenes'),'SELECT')
+        AND has_table_privilege(to_regclass('public.player_road_scenes'),may)
+        AND has_table_privilege(to_regclass('public.player_zone_effects'),may) HAVING count(*)=4", &[])?.is_empty())
 }
 
 struct Waiting { scene: Scene, zone: String, name: String }

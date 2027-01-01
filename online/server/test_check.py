@@ -587,6 +587,7 @@ class Records(unittest.TestCase):
             "program_guards": "AssertionError([{'id': 'mob-summon-5-0', 'name': 'Bandit Grunt', 'hp': 90}])",
             "blind_tables": "AssertionError('a scene from nowhere')",
             "blind_effects": "AssertionError((500, {'code': 'INTERNAL_ERROR'}))",
+            "one_right": "AssertionError((500, {'code': 'INTERNAL_ERROR'}))",
             "second_scene": "AssertionError('a second scene')",
             "tutorial_scene": "AssertionError('a scene in the tutorial')",
             "town_scene": "AssertionError('a scene in the town')",

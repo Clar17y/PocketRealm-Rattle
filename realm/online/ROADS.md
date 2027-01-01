@@ -109,5 +109,5 @@ Both back at 0 end it within ten seconds. Scenes that wait can still be decided,
 ## How it is checked
 
 - The later original recorded [a game with scenes](../../online/reference/later/README.md#what-the-scenes-show): explorations and journeys that meet them, every kind of outcome, eight refusals, and two players in one zone under different effects. The Rattle server plays it again without a difference.
-- [scenes.py](trial/scenes.py) plays on the Rattle server alone: without the tables and without a chance, two choices at the same moment, every refusal and what it leaves as it was, every kind of outcome with its dice, effects wherever they count, and scenes that only a newer server understands.
+- [scenes.py](trial/scenes.py) plays on the Rattle server alone: without the tables, without one of the rights and without a chance, two choices at the same moment, every refusal and what it leaves as it was, every kind of outcome with its dice, effects wherever they count, and scenes that only a newer server understands.
 - Tests of the rules try the chance, what makes a scene valid, and the choice among the scenes that fit. They have no proofs.
