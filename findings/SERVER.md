@@ -20,7 +20,7 @@ Yes, in our tests. One program and one PostgreSQL database take the place of the
 
 ## What is proved, and what is only tested?
 
-The server has 65<!--=server_crates--> packages with 45,318<!--=server_code_lines--> lines of Rattle and 118<!--=server_clauses--> [clauses](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) of its own, which are statements that the compiler checks. For the rules of the game it uses 51<!--=server_rule_crates--> of the local game's 75<!--=game_crates--> rule packages. They hold 1,947<!--=server_rule_clauses--> clauses.
+The server has 65<!--=server_crates--> packages with 45,355<!--=server_code_lines--> lines of Rattle and 118<!--=server_clauses--> [clauses](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) of its own, which are statements that the compiler checks. For the rules of the game it uses 51<!--=server_rule_crates--> of the local game's 75<!--=game_crates--> rule packages. They hold 1,947<!--=server_rule_clauses--> clauses.
 
 | Part | What stands behind it |
 |---|---|
@@ -72,7 +72,7 @@ Before each release independent automated readers went through the last changes 
 
 The [published recordings](../online/reference/README.md#random-walks) hold 10<!--=walks_published--> of all these walks. We chose them because they had no difference, so they do not show how often a walk differs. Three of them [have named ones now](../online/server/REPORT.md#random-steps), because of later repairs. One of them follows a fixed list and throws no dice. Beside them stand 6<!--=found_suites--> suites with the shortest steps to faults that are repaired. The other recordings and all logs of the walks are unpublished.
 
-**What a storm can miss.** Later a storm with only 40<!--=storm_players--> players failed again: two of 1,740<!--=storm_failed_requests--> requests, both for the page of an expedition, were refused as busy. The [same storm repeated](../online/server/REPORT.md#trials-and-faults) passed. Both answers came after a little more than three seconds. That fits the time limit for a lock on a round that somebody else is playing. [Since this repair](https://github.com/Clar17y/PocketRealm-Rattle/commit/e8a8c4b7a365665116aac76ccc8c424924cf333f) such a page shows what is saved instead. In the last full check both storms passed: 40<!--=storm_players--> players sent 2,900<!--=storm_requests--> requests and 200<!--=storm_players_many--> players 9,848<!--=storm_requests_many-->. None was refused as busy. A storm that passes says little about such rare refusals.
+**What a storm can miss.** Later a storm with only 40<!--=storm_players--> players failed again: two of 1,740<!--=storm_failed_requests--> requests, both for the page of an expedition, were refused as busy. The [same storm repeated](../online/server/REPORT.md#trials-and-faults) passed. Both answers came after a little more than three seconds. That fits the time limit for a lock on a round that somebody else is playing. [Since this repair](https://github.com/Clar17y/PocketRealm-Rattle/commit/e8a8c4b7a365665116aac76ccc8c424924cf333f) such a page shows what is saved instead. In the last full check both storms passed: 40<!--=storm_players--> players sent 3,020<!--=storm_requests--> requests and 200<!--=storm_players_many--> players 9,848<!--=storm_requests_many-->. None was refused as busy. A storm that passes says little about such rare refusals.
 
 ### What the proofs and the recordings missed
 
@@ -197,7 +197,7 @@ The table shows the largest crowd for which almost every request was answered, a
 - For 100<!--=people_original_half--> people on half a processor, half of the answers came from the Rattle server within 3.4<!--=crowd_ms_server--> ms and from the original within 6.4<!--=crowd_ms_original--> ms. The Rattle server needed 3<!--=crowd_cpu_server-->% of one processor and 11<!--=crowd_mib_server--> MiB for them, the original with its Redis 27<!--=crowd_cpu_original-->% and 149<!--=crowd_mib_original--> MiB.
 - PostgreSQL, Redis and the simulated people always had the whole computer. The Rattle server got [more connections](../realm/online/HOSTING.md#how-big-a-machine) than it takes without a setting. We measured its version for the laboratory, built from [these sources](https://github.com/Clar17y/PocketRealm-Rattle/commit/d5ff6c615c3f454e72ea28fcbad5265699b6005b). It runs no periodic jobs, while the original ran its own. Nobody has measured [what these jobs cost](../online/reference/measurements/README.md#what-still-differs). The present version has not been measured again.
 - The distance to the database matters. A boss round with 40<!--=boss_round_fighters--> fighters sends [262<!--=boss_round_statements--> database commands](../realm/online/HOSTING.md#database-distance) one after the other, and more if everybody signs up again by themselves.
-- Large rankings take time. In the [last full check](../online/server/REPORT.md#trials-and-faults) the first summary took 29.8<!--=ranking_ms_small--> ms with 1,000<!--=ranking_characters_small--> characters and 327.4<!--=ranking_ms_large--> ms with 20,000<!--=ranking_characters_large-->. The weekly evaluation of 20,000<!--=ranking_week_characters--> characters took up to 5.375<!--=ranking_week_s--> seconds. The server [keeps a finished ranking](../realm/online/parts/awards/CONTRACT.md#kept-rankings) for a while, so that not every visitor causes this work.
+- Large rankings take time. In the [last full check](../online/server/REPORT.md#trials-and-faults) the first summary took 21.5<!--=ranking_ms_small--> ms with 1,000<!--=ranking_characters_small--> characters and 303.3<!--=ranking_ms_large--> ms with 20,000<!--=ranking_characters_large-->. The weekly evaluation of 20,000<!--=ranking_week_characters--> characters took up to 5.743<!--=ranking_week_s--> seconds. The server [keeps a finished ranking](../realm/online/parts/awards/CONTRACT.md#kept-rankings) for a while, so that not every visitor causes this work.
 
 ### Where the Rattle server is slower
 
@@ -207,8 +207,8 @@ In [another measurement](../online/reference/measurements/README.md#how-much-wor
 
 | Written for the server | Lines |
 |---|---:|
-| The server itself, without tests | 45,318<!--=server_code_lines--> |
-| Its tests in Rattle | 6,671<!--=server_test_lines--> |
+| The server itself, without tests | 45,355<!--=server_code_lines--> |
+| Its tests in Rattle | 6,674<!--=server_test_lines--> |
 | Its rules, and proofs that were written out | 267<!--=server_spec_lines--> and 348<!--=server_proof_lines--> |
 | Trials, comparison and release check in Python | 25,206<!--=server_driver_lines--> |
 | Programs for the trials in Rattle, no part of the server | 1,990<!--=server_trial_lines--> |

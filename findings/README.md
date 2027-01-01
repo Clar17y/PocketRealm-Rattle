@@ -28,7 +28,7 @@ A **clause** is a named statement after a function, such as "a refused spend lea
 | Rule packages of the game (`realm/`) | 75<!--=game_crates--> | 2,417<!--=game_clauses--> | 35,185<!--=game_code_lines--> | 3,944<!--=game_spec_lines--> | 1,110<!--=game_proof_lines--> | 18,262<!--=game_test_lines--> |
 | The application (`realm/app`) | 1<!--=app_crates--> | 0<!--=app_clauses--> | 41,116<!--=app_code_lines--> | 0<!--=app_spec_lines--> | 12<!--=app_proof_lines--> | 28,852<!--=app_test_lines--> |
 | Libraries of the online server, not used by the local game | 9<!--=online_crates--> | 95<!--=online_clauses--> | 3,907<!--=online_code_lines--> | 902<!--=online_spec_lines--> | 1,749<!--=online_proof_lines--> | 920<!--=online_test_lines--> |
-| [The online server](SERVER.md) (`realm/online`) | 65<!--=server_crates--> | 118<!--=server_clauses--> | 45,318<!--=server_code_lines--> | 267<!--=server_spec_lines--> | 348<!--=server_proof_lines--> | 6,671<!--=server_test_lines--> |
+| [The online server](SERVER.md) (`realm/online`) | 65<!--=server_crates--> | 118<!--=server_clauses--> | 45,355<!--=server_code_lines--> | 267<!--=server_spec_lines--> | 348<!--=server_proof_lines--> | 6,674<!--=server_test_lines--> |
 | [The Discord bot](SERVER.md#payments-push-messages-and-discord) (`realm/online/bot`) | 5<!--=bot_crates--> | 24<!--=bot_clauses--> | 5,619<!--=bot_code_lines--> | 8<!--=bot_spec_lines--> | 3<!--=bot_proof_lines--> | 1,802<!--=bot_test_lines--> |
 | Earlier studies of single engine rules | 48<!--=engine_crates--> | 1,893<!--=engine_clauses--> | 13,916<!--=engine_code_lines--> | 4,254<!--=engine_spec_lines--> | 915<!--=engine_proof_lines--> | 18,796<!--=engine_test_lines--> |
 

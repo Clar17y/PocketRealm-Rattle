@@ -167,9 +167,9 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/limits` | 2 | 2 | 86 | 8 | 1 | 44 |
 | `realm/online/limits/waits` | 0 | 0 | 111 | 0 | 0 | 54 |
 | `realm/online/link` | 0 | 0 | 963 | 0 | 0 | 352 |
-| `realm/online/link/wire` | 5 | 15 | 506 | 0 | 63 | 388 |
+| `realm/online/link/wire` | 5 | 15 | 511 | 0 | 63 | 391 |
 | `realm/online/live/bridge` | 0 | 0 | 139 | 0 | 1 | 170 |
-| `realm/online/live` | 3 | 2 | 1,697 | 11 | 1 | 596 |
+| `realm/online/live` | 3 | 2 | 1,729 | 11 | 1 | 596 |
 | `realm/online/mail/pure` | 2 | 1 | 178 | 7 | 1 | 17 |
 | `realm/online/mail` | 0 | 0 | 99 | 0 | 1 | 13 |
 | `realm/online/parts/awards` | 4 | 2 | 2,436 | 7 | 1 | 289 |
