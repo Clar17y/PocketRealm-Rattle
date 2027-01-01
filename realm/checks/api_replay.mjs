@@ -21,6 +21,10 @@ for (const [, method, path, guards, head] of readFileSync(new URL('../api/src/ro
   table.set(`${method.toUpperCase()} ${path}`, guards.replace(/Limit\(\w+\)/g, '').match(/\w+/g) ?? []);
 }
 assert.equal(heads.size, table.size);
+// The original has these only since January 2027. The recordings and the pinned source are older.
+for (const route of ['GET /api/v1/raids', 'POST /api/v1/raids', 'POST /api/v1/raids/abandon', 'POST /api/v1/raids/fight']) {
+  assert(table.delete(route), route);
+}
 const known = JSON.parse(readFileSync(join(folder, 'routes.json')));
 const names = {authenticate: 'SignedIn', requireActiveSeason: 'Season', requireAdmin: 'Admin'};
 const inventory = [...known.included, ...Object.keys(known.excluded)].sort();

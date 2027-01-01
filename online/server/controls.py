@@ -297,11 +297,13 @@ def trial_edits():
              "parts/entry/src/starter.rt", "parts/office/src/wheel.rt", "parts/rounds/src/raid_stats.rt", "limits/waits/src/lib.rt",
              "parts/rounds/src/boss_resolve.rt", "parts/battle/src/lib.rt", "parts/battle/src/sites.rt",
              "link/src/link.rt", "link/src/listen.rt", "shared/numbers/src/table.rt", "shared/numbers/src/gear.rt",
-             "shared/fighters/src/lib.rt", "shared/fighters/src/hunt.rt", "shared/bag/src/lib.rt", "shared/gear/src/lib.rt",
-             "shared/growth/src/lib.rt", "shared/progress/src/lib.rt", "app/src/check.rt", "parts/goods/src/inventory.rt", "parts/battle/src/clear.rt",
-             "parts/people/src/friends.rt", "parts/world/src/travel.rt", "parts/world/src/cache.rt", "parts/rounds/src/shop.rt", "parts/rounds/src/admin.rt", "parts/rounds/src/layout.rt",
-             "parts/rounds/src/raid_party.rt", "parts/battle/src/load.rt", "parts/battle/src/templates.rt", "parts/battle/src/dungeon/ranking.rt",
-             "shared/fighters/src/template.rt", *helper.REPAIRS, *outside)
+             "shared/fighters/src/lib.rt", "shared/fighters/src/hunt.rt", "shared/fighters/src/template.rt", "shared/bag/src/lib.rt",
+             "shared/gear/src/lib.rt", "shared/growth/src/lib.rt", "shared/progress/src/lib.rt", "app/src/check.rt",
+             "parts/goods/src/inventory.rt", "parts/battle/src/clear.rt", "parts/battle/src/load.rt", "parts/battle/src/templates.rt",
+             "parts/battle/src/dungeon/ranking.rt",
+             "parts/people/src/friends.rt", "parts/world/src/travel.rt", "parts/world/src/cache.rt", "parts/rounds/src/shop.rt",
+             "parts/rounds/src/admin.rt", "parts/rounds/src/layout.rt", "parts/rounds/src/raid_party.rt", "parts/rounds/src/solo.rt",
+             *helper.REPAIRS, *outside)
     for name in dict.fromkeys(paths):
         text = (ONLINE / name).read_text(encoding="utf8")
         changed = helper.change(name, text)

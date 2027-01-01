@@ -92,30 +92,71 @@ export default async function ({ db, users, call, refuse, now }) {
     return 'POST /combat/sites/' + id
   }
   const logs = []
-  // By hand. In every third round the player points at a monster.
-  for (const who of ['a', 'd']) {
-    const path = await camp(who)
-    for (const room of [1, 2, 3]) {
-      await ok(`${who}-room-${room}`, who, path + '/start-room')
-      for (let round = 1, outcome = 'ongoing'; outcome === 'ongoing'; round++) {
-        const target = round % 3 ? {} : { targetMobSlot: [2, 4, 5][room - 1] }
-        const reply = await ok(`${who}-room-${room}-round-${round}`, who, path + '/round', { action: 'template', ...target })
-        outcome = reply.outcome
-        logs.push(reply.roundLog)
-        if (room === 1 && round === 1) await ok(who + '-room-goes-on', who, path + '/start-room')
-      }
-      await rest(who)
-    }
+  const begin = (who, path, name) => ok(`${who}-${name}`, who, path + '/start-room')
+  const round = async (who, path, name, n, choice) => {
+    const reply = await ok(`${who}-${name}-round-${n}`, who, path + '/round', choice)
+    logs.push(reply.roundLog)
+    return reply
   }
+  // Until the room is over. What the player does depends on the number of the round and on the monsters that still stand.
+  const finish = async (who, path, name, n, choose = () => ({})) => {
+    let reply = { outcome: 'ongoing' }
+    for (; reply.outcome === 'ongoing'; n++) reply = await round(who, path, name, n, choose(n, reply.mobStates?.length))
+    await rest(who)
+    return reply.outcome
+  }
+  const atOnce = async (who, path, name) => {
+    const reply = await ok(`${who}-${name}`, who, path + '/auto-resolve')
+    logs.push(...reply.rounds.map(round => round.log))
+    await rest(who)
+  }
+
+  // Who only watches the template keeps the bonus for the room. Older websites ask for its move by a name.
+  // The same template saved again is no other one.
+  const blade = await camp('a')
+  await begin('a', blade, 'room-1')
+  await round('a', blade, 'room-1', 1, { action: 'template' })
+  await change('saved-again', { slots: order(HEROES.a.slots), reactions: HEROES.a.reactions })
+  await begin('a', blade, 'room-1-goes-on')
+  await finish('a', blade, 'room-1', 2)
+  // Moves of the player's own: a potion that no step drinks, another one too early after it, and blows that go on when their target has fallen.
+  await giveItem(a.id, (await findTemplate('Mana Potion')).id, { quantity: 2 })
+  await begin('a', blade, 'room-2')
+  await refuse(400, 'UNKNOWN_ACTION', 'not-learned-by-hand', 'a', blade + '/round', { action: 'power_strike' })
+  const own = [{ targetMobSlot: 4 }, { action: 'use_mana_potion' }, { action: 'use_hp_potion' }, { action: 'ward' }, { action: 'heavy_attack', targetMobSlot: 3 }]
+  await finish('a', blade, 'room-2', 1, n => own[n - 1] ?? own.at(-1))
+  // Another template in the middle of a fight is a decision too, also if all else is left to it.
+  await begin('a', blade, 'room-3')
+  await round('a', blade, 'room-3', 1, {})
+  const { id: other } = await call('other-plan', 'a', create, { name: 'Careful', slots: order([{ actionId: 'light_attack' }, { actionId: 'defend' }]) },
+    { expected: '201' })
+  await ok('other-plan-counts', 'a', `POST /templates/${other}/activate`)
+  await begin('a', blade, 'room-3-goes-on')
+  await atOnce('a', blade, 'room-3-rest')
+  await ok('first-plan-again', 'a', `POST /templates/${plan}/activate`)
+
+  // The rest of a fight without a decision of the player keeps the bonus, too.
+  const guard = await camp('d')
+  await begin('d', guard, 'room-1')
+  await round('d', guard, 'room-1', 1, {})
+  await atOnce('d', guard, 'room-1-rest')
+  // Who is too tired for a move defends.
+  await begin('d', guard, 'room-2')
+  await finish('d', guard, 'room-2', 1, n => n < 7 ? { action: 'cleave' } : {})
+  // Everything at once after the start, before any round.
+  await begin('d', guard, 'room-3')
+  await atOnce('d', guard, 'room-3-all')
+
+  // A defeat after one of them has fallen. That one stays down, and the next fight is against the others.
+  const bow = await camp('b')
+  await rest('b', { currentHp: 30 })
+  await begin('b', bow, 'lost-room')
+  assert.equal(await finish('b', bow, 'lost-room', 1, (_, standing = 3) => ({ action: standing < 3 ? 'defend' : 'scatter_shot' })), 'defeated')
+  await refuse(400, 'NO_COMBAT_SESSION', 'no-fight', 'b', bow + '/round', {})
+  await rest('b', { currentZoneId: grove.id, isRecovering: false, recoveryCost: null })
   // All at once.
-  for (const who of ['b', 'c']) {
-    const path = await camp(who)
-    for (const room of [1, 2, 3]) {
-      const reply = await ok(`${who}-room-${room}`, who, path + '/auto-resolve')
-      logs.push(...reply.rounds.map(round => round.log))
-      await rest(who)
-    }
-  }
+  for (const [who, path] of [['b', bow], ['c', await camp('c')]])
+    for (const room of [1, 2, 3]) await atOnce(who, path, `room-${room}`)
 
   // One monster: its spells, its blows, and what the player does about both.
   const fights = []

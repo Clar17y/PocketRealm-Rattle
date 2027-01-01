@@ -68,14 +68,27 @@ pub(super) fn potions(all: &[u32; 17]) -> Vec<u32> {
     all.iter().take(if older { 17 } else { 14 }).copied().collect()
 }
 
+/// What a fight remembers in which the player can pick moves. Its rounds are kept as automatic play shows them.
+/// A fight of the original has none of this.
+pub(super) struct Course {
+    /// The player has decided something of their own.
+    pub by_hand: bool,
+    /// The template of the last round without its IDs.
+    pub template: String,
+    /// What was announced for the first round.
+    pub telegraphs: Vec<Json>,
+}
+
 pub(super) struct Room {
     pub base: Json,
     pub fight: Fight,
     pub logs: Vec<Json>,
     pub consumed: Vec<String>,
+    pub course: Option<Course>,
 }
 
 impl Room {
+    /// `manual` is a fight by hand as in the original.
     pub fn open(base: Json, seed: u32, manual: bool) -> Work<Self> {
         let [vitality, strength, dexterity, intelligence, luck, evasion] = array(&base, "attributes")?;
         let stats = attributes::Stats { vitality, strength, dexterity, intelligence, luck, evasion };
@@ -124,24 +137,49 @@ impl Room {
             // An older one keeps its moves and announces nothing but the finishing blow of a mini-boss.
             if member.get("start").is_some() { foe.start = Some(uint(member, "start")?); }
         }
-        Ok(Self { base, fight, logs: Vec::new(), consumed: Vec::new() })
+        Ok(Self { base, fight, logs: Vec::new(), consumed: Vec::new(), course: None })
+    }
+
+    /// Lets the player pick moves in a fight that begins.
+    pub fn begin(&mut self, template: &fighters::Template) -> Work<()> {
+        let telegraphs = self.telegraphs()?;
+        self.course = Some(Course { by_hand: false, template: onlineparts::encode(&template.content()), telegraphs });
+        Ok(())
+    }
+
+    /// Takes over the active template. Another one in the middle of a fight is a decision of the player's own.
+    pub fn follow(&mut self, template: &fighters::Template) {
+        let Some(course) = &mut self.course else { return; };
+        let content = onlineparts::encode(&template.content());
+        if self.fight.rounds > 0 && course.template != content { course.by_hand = true; }
+        course.template = content;
     }
 
     pub fn snapshot(&self) -> Json {
         let f = &self.fight;
         let foes = f.foes.iter().map(|m| object! { "hp": m.hp, "effects": effects(&m.effects) }).collect::<Vec<_>>();
-        object! {
+        let mut state = object! {
             "base": self.base.clone(), "logs": self.logs.clone(), "round": f.rounds, "hp": f.hp, "stamina": real(f.stamina),
             "mana": real(f.mana), "effects": effects(&f.effects), "foes": foes, "damage": f.damage.to_vec(),
             "cost": f.cost.to_vec(), "stock": potions(&f.stock), "used": potions(&f.consumed), "bottles": self.consumed.clone(),
             "playerHits": f.player_hits, "mobHits": f.mob_hits
+        };
+        if let Some(c) = &self.course {
+            put(&mut state, "course", object! { "byHand": c.by_hand, "template": c.template.clone(), "telegraphs": c.telegraphs.clone() });
         }
+        state
     }
 
     pub fn resume(state: &Json, seed: u32) -> Work<Self> {
+        let course = match state.get("course") {
+            Some(c) => Some(Course { by_hand: matches!(c.get("byHand"), Some(Json::Flag(true))), template: text(c, "template")?.to_string(),
+                telegraphs: list(c, "telegraphs")?.to_vec() }),
+            None => None,
+        };
         let base = state.get("base").ok_or(Fault::BadRow)?;
         // The dungeon plays every round like one of a plan, also if the player picks the move.
-        let mut room = Self::open(base.clone(), seed, base.get("dungeon").is_none())?;
+        let mut room = Self::open(base.clone(), seed, course.is_none() && base.get("dungeon").is_none())?;
+        room.course = course;
         room.logs = list(state, "logs")?.to_vec();
         for id in list(state, "bottles")? {
             let Json::Text(value) = id else { return Err(Fault::BadRow); };

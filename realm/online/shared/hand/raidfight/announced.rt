@@ -100,15 +100,16 @@ fn aimed(foes: &[Foe], m: &Member) -> usize {
 /// Mark of a warning that says what kind of attack it is.
 pub const TOLD: u32 = 1;
 
-// Everyone reads the same log. So it only says how much damage to expect if there is just one member.
-fn warning(foe: &Foe, step: &Step, party: &[Member]) -> Option<Line> {
+// Everyone reads the same log. So it only says how much damage to expect if just one member still stood when the round began.
+fn warning(foe: &Foe, step: &Step, party: &[Member], turns: &[Turn]) -> Option<Line> {
     if !step.announced { return None; }
     let mut entry = line(WARNING, foe.id, step.deed);
     if party.iter().any(|m| m.wits.is_some()) {
         // It can't move.
         if has(&foe.active, "pinned") { return None; }
         entry.mark = TOLD;
-        if party.len() == 1 { entry.amount = expected(foe, step.deed, &party[0]).unwrap_or(0); }
+        let mut fighting = party.iter().zip(turns).filter(|(_, t)| t.standing);
+        if let (Some((m, _)), None) = (fighting.next(), fighting.next()) { entry.amount = expected(foe, step.deed, m).unwrap_or(0); }
     }
     Some(entry)
 }
@@ -215,6 +216,12 @@ mod announced_tests {
             let warned: Vec<_> = report.log.iter().filter(|l| l.kind == WARNING).map(|l| (l.what, l.amount)).collect();
             assert_eq!(warned, [(what, expected(&foes[0], what, &party[0]).unwrap())]);
             assert!(report.log.iter().all(|l| l.kind != STANCE) && warned[0].1 > 15);
+            // Whoever has fallen before this round does not count, but two who stood in it do.
+            for (hp, said) in [(0, warned[0].1), (100, 0)] {
+                let mut party = [quiet(15), Member { hp, ..quiet(15) }];
+                let report = advance(&spider(), round - 1, &mut vec![queen(phase)], &mut party, 9).unwrap();
+                assert_eq!(report.log.iter().filter(|l| l.kind == WARNING).map(|l| (l.what, l.amount)).collect::<Vec<_>>(), [(what, said)]);
+            }
         }
     }
 

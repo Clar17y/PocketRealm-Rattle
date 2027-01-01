@@ -1,9 +1,9 @@
-# World events, world bosses and guild expeditions
+# World events, world bosses, guild expeditions and raids for one player
 
 ## Requests and clocks
 
-All 31 method and route pairs require sign-in. Eight require administrator access.
-Eleven check the season if the claim is present and nonempty.
+All 35 method and route pairs require sign-in. Eight require administrator access.
+Fourteen check the season if the claim is present and nonempty.
 Without push, only boss detail and signup requests with valid fields can advance their own
 boss on demand. Signup can still fail afterwards.
 With browser push, boss list, detail and signup first run due boss jobs, even for invalid boss IDs.

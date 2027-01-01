@@ -44,7 +44,8 @@ pub fn site(call: &Call) -> Checked {
 pub fn post_sites_id_round(call: &Call) -> Checked {
     let id = site_id(call)?;
     let mut body = Fields::new(&call.body);
-    let action = body.at("action").given().map(|it| it.one_of(&["template"]));
+    // A later original takes any move here. Without its tables the game refuses all but "template".
+    let action = body.at("action").given().map(|it| it.text().least(1).most(64).get());
     let target_mob_slot = body.at("targetMobSlot").given().map(|it| it.whole().get());
     body.end()?;
     Ok(Input::SiteRound { id, action, target_mob_slot })

@@ -190,12 +190,12 @@ server of the database reads. Somebody can change them while the game runs. The 
 too, as for all other monsters. The original at `49b2bb4e` has these numbers in its code, asks for no points and knows no such
 table. So the replay runs without it, and this server then uses the original's numbers. The table begins with them too.
 
-Later versions of the TypeScript server read the same table. They recorded [four cases](../reference/later/README.md): one with
-other prices, another K-factor and other chances, one with a whole raid, one with [announced attacks](#announced-attacks) and one in the
-[endless dungeon](#the-endless-dungeon). This server
-plays them again. Of their @@LATER_STEPS@@ steps @@LATER_EQUAL@@ match completely: every answer, message and changed row.
-The other @@LATER_NAMED@@ are duels of the first case. There this server also
-[names the opponent's gear](../../realm/online/parts/people/CONTRACT.md#sparring-and-arena), as the version of the third case does.
+Later versions of the TypeScript server read the same table. They recorded [five cases](../reference/later/README.md): one with
+other prices, another K-factor and other chances, one with a whole raid, one with [raids for one player](#raids-for-one-player),
+one with [announced attacks](#announced-attacks) and one in the [endless dungeon](#the-endless-dungeon). This server plays them again.
+Of their @@LATER_STEPS@@ steps @@LATER_EQUAL@@ match completely: every answer, message and changed row. The other @@LATER_NAMED@@ are
+duels of the first case. There this server also [names the opponent's gear](../../realm/online/parts/people/CONTRACT.md#sparring-and-arena),
+as later versions do.
 
 [Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
 every ambush of 40 roads for each of four chances with the dice, sign up below and at a raised level, and fight raids
@@ -229,7 +229,7 @@ dungeon's fights alone, so the message that lists its filters is longer than in 
 ### Bonuses of the raid sets
 
 The original sells three sets of armour for raids and promises a bonus for two and for four pieces, but no code gives one.
-This server gives them in guild raids, and since a later version the TypeScript server does too, by the same
+This server gives them in raids, and since a later version the TypeScript server does too, by the same
 [ten rules](../../realm/online/NUMBERS.md#bonuses-of-a-raid-set). Five percentages are rows of the table above.
 The rules also change raids for everybody whose gear has health: the maximum health follows the gear of each room,
 while in the original the one of the sign-up stays. One recorded walk shows this, as a named difference.
@@ -240,6 +240,17 @@ In the [recorded raid](../reference/later/README.md) of that later version four 
 broken gear and with gear that comes off or goes on during a raid. Health, mana, heals and the number of hits must be the ones that the rules give.
 @@SET_FAULTS@@ of the runtime faults below belong to these trials, and @@SET_PROOFS@@ of the proof faults to the [counting rules](../../realm/online/shared/sets/CONTRACT.md).
 In the laboratory above two servers fight one raid in turns while the percentages change.
+
+### Raids for one player
+
+A later version also has raids that one player fights with hired companions, and this server has
+[the same ones](../../realm/online/COMPANIONS.md). That version recorded
+[five of them](../reference/later/README.md#what-the-raids-for-one-player-show), and this server repeats every answer and every row.
+
+[Seven trials](../../realm/online/trial/companions.py) look at what no recording shows: a world without the two new tables, two equal
+orders in the same moment, an order from a page that still shows an older raid, a raid that another server gives up during a round,
+a connection that breaks at `COMMIT`, a companion whose row has gone, and the end of a season. @@COMPANION_FAULTS@@ of the runtime faults below belong to them.
+In the laboratory above two servers fight one raid in turns and get the same orders in the same moment.
 
 ### Announced attacks
 
@@ -256,13 +267,15 @@ another. They save, change and refuse templates, and try a reaction at its thres
 next move, and the target that somebody chose by hand goes before the one of the template.
 @@ANNOUNCED_FAULTS@@ of the runtime faults below belong to these trials. None of the new rules has a proof.
 
-### Four repairs
+### Five repairs
 
 The original gives gear from hidden caches a rarity without its bonuses, and its raid shop sells nothing. A win over another
-player in the Arena ends in an error and counts for nothing. Two friends can never spar. A later version repairs all four, and this
-server does [the same](../../realm/online/REPAIRS.md). The replay runs without the rows of the raid shop, so its list is empty there.
+player in the Arena ends in an error and counts for nothing. The raid bestiary never counts a kill, and two friends can never spar.
+Later versions repair all five, and this server does [the same](../../realm/online/REPAIRS.md). The replay runs without the rows of
+the raid shop, so its list is empty there.
 No recorded cache holds such gear. Two recordings have a win over another player. In `push-matches` the replay shows the
-achievement and the notice, and `challenge-revenge-b-vs-a` shows only the saved answer. All are named differences.
+achievement and the notice, and `challenge-revenge-b-vs-a` shows only the saved answer. In `conquest` two members of a guild look at
+the raid bestiary after a raid. All are named differences.
 
 [Three trials](../../realm/online/trial/repairs.py) look at the caches and the shop. The first works out from the dice of 82 long trips
 what they find and when, and which items with which bonuses their caches hold. It compares all of that with the answers and
@@ -579,7 +592,8 @@ after a lost reply can cost turns in the next room. Guild spending cannot exceed
 Saving a guild specialization now returns success.
 The original could not encode the guild's `xp` in JSON. An attacker who beats another player in the Arena now gets
 the saved result, and the win counts. The original tried to update a missing `pvpWins` field after saving the match.
-Gear from hidden caches has its bonuses, the raid shop sells its items, and friends can spar ([four repairs](#four-repairs)).
+Gear from hidden caches has its bonuses, the raid shop sells its items, the raid bestiary counts, and friends can spar
+([five repairs](#five-repairs)).
 Some numbers can change while the game runs ([shared numbers](#shared-numbers)).
 Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on
 database locks, and in a shared world also on the locks of the original in Redis.

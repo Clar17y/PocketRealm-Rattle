@@ -69,17 +69,56 @@ impl Room {
                 "prefix": m.get("prefix").cloned().unwrap_or(Json::Null), "role": text(m, "role")?,
                 "hp": if start { foe.hp } else { foe.cap }, "maxHp": foe.cap };
             if !start { put(&mut entry, "slot", uint(m, "slot")?); }
+            if start && self.course.is_some() { put(&mut entry, "activeEffects", active(&foe.effects)); }
             result.push(entry);
         }
         Ok(result)
     }
 
-    pub fn start_reply(&self) -> Work<Done> {
+    /// The template is missing in a fight of the original.
+    pub fn start_reply(&self, template: Option<&fighters::Template>) -> Work<Done> {
+        let logs = if self.course.is_none() { self.logs.clone() } else {
+            self.logs.iter().map(|round| round.get("log").cloned().ok_or(Fault::BadRow)).collect::<Work<_>>()?
+        };
         let mut answer = object! { "currentRoom": uint(&self.base, "room")?, "totalRooms": uint(&self.base, "totalRooms")?,
-            "mobs": self.initial(true)?, "playerState": player(&self.fight), "roundNumber": self.fight.rounds,
-            "roundLogs": self.logs.clone() };
+            "mobs": self.initial(true)?, "playerState": player(&self.fight), "roundNumber": self.fight.rounds, "roundLogs": logs };
         if announces(&self.fight) { put(&mut answer, "telegraphs", self.telegraphs()?); }
+        if let Some(template) = template { self.show_next(template, &mut answer)?; }
         Ok(json(200, &answer))
+    }
+
+    /// Adds to an answer what the player can go by when they decide on the next round.
+    pub fn show_next(&self, template: &fighters::Template, answer: &mut Json) -> Work<()> {
+        let Some(course) = &self.course else { return Ok(()); };
+        let f = &self.fight;
+        let (intended, _) = siteplay::decide(f, &template.plan()?, &template.wits().unwrap_or_else(onlineplans::simple), 0);
+        let id = |action| rotations::action(action).map(|a| a.id).ok_or(Fault::BadRow);
+        let mut potions = Json::Object(Vec::new());
+        for (kind, (held, drunk)) in (0u32..).zip(f.stock.iter().zip(&f.consumed)) {
+            let left = held.saturating_sub(*drunk);
+            if left == 0 { continue; }
+            let purpose = foes::purpose(kind).ok_or(Fault::BadRow)?;
+            let others = match potions.get(purpose) { Some(Json::Number(n)) => *n, _ => 0.0 };
+            put(&mut potions, purpose, others + f64::from(left));
+        }
+        put(answer, "byHand", course.by_hand);
+        put(answer, "nextAction", object! { "actionId": id(siteplay::made(f, intended))?, "intendedActionId": id(intended)? });
+        put(answer, "potions", potions);
+        Ok(())
+    }
+
+    /// The latest round in a fight in which the player can pick moves. Nobody who has fallen is in it.
+    pub fn round_reply(&self) -> Work<Json> {
+        let round = self.logs.last().ok_or(Fault::BadRow)?;
+        let part = |name: &str| round.get(name).cloned().ok_or(Fault::BadRow);
+        let mut states = Vec::new();
+        for (m, state) in list(&self.base, "party")?.iter().zip(list(round, "mobStates")?) {
+            if !matches!(state.get("alive"), Some(Json::Flag(true))) { continue; }
+            let mut standing = state.clone();
+            put(&mut standing, "role", text(m, "role")?);
+            states.push(standing);
+        }
+        Ok(object! { "roundNumber": self.fight.rounds, "roundLog": part("log")?, "mobStates": states, "playerState": part("playerState")? })
     }
 
     fn states(&self) -> Work<Vec<Json>> {
@@ -128,10 +167,11 @@ impl Room {
         let state = player(f);
         if f.by_hand {
             self.logs.push(log.clone());
-            Ok(object! { "roundNumber": f.rounds, "roundLog": log, "mobStates": self.states()?, "playerState": state })
-        } else {
-            Ok(object! { "roundNumber": f.rounds, "playerState": state, "log": log, "mobStates": self.states()? })
+            return Ok(object! { "roundNumber": f.rounds, "roundLog": log, "mobStates": self.states()?, "playerState": state });
         }
+        let round = object! { "roundNumber": f.rounds, "playerState": state, "log": log, "mobStates": self.states()? };
+        if self.course.is_some() { self.logs.push(round.clone()); }
+        Ok(round)
     }
 }
 
@@ -379,6 +419,70 @@ mod tests {
         }
         let flag = |value| Some(Json::Flag(value));
         assert!(moves == [("trash_heavy_blow".to_string(), flag(true), flag(true)), ("staggered".to_string(), flag(false), None)]);
+    }
+
+    /// A template of these steps. Each time it is saved, its steps get other IDs.
+    fn template(id: &str, actions: &[&str]) -> fighters::Template {
+        fighters::Template {
+            slots: actions.iter().map(|action| fighters::Slot { id: format!("{id}-{action}"), action_id: action.to_string(), ..Default::default() })
+                .collect(),
+            aims: vec![None; actions.len()], reactions: Some(Vec::new()),
+        }
+    }
+
+    /// A fight in which the player can pick moves, with one Minor Health Potion and two Health Potions.
+    fn course(plan: &fighters::Template) -> Room {
+        let mut base = fixture(0);
+        let mut mouse = list(&base, "party").unwrap().first().unwrap().clone();
+        put(&mut mouse, "start", 0u32);
+        put(&mut base, "party", vec![mouse]);
+        let mut stock = vec![0u32; 14];
+        stock[0] = 1;
+        stock[2] = 2;
+        put(&mut base, "stock", stock);
+        put(&mut base, "stamina", 25u32);
+        let mut room = Room::open(base, 42, false).unwrap();
+        room.begin(plan).unwrap();
+        room
+    }
+
+    #[test]
+    fn another_template_in_the_middle_of_a_fight_is_a_decision() {
+        let [plan, again, other] = [template("a", &["defend", "ward"]), template("b", &["defend", "ward"]), template("a", &["ward"])];
+        let mut room = course(&plan);
+        for (rounds, next, by_hand) in [(0, &other, false), (0, &plan, false), (1, &again, false), (1, &other, true), (1, &other, true), (2, &plan, true)] {
+            room.fight.rounds = rounds;
+            room.follow(next);
+            // The fight crosses the database between two requests.
+            room.logs = vec![Json::Null; rounds as usize];
+            room = Room::resume(&room.snapshot(), 42).unwrap();
+            assert_eq!(room.course.as_ref().unwrap().by_hand, by_hand);
+            assert!(!room.fight.by_hand);
+        }
+    }
+
+    #[test]
+    fn the_next_move_is_named_with_what_comes_of_it() {
+        let plan = template("a", &["normal_attack", "heavy_attack", "use_hp_potion"]);
+        let mut room = course(&plan);
+        for foe in &mut room.fight.foes { foe.hp = 500; }
+        let mut seen = Vec::new();
+        // The player drinks by hand in the second round, and the template goes on after this step.
+        for played in ["normal_attack", "use_hp_potion", "defend"] {
+            let mut answer = Json::Object(Vec::new());
+            room.show_next(&plan, &mut answer).unwrap();
+            let next = answer.get("nextAction").unwrap();
+            seen.push((text(next, "actionId").unwrap().to_string(), text(next, "intendedActionId").unwrap().to_string(),
+                uint(answer.get("potions").unwrap(), "hp").unwrap()));
+            assert!(matches!(answer.get("byHand"), Some(Json::Flag(false))));
+            siteplay::round(&mut room.fight, &rotations::plain(rotations::lookup(played)), 0).unwrap();
+        }
+        let told = |action: &str, intended: &str, potions| (action.to_string(), intended.to_string(), potions);
+        assert_eq!(seen, [told("normal_attack", "normal_attack", 3), told("defend", "heavy_attack", 3), told("use_hp_potion", "use_hp_potion", 2)]);
+        room.fight.effects.push(siteplay::Active { name: "Rooted", stat: "rooted", gain: 0, loss: 0, left: 1, damage: 0, physical: false, skill: 3 });
+        let mut answer = Json::Object(Vec::new());
+        room.show_next(&plan, &mut answer).unwrap();
+        assert_eq!(text(answer.get("nextAction").unwrap(), "actionId").unwrap(), "defend");
     }
 
     #[test]

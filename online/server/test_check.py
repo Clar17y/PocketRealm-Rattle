@@ -627,6 +627,14 @@ class Records(unittest.TestCase):
             "program_sets": "AssertionError(('heals', 100, [('Heal Ally', '57a944dd', 150), ('Heal Ally (splash)', 'b24582f5', 45)]))",
             "no_mana": "AssertionError(('mana', 100, 33))",
             "no_crit": "AssertionError(('critical', 4, 4, 1))",
+            "no_companions": "AssertionError(('without the tables', ''))",
+            "free_companions": "AssertionError(('the price', (30000, 0)))",
+            "blind_order": "AssertionError('fought twice')",
+            "full_pay": "AssertionError(('the pay', 6, (20000, 6)))",
+            "any_raid": "AssertionError('fought in a newer raid')",
+            "open_raid": "AssertionError(('open again', 201))",
+            "blind_save": "AssertionError(('paid for a raid that was over', (20000, 2)))",
+            "ghost_guard": "AssertionError(('who has gone holds the room', 200, 'undecided'))",
             "first_bots": "AssertionError('bots of another level')",
             "any_season": "AssertionError('NULL')",
             "no_season": "AssertionError(\"'frost'\")",
@@ -1058,9 +1066,10 @@ class Records(unittest.TestCase):
         self.assertIn(f"In the replay {equal} steps match completely.", report)
         # A later version lacks only the gear of the opponent, in three duels.
         later = self.base["later"]
-        self.assertEqual({name: replay[name]["changed"] for name in later}, {"later-announced": 0, "later-costs": 3, "later-dungeon": 0, "later-raid-sets": 0})
+        self.assertEqual({name: replay[name]["changed"] for name in later},
+                         {"later-announced": 0, "later-companions": 0, "later-costs": 3, "later-dungeon": 0, "later-raid-sets": 0})
         steps_of_later = sum(case["steps"] for case in later.values())
-        self.assertIn(f"{steps_of_later} steps {steps_of_later - 3} match completely", report)
+        self.assertIn(f"{steps_of_later} steps {steps_of_later - 3} match\ncompletely", report)
         self.assertIn("The other 3 are duels", report)
         self.assertIn("steps, and 3 more for the [later version](#shared-numbers)", report)
         for name in later:

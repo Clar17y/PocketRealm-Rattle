@@ -14,7 +14,7 @@ s/open(small(who), m, &mut report[.]log)/open(small(who), m, foes, \&mut report.
 s/aim(foes, m[.]target)/aimed(foes, m)/
 s/^    let opposed = small(foes[.]len());$/&\
     for foe in foes.iter_mut() { foe.tells = announced(theme, foe, round)?; }/
-s/^        if step[.]announced { report[.]log[.]push(line(WARNING, foe[.]id, step[.]deed)); }$/        if let Some(entry) = warning(foe, \&step, party) { report.log.push(entry); }/
+s/^        if step[.]announced { report[.]log[.]push(line(WARNING, foe[.]id, step[.]deed)); }$/        if let Some(entry) = warning(foe, \&step, party, \&turns) { report.log.push(entry); }/
 s/^use rotations::{COUNT, Slot};$/use onlineplans::Wits;\
 &/
 # The blows of an enemy and what it announces need the same numbers.

@@ -1,0 +1,490 @@
+//! Raids that one player fights with hired companions (companionRaidService.ts). The original has them only since January
+//! 2027. Their two tables aren't among the `rows`, so a world without them still starts. It has no such raids.
+use crate::{Rounds, combat, expedition, layout, raid_finish, raid_log, raid_party, raid_stats};
+use core::num::MaybeNan;
+use json::{Json, object};
+use onlinenumbers::Cost;
+use onlineparts::{encode, json, refused};
+use onlineworks::{Done, Fault, Tx, Work};
+use raid_party::{number, put, text};
+use raidfight::{Fighter, NOBODY, PATIENCE};
+use rowbase::Row;
+
+const THERE: &str =
+    "SELECT 1 WHERE to_regclass('public.companions') IS NOT NULL AND to_regclass('public.companion_raids') IS NOT NULL";
+/// All four themes belong to the first tier.
+const TIER: u32 = 1;
+const ATTEMPTS: u32 = 3;
+/// One player has four raids a week, so each pays a quarter of what a guild gets for it (COMPANION_TOKEN_SHARE).
+const SHARE: u32 = 4;
+const RUNNING: &str = "in_progress";
+
+pub enum Errand {
+    Page,
+    Start { theme: String, companions: Vec<String> },
+    Fight(Orders),
+    Abandon(String),
+}
+
+pub struct Orders {
+    /// The whole room in place of one round.
+    pub at_once: bool,
+    /// What the player saw: the raid with its attempt, room and round. An order that arrives twice must not fight twice,
+    /// and one from an old page not in another raid.
+    pub raid: String,
+    pub seen: [f64; 3],
+    pub target: Option<String>,
+    pub ally: Option<String>,
+}
+
+fn word(row: &Row, at: usize) -> Work<String> { rowbase::text(row, at)?.ok_or(Fault::BadRow) }
+
+fn whole(row: &Row, at: usize) -> Work<u32> {
+    rowbase::int(row, at)?.and_then(|n| u32::try_from(n).ok()).ok_or(Fault::BadRow)
+}
+
+/// Somebody for hire.
+struct Companion {
+    id: String,
+    name: String,
+    price: u32,
+    view: Json,
+    fighter: Fighter,
+    slots: Vec<rotations::Slot>,
+}
+
+fn companions(tx: &mut Tx<'_>) -> Work<Vec<Companion>> {
+    let rows = tx.ask("SELECT id,name,role,description,damage_type,actions::text,crit_chance,crit_damage,price,hp,accuracy,defence,
+        magic_defence,dodge,damage_min,damage_max,stamina,stamina_regen,mana,mana_regen FROM public.companions
+        ORDER BY sort_order,id", &[])?;
+    let mut all = Vec::new();
+    for row in &rows {
+        let (id, name, kind) = (word(row, 0)?, word(row, 1)?, word(row, 4)?);
+        let actions = expedition::array(Some(&word(row, 5)?));
+        let real = |at| -> Work<f64> { rowbase::real(row, at)?.ok_or(Fault::BadRow) };
+        let (crit_chance, crit_damage) = (real(6)?, real(7)?);
+        let mut numbers = [0; 12];
+        for (at, n) in (8..).zip(&mut numbers) { *n = whole(row, at)?; }
+        let [price, hp, accuracy, defence, magic_defence, dodge, low, high, stamina, energy, mana, magic] = numbers;
+        let view = object! {
+            "id": id.as_str(), "name": name.as_str(), "role": word(row, 2)?, "description": word(row, 3)?, "price": price,
+            "hp": hp, "accuracy": accuracy, "defence": defence, "magicDefence": magic_defence, "dodge": dodge,
+            "damageMin": low, "damageMax": high, "damageType": kind.as_str(), "critChance": crit_chance, "critDamage": crit_damage,
+            "stamina": stamina, "staminaRegen": energy, "mana": mana, "manaRegen": magic, "actions": Json::List(actions.clone())
+        };
+        let fighter = Fighter {
+            stats: damage::Player {
+                skill: 0, hp, cap: hp, attack: high, accuracy, defence, magic_defence, dodge, evasion: 0, low, high, speed: 0,
+                magical: u32::from(kind == "magic"), crit_chance: MaybeNan::new(crit_chance), crit_damage: MaybeNan::new(crit_damage),
+            },
+            stamina, mana, energy: MaybeNan::new(f64::from(energy)), magic: MaybeNan::new(f64::from(magic)),
+            taunts: false, double: 0, splash: 0,
+        };
+        let slots = actions.iter().map(|action| {
+            let known = match action { Json::Text(id) => rotations::lookup(id), _ => rotations::COUNT };
+            rotations::plain(if known < rotations::COUNT { known } else { rotations::lookup("defend") })
+        }).collect();
+        all.push(Companion { id, name, price, view, fighter, slots });
+    }
+    Ok(all)
+}
+
+/// What the player has of a raid, now or from before.
+struct Past { theme: String, status: String, room: u32, began: u64 }
+
+fn history(tx: &mut Tx<'_>, player: &str) -> Work<Vec<Past>> {
+    tx.ask("SELECT theme_id,status,current_room,(extract(epoch FROM started_at)*1000)::bigint FROM public.companion_raids
+        WHERE player_id=$1::text", &[&player])?.iter().map(|row| {
+        let began = rowbase::ms(row, 3)?.and_then(|at| u64::try_from(at).ok()).ok_or(Fault::BadRow)?;
+        Ok(Past { theme: word(row, 0)?, status: word(row, 1)?, room: whole(row, 2)?, began })
+    }).collect()
+}
+
+/// Whoever has cleared a room can begin the same raid again a week after its start.
+fn opens_at(past: &[Past], theme: &str, now: u64) -> Option<u64> {
+    past.iter().filter(|p| p.theme == theme && p.room > 0).map(|p| p.began.saturating_add(raids::LOCKOUT)).max().filter(|&at| at > now)
+}
+
+struct Raid {
+    id: String,
+    theme: String,
+    status: &'static str,
+    attempt: u32,
+    room: u32,
+    round: u32,
+    rooms: Vec<Json>,
+    /// The enemies that still stand in this room.
+    mobs: Vec<Json>,
+    /// The player first, then the companions.
+    party: Vec<Json>,
+    /// The rounds of this room, or of the one before while nobody has fought here.
+    logs: Vec<Json>,
+    tokens: u32,
+}
+
+fn current(tx: &mut Tx<'_>, player: &str) -> Work<Option<Raid>> {
+    let rows = tx.ask("SELECT id,theme_id,rooms::text,mobs::text,party::text,round_logs::text,attempt,current_room,round_number,tokens_earned
+        FROM public.companion_raids WHERE player_id=$1::text AND status='in_progress' LIMIT 1", &[&player])?;
+    let Some(row) = rows.get(0) else { return Ok(None) };
+    let list = |at| -> Work<Vec<Json>> { Ok(expedition::array(Some(&word(row, at)?))) };
+    Ok(Some(Raid {
+        id: word(row, 0)?, theme: word(row, 1)?, status: RUNNING, rooms: list(2)?, mobs: list(3)?, party: list(4)?, logs: list(5)?,
+        attempt: whole(row, 6)?, room: whole(row, 7)?, round: whole(row, 8)?, tokens: whole(row, 9)?,
+    }))
+}
+
+fn stands(member: &Json) -> bool { member.get("isKnockedOut") == Some(&Json::Flag(false)) }
+
+fn change(member: &mut Json, news: Json) -> Work<()> {
+    let Json::Object(fields) = news else { return Err(Fault::BadRow) };
+    for (key, value) in fields { put(member, &key, value)?; }
+    Ok(())
+}
+
+/// Nobody takes an effect, threat or a taunt along into a room.
+fn enter(member: &mut Json, [hp, stamina, mana]: [u32; 3], turn: u32) -> Work<()> {
+    change(member, object! {
+        "currentHp": hp, "currentStamina": stamina, "currentMana": mana, "isKnockedOut": false, "roomDamage": 0u32, "roomHealing": 0u32,
+        "activeEffects": Json::List(Vec::new()), "threatValue": 0u32, "tauntRoundsRemaining": 0u32, "templateRound": turn
+    })
+}
+
+/// Somebody at the door of the first room.
+fn recruit(id: &str, name: &str, hp: u32, f: &Fighter) -> Work<Json> {
+    let pools = [hp, f.stamina, f.mana];
+    let mut member = object! {
+        "playerId": id, "username": name, "maxHp": pools[0], "maxStamina": pools[1], "maxMana": pools[2], "totalDamage": 0u32, "totalHealing": 0u32
+    };
+    enter(&mut member, pools, 1)?;
+    Ok(member)
+}
+
+impl Raid {
+    fn view(&self) -> Json {
+        let kinds = self.rooms.iter().map(|room| room.get("roomType").cloned().unwrap_or(Json::Null)).collect();
+        object! {
+            "id": self.id.as_str(), "themeId": self.theme.as_str(), "status": self.status, "attempt": self.attempt,
+            "currentRoom": self.room, "roomTypes": Json::List(kinds), "roundNumber": self.round,
+            "mobs": Json::List(expedition::enemies(&self.mobs)), "party": Json::List(self.party.clone()),
+            "roundLogs": Json::List(self.logs.clone()), "tokensEarned": self.tokens
+        }
+    }
+
+    /// What clearing this room pays: a share of what a guild gets for it, which is more if it was fought in one go.
+    fn pay(&self, at_once: bool) -> Work<u32> {
+        let kinds: Vec<_> = self.rooms.iter().map(raid_finish::kind).collect();
+        if kinds.len() > 8 { return Err(Fault::BadRow); }
+        let normal = raids::tokens(*kinds.get(self.room as usize).ok_or(Fault::BadRow)?, TIER);
+        let bonus = if at_once { raids::bonus(normal) } else { 0 };
+        let completion = if self.room as usize + 1 == kinds.len() { raids::completion(&kinds, TIER) } else { 0 };
+        Ok((normal + bonus + completion + SHARE / 2) / SHARE)
+    }
+
+    /// Behind a cleared room is the next one, or the end. A lost room begins again, unless this was the last attempt.
+    fn proceed(&mut self, cleared: bool) -> Work<()> {
+        let next = if cleared { self.room + 1 } else { self.room };
+        let room = if cleared || self.attempt < ATTEMPTS { self.rooms.get(next as usize) } else { None };
+        let Some(room) = room else {
+            self.status = if cleared { "completed" } else { "failed" };
+            return Ok(());
+        };
+        self.mobs = expedition::mobs(room).to_vec();
+        self.room = next;
+        self.round = 0;
+        if !cleared { self.attempt += 1; }
+        for member in &mut self.party {
+            let most = ["maxHp", "maxStamina", "maxMana"].map(|key| number(member, key));
+            if cleared {
+                let left = ["currentHp", "currentStamina", "currentMana"].map(|key| number(member, key));
+                let rested = [0, 1, 2].map(|i| raids::rest(left[i], most[i], raids::REST[i]));
+                let turn = number(member, "templateRound");
+                enter(member, rested, turn)?;
+            } else { enter(member, most, 1)?; }
+        }
+        Ok(())
+    }
+}
+
+/// The fighters who still stand, with the names and the bags that the log needs.
+struct Party { names: Vec<(String, String)>, fighters: Vec<raidfight::Member>, bags: Vec<Vec<onlinefoes::Bottle>> }
+
+impl Rounds {
+    pub fn solo(&self, tx: &mut Tx<'_>, errand: &Errand) -> Work<Done> {
+        if tx.ask(THERE, &[])?.is_empty() { return Ok(self.fail(404, "NOT_FOUND", "Raid not found")); }
+        match errand {
+            Errand::Page => self.solo_page(tx),
+            Errand::Start { theme, companions } => self.solo_start(tx, theme, companions),
+            Errand::Fight(orders) => self.solo_fight(tx, orders),
+            Errand::Abandon(id) => self.solo_end(tx, id),
+        }
+    }
+
+    fn without_raid(&self) -> Done { self.fail(404, "NOT_IN_RAID", "You are not in a raid") }
+
+    fn moved_on(&self) -> Done { self.fail(409, "CONCURRENT_MODIFICATION", "The raid has moved on in the meantime") }
+
+    fn solo_page(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let companions = companions(tx)?.into_iter().map(|c| c.view).collect();
+        let past = history(tx, &self.player)?;
+        let themes = layout::THEMES.iter().map(|&theme| object! {
+            "id": theme, "opensAt": opens_at(&past, theme, tx.now).map(onlineturns::iso),
+            "timesCompleted": past.iter().filter(|p| p.theme == theme && p.status == "completed").count() as u32
+        }).collect();
+        let raid = current(tx, &self.player)?.map(|raid| raid.view());
+        Ok(json(200, &object! { "companions": Json::List(companions), "themes": Json::List(themes), "raid": raid }))
+    }
+
+    fn solo_start(&self, tx: &mut Tx<'_>, theme: &str, ids: &[String]) -> Work<Done> {
+        let Some(code) = layout::theme(Some(theme)) else { return Ok(self.fail(404, "NOT_FOUND", "Raid not found")) };
+        let mut hired = companions(tx)?;
+        hired.retain(|c| ids.contains(&c.id));
+        if hired.len() != ids.len() { return Ok(self.fail(400, "INVALID_COMPANION", "Unknown companion")); }
+        let rows = tx.ask("SELECT username,character_level FROM players WHERE id=$1::text", &[&self.player])?;
+        let row = rows.get(0).ok_or(Fault::BadRow)?;
+        let name = word(row, 0)?;
+        let numbers = onlinenumbers::read(tx)?;
+        let least = numbers.least_level(TIER);
+        if whole(row, 1)? < least {
+            return Ok(self.fail(400, "LEVEL_TOO_LOW", &format!("Character level {least} required for this raid")));
+        }
+        if onlinepools::hp(tx, &self.player)?.ok_or(Fault::BadRow)?.recovering {
+            return Ok(self.fail(400, "IS_RECOVERING", "Cannot start a raid while recovering"));
+        }
+        let past = history(tx, &self.player)?;
+        if past.iter().any(|p| p.status == RUNNING) { return Ok(self.fail(409, "ALREADY_IN_RAID", "You are already in a raid")); }
+        if opens_at(&past, theme, tx.now).is_some() {
+            return Ok(self.fail(400, "RAID_CLOSED", "This raid is closed for you until a week after its last start"));
+        }
+        let price: u32 = hired.iter().map(|c| c.price).sum();
+        let paid = tx.ask("UPDATE players SET gold=gold-$2::integer WHERE id=$1::text AND gold>=$2::integer RETURNING gold",
+            &[&self.player, &price])?;
+        let Some(row) = paid.get(0) else { return Ok(self.fail(400, "INSUFFICIENT_GOLD", "Not enough gold")) };
+        let gold = whole(row, 0)?;
+        let cost = numbers.cost(Cost::Raid);
+        let step = match onlineturns::checked_change(tx, &self.player, cost, false)? {
+            Ok(step) => step,
+            Err(error) => return Ok(refused(&error, &self.request)),
+        };
+        let hero = raid_stats::fresh(tx, &self.player, &numbers)?.0;
+        let mut party = vec![recruit(&self.player, &name, hero.stats.cap, &hero)?];
+        for c in &hired { party.push(recruit(&c.id, &c.name, c.fighter.stats.cap, &c.fighter)?); }
+        let rooms = layout::generate(tx, &self.player, code, TIER)?;
+        let mobs = rooms.first().map(expedition::mobs).ok_or(Fault::BadRow)?.to_vec();
+        let mut raid = Raid {
+            id: String::new(), theme: theme.into(), status: RUNNING, attempt: 1, room: 0, round: 0, rooms, mobs, party, logs: Vec::new(), tokens: 0,
+        };
+        let now = tx.now;
+        let [rooms, mobs, party] = [&raid.rooms, &raid.mobs, &raid.party].map(|list| encode(&Json::List(list.clone())));
+        let saved = tx.ask("INSERT INTO public.companion_raids(id,player_id,theme_id,rooms,mobs,party,started_at)
+            VALUES(gen_random_uuid()::text,$1::text,$2::text,$3::jsonb,$4::jsonb,$5::jsonb,TIMESTAMP 'epoch'+$6::bigint*INTERVAL '1 ms')
+            RETURNING id", &[&self.player, &theme, &rooms, &mobs, &party, &now])?;
+        raid.id = word(saved.get(0).ok_or(Fault::BadRow)?, 0)?;
+        Ok(json(201, &object! {
+            "raid": raid.view(),
+            "turns": object! {
+                "previousTurns": step.previous, "spent": cost, "currentTurns": step.balance, "lastRegenAt": onlineturns::iso(now),
+                "timeToCapMs": step.wait
+            },
+            "stateUpdates": object! { "gold": gold }
+        }))
+    }
+
+    /// The player with the gear, the template and the potions of this moment, and the companions with their current numbers.
+    fn solo_party(&self, tx: &mut Tx<'_>, standing: &[&Json], target: u32, ally: Option<&str>) -> Work<Party> {
+        let mut hired = companions(tx)?;
+        let numbers = onlinenumbers::read(tx)?;
+        let announces = onlinefighters::has_parts(tx)?;
+        let mut party = Party { names: Vec::new(), fighters: Vec::new(), bags: Vec::new() };
+        for member in standing {
+            let id = text(member, "playerId")?;
+            let (fighter, slots, wits, stock, bag) = if id == self.player {
+                let (fighter, template, potions) = raid_stats::fresh(tx, id, &numbers)?;
+                let (stock, bag) = raid_party::supplies(potions)?;
+                (fighter, combat::slots(&template.slots), template.wits(), stock, bag)
+            } else {
+                let Some(at) = hired.iter().position(|c| c.id == id) else { continue };
+                let companion = hired.swap_remove(at);
+                // A companion never reacts. But it fights under the same rules.
+                (companion.fighter, companion.slots, announces.then(onlineplans::simple), [0; 17], Vec::new())
+            };
+            let pool = |key| MaybeNan::new(f64::from(number(member, key).min(1_000)));
+            let threat = match member.get("threatValue") { Some(Json::Number(n)) => (*n * 2.0) as i64, _ => 0 };
+            party.names.push((id.into(), text(member, "username")?.into()));
+            party.bags.push(bag);
+            party.fighters.push(raidfight::Member {
+                hp: number(member, "currentHp").min(fighter.stats.cap), fighter, slots, wits, aim: onlineplans::WEAKEST, stock,
+                target, ally: NOBODY,
+                stamina: pool("currentStamina"), mana: pool("currentMana"), threat: threat.clamp(-4_294_967_296, 4_294_967_296),
+                taunt: number(member, "tauntRoundsRemaining").min(2), turn: number(member, "templateRound").max(1),
+                active: raid_party::active(member.get("activeEffects"))?, dealt: 0, healed: 0,
+            });
+        }
+        if let Some(at) = party.names.iter().position(|(id, _)| Some(id.as_str()) == ally) {
+            for m in &mut party.fighters { m.ally = at as u32; }
+        }
+        Ok(party)
+    }
+
+    fn solo_fight(&self, tx: &mut Tx<'_>, orders: &Orders) -> Work<Done> {
+        let Some(mut raid) = current(tx, &self.player)? else { return Ok(self.without_raid()) };
+        let seen = [raid.attempt, raid.room, raid.round];
+        if orders.raid != raid.id || orders.seen != seen.map(f64::from) { return Ok(self.moved_on()); }
+        let theme = layout::theme(Some(&raid.theme)).ok_or(Fault::BadRow)?;
+        let mut room = raid.rooms.get(raid.room as usize).ok_or(Fault::BadRow)?.clone();
+        put(&mut room, "mobs", Json::List(raid.mobs.clone()))?;
+        let mut foes = raid_party::enemies(&room, theme)?;
+        let target = foes.iter().map(|f| f.id).find(|&id| orders.target.as_ref() == Some(&raid_log::mob_id(raid.room, id)));
+        let standing: Vec<_> = raid.party.iter().filter(|m| stands(m)).collect();
+        let mut party = self.solo_party(tx, &standing, target.unwrap_or(NOBODY), orders.ally.as_deref())?;
+        let callable = raid_party::callable(tx, &self.player, theme, &foes)?;
+        let area = raid_party::area(&room, theme, &callable)?;
+        let most = if orders.at_once { PATIENCE.saturating_sub(raid.round) } else { 1 };
+        let mut called = Vec::new();
+        // Nobody fights if only companions stand whose rows have gone.
+        let report = if party.fighters.is_empty() {
+            raidfight::Report { rounds: 0, seed: tx.rng.x, log: Vec::new() }
+        } else {
+            raidfight::resume(&area, raid.round, most, &mut foes, &mut party.fighters, tx.rng.x, &mut called).map_err(|_| Fault::BadRow)?
+        };
+        tx.rng.x = report.seed;
+        let mut killed = raid_party::update_room(&mut room, theme, &foes, &callable)?;
+        // The room has never held whoever came and fell during this order.
+        for id in called {
+            if foes.iter().all(|f| f.id != id) { killed.push(text(raid_party::summoned(id, &callable)?, "mobTemplateId")?.to_string()); }
+        }
+        let rounds = raid_log::logs(&report, theme, raid.room, raid.round.saturating_add(1), &party.names, &party.bags)?;
+
+        let untouched = raid.round == 0;
+        if untouched { raid.logs.clear(); }
+        let mut logs = raid.logs.clone();
+        for mut log in rounds.iter().cloned() {
+            raid_log::stored(&mut log)?;
+            logs.push(log);
+        }
+        raid.logs.extend(rounds);
+        raid.round += report.rounds;
+        raid.mobs = expedition::mobs(&room).iter().filter(|mob| expedition::alive(mob)).cloned().collect();
+        for ((id, _), m) in party.names.iter().zip(&party.fighters) {
+            let member = raid.party.iter_mut().find(|p| text(p, "playerId").ok() == Some(id)).ok_or(Fault::BadRow)?;
+            let sum = |key, more: f64| f64::from(number(member, key)) + more;
+            let (dealt, healed) = (m.dealt as f64, m.healed as f64);
+            let news = object! {
+                "currentHp": m.hp, "currentStamina": f64::from_bits(m.stamina.to_bits()), "currentMana": f64::from_bits(m.mana.to_bits()),
+                "maxHp": m.fighter.stats.cap, "maxStamina": m.fighter.stamina, "maxMana": m.fighter.mana, "isKnockedOut": m.hp == 0,
+                "totalDamage": sum("totalDamage", dealt), "totalHealing": sum("totalHealing", healed),
+                "roomDamage": sum("roomDamage", dealt), "roomHealing": sum("roomHealing", healed),
+                "activeEffects": raid_party::effects(&m.active)?, "threatValue": m.threat as f64 / 2.0,
+                "tauntRoundsRemaining": m.taunt, "templateRound": m.turn
+            };
+            change(member, news)?;
+        }
+
+        let cleared = foes.is_empty();
+        let lost = !cleared && (raid.round >= PATIENCE || party.fighters.iter().all(|m| m.hp == 0));
+        let tokens = if cleared { raid.pay(orders.at_once && untouched)? } else { 0 };
+        raid.tokens += tokens;
+        if cleared || lost { raid.proceed(cleared)?; }
+        // Nobody can open a raid again that has ended, and the log is by far the largest part of it.
+        if raid.status != RUNNING { logs.clear(); }
+        let updates = self.solo_save(tx, &raid, seen, &logs, tokens, &party)?;
+        raid_party::count_kills(tx, &self.player, &raid.theme, &killed)?;
+        let outcome = if cleared { "cleared" } else if lost { "lost" } else { "undecided" };
+        Ok(json(200, &object! { "raid": raid.view(), "outcome": outcome, "tokensAwarded": tokens, "stateUpdates": updates }))
+    }
+
+    /// Saves the raid, the tokens and the potions. The answer names what changed in the bag.
+    fn solo_save(&self, tx: &mut Tx<'_>, raid: &Raid, seen: [u32; 3], logs: &Vec<Json>, tokens: u32, party: &Party) -> Work<Json> {
+        let [mobs, members, logs] = [&raid.mobs, &raid.party, logs].map(|list| encode(&Json::List(list.clone())));
+        let ended = (raid.status != RUNNING).then_some(tx.now as i64);
+        let [attempt, room, round] = seen;
+        // An original can give the raid up without the lock on its player.
+        let saved = tx.ask("UPDATE public.companion_raids SET status=$2::text,attempt=$3::integer,current_room=$4::integer,
+            round_number=$5::integer,mobs=$6::jsonb,party=$7::jsonb,round_logs=$8::jsonb,tokens_earned=$9::integer,
+            completed_at=TIMESTAMP 'epoch'+$10::bigint*INTERVAL '1 ms'
+            WHERE id=$1::text AND status='in_progress' AND attempt=$11::integer AND current_room=$12::integer AND round_number=$13::integer",
+            &[&raid.id, &raid.status, &raid.attempt, &raid.room, &raid.round, &mobs, &members, &logs, &raid.tokens, &ended,
+                &attempt, &room, &round])?;
+        if saved.rows_affected() != Some(1) { return Err(Fault::Replan); }
+        if tokens > 0 {
+            tx.ask("UPDATE players SET expedition_tokens=expedition_tokens+$2::integer WHERE id=$1::text", &[&self.player, &tokens])?;
+        }
+        let Some(at) = party.names.iter().position(|(id, _)| *id == self.player) else { return Ok(Json::Object(Vec::new())) };
+        let used = raid_party::empty(tx, &self.player, &party.fighters[at], &party.bags[at])?;
+        if used.fully_consumed_ids.is_empty() && used.partially_consumed_ids.is_empty() { return Ok(Json::Object(Vec::new())); }
+        let items = onlinebag::items(tx, &used.partially_consumed_ids, None)?;
+        let slots = onlinebag::used_slots(tx, &self.player)?;
+        onlinebag::inventory_updates(&used.fully_consumed_ids, &[], &items, slots, None)
+    }
+
+    fn solo_end(&self, tx: &mut Tx<'_>, id: &str) -> Work<Done> {
+        let now = tx.now;
+        let ended = tx.ask("UPDATE public.companion_raids SET status='failed',round_logs='[]',
+            completed_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms' WHERE id=$1::text AND player_id=$2::text AND status='in_progress'",
+            &[&id, &self.player, &now])?;
+        if ended.rows_affected() == Some(0) { return Ok(self.moved_on()); }
+        Ok(json(200, &object! { "success": true }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raid(room: u32, attempt: u32) -> Raid {
+        let rooms = ["trash", "elite", "final_boss"].iter().zip(0u32..).map(|(&kind, i)| object! {
+            "roomType": kind, "mobs": Json::List(vec![object! { "id": format!("mob-{i}-0"), "hp": 50u32 }])
+        }).collect();
+        let member = object! {
+            "playerId": "amber", "maxHp": 200u32, "maxStamina": 101u32, "maxMana": 50u32, "currentHp": 0u32, "currentStamina": 90u32, "currentMana": 3u32,
+            "isKnockedOut": true, "totalDamage": 70u32, "roomDamage": 9u32, "threatValue": 12.5, "templateRound": 6u32
+        };
+        Raid {
+            id: "r".into(), theme: "wolf_pack".into(), status: RUNNING, attempt, room, round: 7, rooms, mobs: Vec::new(), party: vec![member],
+            logs: Vec::new(), tokens: 0,
+        }
+    }
+
+    fn pools(raid: &Raid) -> [u32; 3] { ["currentHp", "currentStamina", "currentMana"].map(|key| number(&raid.party[0], key)) }
+
+    #[test]
+    fn behind_a_cleared_room_everybody_stands_and_has_rested() {
+        let mut raid = raid(0, 2);
+        raid.proceed(true).unwrap();
+        assert_eq!((raid.status, raid.room, raid.round, raid.attempt), (RUNNING, 1, 0, 2));
+        assert_eq!(pools(&raid), [40, 101, 18]);
+        assert!(stands(&raid.party[0]) && text(&raid.mobs[0], "id").ok() == Some("mob-1-0"));
+        assert_eq!(["totalDamage", "roomDamage", "threatValue", "templateRound"].map(|key| number(&raid.party[0], key)), [70, 0, 0, 6]);
+    }
+
+    #[test]
+    fn a_lost_room_begins_again_twice() {
+        let mut raid = raid(1, 1);
+        for attempt in [2, 3] {
+            raid.proceed(false).unwrap();
+            assert_eq!((raid.status, raid.room, raid.round, raid.attempt), (RUNNING, 1, 0, attempt));
+            assert_eq!((pools(&raid), number(&raid.party[0], "templateRound"), raid.mobs.len()), ([200, 101, 50], 1, 1));
+        }
+        raid.round = 4;
+        raid.proceed(false).unwrap();
+        assert_eq!((raid.status, raid.round, raid.attempt), ("failed", 4, 3));
+    }
+
+    #[test]
+    fn the_last_room_pays_all_rooms_once_more() {
+        assert_eq!([(0, false), (0, true), (1, false), (2, false), (2, true)].map(|(room, at_once)| raid(room, 1).pay(at_once).unwrap()),
+            [1, 2, 2, 13, 15], "a quarter of 5, 6, 8, 20 + 33 and 25 + 33");
+        let mut raid = raid(2, 1);
+        raid.proceed(true).unwrap();
+        assert_eq!((raid.status, raid.room, raid.round), ("completed", 2, 7));
+    }
+
+    #[test]
+    fn a_raid_closes_for_a_week_once_a_room_was_cleared() {
+        let past = |theme: &str, room, began| Past { theme: theme.into(), status: "failed".into(), room, began };
+        let all = [past("wolf_pack", 1, 1_000), past("wolf_pack", 4, 5_000), past("spider_nest", 0, 9_000)];
+        let end = 5_000 + raids::LOCKOUT;
+        assert_eq!(opens_at(&all, "wolf_pack", end - 1), Some(end));
+        assert_eq!(opens_at(&all, "wolf_pack", end), None);
+        assert_eq!(opens_at(&all, "spider_nest", 9_001), None);
+    }
+}

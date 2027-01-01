@@ -9,7 +9,7 @@ Nine routes look at the state before they refuse wrong fields. For them `check` 
 and the game gives that refusal back unless the state refuses earlier. Do not log the input. It can contain
 credentials.
 
-The [285 routes](ROUTES.md) have one [table](src/routes.rt). Each row names a [field check](src/heads.rt).
+The [289 routes](ROUTES.md) have one [table](src/routes.rt). Each row names a [field check](src/heads.rt).
 Routes that take the same input can share a check. Direct calls keep the panic guarantee visible to the prover.
 The caller still enforces limits and season checks that need a clock or stored state.
 

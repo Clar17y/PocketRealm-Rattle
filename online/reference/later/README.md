@@ -1,31 +1,30 @@
 # Rules that only a later version has
 
 The original at `49b2bb4e` sells three raid sets and promises bonuses for them, but no code gives any. Whoever wants to change
-what an action costs or how much a trip finds has to change its code. Most monsters strike without a warning, and no dungeon goes on
-after its last room.
-Later versions of the TypeScript server give the bonuses, read those numbers from a table, let monsters announce their strong attacks and have
-a dungeon without a last floor, by the same rules as our server: [the numbers and the sets](../../../realm/online/NUMBERS.md),
-[the announced attacks](../../../realm/online/ANNOUNCED.md), [the dungeon](../../../realm/online/parts/battle/CONTRACT.md#the-endless-dungeon).
-So here those later versions are the yardstick. They played four cases, and other servers can play them again with the same clock and the same dice.
+what an action costs or how much a trip finds has to change its code. Nobody can fight a raid alone, most monsters strike without a warning,
+and no dungeon goes on after its last room.
+Later versions of the TypeScript server changed all of that, by the same rules as our server: [the numbers and the sets](../../../realm/online/NUMBERS.md),
+[the raids for one player](../../../realm/online/COMPANIONS.md), [the announced attacks](../../../realm/online/ANNOUNCED.md) and
+[the dungeon](../../../realm/online/parts/battle/CONTRACT.md#the-endless-dungeon).
+So here those later versions are the yardstick. They played five cases, and other servers can play them again with the same clock and the same dice.
 
-| Recording | Steps | Play |
-| --- | --- | --- |
-| [later-costs](later-costs.mjs) | 42 | Everything that costs turns at other prices, two Arena fights with another K-factor, and four trips with other chances |
-| [later-raid-sets](later-raid-sets.mjs) | 53 | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 single rounds, the others with Auto-Resolve |
-| [later-announced](later-announced.mjs) | 146 | Four heroes react to announced attacks and choose whom they hit: in camps, against single monsters, on trips, in practice, in duels, in two raids and against a world boss |
-| [later-dungeon](later-dungeon.mjs) | 121 | Three heroes in the endless dungeon: one goes down 33 floors with a plan, one fights by hand, and one is too weak |
+| Recording | Steps | Version | Play |
+| --- | --- | --- | --- |
+| [later-costs](later-costs.mjs) | 42 | [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4) | Everything that costs turns at other prices, two Arena fights with another K-factor, and four trips with other chances |
+| [later-raid-sets](later-raid-sets.mjs) | 53 | The same | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 single rounds, the others with Auto-Resolve |
+| [later-companions](later-companions.mjs) | 58 | [`e2bb7535`](https://github.com/Clar17y/PocketRealm/commit/e2bb7535e678e36c16064f05d87127edbab73c94) | An archer begins five raids. Companions help to win two of them, the first round by round and the second room by room, and the third is given up. Alone the archer loses the fourth and gives the fifth up |
+| [later-announced](later-announced.mjs) | 133 | [`16803c94`](https://github.com/Clar17y/PocketRealm/commit/16803c940ce66e98469706b6fc670f4d9bcc2714) | Four heroes react to announced attacks and choose whom they hit: in camps, against single monsters, on trips, in practice, in duels, in two raids and against a world boss |
+| [later-dungeon](later-dungeon.mjs) | 121 | [`14761c22`](https://github.com/Clar17y/PocketRealm/commit/14761c22441d278330aab14764efcbd8f86597b0) | Three heroes in the endless dungeon: one goes down 33 floors with a plan, one fights by hand, and one is too weak |
 
-The first two cases are by the commit [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4), the third one is by
-[`11acde48`](https://github.com/Clar17y/PocketRealm/commit/11acde48c120cd06863487e961d810690eaa931a) and the fourth one by
-[`14761c22`](https://github.com/Clar17y/PocketRealm/commit/14761c22441d278330aab14764efcbd8f86597b0).
 [lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and with the tables that each
-version has more: one for the [shared numbers](../../../realm/online/numbers.sql), two for [reactions and targets](../../../realm/online/template_parts.sql)
-and three for the [dungeon](../../../realm/online/trial/dungeon.sql).
-So it compares the same things: answers, live messages and all changed rows. Every case begins with these tables empty,
-and then the original's numbers count. [environment.json](environment.json) names the commits and the images that made the recordings.
+version has more: one for the [shared numbers](../../../realm/online/numbers.sql), two for [companions and their raids](../../../realm/online/companions.sql),
+two for [reactions and targets](../../../realm/online/template_parts.sql) and three for the [dungeon](../../../realm/online/trial/dungeon.sql).
+So it compares the same things: answers, live messages and all changed rows. Every case begins with these tables empty. Without shared numbers
+the original's count, and a case with companions adds them.
+[environment.json](environment.json) names the commits and the images that made the recordings.
 
-The second and the third version work an action out in memory and read the skills of a player before they change one. The original reads
-them afterwards. None of them asks the database for an order, so in the cases by those two their order does not count.
+The last two versions work an action out in memory and read the skills of a player before they change one. The original reads them
+afterwards. None of them asks the database for an order, so in the cases by those two their order does not count.
 
 Every server keeps a fight that is going on in the dungeon in a form of its own. So of that column the laboratory only compares whether
 it holds a fight. The case itself makes sure that later answers show the same rounds as the earlier ones.
@@ -37,17 +36,17 @@ Then, from the root of this repository, with `GAME` as a repository that contain
 command also the later commits:
 
 ```
-python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets later-announced later-dungeon
-python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets later-announced later-dungeon
-python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets later-announced later-dungeon
+python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets later-companions later-announced later-dungeon
+python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets later-companions later-announced later-dungeon
+python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets later-companions later-announced later-dungeon
 python -B -m unittest online.reference.later.test_lab
 ```
 
 The first command lets the later versions play their own recordings again. The second one compares another program with them.
-The third one records the cases anew. The image of a later version is built from the image of the original, without a network.
-Only if its packages are others, as in `11acde48` and `14761c22`, it is built like the original, from the package registry.
+The third one records the cases anew. The image of `e2cd7987` is built from the image of the original, without a network.
+The others have newer packages and get them from the registry, like the original's.
 The [complete check of our server](../../server/REPORT.md) plays these recordings too. It accepts one [named difference](../../server/differences.json)
-in each of the three duels: our server and still later versions also say [what the opponent wears](../../../realm/online/parts/people/CONTRACT.md#sparring-and-arena).
+in each of the three duels of `later-costs`: our server and still later versions also say [what the opponent wears](../../../realm/online/parts/people/CONTRACT.md#sparring-and-arena).
 
 ## What the other prices and chances show
 
@@ -82,6 +81,20 @@ The monsters of the last three rooms begin with a third of their usual health, b
 One raid with one set of dice cannot show every case. [raid_sets.py](../../../realm/online/trial/raid_sets.py) tries other percentages, half a set,
 broken gear and gear that comes off or goes on during a raid. The [tests of the fight](../../../realm/online/shared/hand/raidfight/sets_tests.rt) try
 Counter, the second hit and the splash each by itself.
+
+## What the raids for one player show
+
+- Every refusal before a start: an unknown raid, an unknown companion, a level, a knock-out, a purse and a turn bank that are too small, and a raid that is under way.
+- An order that arrives again, and orders for another room, another attempt and another raid, change nothing. Nobody gives up a raid that they don't see.
+- The archer takes the hood off after two rounds and puts it on again after the room, and both count from the next round on. At the same time the numbers and the plan of a companion change in the table.
+- Single rounds name an enemy and somebody to heal. Potions are drunk until the bag is empty.
+- A room that is lost and then won, also with its tokens, and a last room with the reward for the whole raid.
+- The raid that was won is closed for a week. The one that was lost three times without a won room can begin again at once.
+- A raid without companions.
+- The raid bestiary counts every monster that fell, also those that a boss called and that fell within the same order. Six of them have fallen often enough to show their strength and their moves.
+
+The monsters of the last two rooms of the first raid have a third of their usual health, because the heroes of the original's world are weak.
+[companions.py](../../../realm/online/trial/companions.py) tries what no recording can show, such as two orders in the same moment.
 
 ## What the announced attacks show
 

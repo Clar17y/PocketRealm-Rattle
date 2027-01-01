@@ -127,7 +127,7 @@
     }
   },
   "capacity": 64,
-  "changed": 188,
+  "changed": 190,
   "client": {
     "commit": "f9cd6f89d1423695806cc7320c71807d98fb471c",
     "files": 77,
@@ -144,12 +144,16 @@
       "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
     }
   },
-  "differences": "e52f88fe225ec647dee741561baf869c08cc83383bee1c620f2823167ccd2dc5",
-  "fields": 1638,
+  "differences": "a233e93c522eb988eb23c04048897d9e741755254b1acb80fbf55268bb2247d8",
+  "fields": 1656,
   "later": {
     "later-announced": {
-      "sha256": "8339930cd42656c7aab74ded6f5a309b871acd0643dc0918e0728fb63bc621d5",
-      "steps": 146
+      "sha256": "cd4a2e0d0186238d0c3969182f1ce73f23be76758ae0ce5a361410f6b3c7f63e",
+      "steps": 133
+    },
+    "later-companions": {
+      "sha256": "eeabec2df089c4c71d5a5ccaa326d075a14308f2e5658ed5dfc5a6709e270c88",
+      "steps": 58
     },
     "later-costs": {
       "sha256": "15400084ec7dc3da8eb250d6fe46e1462bab38ca1f60e21ede9133c388d19610",
@@ -227,6 +231,16 @@
       "unlocked": "alone",
       "visit": "traces",
       "wake": "farewell"
+    },
+    "companions.py": {
+      "any_raid": "outdated",
+      "blind_order": "twice",
+      "blind_save": "overtaken",
+      "free_companions": "twice",
+      "full_pay": "twice",
+      "ghost_guard": "dismissed",
+      "no_companions": "absent",
+      "open_raid": "twice"
     },
     "discord_desk.py": {
       "lost_notice": "delivery",
@@ -1520,7 +1534,7 @@
       "steps": 301
     }
   },
-  "template": "a08bf4d6c36f14811590e2689609aeb37002108bdb67920f1ff8d0a5a9161f29",
+  "template": "4cfcac172fb27736e1baeea0ae9a03488639ac0191d1a9feaa066d2415d9d791",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000

@@ -40,8 +40,8 @@ class Report(unittest.TestCase):
 
     def test_changed_number(self):
         self.changed_report(b"278 routes", b"277 routes")
-        self.changed_report(b"136 field checks", b"135 field checks")
-        self.changed_report(b"20 unit tests", b"19 unit tests")
+        self.changed_report(b"139 field checks", b"138 field checks")
+        self.changed_report(b"23 unit tests", b"22 unit tests")
         self.changed_report(b"2 result clauses", b"1 result clause")
 
     def test_changed_sentence(self):

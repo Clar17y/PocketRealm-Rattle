@@ -102,7 +102,7 @@ fn a_fight_by_hand_looks_at_other_websites() {
     let start = Action::Enter("nest".into(), true);
     assert_eq!(look(start, Ok(Answer::Number(1))), (Ok(true), 0, "EXISTS encounter-combat:p:nest".into()));
     for round in [false, true] {
-        let act = || if round { Action::Round("nest".into(), None) } else { Action::Abandon(None, Some("nest".into())) };
+        let act = || if round { Action::Round("nest".into(), None, None) } else { Action::Abandon(None, Some("nest".into())) };
         for (said, elsewhere) in [(Ok(Answer::Text(vec![1])), Ok(true)), (Ok(Answer::Nothing), Ok(false)),
                                   (Ok(Answer::Number(1)), Err(Away)), (Err(Away), Err(Away))] {
             let (seen, wait, command) = look(act(), said);

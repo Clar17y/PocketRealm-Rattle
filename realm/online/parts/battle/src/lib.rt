@@ -42,7 +42,8 @@ enum Action {
     Cooldown,
     Train(String, Option<String>),
     Enter(String, bool),
-    Round(String, Option<f64>),
+    /// The site, a move in the place of the template's, and the slot of an enemy.
+    Round(String, Option<String>, Option<f64>),
     Sites(sites::Query),
     Abandon(Option<String>, Option<String>),
     Logs(history::Query),
@@ -95,8 +96,9 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Post, "/api/v1/combat/sites/:id/abandon", Input::Id { id }) => Action::Abandon(None, Some(id.clone())),
         (Method::Post, "/api/v1/combat/sites/:id/start-room", Input::Id { id }) => Action::Enter(id.clone(), true),
         (Method::Post, "/api/v1/combat/sites/:id/auto-resolve", Input::Id { id }) => Action::Enter(id.clone(), false),
-        (Method::Post, "/api/v1/combat/sites/:id/round", Input::SiteRound { id, target_mob_slot, .. }) =>
-            Action::Round(id.clone(), *target_mob_slot),
+        // Older websites ask for the move of the template by this name instead of leaving it out.
+        (Method::Post, "/api/v1/combat/sites/:id/round", Input::SiteRound { id, action, target_mob_slot }) =>
+            Action::Round(id.clone(), action.clone().filter(|name| name != "template"), *target_mob_slot),
         (Method::Get, "/api/v1/templates", Input::Empty) => Action::Template(Command::List),
         (Method::Get, "/api/v1/templates/active", Input::Empty) => Action::Template(Command::Active),
         (Method::Post, "/api/v1/templates", Input::CreateTemplate { name, slots, reactions }) => Action::Template(Command::Save {
@@ -117,7 +119,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
     };
     let Some(sender) = claims else { return Ok(None); };
     let order = match &action {
-        Action::Enter(id, false) | Action::Round(id, _) => Some(rooms::Order::admit(&sender.player, id)),
+        Action::Enter(id, false) | Action::Round(id, ..) => Some(rooms::Order::admit(&sender.player, id)),
         Action::Dungeon(visit, _) if visit.goes_on() => Some(rooms::Order::admit(&sender.player, "dungeon")),
         _ => None,
     };
@@ -171,7 +173,7 @@ impl Act for Battle {
                 self.guarded(tx, |tx| self.train(tx, mob, prefix.as_deref(), since))
             }
             Action::Enter(id, manual) => self.enter(tx, id, *manual, &mut dues),
-            Action::Round(id, target) => self.advance(tx, id, *target, &mut dues),
+            Action::Round(id, action, target) => self.advance(tx, id, action.as_deref(), *target, &mut dues),
             Action::Sites(q) => sites::list(tx, &self.player, q),
             Action::Abandon(zone, id) => {
                 if let Some(site) = id { self.discard(tx, site)?; }
@@ -197,7 +199,7 @@ impl Battle {
             Action::Enter(id, true) => {
                 self.elsewhere.set(onlinelink::exists(store, &rooms::abroad(&self.player, id)));
             }
-            Action::Round(id, _) | Action::Abandon(_, Some(id)) => {
+            Action::Round(id, ..) | Action::Abandon(_, Some(id)) => {
                 let key = rooms::abroad(&self.player, id);
                 self.elsewhere.set(match onlinelink::sample(store, &key) {
                     Ok(Answer::Text(value)) => { let _ = self.observed.set(value); Ok(true) }

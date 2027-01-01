@@ -10046,6 +10046,132 @@
   },
   {
     "suite": "conquest",
+    "step": "bestiary-a",
+    "reason": "Counts the monsters that the guild has defeated in its raid. The original saves every kill, but its page looks for each under another name and shows none.",
+    "reference": "REPAIRS.md, The page adds up all kills of monsters with the same name.",
+    "fields": [
+      {
+        "path": "/responses/0/json/themes/2/mobs/0/killCount",
+        "expected": 0,
+        "actual": 5
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/0/stats",
+        "expected": null,
+        "actual": {
+          "sha256": "79d757badaecc94762115efa1f0a97945b4456fc17b6e39b5a0195294a002601"
+        }
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/0/rotation",
+        "expected": null,
+        "actual": {
+          "sha256": "bae150f8e99aafb276e3bbdeb707988572574cf40b323c3971bcd628002e2430"
+        }
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/1/killCount",
+        "expected": 0,
+        "actual": 7
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/1/stats",
+        "expected": null,
+        "actual": {
+          "sha256": "44a313fb11a9b527d1e1434e1bec895b85bbc1468c7311948a3a65dac8c7025d"
+        }
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/1/rotation",
+        "expected": null,
+        "actual": {
+          "sha256": "cf505ce77acc08e133b15cdd3e721b991ebbef9a2daa3c78a8a046f61b396906"
+        }
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/2/killCount",
+        "expected": 0,
+        "actual": 3
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/2/stats",
+        "expected": null,
+        "actual": {
+          "sha256": "0d27138d9ac5c27c96a513e87469c62a4a9f44e717f20825bfd143f420702f10"
+        }
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/7/killCount",
+        "expected": 0,
+        "actual": 1
+      }
+    ]
+  },
+  {
+    "suite": "conquest",
+    "step": "bestiary-b",
+    "reason": "Counts the monsters that the guild has defeated in its raid. The original saves every kill, but its page looks for each under another name and shows none.",
+    "reference": "REPAIRS.md, The page adds up all kills of monsters with the same name.",
+    "fields": [
+      {
+        "path": "/responses/0/json/themes/2/mobs/0/killCount",
+        "expected": 0,
+        "actual": 5
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/0/stats",
+        "expected": null,
+        "actual": {
+          "sha256": "79d757badaecc94762115efa1f0a97945b4456fc17b6e39b5a0195294a002601"
+        }
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/0/rotation",
+        "expected": null,
+        "actual": {
+          "sha256": "bae150f8e99aafb276e3bbdeb707988572574cf40b323c3971bcd628002e2430"
+        }
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/1/killCount",
+        "expected": 0,
+        "actual": 7
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/1/stats",
+        "expected": null,
+        "actual": {
+          "sha256": "44a313fb11a9b527d1e1434e1bec895b85bbc1468c7311948a3a65dac8c7025d"
+        }
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/1/rotation",
+        "expected": null,
+        "actual": {
+          "sha256": "cf505ce77acc08e133b15cdd3e721b991ebbef9a2daa3c78a8a046f61b396906"
+        }
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/2/killCount",
+        "expected": 0,
+        "actual": 3
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/2/stats",
+        "expected": null,
+        "actual": {
+          "sha256": "0d27138d9ac5c27c96a513e87469c62a4a9f44e717f20825bfd143f420702f10"
+        }
+      },
+      {
+        "path": "/responses/0/json/themes/2/mobs/7/killCount",
+        "expected": 0,
+        "actual": 1
+      }
+    ]
+  },
+  {
+    "suite": "conquest",
     "step": "tokens-a",
     "reason": "The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one.",
     "reference": "REPAIRS.md, The list leaves out an item without a row.",

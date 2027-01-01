@@ -7,7 +7,7 @@ how to check it and where it differs. The local game runs independently.
 | --- | --- |
 | [Server libraries](base/REPORT.md) | Read JSON, check requests and credentials, and handle live message formats. |
 | [Reference](reference/README.md) | Records HTTP replies, live messages and row changes for 246 routes, and for 32 more with stand-ins for outside services. Replays the requests against a test server and reports differences. |
-| [Later rules](reference/later/README.md) | A raid with the bonuses of the raid sets, recorded with a later version of the original, because the first one gives none |
+| [Later rules](reference/later/README.md) | Other prices, a raid with the bonuses of the raid sets and five raids for one player, recorded with later versions of the original, because the first one has none of this |
 | [Bot lab](bot/README.md) | Records and compares the Discord bot, alone and together with a game server |
 | [Two servers, one world](together/README.md) | Plays on two servers at once with one database and one Redis, for every pair of the original and the Rattle server |
 | [Balanced version](balance/README.md) | Two files with fairer values for gear, monsters, loot and raids, measured with the original's own rules |

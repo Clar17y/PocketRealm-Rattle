@@ -183,7 +183,7 @@ fn load(tx: &mut Tx<'_>, player: &str, requested_skill: Option<&str>, equipment:
 /// combatOrchestrationService.ts:124. A plan that changes between two rounds counts at once.
 pub fn fresh(tx: &mut Tx<'_>, player: &str, max_hp: u32) -> Work<Fresh> {
     let template = active_template(tx, player)?;
-    let actions = wire::usable(&onlinegrowth::skill_points(tx, player)?.unlocked_actions, &template.slots)?;
+    let actions = wire::usable(&onlinegrowth::skill_points(tx, player)?.unlocked_actions, Some(&template))?;
     let potions = if template.drinks() { potions(tx, player, max_hp)? } else { Vec::new() };
     Ok(Fresh { template, actions, potions })
 }

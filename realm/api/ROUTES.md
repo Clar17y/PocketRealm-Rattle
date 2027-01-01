@@ -14,6 +14,7 @@ Attachments include name, url, contentType and sizeBytes. Settings use the indiv
 The field column counts recorded refusals checked here, excluding guards. “Not compared” means no recorded field refusal.
 See [tests.rt](src/tests.rt) for schema cases and permissive filters. A dash means no fields or no recorded later error.
 The last column lists error codes observed in the original beyond the field check, including conflicts and server faults.
+The original has the four raids routes only since January 2027, so no recording holds them. Their codes come from its source.
 The probe does not compare those answers. Other outcomes may be reachable.
 Nine routes look at the state before they refuse the fields. The source marks them with state_first, and their variant can be
 Refused with that refusal. A boss and its sign-up resolve due rounds first. The guild log checks membership and the
@@ -101,7 +102,7 @@ The seven operations of the endless dungeon belong to a later original, so the r
 | POST /api/v1/combat/sites/abandon | S Y | body zoneId? | Abandon | 3 | — |
 | POST /api/v1/combat/sites/:id/abandon | S Y | id uuid | Id | 3 | — |
 | POST /api/v1/combat/sites/:id/auto-resolve | S Y | id uuid | Id | 4 | ENCOUNTER_SITE_UNAVAILABLE, INSUFFICIENT_TURNS, INTERNAL_ERROR, IS_RECOVERING, NOT_FOUND, NO_HP, OVER_ENCUMBERED, SITE_DECAYED, TURN_STATE_CHANGED, WRONG_ZONE |
-| POST /api/v1/combat/sites/:id/round | S Y | id uuid / body action?, targetMobSlot? | SiteRound | 5 | COMBAT_SESSION_UNAVAILABLE, ENCOUNTER_SITE_UNAVAILABLE, INSUFFICIENT_TURNS, NOT_FOUND, NO_COMBAT_SESSION, TURN_STATE_CHANGED |
+| POST /api/v1/combat/sites/:id/round | S Y | id uuid / body action?, targetMobSlot? | SiteRound | 5 | COMBAT_SESSION_UNAVAILABLE, ENCOUNTER_SITE_UNAVAILABLE, INSUFFICIENT_TURNS, NOT_FOUND, NO_COMBAT_SESSION, TURN_STATE_CHANGED, UNKNOWN_ACTION |
 | POST /api/v1/combat/sites/:id/start-room | S Y | id uuid | Id | 3 | COMBAT_SESSION_UNAVAILABLE, IS_RECOVERING, NOT_FOUND, NO_HP, OVER_ENCUMBERED, SITE_DECAYED, WRONG_ZONE |
 | POST /api/v1/combat/start | S Y COMBAT | body zoneId, mobTemplateId?, attackSkill? | Fight or Refused | 64 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, INSUFFICIENT_TURNS, INVALID_MOB, IS_RECOVERING, NOT_FOUND, NO_HP, NO_MOBS, OVER_ENCUMBERED, TURN_STATE_CHANGED, WRONG_ZONE |
 | POST /api/v1/crafting/craft | S CRAFTING Y | body recipeId, quantity?=1 | Craft | 26 | BACKPACK_FULL, ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, FORGE_LEVEL_TOO_LOW, INSUFFICIENT_ITEMS, INSUFFICIENT_LEVEL, INSUFFICIENT_TURNS, INVALID_RECIPE, IS_RECOVERING, NOT_FOUND, NO_CRAFTING_FACILITY, NO_ZONE, OVER_ENCUMBERED, RECIPE_NOT_UNLOCKED, TURN_STATE_CHANGED |
@@ -245,6 +246,10 @@ The seven operations of the endless dungeon belong to a later original, so the r
 | POST /api/v1/quests/bonus | S Y | — | Empty | — | ALREADY_CLAIMED, INCOMPLETE_DAILIES, NO_DAILIES |
 | POST /api/v1/quests/:id/claim | S Y | id uuid | Id | 2 | QUEST_NOT_CLAIMABLE |
 | POST /api/v1/quests/:id/reroll | S Y | id uuid | Id | 1 | NO_ALTERNATIVES, NO_REROLLS, QUEST_NOT_ACTIVE |
+| GET /api/v1/raids | S | — | Empty | — | — |
+| POST /api/v1/raids | S Y | body themeId, companionIds | NewRaid | Not compared | ALREADY_IN_RAID, INSUFFICIENT_GOLD, INSUFFICIENT_TURNS, INVALID_COMPANION, IS_RECOVERING, LEVEL_TOO_LOW, NOT_FOUND, RAID_CLOSED |
+| POST /api/v1/raids/abandon | S Y | body id | Id | Not compared | CONCURRENT_MODIFICATION, NOT_FOUND |
+| POST /api/v1/raids/fight | S Y | body mode, id, attempt, currentRoom, roundNumber, targetMobId?, healTargetId? | RaidFight | Not compared | CONCURRENT_MODIFICATION, NOT_IN_RAID |
 | GET /api/v1/resources | S | — | Empty | — | NOT_FOUND |
 | GET /api/v1/resources/estimate | S | query type, turns | Rest | 4 | NOT_FOUND |
 | POST /api/v1/resources/rest | S Y | body type, turns | Rest | 5 | INSUFFICIENT_TURNS, NOT_FOUND, RESOURCE_FULL, TURN_STATE_CHANGED |

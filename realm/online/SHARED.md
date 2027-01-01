@@ -5,7 +5,8 @@ Most of them come from the original TypeScript server, which was written to run 
 The Rattle server follows them, and so can any later version of the game that wants to join.
 Some numbers of the game are rows in the same database, so that every server plays with the same ones. They have [a page of their own](NUMBERS.md),
 and so have the [announced attacks](ANNOUNCED.md) of monsters and what combat templates do about them.
-Another page describes [four repairs](REPAIRS.md) that all servers of a world should have.
+Another page describes [five repairs](REPAIRS.md) that all servers of a world should have, and one more the
+[raids for one player](COMPANIONS.md).
 
 "Server" always means a program behind one website. A "site" is a place with monsters inside the game.
 "The original" is PocketRealm at commit `49b2bb4e`, and the links with this name lead to its code.
@@ -40,6 +41,7 @@ even if a lock in Redis has run out.
 | Turn bank | Lock `turn_banks`, or compare its three old values ([original][bank]). A spend or refund keeps a later bank time up to one second ahead of Rattle's clock |
 | Boss round | Update only `WHERE round_number = OLD AND status = 'in_progress'` ([original][boss-guard]) |
 | Raid round | Update only `WHERE round_number = OLD AND status = 'in_progress' AND next_round_at IS NOT NULL` ([original][raid]). Auto-Resolve can proceed without the deadline |
+| Raid for one player | Lock the player, and update only `WHERE attempt = OLD AND current_room = OLD AND round_number = OLD AND status = 'in_progress'`. [Its own page](COMPANIONS.md) has the rules |
 | Wheel | Set the result only `WHERE result IS NULL`, in the same transaction as the payouts |
 | Crowns | The key of player, category, week and realm is unique. Insert with `ON CONFLICT DO NOTHING`, and only if this category has no crowns yet for the week and the realm |
 | World event | Check the limits and insert in one `SERIALIZABLE` transaction ([original][event]). A failure with `40001` means that somebody else was first |
@@ -283,6 +285,7 @@ Two originals are the measure. The Rattle server must do at least as well as the
 | `wheel` | One round for both, every bet in it, paid once and correctly, every result and bet heard once, every change of the phase heard, no bet forgotten. Between two Rattle servers `betting` and `spinning` come once in each round and `result` at most twice |
 | `boss` | Each due round once, health and damage carried on, each round costs each fighter once |
 | `raid` | Each due round once, each room fought before it is paid. After a wipe new clothes count on both sites |
+| `companions` | A raid for one player goes on at the other website after every round. Of two equal orders in the same moment one counts, and every room and every start is paid once |
 | `words` | World and place, both guild posts once in order on both websites and only the first for the member who leaves, notices, a new password, API logout, pinned notes and online numbers |
 | `caches` | Clothes, guild and place changed on one website count on the other. With responsive Redis the old guild and place keys disappear before the next read |
 | `crowd` | Ten players act on both websites in the same moments. Gold and items add up exactly. Turns grow back in the meantime, so the check allows for this time, a tenth more and two turns. If an original plays, a player may miss one turn for each of 40 meetings |
