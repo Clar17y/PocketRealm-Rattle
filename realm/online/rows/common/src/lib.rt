@@ -11,11 +11,17 @@ mod write;
 pub trait Session {
     fn now(&self) -> u64;
     fn ask(&mut self, sql: &str, args: &[&dyn ToParam]) -> Work<Rows>;
+    fn tell(&mut self, sql: &str, args: &[&dyn ToParam]) -> Work<()> { self.ask(sql, args).map(|_| ()) }
+    fn one(&mut self, sql: &str, args: &[&dyn ToParam]) -> Work<()> {
+        if self.ask(sql, args)?.rows_affected() == Some(1) { Ok(()) } else { Err(Fault::Replan) }
+    }
 }
 
 impl Session for Tx<'_> {
     fn now(&self) -> u64 { self.now }
     fn ask(&mut self, sql: &str, args: &[&dyn ToParam]) -> Work<Rows> { self.ask(sql, args) }
+    fn tell(&mut self, sql: &str, args: &[&dyn ToParam]) -> Work<()> { self.tell(sql, args) }
+    fn one(&mut self, sql: &str, args: &[&dyn ToParam]) -> Work<()> { self.one(sql, args) }
 }
 
 pub type Arg = Option<String>;
@@ -62,8 +68,8 @@ pub trait Record: Sized {
         Self::read(rows.get(0).ok_or(Fault::BadRow)?)
     }
 
-    /// Supply required fields and the listed overrides. Fill the remaining defaults.
-    fn create(&self, t: &mut dyn Session, overrides: &[&str]) -> Work<Self> where Self: Default {
+    /// The values of a new row. No field may be set that is filled by itself and isn't listed.
+    fn fresh(&self, overrides: &[&str]) -> Work<Vec<Arg>> where Self: Default {
         let values = self.values();
         let defaults = Self::default().values();
         if defaults.len() != values.len() { return Err(Fault::BadRow); }
@@ -72,12 +78,27 @@ pub trait Record: Sized {
                 return Err(Fault::BadRow);
             }
         }
-        let rows = write::insert(t, Self::table(), values, Some(overrides))?;
+        Ok(values)
+    }
+
+    /// Supply required fields and the listed overrides. Fill the remaining defaults.
+    fn create(&self, t: &mut dyn Session, overrides: &[&str]) -> Work<Self> where Self: Default {
+        let rows = write::insert(t, Self::table(), self.fresh(overrides)?, Some(overrides))?;
         Self::read(rows.get(0).ok_or(Fault::BadRow)?)
+    }
+
+    /// The same row, but nobody waits for the database. Gives the ID.
+    fn place(&self, t: &mut dyn Session, overrides: &[&str]) -> Work<String> where Self: Default {
+        write::place(t, Self::table(), self.fresh(overrides)?, overrides)
     }
 
     fn patch(&self, t: &mut dyn Session, next: &Self, mask: &[&str], force: bool) -> Work<()> {
         write::patch(t, Self::table(), self.values(), next.values(), mask, force)
+    }
+
+    /// The same change, but nobody waits for the database. A miss starts the action again.
+    fn amend(&self, t: &mut dyn Session, next: &Self, mask: &[&str], force: bool) -> Work<()> {
+        write::amend(t, Self::table(), self.values(), next.values(), mask, force)
     }
 
     fn delete(&self, t: &mut dyn Session) -> Work<()> {

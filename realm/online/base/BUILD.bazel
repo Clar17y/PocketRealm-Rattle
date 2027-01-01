@@ -1,4 +1,4 @@
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlinebase",
@@ -8,4 +8,10 @@ rattle_library(
         "//realm/storage/client:storageclient",
         "@rattle//library/std",
     ],
+)
+
+rattle_test(
+    name = "onlinebase_test",
+    size = "small",
+    crate = ":onlinebase",
 )

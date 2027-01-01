@@ -38,6 +38,9 @@ The actor and the guards come from the authenticated route. The eight admin rout
   Each fight costs zero additional turns. Exploration still returns each fight's log ID in its event.
   Under the player lock, exploration saves wounds by player, monster template and zone.
   It updates one matching row or inserts one. Full health removes all matches.
+- An exploration names what it will ask as early as it can, the first questions behind the lock of the player. All its fights
+  share one [`Hunt`](../../shared/fighters/CONTRACT.md), and what they change is saved once after the last one. The guild
+  comes last.
 - Gathering lists apply decay before pagination. Mining uses one transaction and timestamp for decay and payment.
   The existing-stack exemption applies only outside the stash. Plan the batch with the gather kernel, gross up
   its actual cost, and charge, grant and log once. Empty nodes are removed even when depletion refuses the action.

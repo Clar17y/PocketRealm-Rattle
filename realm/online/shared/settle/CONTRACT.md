@@ -35,9 +35,11 @@ this increment. A missing guild or overflow fails the whole transaction. Bosses 
 
 1. Skip dues with no positive amounts unless `joined` is set. If none remain, return without reading any rows.
    A player without a guild costs one query.
-2. Lock the remaining players' guilds by rising guild ID (`COLLATE "C"`, `FOR NO KEY UPDATE`).
-   Do not lock a player, a bank or a boss afterwards.
+2. Find the remaining players' guilds. Without one, nothing is owed. Lock them by rising guild ID (`COLLATE "C"`,
+   `FOR NO KEY UPDATE`), and do not lock a player, a bank or a boss afterwards. Read them again behind the lock, because
+   another action can change them while this one waits.
 3. Under the lock, read matching active contracts that start on or after this week's Monday and expire after `tx.now`.
+   The lock and what is read behind it travel in one packet.
 4. For each guild, calculate in memory all taxes, then the experience, then the contracts entry by entry. A finished
    contract pays its treasury turns, renown and experience before the next entry counts.
 5. Write the guild if it changed. If its level has risen in a shared world, one more query finds the members whose bonuses
@@ -56,11 +58,10 @@ this increment. A missing guild or overflow fails the whole transaction. Bosses 
 - Experience counts once per guild and call, with the largest amount that one of its players owes. This is the round
   against a boss, where each guild gets its points once. Taxes and contracts count for every player in the given order.
 - An XP award writes one guild log entry if the guild gains one or more levels. Otherwise it writes none.
-- For positive tax, `Fault::Replan` requests a retry if the guild lock query finds a different guild or none.
-  If it sees the old membership, only a positive tax credit prompts a second check. A missing member triggers a retry.
-- If a member disappears while the query waits, XP and contracts can still count for a surviving guild when no tax
-  is credited. Only remaining members can earn badges. A disbanded guild gets nothing.
-  See `removed` in [the trial](../../trial/settle.py).
+- `Fault::Replan` starts the action over if the guilds behind the lock are not those found before it. For positive tax it
+  also does so if the player is not in the guild whose rate was taken, or in none.
+- Only who is a member behind the lock counts. If the acting player loses the guild while the lock waits, the next attempt
+  owes it nothing. A disbanded guild gets nothing. See `removed` in [the trial](../../trial/settle.py).
 - Missing required numbers, negative levels or XP and failed arithmetic checks give `Fault::BadRow`.
   SQL errors such as overflow in a member's totals give `Fault::Db`.
 

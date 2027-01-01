@@ -40,8 +40,8 @@ everything that waits goes out as one packet, with one `Sync` at its end.
 6. **Limits.** We take no answer before we have written everything, and the server reads nothing while it waits for us to take one.
    So at most 32 KiB may follow the first statement that can have a long answer. Changes without RETURNING have short ones, so
    many long changes still are one packet. More goes out in parts with one wait each, and no part follows a failure. All parts
-   together have the time of one statement. New texts in one packet can take the number of prepared statements over `kept`, by
-   less than their number.
+   together have the time of one statement. So two slow ones can fail together although each alone would be in time. New texts
+   in one packet can take the number of prepared statements over `kept`, by less than their number.
 
 With `AGAIN` every answer that came ahead is asked once more when somebody takes it, and a difference is refused with the code
 `ahead`. Only the comparison program and the trials switch it on.

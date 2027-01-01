@@ -72,6 +72,7 @@ rattle_binary(
     root = "src/standstill.rt",
     deps = [
         "//realm/online/base:onlinebase",
+        "//realm/online/parts/world:onlineworld",
         ":onlineapp",
         "@rattle//library/std",
     ],
