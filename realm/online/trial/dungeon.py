@@ -55,7 +55,7 @@ def cellar():
             SELECT kind,'rats','wood',kind,'tail',1,4,4 FROM unnest(ARRAY['common','uncommon','rare','epic','legendary']) kind;
         INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at)
             SELECT 'hand-'||id,id,'melee',{NOW} FROM players WHERE id IN ({ids((A, B))});
-        UPDATE players SET current_zone_id='wood',current_hp=40,attributes='{{"dexterity":1000}}',last_hp_regen_at={NOW},
+        UPDATE players SET current_zone_id='wood',current_hp=40,attributes='{{"dexterity":150}}',last_hp_regen_at={NOW},
             last_stamina_regen_at={NOW},last_mana_regen_at={NOW} WHERE id IN ({ids((A, B))});
     """)
 
@@ -101,6 +101,13 @@ def log(s, outcome="victory"):
     return entry, s.ask("GET", f"{LOGS}/{entry['logId']}", A)[1]["combat"]
 
 
+def near(value):
+    """The history keeps 16 digits of a fraction, like the original. So these compare fewer."""
+    if isinstance(value, dict):
+        return {key: near(part) for key, part in value.items()}
+    return [near(part) for part in value] if isinstance(value, list) else round(value, 12) if isinstance(value, float) else value
+
+
 def descends(program):
     """From the entrance over a cleared floor and its bonus to the next floor, with the plan in the fight."""
     cellar()
@@ -127,7 +134,7 @@ def descends(program):
         assert (won["outcome"], won["floor"], won["initialMobs"], won["byHand"], won["payout"]) == ("cleared", 1, mice, False, None), won
         assert [one["roundNumber"] for one in won["rounds"]] == list(range(1, len(won["rounds"]) + 1)), won["rounds"]
         assert [won["turns"][key] for key in ("previousTurns", "spent", "currentTurns")] == [1000, 150, 850] and turns(A) == 850, won["turns"]
-        assert sum(grant["xpResult"]["xpGained"] for grant in won["skillXpGrants"]) > 0, won["skillXpGrants"]
+        assert [(grant["skillType"], grant["xpGained"]) for grant in won["skillXpGrants"]] == [("melee", 180)], won["skillXpGrants"]
         assert "questProgress" not in won and bag() == 0 and outside() == ["40", "f", "wood"], outside()
         run = won["run"]
         assert (run["state"], run["depth"], run["bonusOffer"], run["loot"], run["nextFloor"]["floor"], run["fight"]) == (
@@ -149,7 +156,7 @@ def descends(program):
         entry, fight = log(s)
         assert [entry[key] for key in ("source", "outcome", "siteName", "zoneName", "mobFamilyName", "siteRoom", "siteMode", "roundCount", "xpGained")] == [
             "dungeon_floor", "cleared", "Endless Dungeon", "Endless Dungeon", "Rats", 1, "auto", len(won["rounds"]), 180], entry
-        assert (fight["rounds"], fight["initialMobs"], fight["rewards"]["xp"]) == (won["rounds"], mice, 180), fight
+        assert near(fight["rounds"]) == near(won["rounds"]) and (fight["initialMobs"], fight["rewards"]["xp"]) == (mice, 180), fight
         assert [(loot["itemTemplateId"], loot["itemName"], loot["quantity"]) for loot in fight["rewards"]["loot"]] == [
             ("tail", "Rat Tail", found[0]["quantity"])], fight["rewards"]
         assert sql(f"SELECT turns_spent FROM activity_logs WHERE player_id='{A}'") == [["150"]]
@@ -192,12 +199,12 @@ def by_hand(program):
         assert "turns" not in rest and turns(A) == 900
         entry, fight = log(s)
         assert (entry["siteMode"], entry["roundCount"]) == ("manual", 3 + len(rest["rounds"])), entry
-        assert fight["rounds"] == third["run"]["fight"]["rounds"] + rest["rounds"], fight["rounds"]
+        assert near(fight["rounds"]) == near(third["run"]["fight"]["rounds"] + rest["rounds"]), fight["rounds"]
         assert sql("SELECT state,fight IS NULL FROM dungeon_runs") == [["choosing", "t"]]
 
 
 def potions(program):
-    """A potion leaves the backpack in the round that drinks it."""
+    """A potion leaves the backpack in the round that drinks it. Nobody can drink another one right after it."""
     cellar()
     sql(f"""INSERT INTO item_templates(id,name,item_type,stackable,consumable_effect)
                 VALUES ('bottle','Bottle','consumable',true,'{{"type":"heal_flat","value":50}}');
@@ -216,6 +223,11 @@ def potions(program):
             assert sql("SELECT quantity FROM items WHERE id='bottles'") == ([[str(left)]] if left else []), left
             assert ([item["id"] for item in updates.get("inventoryUpdated", [])], updates.get("inventoryRemoved", [])) == (
                 (["bottles"], []) if left else ([], ["bottles"])), updates
+            if left:
+                sick = ok(s, "round", {"action": "use_hp_potion"}, seed=8)
+                assert sick["run"]["fight"]["potions"] == {"hp": 1} and sick["stateUpdates"] == {}, sick
+                health = sick["run"]["player"]["hp"]
+                sql("UPDATE dungeon_runs SET fight=jsonb_set(fight,'{room,effects}','[]')")
 
 
 def leaves(program):
@@ -231,7 +243,7 @@ def leaves(program):
             before, answer = bag(), ok(s, "leave")
             assert answer["payout"] == {"loot": tails(kept), "pendingLootSessionId": None} and bag() == before + kept, (state, answer)
             stack, = answer["stateUpdates"]["inventoryUpdated" if before else "inventoryAdded"]
-            assert stack["quantity"] == before + kept and len(answer["stateUpdates"]) == 1, (state, answer)
+            assert stack["quantity"] == before + kept and answer["stateUpdates"]["materialTotals"] == {"tail": before + kept}, (state, answer)
             assert ask(s, "leave") == (404, "NO_DUNGEON_RUN") and ok(s)["run"] is None, state
         ok(s, "enter")
         assert ok(s, "leave") == {"payout": {"loot": [], "pendingLootSessionId": None}, "stateUpdates": {}}, "a run without loot"
@@ -291,11 +303,13 @@ def twice(program):
         floor(1, "weak")
         floor(2, "tough")
         for step, body in (("enter", None), ("fight", None), ("bonus", {"bonusId": "keen_edge"}), ("start", None), ("round", {}), ("leave", None)):
+            if step == "leave":
+                give(8)
             (status, answer), late = at_once(step, body)
             assert status == 200 and late == ((409, "DUNGEON_RUN_EXISTS") if step == "enter" else CHANGED), (step, answer, late)
             if step == "round":
                 assert len(answer["run"]["fight"]["rounds"]) == 1 and answer["run"]["bonuses"] == ["keen_edge"], answer["run"]
-        assert turns(A) == 900 and bag() == answer["payout"]["loot"][0]["quantity"], (turns(A), answer)
+        assert turns(A) == 900 and answer["payout"]["loot"] == tails(4) and bag() == 4, (turns(A), answer)
         assert sql(f"SELECT count(*) FROM activity_logs WHERE player_id='{A}'") == [["1"]]
 
 
@@ -404,7 +418,7 @@ def earns(program):
         assert sql("SELECT current_value FROM guild_contracts") == [["3"]]
         worn, = sql("SELECT current_durability FROM items WHERE id='sword'")[0]
         assert float(worn) < 50 and "sword" in [item["id"] for item in won["stateUpdates"]["inventoryUpdated"]], (worn, won["stateUpdates"])
-        gained = sum(grant["xpResult"]["xpGained"] for grant in won["skillXpGrants"])
+        gained = sum(grant["xpGained"] for grant in won["skillXpGrants"])
         assert int(sql(f"SELECT sum(xp) FROM player_skills WHERE player_id='{A}'")[0][0]) == gained > 0, won["skillXpGrants"]
 
 
