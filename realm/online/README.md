@@ -6,7 +6,7 @@ The latter changes the bank and inserts the audit row together. Both use the sam
 1. Add a library and tests in `parts/NAME`. Give it a `route` function with the signature in `hero`.
    Register its library in `app/BUILD.bazel` and both `handles(&Route) -> bool` and `route` in
    `app/src/entry.rt`. Use the same selector in dispatch and in the test.
-   Match the method and route pattern. The app test counts owners for all 289 table entries.
+   Match the method and route pattern. The app test counts owners for all 291 table entries.
    Update the [route bindings](../checks/api_routes.txt) and the [route guide](../api/ROUTES.md) together.
    A unique owner can still have unfinished handlers. Check the responses in replay.
 2. For a normal request the app finds the pattern, checks the session or bot key and calls `api::routes::check`.

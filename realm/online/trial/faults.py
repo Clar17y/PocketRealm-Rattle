@@ -224,6 +224,23 @@ CASES = {
         "last_floor": ("ranking", r"AssertionError\(\[\(1, '[0-9a-f-]+3', False, 99\), \(2, '[0-9a-f-]+', True, \d+\)\]\)"),
         "plain_loot": ("seasons", r"AssertionError\('white'\)"),
     },
+    "scenes.py": {
+        "blind_tables": ("without", r"AssertionError\('a scene from nowhere'\)"),
+        "blind_effects": ("without", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}\)\)"),
+        "one_right": ("rights", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}\)\)"),
+        "second_scene": ("meets", r"AssertionError\('a second scene'\)"),
+        "tutorial_scene": ("meets", r"AssertionError\('a scene in the tutorial'\)"),
+        "town_scene": ("roads", r"AssertionError\('a scene in the town'\)"),
+        "flat_chance": ("roads", r"AssertionError\(\('the scene of a journey', \d+, '\w+'\)\)"),
+        "unpaid_gold": ("refusals", r"AssertionError\(\('rich', \(409, 'SCENE_IS_OVER'\)\)\)"),
+        "early_gold": ("refusals", r"AssertionError\(\('a refusal changed something', 'slow', \['50', .*\]\)\)"),
+        "even_odds": ("outcomes", r"AssertionError\(\('the coin', \d+\)\)"),
+        "deadly_scene": ("outcomes", r"AssertionError\(\(600, \[-300, -300, 0\]\)\)"),
+        "shared_effect": ("alone", r"AssertionError\(\((\[\('Drums', True\), \('Fog', None\)\]), \1\)\)"),
+        "endless_effect": ("alone", r"AssertionError\('an effect after its end'\)"),
+        "endless_story": ("stories", r"AssertionError\(\('revenge', 'rob'\)\)"),
+        "silent_scene": ("newer", r"AssertionError\('left out in silence'\)"),
+    },
     # What a trip keeps in memory, as if no fight before had changed it.
     "trips.py": {
         "old_places": ("fights", r"AssertionError\('other rows in .*\bitems\b.*'\)"),
@@ -406,7 +423,29 @@ def change(path, text):
         text = either(text, "unknown_gear", "onlinerounds::sold(name, &slot)", "false")
         return either(text, "silent_check", "onlinenumbers::numbers(&base.ask(onlinenumbers::ROWS, &[])?)?.1", "Vec::new()")
     if path == "parts/world/src/travel.rt":
+        text = replace(text, '|zone| zone.zone_type == "wild"', f'|zone| {switch("town_scene")} || zone.zone_type == "wild"')
         return either(text, "fixed_road", READ, ORIGINAL)
+    if path == "parts/world/src/scenes.rt":
+        rights = literal(text, "SELECT 1 FROM unnest(")
+        some = replace(rights, "count(*)=4", "count(*)>0")
+        text = replace(text, rights, f'(if {switch("blind_tables")} {{ "SELECT 1" }} else if {switch("one_right")} {{ {some} }} else {{ {rights} }})')
+        text = replace(text, "self.waiting(tx, None)? { return", f'self.waiting(tx, None)?.filter(|_| !({switch("second_scene")})) {{ return')
+        text = either(text, "tutorial_scene", "(0..12)", "(99..100)")
+        text = either(text, "flat_chance", "chance(each, turns)", "chance(each, 1)")
+        text = either(text, "unpaid_gold", "choice.gold > 0", "false")
+        paid = "let paid = match onlinetax::spend("
+        taken = 'tx.ask("UPDATE players SET gold=gold-$2::integer WHERE id=$1::text", &[&player, &choice.gold])?;'
+        text = replace(text, paid, f'if {switch("early_gold")} {{ {taken} }}\n        {paid}')
+        text = either(text, "even_odds", "f64::from(outcome.chance)", "1.0")
+        text = replace(text, ".max(1.0).round()", f'.max(if {switch("deadly_scene")} {{ 0.0 }} else {{ 1.0 }}).round()')
+        text = either(text, "endless_story", "last.at < chosen", "true")
+        return either(text, "silent_scene", "onlineworks::log::enabled(onlineworks::log::WARN)", "false")
+    if path == "shared/events/src/personal.rt":
+        query = literal(text, "SELECT e.zone_id")
+        alive = "e.expires_at>TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'"
+        text = replace(text, query, f'(if {switch("shared_effect")} {{ {replace(query, "e.player_id=$1::text", "$1::text IS NOT NULL")} }} '
+                                    f'else if {switch("endless_effect")} {{ {replace(query, alive, "$3::bigint>0")} }} else {{ {query} }})')
+        return replace(text, "if has { events", f'if has || {switch("blind_effects")} {{ events')
     if path == "parts/rounds/src/admin.rt":
         return either(text, "first_bots", READ, ORIGINAL)
     if path == "parts/world/src/explore.rt":

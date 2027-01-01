@@ -1,7 +1,7 @@
 # Checking a request
 
-The source is the API and shared constants at 49b2bb4e. [ROUTES.md](ROUTES.md) lists 289 operations, including the original 246,
-four for raids with companions and seven of the endless dungeon. Only a later original has the last eleven.
+The source is the API and shared constants at 49b2bb4e. [ROUTES.md](ROUTES.md) lists 291 operations, including the original 246.
+Only later originals have two for scenes on the road, four for raids with companions and seven of the endless dungeon.
 The caller supplies a matched route, its decoded address, the parsed query and the JSON body.
 An absent or ignored body is an empty object. The HTTP reader handles malformed JSON, scalar bodies and byte limits.
 For repeated query keys supply one list of strings. Headers, token verification, seasons and counters belong to the caller.
@@ -72,8 +72,9 @@ Registration, password changes and resets check length before looking up the low
 [generated list](src/common.rt). Keep it in sync with the [accounts list](../accounts/src/common.rt).
 The two files were byte-identical at verification. A test checks that accounts rejects all 838 entries as common.
 
-The table also includes 32 additions for Discord and payments, and the four raids routes that the original got in January 2027.
-Those four aren't at the pin, so the comparison leaves them out and api_test checks their fields. The 29 bot routes require Sender::Bot,
+The table also includes 32 additions for Discord and payments, two for the [scenes on the road](../online/ROADS.md) and four for the
+[raids for one player](../online/COMPANIONS.md). The original got those six in January 2027.
+They aren't at the pin, so the comparison leaves them out and api_test checks their fields. The 29 bot routes require Sender::Bot,
 set only after checking the bot header. An administrator session alone fails that guard.
 The probe models the fixture's current account role, including promotions and revocations.
 It matches before decoding path parameters. Malformed parameters cannot hide an earlier guard failure.

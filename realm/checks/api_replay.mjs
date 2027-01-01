@@ -28,8 +28,9 @@ for (const route of ['GET /api/v1/raids', 'POST /api/v1/raids', 'POST /api/v1/ra
 const known = JSON.parse(readFileSync(join(folder, 'routes.json')));
 const names = {authenticate: 'SignedIn', requireActiveSeason: 'Season', requireAdmin: 'Admin'};
 const inventory = [...known.included, ...Object.keys(known.excluded)].sort();
-// The endless dungeon belongs to a later original.
-const later = ['GET /api/v1/dungeon', ...['bonus', 'enter', 'fight', 'leave', 'round', 'start'].map(name => 'POST /api/v1/dungeon/' + name)];
+// Road scenes (realm/online/ROADS.md) and the endless dungeon belong to later originals.
+const later = ['GET /api/v1/road-scenes/current', 'POST /api/v1/road-scenes/choose', 'GET /api/v1/dungeon',
+  ...['bonus', 'enter', 'fight', 'leave', 'round', 'start'].map(name => 'POST /api/v1/dungeon/' + name)];
 assert.deepEqual([...table.keys()].sort(), [...inventory, ...later].sort());
 for (const [route, guards] of Object.entries(known.guards)) assert.deepEqual(table.get(route), guards.map(name => names[name]), route);
 

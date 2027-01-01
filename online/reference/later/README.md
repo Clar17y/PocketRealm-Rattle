@@ -1,30 +1,32 @@
 # Rules that only a later version has
 
 The original at `49b2bb4e` sells three raid sets and promises bonuses for them, but no code gives any. Whoever wants to change
-what an action costs or how much a trip finds has to change its code. Nobody can fight a raid alone, most monsters strike without a warning,
-and no dungeon goes on after its last room.
+what an action costs or how much a trip finds has to change its code. Raids need a guild, no trip ever asks the player for a decision,
+most monsters strike without a warning, and no dungeon goes on after its last room.
 Later versions of the TypeScript server changed all of that, by the same rules as our server: [the numbers and the sets](../../../realm/online/NUMBERS.md),
-[the raids for one player](../../../realm/online/COMPANIONS.md), [the announced attacks](../../../realm/online/ANNOUNCED.md) and
-[the dungeon](../../../realm/online/parts/battle/CONTRACT.md#the-endless-dungeon).
-So here those later versions are the yardstick. They played five cases, and other servers can play them again with the same clock and the same dice.
+[the raids for one player](../../../realm/online/COMPANIONS.md), [the scenes](../../../realm/online/ROADS.md),
+[the announced attacks](../../../realm/online/ANNOUNCED.md) and [the dungeon](../../../realm/online/parts/battle/CONTRACT.md#the-endless-dungeon).
+So here those later versions are the yardstick. They played six cases, and other servers can play them again with the same clock and the same dice.
 
 | Recording | Steps | Version | Play |
 | --- | --- | --- | --- |
 | [later-costs](later-costs.mjs) | 42 | [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4) | Everything that costs turns at other prices, two Arena fights with another K-factor, and four trips with other chances |
 | [later-raid-sets](later-raid-sets.mjs) | 53 | The same | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 single rounds, the others with Auto-Resolve |
 | [later-companions](later-companions.mjs) | 58 | [`e2bb7535`](https://github.com/Clar17y/PocketRealm/commit/e2bb7535e678e36c16064f05d87127edbab73c94) | An archer begins five raids. Companions help to win two of them, the first round by round and the second room by room, and the third is given up. Alone the archer loses the fourth and gives the fifth up |
+| [later-scenes](later-scenes.mjs) | 71 | [`0266d7ee`](https://github.com/Clar17y/PocketRealm/commit/0266d7eeac597dc4926b7c831b6b3e185e3d66c8) | Explorations and journeys meet scenes, one option brings every kind of outcome, and two players fight and mine in the same zone, one of them under the effects of a scene |
 | [later-announced](later-announced.mjs) | 133 | [`16803c94`](https://github.com/Clar17y/PocketRealm/commit/16803c940ce66e98469706b6fc670f4d9bcc2714) | Four heroes react to announced attacks and choose whom they hit: in camps, against single monsters, on trips, in practice, in duels, in two raids and against a world boss |
 | [later-dungeon](later-dungeon.mjs) | 121 | [`14761c22`](https://github.com/Clar17y/PocketRealm/commit/14761c22441d278330aab14764efcbd8f86597b0) | Three heroes in the endless dungeon: one goes down 33 floors with a plan, one fights by hand, and one is too weak |
 
 [lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and with the tables that each
-version has more: one for the [shared numbers](../../../realm/online/numbers.sql), two for [companions and their raids](../../../realm/online/companions.sql),
+version has more: one for the [shared numbers](../../../realm/online/numbers.sql), two for the
+[raids](../../../realm/online/companions.sql), three for the [scenes](../../../realm/online/road_scenes.sql),
 two for [reactions and targets](../../../realm/online/template_parts.sql) and three for the [dungeon](../../../realm/online/trial/dungeon.sql).
-So it compares the same things: answers, live messages and all changed rows. Every case begins with these tables empty. Without shared numbers
-the original's count, and a case with companions adds them.
+So it compares the same things: answers, live messages and all changed rows. Every case begins with these tables empty. Then the original's
+numbers count, nobody can hire a companion and nobody meets a scene, until the case adds them.
 [environment.json](environment.json) names the commits and the images that made the recordings.
 
-The last two versions work an action out in memory and read the skills of a player before they change one. The original reads them
-afterwards. None of them asks the database for an order, so in the cases by those two their order does not count.
+The last three versions work an action out in memory and read the skills of a player before they change one. The original reads them
+afterwards. None of them asks the database for an order, so in the cases by those three versions their order does not count.
 
 Every server keeps a fight that is going on in the dungeon in a form of its own. So of that column the laboratory only compares whether
 it holds a fight. The case itself makes sure that later answers show the same rounds as the earlier ones.
@@ -36,9 +38,9 @@ Then, from the root of this repository, with `GAME` as a repository that contain
 command also the later commits:
 
 ```
-python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets later-companions later-announced later-dungeon
-python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets later-companions later-announced later-dungeon
-python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets later-companions later-announced later-dungeon
+python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets later-companions later-scenes later-announced later-dungeon
+python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets later-companions later-scenes later-announced later-dungeon
+python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets later-companions later-scenes later-announced later-dungeon
 python -B -m unittest online.reference.later.test_lab
 ```
 
@@ -95,6 +97,27 @@ Counter, the second hit and the splash each by itself.
 
 The monsters of the last two rooms of the first raid have a third of their usual health, because the heroes of the original's world are weak.
 [companions.py](../../../realm/online/trial/companions.py) tries what no recording can show, such as two orders in the same moment.
+
+## What the scenes show
+
+Both chances are 0.01 for each turn, so nearly every trip meets a scene.
+
+- A scene that no server understands never comes, and neither do those for other zones, for journeys only, or after another decision.
+  A scene that waits is shown again and not replaced.
+- Nobody meets a scene after a defeat or in the middle of the tutorial.
+- Nine choices are refused and change nothing: another scene, an unknown one, an unknown option, too little skill, gold or turns, a hero who is
+  knocked out, the same choice a second time, and one in a scene that the player has left.
+- Every kind of outcome: gold, turns, damage that never kills, healing up to the full health, a hidden cache, a camp of a family that lives here, and
+  one of a family that does not. Eight tosses of the same coin show all four outcomes of one option.
+- A member of a guild pays its tax on top of the price in turns. Loot that finds no room in the bag waits. A cache counts for the day's task.
+- What follows from a decision comes first, and only once for it. Then the scenes that the player has met least often have their turn.
+- One player's zone has more monsters, stronger vermin and later poorer ore. The same fights, trips and the same work of another player there stay as they were.
+  A second effect of the same scene takes the place of the first one.
+- A journey meets its scene in the wild zone where it ends, or else where it began. The way back for free meets none.
+- A scene waits as long as the player stays where the journey ended, also in a town. The next journey takes it away and can bring another
+  one. The way back does not bring it back.
+
+One case with one set of dice cannot show every limit. [scenes.py](../../../realm/online/trial/scenes.py) tries them.
 
 ## What the announced attacks show
 

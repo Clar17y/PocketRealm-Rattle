@@ -111,9 +111,9 @@ class Meter(Proxy):
 
 def newer(names):
     """The tables that only later versions of the original have. Those that refer to others have to be emptied with them."""
-    for file in "numbers.sql", "template_parts.sql":
+    for file in "numbers.sql", "road_scenes.sql", "template_parts.sql":
         sql(Path(file).read_text())
-    names += ["combat_template_reactions", "combat_template_slot_aims"]
+    names += ["combat_template_reactions", "combat_template_slot_aims", "player_road_scenes", "player_zone_effects", "road_scenes"]
 
 
 def report(label, meter):

@@ -26,7 +26,7 @@ fn whereabouts(tx: &mut Tx<'_>, player: &str) -> Work<(Option<String>, i32)> {
     Ok((rowbase::text(row, 0)?, integer(row, 1)?))
 }
 
-fn resources(tx: &mut Tx<'_>, zone: &str) -> Work<Vec<(ResourceNode, f64)>> {
+pub(super) fn resources(tx: &mut Tx<'_>, zone: &str) -> Work<Vec<(ResourceNode, f64)>> {
     let sql = rows::resource_nodes::TABLE.select() + " WHERE zone_id=$1::text";
     let mut nodes = Vec::new();
     for row in &tx.ask(&sql, &[&zone])? {
@@ -202,10 +202,7 @@ impl Discoveries {
         }
         let mut sites = Vec::new();
         for s in &self.sites {
-            let rooms = s.mobs.iter().map(|m| m.room).max().unwrap_or(1);
-            let id = rows::encounter_sites::EncounterSite { player_id: player.into(), zone_id: zone.into(),
-                mob_family_id: s.family.clone(), name: s.name.clone(), size: s.size.into(), total_rooms: rooms,
-                mobs: onlineparts::encode(&onlineground::serialize(&s.mobs)), ..Default::default() }.place(tx, &["total_rooms"])?;
+            let id = s.save(tx, player, zone)?;
             sites.push(object! { "turnOccurred": s.turn, "encounterSiteId": id, "mobFamilyId": s.family.as_str(),
                 "siteName": s.name.as_str(), "size": s.size, "totalMobs": s.mobs.len() as u64, "discoveredAt": onlineturns::iso(tx.now) });
         }
@@ -243,7 +240,7 @@ impl World {
     /// scheduler can make all of it out of date, so this is worth more than one call.
     fn offer_ahead(&self, tx: &mut Tx<'_>, zone: &str) {
         let player = self.player.as_str();
-        tx.soon(|tx| onlineevents::active(tx, Some(zone)));
+        tx.soon(|tx| onlineevents::noticed(tx, player, zone));
         tx.soon(|tx| onlineevents::active(tx, None));
         tx.soon(|tx| onlineturns::state(tx, player));
         tx.soon(|tx| onlinetax::rate(tx, player));
@@ -316,7 +313,7 @@ impl World {
         let mut done = Done::default();
         scheduler::catch_up(tx, &mut done)?;
         self.offer_ahead(tx, &req.zone);
-        area.here = onlineevents::active(tx, Some(&req.zone))?;
+        area.here = onlineevents::noticed(tx, player, &req.zone)?;
         area.global = onlineevents::active(tx, None)?;
         let gross = if guided { 100 } else { req.turns as u32 };
         let spend = match self.spend(tx, gross)? {
@@ -332,7 +329,8 @@ impl World {
         if area.tracking.is_some() { spawn *= 0.75; }
         let premium = onlinegrowth::premium(tx, player)?;
         let exit = if area.exits.is_empty() { 0.0 } else { area.zone.zone_exit_chance.unwrap_or_default() };
-        let finds = if guided { None } else { Some(onlinenumbers::read(tx)?.finds(spawn, target.is_some(), premium)) };
+        let numbers = if guided { None } else { Some(onlinenumbers::read(tx)?) };
+        let finds = numbers.map(|numbers| numbers.finds(spawn, target.is_some(), premium));
         let masks = tape(&mut tx.rng, turns, finds, exit, area.progress.percent)?;
         if masks.iter().any(|mask| mask & 1 != 0) { ambush::ahead(tx, player, &req.zone, false); }
         let mut found = Discoveries::default();
@@ -432,7 +430,7 @@ impl World {
         let shown = before.saturating_add(add);
         let progress = object! { "turnsExplored": f64::from(shown), "percent": onlineground::percent(shown, goal),
             "turnsToExplore": goal.map(f64::from) };
-        let mut body = object! { "logId": log, "zone": object! { "id": req.zone.as_str(), "name": area.zone.name,
+        let mut body = object! { "logId": log, "zone": object! { "id": req.zone.as_str(), "name": area.zone.name.as_str(),
                 "difficulty": f64::from(area.zone.difficulty) },
             "turns": balance, "aborted": aborted, "refundedTurns": refund, "events": found.events,
             "encounterSites": sites, "resourceDiscoveries": nodes, "hiddenCaches": caches, "zoneExitDiscovered": found.found_exit };
@@ -442,6 +440,10 @@ impl World {
         put(&mut body, "explorationProgress", progress);
         put(&mut body, "tax", onlinetax::info(&tax)?);
         if !battle.quests.is_empty() { put(&mut body, "questProgress", Json::List(battle.quests)); }
+        if let (Some(numbers), false) = (numbers, aborted) {
+            let [each, _] = numbers.scenes();
+            if let Some(scene) = self.meet(tx, "explore", &area.zone, each, turns)? { put(&mut body, "roadScene", scene); }
+        }
         put(&mut body, "stateUpdates", updates);
         dues.tax = Some(tax);
         for _ in 0..battle.kills { dues.kill(); }

@@ -40,7 +40,9 @@ COSTS = {f"{group}_CONSTANTS.{name}": numbers for group, name, *numbers in (
     ("PVP", "SCOUT_TURN_COST", 100, (1, 10000), (0, 100.5, 10001)),
     ("PVP", "CHALLENGE_TURN_COST", 500, (1, 10000), (0, 500.5, 10001)),
     ("PVP", "REVENGE_TURN_COST", 250, (1, 10000), (0, 250.5, 10001)),
-    ("PVP", "K_FACTOR", 32, (0, 100), (-1, 32.5, 101)))}
+    ("PVP", "K_FACTOR", 32, (0, 100), (-1, 32.5, 101)),
+    ("EXPLORATION", "SCENE_CHANCE_PER_TURN", 0, (0.0002, 0.01), (-1e-9, 0.0100001)),
+    ("EXPLORATION", "TRAVEL_SCENE_CHANCE_PER_TURN", 0, (0.0005, 0.01), (-1e-9, 0.0100001)))}
 ORIGINAL = {CHANCE: 0.04, TIERS[0]: 10, TIERS[1]: 16, TIERS[2]: 23, ARMOR: 0, WEAPON: 0, **dict(zip(SETS, (10, 10, 15, 15, 30))),
             **{key: usual for key, (usual, _, _) in COSTS.items()}}
 PAGE = "/api/v1/game-numbers"

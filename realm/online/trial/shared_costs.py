@@ -15,7 +15,7 @@ import rounds
 from shared_numbers import COSTS, change, launch, member, refusal, table
 from world import A, NODE, ZONE, meadow
 
-AMBUSH, SITE, VEIN, CACHE, FIGHT, GATHER, BOSS, RAID, SPAR, SCOUT, CHALLENGE, REVENGE, FACTOR = COSTS
+AMBUSH, SITE, VEIN, CACHE, FIGHT, GATHER, BOSS, RAID, SPAR, SCOUT, CHALLENGE, REVENGE, FACTOR, *_ = COSTS
 FINDS = AMBUSH, SITE, VEIN, CACHE
 # A bank that gains nothing, whatever the server's clock says.
 LATER = "TIMESTAMP '2099-01-01'"

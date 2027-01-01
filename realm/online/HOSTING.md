@@ -128,16 +128,17 @@ the last command to fill them once with zones, items and bots.
 ```
 
 That commit lacks the [shared numbers](NUMBERS.md#the-table), the
-[items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items), the [raids for one player](COMPANIONS.md) and the two
-tables of the [announced attacks](ANNOUNCED.md#the-two-tables-are-the-switch). Its later version has migrations for all of them.
+[items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items), the [raids for one player](COMPANIONS.md), the
+[scenes on the road](ROADS.md#the-tables) and the two tables of the [announced attacks](ANNOUNCED.md#the-two-tables-are-the-switch).
+Its later version has migrations for all of them.
 One of them also changes gear, monsters and four of the numbers to a
 [better balance](../../online/balance/README.md), and that page tells how to bring the original's values back.
-If you use no later version, add the items, the numbers, the companions and the two tables once with these four files. A world that
-is already open needs [another order](#from-a-version-without-the-shared-numbers).
+If you use no later version, add the items, the numbers, the companions and the tables of the scenes and of the announced attacks
+once with these five files. A world that is already open needs [another order](#from-a-version-without-the-shared-numbers).
 
 ```sh
-psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sql \
-  -f realm/online/companions.sql -f realm/online/template_parts.sql \
+psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sql -f realm/online/companions.sql \
+  -f realm/online/road_scenes.sql -f realm/online/template_parts.sql \
   'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
 ```
 
@@ -878,6 +879,18 @@ sed -n '/^INSERT INTO "game_numbers"/,/;$/p' realm/online/numbers.sql | sed '$ s
    [companions.sql](companions.sql). Servers that are running do not mind new tables.
 2. Repeat the `GRANT` commands of [Roles and tables](#roles-and-tables).
 3. Update the servers in any order. One that does not know these raids yet answers with 404, and the website then says so.
+
+### From a version without scenes on the road
+
+Without the tables of the [scenes](ROADS.md) this version plays as before, and nobody meets a scene. An earlier server
+ignores the effects that a choice has on a zone. So in this order:
+
+1. Make the tables and their trigger with PocketRealm's own migrations. Without them use [road_scenes.sql](road_scenes.sql),
+   and the command [above](#from-a-version-with-the-shared-numbers) for the two new numbers. The file makes no scenes. They
+   are in the migration `write_road_scenes`, which also runs alone.
+2. Repeat the `GRANT` commands of [Roles and tables](#roles-and-tables).
+3. Update every server of the world.
+4. [Raise the two chances](ROADS.md#switching-it-on). Until then they are 0.
 
 ### From a version without announced attacks
 

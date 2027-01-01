@@ -303,6 +303,7 @@ def trial_edits():
              "parts/battle/src/session.rt", "parts/battle/src/dungeon/ranking.rt",
              "parts/people/src/friends.rt", "parts/world/src/travel.rt", "parts/world/src/cache.rt", "parts/rounds/src/shop.rt",
              "parts/rounds/src/admin.rt", "parts/rounds/src/layout.rt", "parts/rounds/src/raid_party.rt", "parts/rounds/src/solo.rt",
+             "parts/world/src/scenes.rt", "shared/events/src/personal.rt",
              *helper.REPAIRS, *outside)
     for name in dict.fromkeys(paths):
         text = (ONLINE / name).read_text(encoding="utf8")
