@@ -26,5 +26,7 @@ All operations use the caller's transaction. The caller holds the player for wri
 - `keep` turns a rolled drop into an item, right after the fight or from a session. It rounds fractional bonus
   values to 16 significant digits before saving the item. Pending loot keeps the full precision.
 
+- A `Haul` holds new items and growing stacks until one write per row, in the order of the last changes.
+
 The database trial in `parts/goods/trials` exercises these services. `trial/goods.py` checks persisted values,
 competing requests and recovery when the connection is cut during commit.

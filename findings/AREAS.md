@@ -158,8 +158,8 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/online/app` | 2 | 1 | 2,589 | 8 | 1 | 343 |
-| `realm/online/base` | 0 | 0 | 199 | 0 | 0 | 0 |
+| `realm/online/app` | 2 | 1 | 2,593 | 8 | 1 | 343 |
+| `realm/online/base` | 0 | 0 | 402 | 0 | 0 | 21 |
 | `realm/online/desk` | 16 | 6 | 166 | 30 | 153 | 32 |
 | `realm/online/door` | 0 | 0 | 1,136 | 0 | 1 | 521 |
 | `realm/online/https/pure` | 4 | 3 | 75 | 4 | 1 | 40 |
@@ -169,7 +169,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/link` | 0 | 0 | 963 | 0 | 0 | 352 |
 | `realm/online/link/wire` | 5 | 15 | 511 | 0 | 63 | 391 |
 | `realm/online/live/bridge` | 0 | 0 | 139 | 0 | 1 | 170 |
-| `realm/online/live` | 3 | 2 | 1,729 | 11 | 1 | 1,900 |
+| `realm/online/live` | 3 | 2 | 1,728 | 11 | 1 | 1,900 |
 | `realm/online/mail/pure` | 2 | 1 | 178 | 7 | 1 | 17 |
 | `realm/online/mail` | 0 | 0 | 99 | 0 | 1 | 13 |
 | `realm/online/parts/awards` | 4 | 2 | 2,436 | 7 | 1 | 289 |
@@ -186,11 +186,11 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/parts/people` | 1 | 1 | 1,781 | 5 | 1 | 187 |
 | `realm/online/parts/rounds` | 2 | 3 | 4,143 | 4 | 1 | 519 |
 | `realm/online/parts` | 0 | 0 | 24 | 0 | 0 | 0 |
-| `realm/online/parts/world` | 2 | 1 | 2,488 | 4 | 1 | 177 |
+| `realm/online/parts/world` | 2 | 1 | 2,647 | 4 | 1 | 177 |
 | `realm/online/push/pure` | 7 | 4 | 187 | 0 | 1 | 55 |
 | `realm/online/push` | 0 | 0 | 323 | 0 | 0 | 147 |
 | `realm/online/rows/accounts` | 0 | 0 | 262 | 0 | 0 | 0 |
-| `realm/online/rows/common` | 1 | 3 | 384 | 7 | 1 | 0 |
+| `realm/online/rows/common` | 1 | 3 | 443 | 7 | 1 | 0 |
 | `realm/online/rows/events` | 0 | 0 | 285 | 0 | 0 | 0 |
 | `realm/online/rows/guilds` | 0 | 0 | 229 | 0 | 0 | 0 |
 | `realm/online/rows/items` | 0 | 0 | 173 | 0 | 0 | 0 |
@@ -200,30 +200,30 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/rows/support` | 0 | 0 | 169 | 0 | 0 | 0 |
 | `realm/online/rows/world` | 0 | 0 | 256 | 0 | 0 | 0 |
 | `realm/online/shared/arena` | 0 | 0 | 172 | 0 | 0 | 0 |
-| `realm/online/shared/bag` | 3 | 1 | 880 | 4 | 1 | 151 |
+| `realm/online/shared/bag` | 3 | 1 | 995 | 4 | 1 | 168 |
 | `realm/online/shared/champion/pure` | 6 | 4 | 114 | 4 | 1 | 19 |
 | `realm/online/shared/champion` | 0 | 0 | 182 | 0 | 0 | 24 |
 | `realm/online/shared/events` | 0 | 0 | 966 | 0 | 0 | 45 |
-| `realm/online/shared/fighters` | 1 | 2 | 854 | 5 | 1 | 74 |
+| `realm/online/shared/fighters` | 1 | 2 | 1,056 | 5 | 1 | 124 |
 | `realm/online/shared/foes` | 0 | 0 | 327 | 0 | 1 | 114 |
-| `realm/online/shared/gear` | 2 | 1 | 196 | 4 | 1 | 21 |
-| `realm/online/shared/ground` | 1 | 7 | 468 | 4 | 1 | 44 |
-| `realm/online/shared/growth` | 2 | 2 | 519 | 5 | 1 | 58 |
+| `realm/online/shared/gear` | 2 | 1 | 239 | 4 | 1 | 50 |
+| `realm/online/shared/ground` | 1 | 7 | 475 | 4 | 1 | 44 |
+| `realm/online/shared/growth` | 2 | 2 | 615 | 5 | 1 | 122 |
 | `realm/online/shared/hand` | 4 | 5 | 102 | 0 | 1 | 108 |
 | `realm/online/shared/news/pure` | 3 | 7 | 407 | 0 | 1 | 109 |
 | `realm/online/shared/news` | 0 | 0 | 382 | 0 | 0 | 71 |
 | `realm/online/shared/numbers` | 12 | 7 | 335 | 85 | 85 | 313 |
-| `realm/online/shared/pools` | 3 | 6 | 369 | 5 | 1 | 103 |
-| `realm/online/shared/progress` | 0 | 0 | 575 | 0 | 0 | 50 |
+| `realm/online/shared/pools` | 3 | 6 | 373 | 5 | 1 | 103 |
+| `realm/online/shared/progress` | 0 | 0 | 676 | 0 | 0 | 93 |
 | `realm/online/shared/sets` | 2 | 1 | 45 | 6 | 12 | 65 |
-| `realm/online/shared/settle` | 0 | 0 | 360 | 0 | 0 | 113 |
+| `realm/online/shared/settle` | 0 | 0 | 389 | 0 | 0 | 113 |
 | `realm/online/shared/stats` | 4 | 3 | 160 | 21 | 1 | 66 |
 | `realm/online/shared/tax` | 0 | 0 | 313 | 0 | 1 | 58 |
 | `realm/online/triage/pure` | 0 | 0 | 271 | 0 | 1 | 30 |
 | `realm/online/triage` | 0 | 0 | 41 | 0 | 0 | 0 |
-| `realm/online/turns` | 4 | 1 | 110 | 0 | 1 | 23 |
+| `realm/online/turns` | 4 | 1 | 109 | 0 | 1 | 23 |
 | `realm/online/words` | 1 | 1 | 399 | 7 | 1 | 115 |
-| `realm/online/works` | 0 | 0 | 855 | 0 | 0 | 577 |
+| `realm/online/works` | 0 | 0 | 931 | 0 | 0 | 760 |
 
 ## The Discord bot under `realm/online/bot`
 

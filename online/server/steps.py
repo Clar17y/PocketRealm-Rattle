@@ -155,7 +155,7 @@ def sources():
     own = foreign.OWN
     callers()
     files = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
-    if files != own.union(doc["files"]) or not all((folder / f).read_bytes().strip() for f in own):
+    if files != own.union(doc["files"], doc["ours"]) or not all((folder / f).read_bytes().strip() for f in own):
         raise ValueError("missing notice, licence or unexpected foreign file")
     if doc["license"] != "Apache-2.0" or doc["commit"] != "f9cd6f89d1423695806cc7320c71807d98fb471c":
         raise ValueError("review the changed client")
@@ -270,8 +270,8 @@ def expected():
 
 
 def statement_counts(text):
-    """The table of a trial or a document: for each request its statements, those after the lock, and the rows read."""
-    rows = re.findall(r"^\| (.+?) \| (\d+) \| (\d+) \| (\d+) \|$", text, re.M)
+    """The table of a trial or a document: for each request its statements, the waits for them, those after the lock, and the rows read."""
+    rows = re.findall(r"^\| (.+?) \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|$", text, re.M)
     if len({label for label, *_ in rows}) != len(rows):
         raise ValueError("repeated statement count")
     return {label: list(map(int, values)) for label, *values in rows}
@@ -291,7 +291,7 @@ def assignment(script, name):
 
 # These scripts name their cases in a list.
 LISTED = ("check.py", "people.py", "hall.py", "link.py", "shared_world.py", "shared_numbers.py", "shared_costs.py", "raid_sets.py", "attributes.py",
-          "repairs.py", "beside.py")
+          "repairs.py", "beside.py", "trips.py")
 
 
 def trial_cases():
@@ -350,7 +350,8 @@ RECOVERY = {
         f"ok registration with connection lost {cut} COMMIT, verification refused={refused}"
         for cut, refused in (("before", False), ("after", False), ("after", True))
     ],
-    "world.py lost": [f"2500 turns, disconnect {cut} COMMIT, one debit, log and receipt" for cut in CUTS[:2]],
+    "world.py lost": [*(f"2500 turns, disconnect {cut} COMMIT, one debit, log and receipt" for cut in CUTS[:2]),
+                      "100 turns with a fight, disconnect with each packet, one debit, kill, log and receipt"],
     "settle.py": [f"ok lost COMMIT ({cut}): one settlement, one receipt, one message" for cut in CUTS],
     "mail.py ./online": ["lost COMMIT, recovered receipt, deferred refusal, concurrent resend and replacement"],
     "office.py ./online repairs": [

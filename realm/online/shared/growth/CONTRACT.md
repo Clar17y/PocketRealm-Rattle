@@ -9,6 +9,8 @@ Premium requires both the account flag and an expiry strictly later than the tra
 Build combat badges from the pre-consumption snapshot, including the last charge. The mutable
 snapshot after consumption belongs to the next fight. Pass the loaded guild XP bonus to each
 grant in a sequence so the guild is read just once.
+A `Training` holds all grants of one action and saves each skill, the character and the scroll once. `grant_skill_xp` is a
+training with one grant. `CombatBuffs::spend` counts the charges of a fight, and `save` writes all that are gone.
 
 `Progression` has the level together with all nine attributes, because both make the maximum health. `Extra` are the three that
 only the [later original](../../NUMBERS.md#what-attributes-give) knows. A reply always names the original's six, and one of the three

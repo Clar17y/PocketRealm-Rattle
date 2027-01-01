@@ -94,8 +94,9 @@ impl World {
             spent = cost;
             let hits = if town { Vec::new() } else { road(&mut tx.rng, numbers, fare) };
             if !hits.is_empty() {
+                ambush::ahead(tx, &self.player, from, true);
                 let prepared = onlinefighters::prepare(tx, &self.player, None, &hp, numbers)?;
-                let mut party = ambush::Party::new(prepared, hp, None);
+                let mut party = ambush::Party::new(prepared, hp, None, from);
                 let progress = onlineground::exploration(tx, &self.player, from)?;
                 let tiers = site::tiers(&origin)?;
                 let here = onlineevents::active(tx, Some(from))?;
@@ -113,6 +114,7 @@ impl World {
                     }
                 }
                 party.save(tx, &self.player)?;
+                party.hunt.quests.save(tx)?;
                 party.travel_logs(tx, &self.player)?;
                 grants = party.granted;
                 kills = party.kills;

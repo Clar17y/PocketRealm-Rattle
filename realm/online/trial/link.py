@@ -857,7 +857,8 @@ def alive(_):
             eventually(lambda: link.heard == ["joined"])
             box.said.clear()
             box.plan("PING", *steps)
-            eventually(lambda: box.heard("PING"), 32)
+            # Linux can end such a long wait of a socket more than two seconds late.
+            eventually(lambda: box.heard("PING"), 40)
             time.sleep(1.5)
             assert link.heard == ["joined", *expected] and not link.notes and len(box.ears) == 1, \
                 ("the listener gave up a living connection", [line[:20] for line in link.heard], link.notes)

@@ -2,6 +2,7 @@
 
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 fn seed(id: &str) -> Option<u32> {
     u32::from_str_radix(id.get(id.len().checked_sub(8)?..)?, 16).ok()
@@ -11,6 +12,9 @@ fn seed(id: &str) -> Option<u32> {
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("tickets") {
         return onlineapp::trial_tickets();
+    }
+    for (switch, name) in [(&onlinebase::AGAIN, "ASK_AGAIN"), (&onlineworld::SINGLY, "SAVE_SINGLY")] {
+        switch.store(std::env::var_os(name).is_some(), Ordering::Relaxed);
     }
     onlineapp::run(Arc::new(|| 1_781_697_600_000), seed, Some("pocketrealm_parity"))
 }

@@ -80,7 +80,7 @@ impl Battle {
                 xp_reward: i32::try_from(amount).map_err(|_| Fault::BadRow)?, prefix: key.map(String::from),
                 attack_skill: prep.attack_skill.clone(), damage: Some(by_skill(battle.damage)), cost: Some(by_skill(battle.cost)),
                 guild_xp_boost: Some(prep.guild.xp_boost), include_bestiary: false,
-            }, &mut live)?;
+            })?;
             loot = rewards.loot;
             pending = rewards.pending_session;
             grants = rewards.xp;

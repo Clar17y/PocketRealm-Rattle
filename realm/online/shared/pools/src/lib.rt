@@ -57,6 +57,14 @@ pub struct Recovery { pub current: u32, pub max: u32, pub turns_spent: u32, pub 
 
 pub struct After { pub bank: onlineturns::State, pub hp: Hp, pub resources: Resources }
 
+/// Names the questions of these views, so that they travel together. `gear` belongs to the health, `levels` to the
+/// resources if nobody has loaded the skills.
+pub fn ahead(tx: &mut Tx<'_>, player: &str, gear: bool, levels: bool) {
+    tx.soon(|tx| load(tx, player));
+    if gear { tx.soon(|tx| onlinegear::stats(tx, player)); }
+    if levels { tx.soon(|tx| skills(tx, player)); }
+}
+
 /// hpService.ts:32 The numbers are the one reading of the action.
 pub fn hp(tx: &mut Tx<'_>, player: &str, numbers: &Numbers) -> Work<Option<Hp>> {
     load(tx, player)?.map(|p| hp_from(tx, &p, numbers)).transpose()
@@ -99,22 +107,18 @@ fn amount(value: f64) -> Work<i32> {
 /// hpService.ts:284 Only HP and its clock change. Recovery is a separate transition.
 pub fn set_hp(tx: &mut Tx<'_>, player: &str, hp: f64) -> Work<()> {
     let now = tx.now;
-    let rows = tx.ask("UPDATE players SET current_hp=$2::integer,
-        last_hp_regen_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms' WHERE id=$1::text", &[&player, &amount(hp)?, &now])?;
-    if rows.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-    Ok(())
+    tx.one("UPDATE players SET current_hp=$2::integer,
+        last_hp_regen_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms' WHERE id=$1::text", &[&player, &amount(hp)?, &now])
 }
 
 /// resourceService.ts:255 Stamp all three pools at tx.now.
 pub fn set_all(tx: &mut Tx<'_>, player: &str, hp: f64, stamina: f64, mana: f64) -> Work<()> {
     let now = tx.now;
-    let rows = tx.ask("UPDATE players SET current_hp=$2::integer,current_stamina=$3::integer,current_mana=$4::integer,
+    tx.one("UPDATE players SET current_hp=$2::integer,current_stamina=$3::integer,current_mana=$4::integer,
         last_hp_regen_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms',
         last_stamina_regen_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms',
         last_mana_regen_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms' WHERE id=$1::text",
-        &[&player, &amount(hp)?, &amount(stamina)?, &amount(mana)?, &now])?;
-    if rows.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-    Ok(())
+        &[&player, &amount(hp)?, &amount(stamina)?, &amount(mana)?, &now])
 }
 
 /// hpService.ts:299 Zero HP and set the cost without changing stamina or mana.
@@ -122,10 +126,8 @@ pub fn enter_recovering(tx: &mut Tx<'_>, player: &str, max_hp: u32) -> Work<()> 
     let now = tx.now;
     if max_hp == 0 || max_hp > i32::MAX as u32 { return Err(Fault::BadRow); }
     // One turn per point of maximum health at the instant of the knockout.
-    let rows = tx.ask("UPDATE players SET current_hp=0,last_hp_regen_at=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms',
-        is_recovering=true,recovery_cost=$3::integer WHERE id=$1::text", &[&player, &now, &max_hp])?;
-    if rows.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-    Ok(())
+    tx.one("UPDATE players SET current_hp=0,last_hp_regen_at=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms',
+        is_recovering=true,recovery_cost=$3::integer WHERE id=$1::text", &[&player, &now, &max_hp])
 }
 
 /// hpService.ts:79 and resourceService.ts:153,202 All reports HP healing and charges for the longest pool.
@@ -237,22 +239,24 @@ fn vital(rules: &onlinegrowth::Rules, level: u32, vitality: u32, gear: u32, stor
     rules::hp(vitality, gear, maximum, rates, stored, age, down)
 }
 
-fn energy(tx: &mut Tx<'_>, p: &Player, levels: Option<Levels>, numbers: &Numbers) -> Work<(resources::Pool, resources::Pool)> {
-    let levels = if let Some(levels) = levels { levels } else {
-        let mut levels = Levels { melee: 1, ranged: 1, magic: 1, evasion: 1 };
-        let rows = tx.ask("SELECT skill_type,level FROM player_skills WHERE player_id=$1::text", &[&p.id])?;
-        for row in &rows {
-            let level = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
-            match rowbase::text(row, 0)?.as_deref() {
-                Some("melee") => levels.melee = level,
-                Some("ranged") => levels.ranged = level,
-                Some("magic") => levels.magic = level,
-                Some("evasion") => levels.evasion = level,
-                _ => {}
-            }
+fn skills(tx: &mut Tx<'_>, player: &str) -> Work<Levels> {
+    let mut levels = Levels { melee: 1, ranged: 1, magic: 1, evasion: 1 };
+    let rows = tx.ask("SELECT skill_type,level FROM player_skills WHERE player_id=$1::text", &[&player])?;
+    for row in &rows {
+        let level = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+        match rowbase::text(row, 0)?.as_deref() {
+            Some("melee") => levels.melee = level,
+            Some("ranged") => levels.ranged = level,
+            Some("magic") => levels.magic = level,
+            Some("evasion") => levels.evasion = level,
+            _ => {}
         }
-        levels
-    };
+    }
+    Ok(levels)
+}
+
+fn energy(tx: &mut Tx<'_>, p: &Player, levels: Option<Levels>, numbers: &Numbers) -> Work<(resources::Pool, resources::Pool)> {
+    let levels = if let Some(levels) = levels { levels } else { skills(tx, &p.id)? };
     let (stats, extra) = onlinegrowth::stored(&p.attributes)?;
     let edge = numbers.rules().edge(stats.evasion, &extra);
     rules::energy(levels.melee as u32, levels.ranged as u32, levels.evasion as u32, levels.magic as u32, edge.pool, edge.regen,

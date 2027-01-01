@@ -166,39 +166,114 @@ pub fn skill_level(tx: &mut Tx<'_>, player: &str, skill: &str) -> Work<i32> {
 /// it writes, so a view can call it too.
 pub fn skill_points(tx: &mut Tx<'_>, player: &str) -> Work<Points> {
     let levels = levels(tx, player)?;
-    let found = tx.ask("SELECT allocations::text FROM skill_point_allocations WHERE player_id=$1::text", &[&player])?;
-    let raw = if let Some(row) = found.get(0) {
-        rowbase::text(row, 0)?.ok_or(Fault::BadRow)?
-    } else {
+    let raw = if let Some(text) = allocations(tx, player)? { text } else {
         let first = rows::skill_point_allocations::SkillPointAllocation { player_id: player.to_string(), ..Default::default() };
         first.create(tx, &[])?.allocations
     };
     points(levels, &raw)
 }
 
-/// xpService.ts:26 Consumes one XP buff per grant. None loads guild modifiers.
-pub fn grant_skill_xp(tx: &mut Tx<'_>, player: &str, skill: &str, raw: u32, guild_boost: Option<f64>) -> Work<Grant> {
+/// Names the questions of `skill_points`, so that they travel together.
+pub fn skill_points_ahead(tx: &mut Tx<'_>, player: &str) {
+    tx.soon(|tx| levels(tx, player));
+    tx.soon(|tx| allocations(tx, player));
+}
+
+fn allocations(tx: &mut Tx<'_>, player: &str) -> Work<Option<String>> {
+    let found = tx.ask("SELECT allocations::text FROM skill_point_allocations WHERE player_id=$1::text", &[&player])?;
+    match found.get(0) { Some(row) => Ok(Some(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?)), None => Ok(None) }
+}
+
+fn skill_row(tx: &mut Tx<'_>, player: &str, skill: &str) -> Work<PlayerSkill> {
     let query = format!("{} WHERE player_id=$1::text AND skill_type=$2::text", player_skills::TABLE.select());
-    let found = tx.ask(&query, &[&player, &skill])?;
-    let before = PlayerSkill::read(found.get(0).ok_or(Fault::BadRow)?)?;
-    let p = progression(tx, player)?.ok_or(Fault::BadRow)?;
-    let guild = match guild_boost {
-        Some(value) => value,
-        None => onlinetax::modifiers(tx, player)?.xp_boost,
-    };
-    let shop = buff(tx, player, "xp_boost")?;
-    let (grant, reset) = award(&before, &p, raw, guild + shop.map_or(0.0, |b| b.bonus), tx.now)?;
-    let mut next = before.clone();
-    next.xp = grant.new_total_xp;
-    next.level = grant.new_level as i32;
-    next.daily_xp_gained = grant.new_daily_xp_gained;
-    if reset { next.last_xp_reset_at = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?; }
-    if let Some(charge) = shop { spend_buff(tx, player, "xp_boost", charge.uses)?; }
-    before.patch(tx, &next, &[player_skills::XP, player_skills::LEVEL, player_skills::DAILY_XP_GAINED,
-        player_skills::LAST_XP_RESET_AT], true)?;
-    let saved = tx.ask("UPDATE players SET character_xp=$2::bigint,character_level=$3::integer,attribute_points=$4::integer
-        WHERE id=$1::text", &[&player, &grant.character_xp_after, &grant.character_level_after, &grant.attribute_points_after])?;
-    if saved.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    PlayerSkill::read(tx.ask(&query, &[&player, &skill])?.get(0).ok_or(Fault::BadRow)?)
+}
+
+struct Practice { saved: PlayerSkill, now: PlayerSkill }
+
+/// The XP of one player between the first grant and the only write. Each row is read once, when it is needed.
+#[derive(Default)]
+pub struct Training {
+    /// The last change at the end.
+    skills: Vec<Practice>,
+    hero: Option<Progression>,
+    /// The XP scroll that is left. None inside if there is none or no more.
+    scroll: Option<Option<Charge>>,
+    /// The uses of the scroll when it was read, and how many of them are gone.
+    uses: i32,
+    spent: i32,
+}
+
+impl Training {
+    /// Names the questions of a first grant for each of these skills.
+    pub fn ahead(tx: &mut Tx<'_>, player: &str, skills: &[&str]) {
+        for skill in skills { tx.soon(|tx| skill_row(tx, player, skill)); }
+        tx.soon(|tx| progression(tx, player));
+        tx.soon(|tx| buff(tx, player, "xp_boost"));
+    }
+
+    /// xpService.ts:26 Consumes one XP buff per grant. None loads guild modifiers.
+    pub fn grant(&mut self, tx: &mut Tx<'_>, player: &str, skill: &str, raw: u32, guild_boost: Option<f64>) -> Work<Grant> {
+        if !self.skills.iter().any(|known| known.now.skill_type == skill) {
+            let row = skill_row(tx, player, skill)?;
+            self.skills.push(Practice { saved: row.clone(), now: row });
+        }
+        if self.hero.is_none() { self.hero = Some(progression(tx, player)?.ok_or(Fault::BadRow)?); }
+        let guild = match guild_boost {
+            Some(value) => value,
+            None => onlinetax::modifiers(tx, player)?.xp_boost,
+        };
+        if self.scroll.is_none() {
+            let found = buff(tx, player, "xp_boost")?;
+            self.uses = found.map_or(0, |b| b.uses);
+            self.scroll = Some(found);
+        }
+        self.step(skill, raw, guild, tx.now)
+    }
+
+    /// The same once everything is read.
+    fn step(&mut self, skill: &str, raw: u32, guild: f64, now: u64) -> Work<Grant> {
+        let place = self.skills.iter().position(|known| known.now.skill_type == skill).ok_or(Fault::BadRow)?;
+        let known = self.skills.remove(place);
+        let (saved, before) = (known.saved, known.now);
+        let p = self.hero.take().ok_or(Fault::BadRow)?;
+        let shop = self.scroll.ok_or(Fault::BadRow)?;
+        let (grant, reset) = award(&before, &p, raw, guild + shop.map_or(0.0, |b| b.bonus), now)?;
+        let mut next = before;
+        next.xp = grant.new_total_xp;
+        next.level = grant.new_level as i32;
+        next.daily_xp_gained = grant.new_daily_xp_gained;
+        if reset { next.last_xp_reset_at = i64::try_from(now).map_err(|_| Fault::BadRow)?; }
+        self.skills.push(Practice { saved, now: next });
+        self.hero = Some(Progression {
+            character_xp: grant.character_xp_after,
+            character_level: grant.character_level_after as i32,
+            attribute_points: grant.attribute_points_after,
+            attributes: p.attributes,
+            extra: p.extra,
+        });
+        if shop.is_some() { self.spent = self.spent.saturating_add(1); }
+        self.scroll = Some(shop.filter(|b| b.uses > 1).map(|b| Charge { bonus: b.bonus, uses: b.uses - 1 }));
+        Ok(grant)
+    }
+
+    pub fn save(&self, tx: &mut Tx<'_>, player: &str) -> Work<()> {
+        let Some(p) = &self.hero else { return Ok(()) };
+        if self.spent > 0 { spend_buff(tx, player, "xp_boost", self.uses, self.spent)?; }
+        for skill in &self.skills {
+            skill.saved.amend(tx, &skill.now, &[player_skills::XP, player_skills::LEVEL, player_skills::DAILY_XP_GAINED,
+                player_skills::LAST_XP_RESET_AT], true)?;
+        }
+        tx.one("UPDATE players SET character_xp=$2::bigint,character_level=$3::integer,attribute_points=$4::integer
+            WHERE id=$1::text", &[&player, &p.character_xp, &p.character_level, &p.attribute_points])
+    }
+}
+
+/// One grant, saved at once.
+pub fn grant_skill_xp(tx: &mut Tx<'_>, player: &str, skill: &str, raw: u32, guild_boost: Option<f64>) -> Work<Grant> {
+    let mut training = Training::default();
+    let grant = training.grant(tx, player, skill, raw, guild_boost)?;
+    training.save(tx, player)?;
     Ok(grant)
 }
 
@@ -240,18 +315,17 @@ pub fn buff(tx: &mut Tx<'_>, player: &str, kind: &str) -> Work<Option<Charge>> {
 /// buffService.ts:47,62,152 Zero if absent. Remove a spent charge at zero uses.
 pub fn consume_buff(tx: &mut Tx<'_>, player: &str, kind: &str) -> Work<f64> {
     let Some(charge) = buff(tx, player, kind)? else { return Ok(0.0) };
-    spend_buff(tx, player, kind, charge.uses)?;
+    spend_buff(tx, player, kind, charge.uses, 1)?;
     Ok(charge.bonus)
 }
 
-fn spend_buff(tx: &mut Tx<'_>, player: &str, kind: &str, uses: i32) -> Work<()> {
-    let sql = if uses <= 1 {
-        "DELETE FROM player_buffs WHERE player_id=$1::text AND buff_type=$2::text"
-    } else {
-        "UPDATE player_buffs SET remaining_uses=remaining_uses-1 WHERE player_id=$1::text AND buff_type=$2::text"
-    };
-    if tx.ask(sql, &[&player, &kind])?.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-    Ok(())
+fn spend_buff(tx: &mut Tx<'_>, player: &str, kind: &str, uses: i32, spent: i32) -> Work<()> {
+    if uses <= spent {
+        return tx.one("DELETE FROM player_buffs WHERE player_id=$1::text AND buff_type=$2::text AND remaining_uses=$3::integer",
+            &[&player, &kind, &uses]);
+    }
+    tx.one("UPDATE player_buffs SET remaining_uses=remaining_uses-$4::integer
+        WHERE player_id=$1::text AND buff_type=$2::text AND remaining_uses=$3::integer", &[&player, &kind, &uses, &spent])
 }
 
 /// buffService.ts:80,100
@@ -271,18 +345,40 @@ pub fn combat_buffs(tx: &mut Tx<'_>, player: &str) -> Work<CombatBuffs> {
     Ok(result)
 }
 
-/// buffService.ts:116,141 Use positive counts per mob or positive bonuses per fight.
-pub fn consume_combat(tx: &mut Tx<'_>, player: &str, buffs: &mut CombatBuffs, per_mob: bool) -> Work<()> {
-    for (name, charge) in [("combat_damage", &mut buffs.damage), ("combat_defence", &mut buffs.defence),
-        ("durability_shield", &mut buffs.durability)] {
-        let active = if per_mob { charge.uses > 0 } else { charge.bonus > 0.0 };
+impl Charge {
+    fn spend(&mut self, per_mob: bool) {
+        let active = if per_mob { self.uses > 0 } else { self.bonus > 0.0 };
         if active {
-            spend_buff(tx, player, name, charge.uses)?;
-            charge.uses = charge.uses.saturating_sub(1);
-            if charge.uses <= 0 { charge.bonus = 0.0; }
+            self.uses = self.uses.saturating_sub(1);
+            if self.uses <= 0 { self.bonus = 0.0; }
         }
     }
-    Ok(())
+}
+
+impl CombatBuffs {
+    /// buffService.ts:116,141 Use positive counts per mob or positive bonuses per fight.
+    pub fn spend(&mut self, per_mob: bool) {
+        self.damage.spend(per_mob);
+        self.defence.spend(per_mob);
+        self.durability.spend(per_mob);
+    }
+
+    /// Writes the charges that are gone since `before` was read.
+    pub fn save(&self, tx: &mut Tx<'_>, player: &str, before: &CombatBuffs) -> Work<()> {
+        for (name, old, new) in [("combat_damage", before.damage, self.damage), ("combat_defence", before.defence, self.defence),
+            ("durability_shield", before.durability, self.durability)] {
+            let spent = old.uses.saturating_sub(new.uses);
+            if spent > 0 { spend_buff(tx, player, name, old.uses, spent)?; }
+        }
+        Ok(())
+    }
+}
+
+/// The charges of one fight, saved at once.
+pub fn consume_combat(tx: &mut Tx<'_>, player: &str, buffs: &mut CombatBuffs, per_mob: bool) -> Work<()> {
+    let before = *buffs;
+    buffs.spend(per_mob);
+    buffs.save(tx, player, &before)
 }
 
 /// buffService.ts:127
@@ -453,6 +549,70 @@ mod tests {
         }
         p.attribute_points = -1;
         assert!(!p.funded() && p.attribute("charisma").is_none());
+    }
+
+    const NOW: u64 = 50_000_000;
+
+    /// A hero who starts with melee, has nearly done enough magic for today, and has an XP scroll for so many grants.
+    fn training(uses: i32) -> Training {
+        let mut skills = Vec::new();
+        for (name, daily) in [("melee", 0), ("magic", 6_900)] {
+            let row = PlayerSkill { skill_type: name.to_string(), level: 1, daily_xp_gained: daily, last_xp_reset_at: NOW as i64,
+                ..Default::default() };
+            skills.push(Practice { saved: row.clone(), now: row });
+        }
+        let (attributes, extra) = normalize(&Json::Null).unwrap();
+        let hero = Progression { character_xp: 0, character_level: 1, attribute_points: 0, attributes, extra };
+        Training { skills, hero: Some(hero), scroll: Some(scroll(uses)), uses, spent: 0 }
+    }
+
+    fn scroll(uses: i32) -> Option<Charge> { if uses > 0 { Some(Charge { bonus: 0.25, uses }) } else { None } }
+
+    /// What the next action reads once this is saved.
+    fn read_again(saved: Training) -> Training {
+        let left = saved.uses.saturating_sub(saved.spent);
+        let mut skills = Vec::new();
+        for skill in &saved.skills { skills.push(Practice { saved: skill.now.clone(), now: skill.now.clone() }); }
+        Training { skills, hero: saved.hero, scroll: Some(scroll(left)), uses: left, spent: 0 }
+    }
+
+    #[test]
+    fn grants_of_one_trip_count_like_single_ones() {
+        let grants = [("melee", 80), ("magic", 300), ("melee", 152), ("magic", 300), ("melee", 2_000)];
+        for uses in 0..7 {
+            let (mut trip, mut single) = (training(uses), training(uses));
+            let mut levels = 0;
+            for (skill, raw) in grants {
+                let grant = trip.step(skill, raw, 0.1, NOW).unwrap();
+                assert!(grant_json(&grant) == grant_json(&single.step(skill, raw, 0.1, NOW).unwrap()), "{uses} {skill} {raw}");
+                levels += grant.skill_points_gained;
+                single = read_again(single);
+            }
+            assert!(levels > 2);
+            assert_eq!(trip.spent, uses.min(5));
+            assert_eq!(single.uses, uses.saturating_sub(5).max(0));
+            // The last change stands at the end, and the state of the table stays known.
+            for (place, name) in ["magic", "melee"].into_iter().enumerate() {
+                let (ours, theirs) = (&trip.skills[place], &single.skills[place].now);
+                assert_eq!((ours.now.skill_type.as_str(), theirs.skill_type.as_str()), (name, name));
+                assert_eq!((ours.now.xp, ours.now.level, ours.now.daily_xp_gained), (theirs.xp, theirs.level, theirs.daily_xp_gained));
+                assert_eq!((ours.saved.xp, ours.saved.level), (0, 1));
+            }
+            assert_eq!(trip.hero.unwrap().character_xp, single.hero.unwrap().character_xp);
+        }
+    }
+
+    #[test]
+    fn charges_of_one_trip_count_like_single_ones() {
+        for per_mob in [false, true] {
+            for uses in 1..5 {
+                let mut buffs = CombatBuffs { damage: Charge { bonus: 0.2, uses }, ..Default::default() };
+                for _ in 0..3 { buffs.spend(per_mob); }
+                assert_eq!(buffs.damage.uses, uses.saturating_sub(3).max(0));
+                assert_eq!(buffs.damage.bonus > 0.0, uses > 3);
+                assert_eq!((buffs.defence.uses, buffs.durability.uses), (0, 0));
+            }
+        }
     }
 }
 

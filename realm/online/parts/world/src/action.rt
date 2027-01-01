@@ -27,12 +27,15 @@ impl World {
             "lastRegenAt": onlineturns::iso(tx.now), "timeToCapMs": s.wait })
     }
 
+    /// Names the questions of `combat_updates`. Before this every change to the hero and the bag has to be told.
+    pub(super) fn combat_updates_ahead(&self, tx: &mut Tx<'_>, kills: u32, grants: &onlinebag::Granted) {
+        onlinebag::updates_ahead(tx, &self.player, &fields(kills));
+        onlinebag::merge_loot_ahead(tx, &self.player, grants);
+    }
+
     pub(super) fn combat_updates(&self, tx: &mut Tx<'_>, kills: u32, grants: Option<&onlinebag::Granted>,
         numbers: &onlinenumbers::Numbers) -> Work<Json> {
-        use onlinebag::Field;
-        let mut fields = vec![Field::Hp, Field::Resources];
-        if kills > 0 { fields.extend([Field::Skills, Field::CharacterProgression]); }
-        let mut data = onlinebag::updates_at(tx, &self.player, &fields, numbers)?;
+        let mut data = onlinebag::updates_at(tx, &self.player, &fields(kills), numbers)?;
         if let Some(ids) = grants {
             onlinebag::merge_loot(tx, &self.player, ids, &mut data)?;
             // The item/template join can return a different order from the grants.
@@ -47,6 +50,13 @@ impl World {
         }
         Ok(data)
     }
+}
+
+fn fields(kills: u32) -> Vec<onlinebag::Field> {
+    use onlinebag::Field;
+    let mut fields = vec![Field::Hp, Field::Resources];
+    if kills > 0 { fields.extend([Field::Skills, Field::CharacterProgression]); }
+    fields
 }
 
 pub(super) use onlinegrowth::grant_json as xp;

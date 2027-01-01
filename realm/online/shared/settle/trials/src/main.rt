@@ -71,7 +71,7 @@ fn debtor(value: &Json) -> Debtor {
         turns: whole(value.get("turns")) as u32,
         guild: text(value.get("guild")),
         counters: pairs(value.get("counters")),
-        dues: Dues { tax: None, xp: whole(value.get("xp")) as u32, contracts, joined: value.get("joined") == Some(&Json::Flag(true)) },
+        dues: Dues { xp: whole(value.get("xp")) as u32, contracts, joined: value.get("joined") == Some(&Json::Flag(true)), ..Dues::default() },
     }
 }
 

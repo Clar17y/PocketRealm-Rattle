@@ -93,7 +93,7 @@ impl Act for Trial {
             let result = fighters::victory(tx, player, &fighters::Victory {
                 mob_id: "mouse".into(), level: 1, drop_multiplier: 1.0, xp_reward: 12, prefix: Some("Fierce".into()),
                 attack_skill: prepared.attack_skill, damage: None, cost: None, guild_xp_boost: None, include_bestiary: true,
-            }, &mut Vec::new())?;
+            })?;
             assert_eq!(result.xp.len(), 1);
             assert_eq!(result.granted.updated_item_ids, ["potion"]);
             assert_eq!(result.granted.new_item_ids.len(), 1);

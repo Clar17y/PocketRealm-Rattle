@@ -19,6 +19,42 @@ pub(super) struct Request {
 
 struct Exit { id: String, name: String, threshold: f64 }
 
+/// The zone where the player stands, and the step of the tutorial.
+fn whereabouts(tx: &mut Tx<'_>, player: &str) -> Work<(Option<String>, i32)> {
+    let data = tx.ask("SELECT current_zone_id,tutorial_step FROM players WHERE id=$1::text", &[&player])?;
+    let row = data.get(0).ok_or(Fault::BadRow)?;
+    Ok((rowbase::text(row, 0)?, integer(row, 1)?))
+}
+
+fn resources(tx: &mut Tx<'_>, zone: &str) -> Work<Vec<(ResourceNode, f64)>> {
+    let sql = rows::resource_nodes::TABLE.select() + " WHERE zone_id=$1::text";
+    let mut nodes = Vec::new();
+    for row in &tx.ask(&sql, &[&zone])? {
+        let node = ResourceNode::read(row)?;
+        let weight = f64::from(node.discovery_weight);
+        nodes.push((node, weight));
+    }
+    Ok(nodes)
+}
+
+/// Whether the player has killed one of this family in this zone.
+fn known(tx: &mut Tx<'_>, player: &str, zone: &str, family: &str) -> Work<bool> {
+    Ok(!tx.ask("SELECT 1 FROM player_bestiary b JOIN mob_family_members f ON f.mob_template_id=b.mob_template_id
+        JOIN mob_templates m ON m.id=b.mob_template_id WHERE b.player_id=$1::text AND b.kills>0 AND m.zone_id=$2::text
+        AND f.mob_family_id=$3::text LIMIT 1", &[&player, &zone, &family])?.is_empty())
+}
+
+/// The ways out of the zone that the player has yet to find.
+fn exits(tx: &mut Tx<'_>, player: &str, zone: &str) -> Work<Vec<Exit>> {
+    let mut exits = Vec::new();
+    for r in &tx.ask("SELECT z.id,z.name,c.exploration_threshold FROM zone_connections c JOIN zones z ON z.id=c.to_zone_id
+        WHERE c.from_zone_id=$2::text AND NOT EXISTS
+        (SELECT 1 FROM player_zone_discoveries d WHERE d.zone_id=c.to_zone_id AND d.player_id=$1::text)", &[&player, &zone])? {
+        exits.push(Exit { id: string(r, 0)?, name: string(r, 1)?, threshold: rowbase::real(r, 2)?.unwrap_or_default() });
+    }
+    Ok(exits)
+}
+
 struct Find {
     turn: u32,
     template: String,
@@ -159,18 +195,18 @@ impl Discoveries {
     fn persist(&self, tx: &mut Tx<'_>, player: &str, zone: &str) -> Work<(Vec<Json>, Vec<Json>)> {
         let mut nodes = Vec::new();
         for n in &self.nodes {
-            let row = rows::player_resource_nodes::PlayerResourceNode { player_id: player.into(),
-                resource_node_id: n.template.clone(), remaining_capacity: n.capacity, ..Default::default() }.create(tx, &[])?;
-            nodes.push(object! { "turnOccurred": n.turn, "playerNodeId": row.id, "resourceNodeId": n.template.as_str(),
+            let id = rows::player_resource_nodes::PlayerResourceNode { player_id: player.into(),
+                resource_node_id: n.template.clone(), remaining_capacity: n.capacity, ..Default::default() }.place(tx, &[])?;
+            nodes.push(object! { "turnOccurred": n.turn, "playerNodeId": id, "resourceNodeId": n.template.as_str(),
                 "resourceType": n.kind.as_str(), "capacity": f64::from(n.capacity), "sizeName": n.size });
         }
         let mut sites = Vec::new();
         for s in &self.sites {
             let rooms = s.mobs.iter().map(|m| m.room).max().unwrap_or(1);
-            let row = rows::encounter_sites::EncounterSite { player_id: player.into(), zone_id: zone.into(),
+            let id = rows::encounter_sites::EncounterSite { player_id: player.into(), zone_id: zone.into(),
                 mob_family_id: s.family.clone(), name: s.name.clone(), size: s.size.into(), total_rooms: rooms,
-                mobs: onlineparts::encode(&onlineground::serialize(&s.mobs)), ..Default::default() }.create(tx, &["total_rooms"])?;
-            sites.push(object! { "turnOccurred": s.turn, "encounterSiteId": row.id, "mobFamilyId": s.family.as_str(),
+                mobs: onlineparts::encode(&onlineground::serialize(&s.mobs)), ..Default::default() }.place(tx, &["total_rooms"])?;
+            sites.push(object! { "turnOccurred": s.turn, "encounterSiteId": id, "mobFamilyId": s.family.as_str(),
                 "siteName": s.name.as_str(), "size": s.size, "totalMobs": s.mobs.len() as u64, "discoveredAt": onlineturns::iso(tx.now) });
         }
         Ok((nodes, sites))
@@ -182,6 +218,39 @@ impl World {
         self.available(tx, |tx| self.start(tx, req, dues))
     }
 
+    /// Names what every exploration asks, so that it travels together with the lock on the player. The time is not known yet.
+    pub(super) fn explore_ahead(&self, tx: &mut Tx<'_>, req: &Request) {
+        let (player, zone) = (self.player.as_str(), req.zone.as_str());
+        tx.soon(|tx| onlineevents::check_activity(tx, player));
+        onlinepools::ahead(tx, player, true, false);
+        onlinebag::state_ahead(tx, player);
+        tx.soon(|tx| whereabouts(tx, player));
+        tx.soon(|tx| onlineground::zone(tx, ZoneKey::Id(zone)));
+        site::ahead(tx, zone);
+        tx.soon(|tx| resources(tx, zone));
+        onlinefighters::prepare_ahead(tx, player);
+        tx.soon(|tx| onlinegrowth::combat_buffs(tx, player));
+        tx.soon(|tx| onlineground::exploration(tx, player, zone));
+        tx.soon(|tx| exits(tx, player, zone));
+        self.offer_ahead(tx, zone);
+        onlineprogress::achieve_ahead(tx, player);
+        onlineprogress::Quests::ahead(tx, player);
+        onlinesettle::ahead(tx, player);
+        if let Some(family) = &req.tracking { tx.soon(|tx| known(tx, player, zone, family)); }
+    }
+
+    /// Names what the price and the chances of an offer depend on. Some of it depends on an earlier answer itself, and the
+    /// scheduler can make all of it out of date, so this is worth more than one call.
+    fn offer_ahead(&self, tx: &mut Tx<'_>, zone: &str) {
+        let player = self.player.as_str();
+        tx.soon(|tx| onlineevents::active(tx, Some(zone)));
+        tx.soon(|tx| onlineevents::active(tx, None));
+        tx.soon(|tx| onlineturns::state(tx, player));
+        tx.soon(|tx| onlinetax::rate(tx, player));
+        tx.soon(|tx| onlinegrowth::premium(tx, player));
+        tx.soon(|tx| onlinenumbers::read(tx));
+    }
+
     fn start(&self, tx: &mut Tx<'_>, req: &Request, dues: &mut Dues) -> Work<Done> {
         let player = &self.player;
         let numbers = onlinenumbers::read(tx)?;
@@ -191,26 +260,29 @@ impl World {
             return Ok(refused(&error, &self.request));
         }
         if hp.current == 0 { return Ok(self.error(400, "NO_HP", "Cannot explore with 0 HP. Rest before exploring.")); }
-        let data = tx.ask("SELECT current_zone_id,tutorial_step FROM players WHERE id=$1::text", &[player])?;
-        let row = data.get(0).ok_or(Fault::BadRow)?;
-        if rowbase::text(row, 0)?.as_ref() != Some(&req.zone) {
+        let (place, step) = whereabouts(tx, player)?;
+        if place.as_ref() != Some(&req.zone) {
             return Ok(self.error(403, "WRONG_ZONE", "You must be in this zone to perform this action"));
         }
         if req.turns < 100.0 { return Ok(self.error(400, "INVALID_TURNS", "Minimum exploration is 100 turns")); }
         if req.turns > 2500.0 { return Ok(self.error(400, "INVALID_TURNS", "Maximum exploration is 2500 turns")); }
-        let guided = integer(row, 1)? == 6;
+        let guided = step == 6;
         let Some(zone) = zone(tx, ZoneKey::Id(&req.zone))? else { return Ok(self.error(404, "NOT_FOUND", "Zone not found")) };
         if zone.zone_type == "town" {
             return Ok(self.error(400, "TOWN_ZONE", "Cannot explore in towns. Travel to a wild zone first."));
         }
         let families = site::load(tx, &req.zone)?;
-        let sql = rows::resource_nodes::TABLE.select() + " WHERE zone_id=$1::text";
-        let mut nodes = Vec::new();
-        for row in &tx.ask(&sql, &[&req.zone])? {
-            let node = ResourceNode::read(row)?;
-            let weight = f64::from(node.discovery_weight);
-            nodes.push((node, weight));
+        let nodes = resources(tx, &req.zone)?;
+        // What needs the time or an answer from above.
+        onlinefighters::prepare_ahead(tx, player);
+        onlinefighters::potions_ahead(tx, player, hp.max);
+        if let Some((node, _)) = nodes.iter().find(|p| Some(&p.0.id) == req.prospect.as_ref()) {
+            tx.soon(|tx| onlinegrowth::skill_level(tx, player, zones::gathering_skill(&node.skill_required)));
         }
+        tx.soon(|tx| onlineevents::schedule::exploration_due(tx));
+        self.offer_ahead(tx, &req.zone);
+        // Nearly every trip meets somebody.
+        ambush::ahead(tx, player, &req.zone, false);
         let prepared = onlinefighters::prepare(tx, player, None, &hp, &numbers)?;
         // Preparation can create skill allocations. The original keeps them even when a later check refuses.
         let reject = |mut answer: Done| { answer.save_refusal = true; answer };
@@ -227,10 +299,7 @@ impl World {
         let mut area = Area { zone, progress, tiers, max, tier: tier as u32, tracking: None, paused: None,
             families, nodes, exits: Vec::new(), here: Vec::new(), global: Vec::new() };
         if let Some(id) = req.tracking.as_deref().filter(|_| !guided) {
-            let kills = tx.ask("SELECT 1 FROM player_bestiary b JOIN mob_family_members f ON f.mob_template_id=b.mob_template_id
-                JOIN mob_templates m ON m.id=b.mob_template_id WHERE b.player_id=$1::text AND b.kills>0 AND m.zone_id=$2::text
-                AND f.mob_family_id=$3::text LIMIT 1", &[player, &req.zone, &id])?;
-            if kills.is_empty() {
+            if !known(tx, player, &req.zone, id)? {
                 return Ok(reject(self.error(400, "INVALID_TRACKING_FAMILY", "That mob family is not unlocked for tracking in this zone.")));
             }
             area.track(id);
@@ -244,14 +313,10 @@ impl World {
             let required = node.level_required;
             prospect(&mut area.nodes, id, level, required);
         }
-        let exits = tx.ask("SELECT z.id,z.name,c.exploration_threshold FROM zone_connections c JOIN zones z ON z.id=c.to_zone_id
-            WHERE c.from_zone_id=$2::text AND NOT EXISTS
-            (SELECT 1 FROM player_zone_discoveries d WHERE d.zone_id=c.to_zone_id AND d.player_id=$1::text)", &[player, &req.zone])?;
-        for r in &exits {
-            area.exits.push(Exit { id: string(r, 0)?, name: string(r, 1)?, threshold: rowbase::real(r, 2)?.unwrap_or_default() });
-        }
+        area.exits = exits(tx, player, &req.zone)?;
         let mut done = Done::default();
         scheduler::catch_up(tx, &mut done)?;
+        self.offer_ahead(tx, &req.zone);
         area.here = onlineevents::active(tx, Some(&req.zone))?;
         area.global = onlineevents::active(tx, None)?;
         let gross = if guided { 100 } else { req.turns as u32 };
@@ -271,8 +336,9 @@ impl World {
         let perception = prepared.progression.extra.perception;
         let finds = if guided { None } else { Some(numbers.finds(spawn, target.is_some(), premium, perception)) };
         let masks = tape(&mut tx.rng, turns, finds, exit, area.progress.percent)?;
+        if masks.iter().any(|mask| mask & 1 != 0) { ambush::ahead(tx, player, &req.zone, false); }
         let mut found = Discoveries::default();
-        let mut battle = ambush::Party::new(prepared, hp, Some(buffs));
+        let mut battle = ambush::Party::new(prepared, hp, Some(buffs), &req.zone);
         for (index, mask) in masks.into_iter().enumerate() {
             let turn = (index as u32).saturating_add(1);
             if mask & 1 != 0 {
@@ -313,10 +379,12 @@ impl World {
         let goal = area.progress.turns_to_explore;
         let applied = match goal { Some(n) if n > 0 => n.saturating_sub(before).max(0).min(add), _ => add };
         if applied > 0 {
-            if tx.ask("UPDATE player_zone_explorations SET turns_explored=turns_explored+$3::integer
-                WHERE player_id=$1::text AND zone_id=$2::text RETURNING id", &[player, &req.zone, &applied])?.is_empty() {
+            if area.progress.begun {
+                tx.one("UPDATE player_zone_explorations SET turns_explored=turns_explored+$3::integer
+                    WHERE player_id=$1::text AND zone_id=$2::text", &[player, &req.zone, &applied])?;
+            } else {
                 rows::player_zone_explorations::PlayerZoneExploration { player_id: player.clone(), zone_id: req.zone.clone(),
-                    turns_explored: applied, ..Default::default() }.create(tx, &["turns_explored"])?;
+                    turns_explored: applied, ..Default::default() }.place(tx, &["turns_explored"])?;
             }
         }
         let after = onlineground::percent(before.saturating_add(applied), goal);
@@ -330,10 +398,10 @@ impl World {
         let balance = if refund == 0 { spend } else { self.refund(tx, refund)? };
         let (nodes, sites) = found.persist(tx, player, &req.zone)?;
         let logs = battle.logs(tx, player)?;
-        let caches = cache::open(tx, player, &req.zone, battle.luck(), premium, &found.caches, &mut found.events,
+        let caches = cache::open(tx, player, &req.zone, &area.nodes, battle.luck(), premium, &found.caches, &mut found.events,
             &mut battle.granted, &mut battle.sessions)?;
         let aborted = battle.stopped.is_some();
-        let log = action::log(tx, player, "exploration", gross, &object! {
+        let log = onlineprogress::note(tx, player, "exploration", gross, &object! {
             "zoneId": req.zone.as_str(), "zoneName": area.zone.name.as_str(), "aborted": aborted, "abortedAtTurn": battle.stopped,
             "refundedTurns": refund, "events": found.events.clone(), "resourceDiscoveries": nodes.clone(), "encounterSites": sites.clone(),
             "hiddenCaches": caches.clone(), "zoneExitDiscovered": found.found_exit, "finalHp": battle.hp })?;
@@ -350,12 +418,14 @@ impl World {
         if full { keys.push("totalZonesFullyExplored"); }
         if battle.respawn.is_some() { keys.push("totalDeaths"); }
         let counters = [("totalTurnsSpent", used), ("totalDeaths", u32::from(battle.respawn.is_some()))];
+        self.combat_updates_ahead(tx, battle.kills, &battle.granted);
+        onlinesettle::ahead(tx, player);
         onlineprogress::achieve(tx, player, &counters, Some(&keys), &battle.families, &mut done.live)?;
-        let mut quests = battle.quests;
-        quests.extend(onlineprogress::track(tx, player, "exploration_turns", used, &Default::default())?);
+        battle.quests.extend(battle.hunt.quests.track(tx, player, "exploration_turns", used, &Default::default())?);
         if !caches.is_empty() {
-            quests.extend(onlineprogress::track(tx, player, "chest_open", caches.len() as u32, &Default::default())?);
+            battle.quests.extend(battle.hunt.quests.track(tx, player, "chest_open", caches.len() as u32, &Default::default())?);
         }
+        battle.hunt.quests.save(tx)?;
         if found.events.is_empty() {
             let description = format!("You explored the {} for {turns} turns but found nothing of interest.", area.zone.name);
             found.events.push(object! { "turn": turns, "type": "hidden_cache", "description": description, "details": object! {} });
@@ -364,7 +434,7 @@ impl World {
         let shown = before.saturating_add(add);
         let progress = object! { "turnsExplored": f64::from(shown), "percent": onlineground::percent(shown, goal),
             "turnsToExplore": goal.map(f64::from) };
-        let mut body = object! { "logId": log.id, "zone": object! { "id": req.zone.as_str(), "name": area.zone.name,
+        let mut body = object! { "logId": log, "zone": object! { "id": req.zone.as_str(), "name": area.zone.name,
                 "difficulty": f64::from(area.zone.difficulty) },
             "turns": balance, "aborted": aborted, "refundedTurns": refund, "events": found.events,
             "encounterSites": sites, "resourceDiscoveries": nodes, "hiddenCaches": caches, "zoneExitDiscovered": found.found_exit };
@@ -373,7 +443,7 @@ impl World {
         if let Some(paused) = area.paused { put(&mut body, "explorationProgressPaused", paused); }
         put(&mut body, "explorationProgress", progress);
         put(&mut body, "tax", onlinetax::info(&tax)?);
-        if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
+        if !battle.quests.is_empty() { put(&mut body, "questProgress", Json::List(battle.quests)); }
         put(&mut body, "stateUpdates", updates);
         dues.tax = Some(tax);
         for _ in 0..battle.kills { dues.kill(); }
@@ -383,7 +453,7 @@ impl World {
 
     fn exit(&self, tx: &mut Tx<'_>, zone: &str, neighbor: Exit, turn: u32, auto: bool, done: &mut Done,
         found: &mut Discoveries) -> Work<()> {
-        tx.ask("INSERT INTO player_zone_discoveries(id,player_id,zone_id,discovered_at)
+        tx.tell("INSERT INTO player_zone_discoveries(id,player_id,zone_id,discovered_at)
             VALUES(gen_random_uuid()::text,$1::text,$2::text,timestamp 'epoch'+$3::bigint*interval '1 ms') ON CONFLICT DO NOTHING",
             &[&self.player, &neighbor.id, &tx.now.to_string()])?;
         onlinenews::activity(tx, &onlinenews::Activity { event_type: "zone_discovery".into(), global: false, zone_id: Some(zone.into()),

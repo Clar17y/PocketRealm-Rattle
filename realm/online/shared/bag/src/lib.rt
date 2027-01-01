@@ -14,6 +14,7 @@ use onlinenumbers::Numbers;
 use onlinepools::Levels;
 use onlineturns::iso_ms as date;
 use onlineworks::{Fault, Tx, Work};
+use rowbase::Rows;
 use rows::Record;
 use rows::item_templates::ItemTemplate;
 use rows::items::Item;
@@ -116,17 +117,29 @@ pub fn used_slots(tx: &mut Tx<'_>, player: &str) -> Work<u32> {
     u32::try_from(used).map_err(|_| Fault::BadRow)
 }
 
-pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
-    let used_slots = used_slots(tx, player)?;
-    let is_champion = onlinegrowth::premium(tx, player)?;
-    let eq_rows = tx.ask(
+fn pockets(tx: &mut Tx<'_>, player: &str) -> Work<Rows> {
+    tx.ask(
         "SELECT e.slot, i.rarity, i.bonus_stats::text, t.tier \
          FROM public.player_equipment e \
          JOIN public.items i ON i.id = e.item_id \
          JOIN public.item_templates t ON t.id = i.template_id \
          WHERE e.player_id = $1::text AND e.slot IN ('backpack', 'belt') AND e.item_id IS NOT NULL",
         &[&player],
-    )?;
+    )
+}
+
+/// Names the questions of `state`, so that they travel together.
+pub fn state_ahead(tx: &mut Tx<'_>, player: &str) {
+    tx.soon(|tx| used_slots(tx, player));
+    tx.soon(|tx| onlinegrowth::premium(tx, player));
+    tx.soon(|tx| pockets(tx, player));
+}
+
+pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
+    state_ahead(tx, player);
+    let used_slots = used_slots(tx, player)?;
+    let is_champion = onlinegrowth::premium(tx, player)?;
+    let eq_rows = pockets(tx, player)?;
     let mut backpack_tier: i64 = 0;
     let mut backpack_rarity = 0u32;
     let mut belt_slot_bonus: i64 = 0;
@@ -243,14 +256,15 @@ fn deduct(tx: &mut Tx<'_>, rows: Vec<&rowbase::Row>, quantity: u32, require_all:
     if require_all && plan.missing > 0 { return Ok(false); }
     for index in 0..plan.committed_deletes {
         let id = rowbase::text(rows.get(index).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
-        if tx.ask("DELETE FROM items WHERE id=$1::text", &[&id])?.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+        let held = *sizes.get(index).ok_or(Fault::BadRow)?;
+        tx.one("DELETE FROM items WHERE id=$1::text AND quantity=$2::integer", &[&id, &held])?;
         result.fully_consumed_ids.push(id);
     }
     if plan.partial_left > 0 {
         let id = rowbase::text(rows.get(plan.deleted).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+        let held = *sizes.get(plan.deleted).ok_or(Fault::BadRow)?;
         let left = i32::try_from(plan.partial_left).map_err(|_| Fault::BadRow)?;
-        let changed = tx.ask("UPDATE items SET quantity=$2::integer WHERE id=$1::text", &[&id, &left])?;
-        if changed.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+        tx.one("UPDATE items SET quantity=$2::integer WHERE id=$1::text AND quantity=$3::integer", &[&id, &left, &held])?;
         result.partially_consumed_ids.push(id);
     }
     Ok(true)
@@ -364,14 +378,78 @@ fn parse_pending_json(raw: &str) -> Work<Vec<Pending>> {
 }
 
 /// Turn a rolled drop into an item of the player. Sums of fractions are stored as the original's driver writes them.
-pub fn keep(tx: &mut Tx<'_>, player: &str, loot: &Pending) -> Work<String> {
-    let item = Item {
+fn item(player: &str, loot: &Pending) -> Work<Item> {
+    Ok(Item {
         owner_id: player.to_string(), template_id: loot.template_id.clone(), rarity: loot.rarity.clone(),
         quantity: loot.quantity, bonus_stats: loot.bonus_stats.as_ref().map(onlineprogress::stored).transpose()?,
         current_durability: loot.current_durability, max_durability: loot.max_durability.map(|n| n as i32),
         ..Default::default()
-    };
-    Ok(item.create(tx, &[rows::items::RARITY, rows::items::QUANTITY])?.id)
+    })
+}
+
+pub fn keep(tx: &mut Tx<'_>, player: &str, loot: &Pending) -> Work<String> {
+    Ok(item(player, loot)?.create(tx, &[rows::items::RARITY, rows::items::QUANTITY])?.id)
+}
+
+/// New items and larger stacks of one player until their only write.
+#[derive(Default)]
+pub struct Haul {
+    fresh: Vec<Item>,
+    /// The stacks that the table has already, and by how much they grow.
+    grown: Vec<(String, i32)>,
+    /// Every changed item once, the last change at the end.
+    order: Vec<String>,
+}
+
+impl Haul {
+    /// Gives the ID of the new item.
+    pub fn keep(&mut self, player: &str, loot: &Pending) -> Work<String> {
+        let id = onlinenews::fresh_uuid()?;
+        let mut new = item(player, loot)?;
+        new.id = id.clone();
+        self.fresh.push(new);
+        self.order.push(id.clone());
+        Ok(id)
+    }
+
+    pub fn grow(&mut self, id: &str, more: i32) -> Work<()> {
+        self.touch(id);
+        if let Some(item) = self.fresh.iter_mut().find(|item| item.id == id) {
+            item.quantity = item.quantity.checked_add(more).ok_or(Fault::BadRow)?;
+        } else if let Some((_, sum)) = self.grown.iter_mut().find(|(known, _)| known == id) {
+            *sum = sum.checked_add(more).ok_or(Fault::BadRow)?;
+        } else {
+            self.grown.push((id.to_string(), more));
+        }
+        Ok(())
+    }
+
+    /// Notes the last change of an item, also of one that somebody else writes.
+    pub fn touch(&mut self, id: &str) {
+        self.order.retain(|known| known != id);
+        self.order.push(id.to_string());
+    }
+
+    pub fn order(&self) -> &[String] { &self.order }
+
+    /// False if somebody else has to write this item.
+    pub fn write(&self, tx: &mut Tx<'_>, id: &str) -> Work<bool> {
+        if let Some(item) = self.fresh.iter().find(|item| item.id == id) {
+            item.place(tx, &[rows::items::ID, rows::items::RARITY, rows::items::QUANTITY])?;
+        } else if let Some((_, more)) = self.grown.iter().find(|(known, _)| known == id) {
+            tx.one("UPDATE items SET quantity=quantity+$2::integer WHERE id=$1::text", &[&id, more])?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    pub fn save(&self, tx: &mut Tx<'_>) -> Work<()> {
+        for id in &self.order {
+            if !self.write(tx, id)? { return Err(Fault::BadRow); }
+        }
+        Ok(())
+    }
 }
 
 /// pendingLootService.ts:47 Aggregate stackable overflow. Return the opaque session ID.
@@ -380,14 +458,11 @@ pub fn store_pending(tx: &mut Tx<'_>, player: &str, items: &[Pending]) -> Work<S
     let payload = encode(&pending_to_json(&aggregated));
     let session_id = onlinenews::fresh_uuid()?;
     let expires_at = i64::try_from(tx.now.saturating_add(PENDING_LOOT_TTL_MS)).map_err(|_| Fault::BadRow)?;
-    let res = tx.ask(
+    tx.tell(
         "INSERT INTO rattle.pending_loot (player_id, session_id, items, expires_at) \
          VALUES ($1::text, $2::text, $3::jsonb, $4::bigint)",
         &[&player, &session_id, &payload, &expires_at],
     )?;
-    if res.rows_affected() != Some(1) {
-        return Err(Fault::BadRow);
-    }
     Ok(session_id)
 }
 
@@ -458,26 +533,42 @@ pub fn item_dto(item: &Item, template: &ItemTemplate, slot: Option<&str>) -> Wor
     })
 }
 
+// The original reads the items alone, so they come in the order of their own table.
+fn owned_rows(tx: &mut Tx<'_>, ids: &[String]) -> Work<Rows> {
+    let sql = format!("{} WHERE id = ANY($1::text[])", rows::items::TABLE.select());
+    tx.ask(&sql, &[&ids.to_vec()])
+}
+
+fn template_rows(tx: &mut Tx<'_>, ids: &[String]) -> Work<Rows> {
+    let sql = format!("{} WHERE id IN (SELECT template_id FROM public.items WHERE id = ANY($1::text[]))",
+        rows::item_templates::TABLE.select());
+    tx.ask(&sql, &[&ids.to_vec()])
+}
+
+fn slot_rows(tx: &mut Tx<'_>, ids: &[String]) -> Work<Rows> {
+    tx.ask("SELECT item_id, slot FROM public.player_equipment WHERE item_id = ANY($1::text[])", &[&ids.to_vec()])
+}
+
+/// Names the questions of `items`, so that they travel together.
+fn items_ahead(tx: &mut Tx<'_>, ids: &[String], slots: bool) {
+    tx.soon(|tx| owned_rows(tx, ids));
+    tx.soon(|tx| template_rows(tx, ids));
+    if slots { tx.soon(|tx| slot_rows(tx, ids)); }
+}
+
 /// stateUpdateHelpers.ts:114 Slot pairs are item ID then slot.
 pub fn items(tx: &mut Tx<'_>, ids: &[String], slots: Option<&[(String, String)]>) -> Work<Vec<Json>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let id_vec = ids.to_vec();
-    // The original reads the items alone, so they come in the order of their own table.
-    let sql = format!("{} WHERE id = ANY($1::text[])", rows::items::TABLE.select());
-    let owned = tx.ask(&sql, &[&id_vec])?.iter().map(Item::read).collect::<Work<Vec<_>>>()?;
-    let keys: Vec<String> = owned.iter().map(|item| item.template_id.clone()).collect();
-    let sql = format!("{} WHERE id = ANY($1::text[])", rows::item_templates::TABLE.select());
-    let templates = tx.ask(&sql, &[&keys])?.iter().map(ItemTemplate::read).collect::<Work<Vec<_>>>()?;
+    items_ahead(tx, ids, slots.is_none());
+    let owned = owned_rows(tx, ids)?.iter().map(Item::read).collect::<Work<Vec<_>>>()?;
+    let templates = template_rows(tx, ids)?.iter().map(ItemTemplate::read).collect::<Work<Vec<_>>>()?;
     let owned_slots: Vec<(String, String)>;
     let slot_pairs: &[(String, String)] = if let Some(pairs) = slots {
         pairs
     } else {
-        let eq_rows = tx.ask(
-            "SELECT item_id, slot FROM public.player_equipment WHERE item_id = ANY($1::text[])",
-            &[&id_vec],
-        )?;
+        let eq_rows = slot_rows(tx, ids)?;
         let mut pairs = Vec::new();
         for row in &eq_rows {
             if let (Some(iid), Some(slot)) = (rowbase::text(row, 0)?, rowbase::text(row, 1)?) {
@@ -569,8 +660,25 @@ fn fetch_skills(tx: &mut Tx<'_>, player: &str) -> Work<(Json, Levels)> {
     Ok((Json::List(skills), levels))
 }
 
+/// Names the questions of `updates`, so that they travel together.
+pub fn updates_ahead(tx: &mut Tx<'_>, player: &str, fields: &[Field]) {
+    let has = |f: Field| fields.contains(&f);
+    if has(Field::Skills) { tx.soon(|tx| fetch_skills(tx, player)); }
+    if has(Field::Hp) || has(Field::Resources) || has(Field::CharacterProgression) || has(Field::Gold) {
+        onlinepools::ahead(tx, player, has(Field::Hp), has(Field::Resources) && !has(Field::Skills));
+    }
+    if has(Field::Buffs) { tx.soon(|tx| onlinegrowth::buffs(tx, player)); }
+    if has(Field::InventoryCapacity) {
+        state_ahead(tx, player);
+    } else if has(Field::InventoryUsedSlots) {
+        tx.soon(|tx| used_slots(tx, player));
+    }
+    if has(Field::MaterialTotals) { tx.soon(|tx| material_totals(tx, player)); }
+}
+
 /// stateUpdateHelpers.ts:372 (154,178,204,218,302) Only requested fields.
 pub fn updates(tx: &mut Tx<'_>, player: &str, fields: &[Field]) -> Work<Json> {
+    updates_ahead(tx, player, fields);
     let counts = fields.iter().any(|f| matches!(f, Field::Hp | Field::Resources));
     let numbers = if counts { onlinenumbers::read(tx)? } else { Numbers::default() };
     updates_at(tx, player, fields, &numbers)
@@ -578,6 +686,7 @@ pub fn updates(tx: &mut Tx<'_>, player: &str, fields: &[Field]) -> Work<Json> {
 
 /// The same for an action that has read the shared numbers.
 pub fn updates_at(tx: &mut Tx<'_>, player: &str, fields: &[Field], numbers: &Numbers) -> Work<Json> {
+    updates_ahead(tx, player, fields);
     let has = |f: Field| fields.contains(&f);
     let mut result = Json::Object(Vec::new());
     let mut preloaded_levels: Option<Levels> = None;
@@ -657,28 +766,34 @@ pub fn updates_at(tx: &mut Tx<'_>, player: &str, fields: &[Field], numbers: &Num
     Ok(result)
 }
 
-/// stateUpdateHelpers.ts:442 New IDs take precedence over updated IDs.
+impl Granted {
+    /// Every ID once, the new ones first. New IDs take precedence over updated IDs.
+    fn unique(&self) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        for id in self.new_item_ids.iter().chain(&self.updated_item_ids) {
+            if !ids.contains(id) { ids.push(id.clone()); }
+        }
+        ids
+    }
+}
+
+/// Names the questions of `merge_loot`, so that they travel together.
+pub fn merge_loot_ahead(tx: &mut Tx<'_>, player: &str, granted: &Granted) {
+    let ids = granted.unique();
+    if ids.is_empty() { return; }
+    items_ahead(tx, &ids, true);
+    tx.soon(|tx| used_slots(tx, player));
+    tx.soon(|tx| material_totals(tx, player));
+}
+
+/// stateUpdateHelpers.ts:442
 pub fn merge_loot(tx: &mut Tx<'_>, player: &str, granted: &Granted, updates: &mut Json) -> Work<()> {
-    let mut unique_new: Vec<String> = Vec::new();
-    for id in &granted.new_item_ids {
-        if !unique_new.iter().any(|x| x == id) {
-            unique_new.push(id.clone());
-        }
-    }
-    let mut unique_updated: Vec<String> = Vec::new();
-    for id in &granted.updated_item_ids {
-        if !unique_new.iter().any(|x| x == id) && !unique_updated.iter().any(|x| x == id) {
-            unique_updated.push(id.clone());
-        }
-    }
-    if unique_new.is_empty() && unique_updated.is_empty() {
+    let ids = granted.unique();
+    if ids.is_empty() {
         return Ok(());
     }
-    let mut all_ids = Vec::with_capacity(unique_new.len().saturating_add(unique_updated.len()));
-    all_ids.extend(unique_new.iter().cloned());
-    all_ids.extend(unique_updated.iter().cloned());
-
-    let all_dtos = items(tx, &all_ids, None)?;
+    merge_loot_ahead(tx, player, granted);
+    let all_dtos = items(tx, &ids, None)?;
     let used = used_slots(tx, player)?;
     let totals = material_totals(tx, player)?;
 
@@ -686,7 +801,7 @@ pub fn merge_loot(tx: &mut Tx<'_>, player: &str, granted: &Granted, updates: &mu
     let mut updated_dtos = Vec::new();
     for dto in all_dtos {
         let is_new = match dto.get("id") {
-            Some(Json::Text(id)) => unique_new.iter().any(|x| x == id),
+            Some(Json::Text(id)) => granted.new_item_ids.contains(id),
             _ => false,
         };
         if is_new {
@@ -764,6 +879,23 @@ mod tests {
         assert_eq!(agg[0].template_id, "iron_ore");
         assert_eq!(agg[0].quantity, 7);
         assert_eq!(agg[1].template_id, "iron_sword");
+    }
+
+    #[test]
+    fn a_haul_has_the_last_change_at_the_end() {
+        let ore = Pending { template_id: "ore".to_string(), template_name: "Ore".to_string(), rarity: "common".to_string(), quantity: 2,
+            bonus_stats: None, current_durability: None, max_durability: None };
+        let mut haul = Haul::default();
+        let first = haul.keep("p", &ore).unwrap();
+        let second = haul.keep("p", &ore).unwrap();
+        haul.grow("mine", 2).unwrap();
+        haul.grow(&first, 3).unwrap();
+        haul.touch("sword");
+        haul.grow("mine", 4).unwrap();
+        assert_eq!(haul.order(), [second, first.clone(), "sword".to_string(), "mine".to_string()]);
+        assert_eq!(haul.fresh.iter().map(|item| item.quantity).collect::<Vec<_>>(), [5, 2]);
+        assert_eq!(haul.grown, [("mine".to_string(), 6)]);
+        assert!(haul.grow("mine", i32::MAX).is_err() && haul.grow(&first, i32::MAX).is_err());
     }
 
     #[test]
