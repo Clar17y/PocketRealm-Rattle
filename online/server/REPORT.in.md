@@ -255,7 +255,7 @@ No clause covers this layer, nor the sums that a trip keeps in memory. Trials do
 - [Random heroes](../../realm/online/trial/trips.py) of all levels explore, travel, fight and do what else touches the same
   rows, and each of them does it twice. The first time the server saves every fight and every cache of a trip before the next one
   begins, and asks for each remembered answer once more. The second time it works as always. Every answer, every live message and
-  every stored row must be the same. Only a list that the original leaves without an order may come in another one.
+  every stored row must be the same. Another order of a list or of rows is no failure, but the trial prints where it saw one.
 - [`lost`](../../realm/online/trial/world.py) cuts the connection with each packet of a trip in turn. Its turns, its fight,
   its log and its receipt must be saved once.
 

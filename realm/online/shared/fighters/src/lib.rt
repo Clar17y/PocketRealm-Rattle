@@ -3,7 +3,7 @@
 //! Combat preparation, log mapping and victory settlement.
 //! Source locations below are relative to apps/api/src/services.
 
-use onlineworks::{Fault, Tx, Work, Live};
+use onlineworks::{Fault, Tx, Work};
 use json::{Json, object};
 use rows::Record;
 
@@ -279,8 +279,8 @@ fn sighted(tx: &mut Tx<'_>, player: &str, mob: &str, prefix: &str, kills: i32) -
         &[&player, &mob, &prefix, &now, &kills])
 }
 
-/// The victory of a single fight, saved at once. `_live` stays until no caller passes it any more.
-pub fn victory(tx: &mut Tx<'_>, player: &str, v: &Victory, _live: &mut Vec<Live>) -> Work<Rewards> {
+/// The victory of a single fight, saved at once.
+pub fn victory(tx: &mut Tx<'_>, player: &str, v: &Victory) -> Work<Rewards> {
     let mut hunt = Hunt::new(Prey::Mob(v.mob_id.clone()));
     let rewards = hunt.win(tx, player, v)?;
     hunt.save(tx, player)?;

@@ -21,7 +21,7 @@ import threading
 import time
 
 from check import recording, run_tests, seeded, server, sql, standstill, token
-from rows import load, query, tables
+from rows import insert, load, query, tables
 import shared_numbers
 
 NOW = "2026-06-17T12:00:00"
@@ -53,8 +53,8 @@ MARKS = ('"leveledUp": true', '"isBroken": true', '"completed": true', '"aborted
          '"actionId": "use_')
 
 CONTENT = {table: list(records.values()) for table, records in recording("world").items()}
-SAMPLE = next(c["after"] for c in recording("players")["setup"] if c["table"] == "players")
-ACCOUNT = next(c["after"] for c in recording("players")["setup"] if c["table"] == "accounts")
+SETUP = recording("players")["setup"]
+SAMPLE, ACCOUNT = (next(c["after"] for c in SETUP if c["table"] == table) for table in ("players", "accounts"))
 TEMPLATES = {t["id"]: t for t in CONTENT["item_templates"]}
 WILD = [zone for zone in CONTENT["zones"] if zone["zone_type"] == "wild"]
 TOWNS = [zone for zone in CONTENT["zones"] if zone["zone_type"] == "town"]
@@ -62,6 +62,10 @@ MOBS = defaultdict(list)
 for mob in CONTENT["mob_templates"]:
     if not mob["is_boss"] and not mob["is_expedition_mob"]:
         MOBS[mob["zone_id"]].append(mob)
+
+
+def families(zone):
+    return [f["mob_family_id"] for f in CONTENT["zone_mob_families"] if f["zone_id"] == zone]
 
 
 def need(level):
@@ -172,10 +176,10 @@ class World:
 
     def camp(self, player, zone):
         """A fight in a camp, which has ended if the camp is not where the hero is."""
-        home = next(z for z in CONTENT["zone_mob_families"] if z["zone_id"] == zone["id"])
-        mob = next(m["mob_template_id"] for m in CONTENT["mob_family_members"] if m["mob_family_id"] == home["mob_family_id"])
+        family = families(zone["id"])[0]
+        mob = next(m["mob_template_id"] for m in CONTENT["mob_family_members"] if m["mob_family_id"] == family)
         player["active_encounter_site_id"] = id = self.id()
-        self.add("encounter_sites", id=id, player_id=player["id"], zone_id=zone["id"], mob_family_id=home["mob_family_id"], name="Trip Camp",
+        self.add("encounter_sites", id=id, player_id=player["id"], zone_id=zone["id"], mob_family_id=family, name="Trip Camp",
                  size="small", total_rooms=1, current_room=1, discovered_at=NOW, source_log_id=None, room_strategy=None,
                  room_carry_state=None, mobs={"mobs": [{"slot": n, "mobTemplateId": mob, "role": "trash", "prefix": None,
                                                         "status": "alive", "room": 1} for n in range(3)]})
@@ -303,12 +307,12 @@ class World:
             zone = r.choice([z for z in WILD if busy[z["id"]]] or WILD)
             effect = r.choice(("damage", "hp", "spawn_rate", "drop_rate", "yield")) + r.choice(("_up", "_down"))
             aim = r.choice(("", "", "mob", "family"))
-            families = [f["mob_family_id"] for f in CONTENT["zone_mob_families"] if f["zone_id"] == zone["id"]]
+            local = families(zone["id"])
             names = {f["id"]: f["name"] for f in CONTENT["mob_families"]}
             self.add("world_events", id=self.id(), type="resource" if effect.startswith("yield") else "mob", zone_id=zone["id"],
                      title="Trip", description="Made for a trial.", effect_type=effect, effect_value=r.choice((0.1, 0.25, 0.5)),
                      target_mob_id=r.choice(MOBS[zone["id"]])["id"] if aim == "mob" else None,
-                     target_family=names[r.choice(families)] if aim == "family" and families else None, target_resource=None,
+                     target_family=names[r.choice(local)] if aim == "family" and local else None, target_resource=None,
                      started_at="2026-06-17T11:00:00", status="active", created_by="system",
                      expires_at=r.choice(("2026-06-17T14:00:00", "2026-06-17T14:00:00", "2026-06-17T11:59:00")))
         if r.random() < 0.5:
@@ -323,14 +327,11 @@ class World:
     def prepare(self, names):
         """Put the database into the state in which this world begins."""
         load(names)
-        text = ["BEGIN; SET LOCAL session_replication_role = replica; CREATE TEMP TABLE made(payload jsonb) ON COMMIT DROP;",
+        text = ["BEGIN; SET LOCAL session_replication_role = replica; CREATE TEMP TABLE fixture(payload jsonb) ON COMMIT DROP;",
                 "TRUNCATE rattle.receipts, rattle.attempts, rattle.cooldowns, rattle.room_fights, rattle.expedition_fights, "
                 "rattle.merge_failures, rattle.pending_loot;"]
         for table, rows in self.rows.items():
-            fields = ",".join(f'"{name}"' for name in rows[0])
-            text += ["COPY made FROM STDIN;", json.dumps(rows).replace("\\", "\\\\"), r"\.",
-                     f'INSERT INTO public."{table}" ({fields}) SELECT {fields} FROM made, '
-                     f'LATERAL jsonb_populate_recordset(NULL::public."{table}", made.payload) AS r;', "TRUNCATE made;"]
+            text += insert(table, rows[0], rows)
         text += [f"UPDATE game_numbers SET value={value} WHERE key='{key}';" for key, value in self.numbers.items()]
         if self.exits:
             text.append(f"UPDATE zones SET zone_exit_chance={self.exits} WHERE zone_type='wild';")
@@ -354,6 +355,8 @@ class Listener:
         assert self.read().startswith("0")
         self.send("40" + json.dumps({"token": token(who)}))
         assert self.read().startswith("40")
+        # Nobody may speak for longer than it took to connect.
+        self.stream.settimeout(None)
         threading.Thread(target=self.listen, daemon=True).start()
 
     def send(self, text):
@@ -474,9 +477,9 @@ def request(world, who, zone, kind, a, b, c, d, page):
     body = {"zoneId": zone if d < 0.98 else pick(WILD, a)["id"], "turns": turns}
     if 0.2 < b < 0.45:
         body["tier"] = 1 + int(c * 5)
-    families = [f["mob_family_id"] for f in CONTENT["zone_mob_families"] if f["zone_id"] == zone]
-    if 0.4 < b < 0.6 and families:
-        body["trackingFamilyId"] = pick(families, c)
+    local = families(zone)
+    if 0.4 < b < 0.6 and local:
+        body["trackingFamilyId"] = pick(local, c)
     nodes = [n["id"] for n in CONTENT["resource_nodes"] if n["zone_id"] == zone]
     if 0.55 < b < 0.75 and nodes:
         body["prospectingResourceNodeId"] = pick(nodes, c) if d < 0.95 else pick(CONTENT["resource_nodes"], c)["id"]
@@ -505,7 +508,8 @@ class Ids:
         if isinstance(old, dict):
             # The order of the fields is a part of an answer.
             # Only the sums of the materials have none: the database groups them as it likes.
-            if (sorted if path.endswith("/materialTotals") else list)(old) != (sorted if path.endswith("/materialTotals") else list)(new):
+            fields = sorted if path.endswith("/materialTotals") else list
+            if fields(old) != fields(new):
                 return [(path + "/fields", list(old), list(new))]
             return [d for key in old for d in self.differ(old[key], new[key], f"{path}/{key}")]
         if isinstance(old, (list, tuple)):
@@ -581,8 +585,8 @@ def compare(world, first, second):
     for rows, names in (after, {old: str(n) for n, old in enumerate(ids.there)}), (end, {new: str(n) for n, new in enumerate(ids.there.values())}):
         left = Counter(rows)
         gone = start - left
-        changed = [row for row in rows if row not in start]
-        sides.append((Counter(named(changed, known, names)), gone, named(changed, known, names)))
+        new = named([row for row in rows if row not in start], known, names)
+        sides.append((Counter(new), gone, new))
     for which, when in (0, "before"), (1, "after"):
         for (place, text), count in (sides[which][0] - sides[1 - which][0]).items():
             found.append((f"row {place}", f"{count} only {when} {text[:700]}"))

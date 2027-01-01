@@ -5,8 +5,9 @@
 
 SOURCES.json names the origin and the commit, the SHA-256 of every file, each place that can reach
 something outside the program, and each module of tests that was left out. Its `ours` are files that we
-have put beside them. Whatever is not on a list fails: a new file, a changed byte, `unsafe`, foreign functions, an unknown macro or attribute, and any
-new use of files, network, programs, environment, threads or clock.
+have put beside them. Whatever is not on a list fails: a new file, a changed byte, `unsafe`, foreign
+functions, an unknown macro or attribute, and any new use of files, network, programs, environment,
+threads or clock.
 """
 import collections
 import hashlib

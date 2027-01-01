@@ -69,9 +69,9 @@ impl Steps {
             94..=99 if outside => {
                 let (count, mut inside) = (dice.below(7), Heard::new());
                 // Both take the same steps, also after one of them has failed in the other.
-                let mut own = Dice(dice.below(u64::MAX));
+                let mut throws = Dice(dice.below(u64::MAX));
                 match tx.aside(|tx| {
-                    for _ in 0..count { self.step(tx, &mut own, &mut inside, false)?; }
+                    for _ in 0..count { self.step(tx, &mut throws, &mut inside, false)?; }
                     Ok(())
                 })? {
                     Some(()) => heard.append(&mut inside),

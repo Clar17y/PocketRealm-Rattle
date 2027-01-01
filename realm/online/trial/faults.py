@@ -2,7 +2,8 @@
 
 Use scripts/verify-server.sh faults on Linux. Its controls.py runtime RUN_DIRECTORY
 builds the copy with every caller linked to the same modified worker.
-Run python3 -B faults.py check in the trial database with the copies in bin/faulty, bin/standstill and bin/faulty_link.
+Run python3 -B faults.py check in the trial database with the copies in bin/standstill and bin/faulty, and
+those of single crates in bin/faulty_link, bin/faulty_exercise and bin/faulty_packets.
 """
 import os
 import re

@@ -29,9 +29,15 @@ pub enum Trouble {
     Missed,
 }
 
-/// For comparisons: every answer that came ahead is asked once more when somebody takes it. If it differs, the
-/// statement is refused with the code `ahead`.
+/// For comparisons: every answer that came ahead is asked once more when somebody takes it. If it differs by more than an
+/// order that nobody asked for, the statement is refused with the code `ahead`.
 pub static AGAIN: AtomicBool = AtomicBool::new(false);
+
+/// PostgreSQL chooses the order of rows that nobody asked to sort, and it can plan the same question differently the next time.
+fn same(statement: &str, one: &Rows, two: &Rows) -> bool {
+    let sorted = |rows: &Rows| { let mut all: Vec<String> = rows.iter().map(|row| format!("{row:?}")).collect(); all.sort(); all };
+    one == two || !statement.contains("ORDER BY") && sorted(one) == sorted(two)
+}
 
 /// How long the database works for us before it stops by itself, in milliseconds.
 #[derive(Clone, Copy, Debug)]
@@ -207,7 +213,7 @@ impl Base {
         let ahead = ahead.cloned();
         self.line.said(statement);
         let rows = self.packet(Some((statement, &values)))?.ok_or(Trouble::Lost)?;
-        if ahead.is_some_and(|ahead| ahead != rows) { return Err(Trouble::Refused("ahead".to_string())); }
+        if ahead.is_some_and(|ahead| !same(statement, &ahead, &rows)) { return Err(Trouble::Refused("ahead".to_string())); }
         Ok(rows)
     }
 

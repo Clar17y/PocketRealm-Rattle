@@ -114,7 +114,7 @@ pub fn settle_all(tx: &mut Tx<'_>, dues: &[(&str, &Dues)], live: &mut Vec<Live>)
     // The guild comes last in the lock order. It is read again after its lock, and its contracts too, so nobody else
     // can count meanwhile.
     tx.tell(HOLD, &[&players])?;
-    tx.soon(|tx| contracts(tx, &ids, &kinds));
+    if !kinds.is_empty() { tx.soon(|tx| contracts(tx, &ids, &kinds)); }
     let mut books = open(&guilds(tx, &players)?, &owed)?;
     if !books.iter().map(|(book, _)| &book.id).eq(ids.iter()) { return Err(Fault::Replan); }
     if !kinds.is_empty() { enter(&contracts(tx, &ids, &kinds)?, &mut books)?; }
