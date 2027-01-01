@@ -162,18 +162,19 @@ pub fn map_log(entries: &[Json]) -> Work<Vec<Json>> {
         if let Json::Object(fields) = &mut mapped {
             fields.retain(|(k, v)| match k.as_str() {
                 "actionId" => id.is_some(),
-                "actionName" | "staminaCost" | "manaCost" => action.is_some(),
+                "staminaCost" | "manaCost" => action.is_some(),
                 "staminaAfter" => entry.get(stamina).is_some(),
                 "manaAfter" => entry.get(mana).is_some(),
-                "wasExhausted" | "interactionResult" => !matches!(v, Json::Null),
+                "actionName" | "wasExhausted" | "interactionResult" => !matches!(v, Json::Null),
                 _ => true,
             });
         }
         if let Some(id) = id {
             put(&mut mapped, "actionId", id.into());
-            if let Some(action) = action {
-                put(&mut mapped, "actionName", action.name.into());
-            }
+        }
+        // The moves of monsters are not among the actions. Their name is already there.
+        if let (Some(action), None) = (action, text(entry, "actionName")) {
+            put(&mut mapped, "actionName", action.name.into());
         }
         if let Some(n) = entry.get(stamina) { put(&mut mapped, "staminaAfter", n.clone()); }
         if let Some(n) = entry.get(mana) { put(&mut mapped, "manaAfter", n.clone()); }

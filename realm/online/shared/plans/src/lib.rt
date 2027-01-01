@@ -97,10 +97,12 @@ pub struct Me {
     pub bound: bool,
 }
 
+/// Refused is a potion that can't be drunk while there is nothing else to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub action: u32,
     pub aim: u32,
+    pub refused: bool,
 }
 
 #[total]
@@ -195,32 +197,33 @@ fn holds(slot: &Slot, aim: u32, me: &Me, sight: &Sight) -> u32 {
 }
 
 /// The move of a round counted from one. A step that costs too much comes back as it is, and the fight then defends and
-/// says why. So does a potion that can't be drunk if there is nothing else to do.
+/// says why.
 pub fn decide(slots: &[Slot], wits: &Wits, round: u32, me: &Me, sight: &Sight) -> Choice {
     let plain = rotations::plain(0);
     let at = if slots.len() == 0 { 0 } else { round.saturating_sub(1) as usize % slots.len() };
     let slot = slots.get(at).unwrap_or(&plain);
     let aim = *wits.aims.get(at).unwrap_or(&WEAKEST);
     let step = tactics::pick(slot, &me.book, holds(slot, aim, me, sight), false, me.stamina, me.mana);
-    let mut choice = Choice { action: step.intended, aim };
+    let mut choice = Choice { action: step.intended, aim, refused: false };
     if me.bound { return choice; }
     let mut tired = step.reason != 0;
-    let mut other = if tired || step.alternate >= COUNT { None } else { Some(Choice { action: step.alternate, aim }) };
+    let mut other = if tired || step.alternate >= COUNT { None } else { Some(Choice { action: step.alternate, ..choice }) };
     // From the last to the first, so that each reaction knows what happens without it.
     for reaction in wits.reactions.iter().rev() {
         let way = tactics::pick(&rotations::plain(reaction.slot.normal), &me.book, 0, false, me.stamina, me.mana);
         if way.reason != 0 || holds(&reaction.slot, reaction.aim, me, sight) == 0 { continue; }
         if tired {
-            other = Some(Choice { action: DEFEND, aim: WEAKEST });
+            other = Some(Choice { action: DEFEND, aim: WEAKEST, refused: false });
         } else if !is_potion(choice.action) {
             other = Some(choice);
         }
         // Without a potion to drink, another potion is no way out.
-        choice = Choice { action: reaction.slot.normal, aim: reaction.aim };
+        choice = Choice { action: reaction.slot.normal, aim: reaction.aim, refused: false };
         tired = false;
     }
     if !tired && is_potion(choice.action) && me.potions & (1u32 << choice.action) == 0 {
         if let Some(way) = other { return way; }
+        choice.refused = true;
     }
     choice
 }

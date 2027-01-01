@@ -25,6 +25,30 @@ fn journey_journal() {
 }
 
 #[test]
+fn an_announced_attack_stands_in_the_log_before_it_comes() {
+    let (stats, wolf) = (onlinegrowth::normalize(&object! {}).unwrap(), roster::mob(13).unwrap());
+    let counter = onlineplans::Reaction {
+        slot: rotations::Slot { condition: onlineplans::PHYSICAL_ANNOUNCED, threshold: 1, ..rotations::plain(4) }, aim: onlineplans::WEAKEST,
+    };
+    let wits = onlineplans::Wits { aims: Vec::new(), reactions: vec![counter] };
+    let battle = tactics::hunt_announced(&stats, 100, 100, 50, 1, 0, &[0; 12], styles::PLAIN, wolf, 0, 0, 0, 5,
+        &[rotations::plain(0)], &wits, &talents::EMPTY, &[0; 17], tactics::alone()).unwrap();
+    let log = render(&battle, "Traveller", "Dire Wolf", &[]).unwrap();
+    let blow = log.iter().position(|row| text(row, "actionName").ok() == Some("Heavy Blow")).unwrap();
+    let told = log.get(blow).unwrap();
+    assert_eq!(["actor", "actorName", "action", "combatantAAction", "combatantBAction", "message"].map(|key| text(told, key).unwrap()),
+        ["combatantB", "Dire Wolf", "announce", "", "", "Dire Wolf is preparing Heavy Blow!"]);
+    let threat = told.get("announcement").unwrap();
+    assert!(text(threat, "damageType").unwrap() == "physical" && matches!(threat.get("expectedDamage"), Some(Json::Number(n)) if *n >= 1.0));
+    let avoided = log.iter().skip(blow + 1).find(|row| text(row, "actionId").ok() == Some("trash_heavy_blow")).unwrap();
+    assert_eq!(text(avoided, "message").unwrap(), "Traveller avoids Dire Wolf's Heavy Blow!");
+    assert_eq!(text(avoided, "interactionResult").unwrap(), "B blocked");
+    let lost = log.iter().find(|row| text(row, "actionId").ok() == Some("staggered")).unwrap();
+    assert_eq!(["action", "actionName", "forcedActionReason", "message", "interactionResult"].map(|key| text(lost, key).unwrap()),
+        ["defend", "Staggered", "staggered", "Dire Wolf is staggered and loses a move!", "normal"]);
+}
+
+#[test]
 fn a_stored_amount_gives_the_kind_of_a_potion() {
     let bottle = |name: &str, kind: &str, amount: f64| object! {
         "templateId": name.to_ascii_lowercase(), "name": name, "healAmount": amount, "potionType": kind

@@ -138,10 +138,12 @@ fn without_a_potion_the_plan_goes_on_as_if_it_had_none() {
     let wits = Wits { aims: vec![STRONGEST], reactions: vec![drink] };
     let weary = || Me { hp: 20, ..hero() };
     let play = |slot: Slot, me: Me| decide(&[slot], &wits, 1, &me, &sight(&[]));
-    // The step is a potion too, and its other move is the way out. Without one the refused potion stays.
-    assert_eq!(play(below(7, 2), weary()), Choice { action: 2, aim: STRONGEST });
-    assert_eq!(play(rotations::plain(8), weary()), Choice { action: 6, aim: WEAKEST });
+    let way = |action, aim| Choice { action, aim, refused: false };
+    // The step is a potion too, and its other move is the way out, even if that is one more potion.
+    assert_eq!(play(below(7, 2), weary()), way(2, STRONGEST));
+    assert_eq!(play(below(7, 8), weary()), way(8, STRONGEST));
+    assert_eq!(play(rotations::plain(8), weary()), Choice { refused: true, ..way(6, WEAKEST) });
     // A step that costs too much leaves only the guard.
-    assert_eq!(play(rotations::plain(2), Me { stamina: fp(5), ..weary() }), Choice { action: DEFEND, aim: WEAKEST });
-    assert_eq!(play(rotations::plain(2), Me { potions: 1 << 6, ..weary() }), Choice { action: 6, aim: WEAKEST });
+    assert_eq!(play(rotations::plain(2), Me { stamina: fp(5), ..weary() }), way(DEFEND, WEAKEST));
+    assert_eq!(play(rotations::plain(2), Me { potions: 1 << 6, ..weary() }), way(6, WEAKEST));
 }
