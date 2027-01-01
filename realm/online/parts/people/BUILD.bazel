@@ -2,7 +2,10 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlinepeople",
-    test_deps = ["//realm/attributes:attributes"],
+    test_deps = [
+        "//realm/attributes:attributes",
+        "//realm/online/shared/plans:onlineplans",
+    ],
     const_eval = True,
     deps = [
         "//realm/styles:styles",

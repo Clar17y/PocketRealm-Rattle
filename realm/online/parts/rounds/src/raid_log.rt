@@ -171,10 +171,15 @@ pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(
                 let (id, name) = if l.what == raid::PINNED { ("pinned", "Pinned") }
                     else { (layout::deed(l.what)?, raid::deed(l.what).ok_or(Fault::BadRow)?.name) };
                 if l.kind == raid::WARNING {
-                    phases.warnings.push(object! {
+                    let mut told = object! {
                         "mobId": mob_id(room, l.who), "mobName": foe.name, "actionId": id, "actionLabel": name,
                         "targetMode": "aoe", "warningText": format!("{} is preparing {name}!", foe.name)
-                    });
+                    };
+                    if let (Some(magic), Json::Object(fields)) = (raid::magical(l.what), &mut told) {
+                        fields.push(("damageType".into(), if magic { "magic" } else { "physical" }.into()));
+                        if l.amount > 0 { fields.push(("expectedDamage".into(), l.amount.into())); }
+                    }
+                    phases.warnings.push(told);
                 } else {
                     let mut targets = Vec::new();
                     while let Some(hit) = lines.next_if(|c| c.kind == raid::STRUCK) { targets.push(target(hit, party)?); }

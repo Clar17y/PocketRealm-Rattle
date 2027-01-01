@@ -1,0 +1,30 @@
+
+/// The step of the template, or the first of its reactions that applies. Nobody announces an attack here.
+fn choose(pair: [&Fighter; 2], state: &State, defender: bool, round: u32) -> Result<Turn, &'static str> {
+    let (me, foe) = (at(defender), at(!defender));
+    let f = pair[me];
+    let pinned = has(&state.active, defender, "pinned");
+    let mut marks = Vec::new();
+    for a in &state.active {
+        if a.defender != defender { continue; }
+        let e = a.effect;
+        marks.push(onlineplans::Mark {
+            name: e.name, buff: e.modifier > 0, weakens: e.modifier < 0 && a.damage == 0, poisons: a.damage > 0 && !e.physical,
+        });
+    }
+    let hero = onlineplans::Me {
+        hp: state.hp[me], hp_cap: f.hp, stamina: state.stamina[me], stamina_cap: f.stamina,
+        mana: state.mana[me], mana_cap: f.mana, marks, book: f.book, potions: 0, bound: pinned,
+    };
+    let mut sight = onlineplans::Sight { foes: Vec::new(), warnings: Vec::new(), chosen: None };
+    sight.foes.push(onlineplans::Foe { place: 1, hp: state.hp[foe], cap: pair[foe].hp, high: pair[foe].hero.high });
+    let choice = onlineplans::decide(&f.slots, &f.wits, round, &hero, &sight);
+    let c = tactics::pick(&rotations::plain(choice.action), &f.book, 0, pinned, state.stamina[me], state.mana[me]);
+    // Only one step back, even when the other branch is a potion as well.
+    let id = if choice.refused { usable(c.action, COUNT) } else { c.action };
+    Ok(Turn {
+        id, pinned, rule: tactics::rule(id),
+        action: rotations::action(id).ok_or("UNKNOWN_ACTION")?,
+        exhausted: choice.refused || c.reason != 0,
+    })
+}

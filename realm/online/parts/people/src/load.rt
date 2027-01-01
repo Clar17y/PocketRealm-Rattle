@@ -11,7 +11,7 @@ pub fn kit(prepared: &fighters::Prepared) -> Work<pvp::Loadout> {
         stats: prepared.progression.attributes,
         melee: levels.melee.clamp(1.0, 100.0) as u32,
         form, mask, worn,
-        slots: prepared.template.plan()?,
+        slots: prepared.template.plan()?, wits: prepared.template.wits(),
         book: fighters::book(&prepared.unlocked_actions)?,
     })
 }

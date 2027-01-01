@@ -45,7 +45,8 @@ fn raider(a: &Stats, hp: u32, stamina: f64, turn: u32) -> raidfight::Member {
     let mut fighter = raidfight::fighter(a, 20, 0, &[0; 12], form, zero, zero).unwrap();
     fighter.stats = combat::stats(hp, "melee", 20, a, &gear());
     raidfight::Member {
-        fighter, slots: combat::slots(&[]), stock: [0; 17], target: raidfight::NOBODY, ally: raidfight::NOBODY,
+        fighter, slots: combat::slots(&[]), wits: onlineplans::simple(), aim: onlineplans::WEAKEST, stock: [0; 17],
+        target: raidfight::NOBODY, ally: raidfight::NOBODY,
         hp, stamina: MaybeNan::new(stamina), mana: MaybeNan::new(110.0),
         threat: 0, taunt: 0, turn, active: Vec::new(), dealt: 0, healed: 0,
     }

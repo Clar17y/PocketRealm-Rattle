@@ -1,0 +1,274 @@
+
+/// Whether an attack is magic. None for deeds that hurt nobody.
+pub fn magical(what: u32) -> Option<bool> {
+    match deed(what) {
+        Some(d) if d.kind == ASSAULT => Some(d.magic),
+        _ => None,
+    }
+}
+
+/// The deed that an enemy has announced for a round. One that cannot move announces nothing.
+fn announced(theme: u32, foe: &Foe, round: u32) -> Result<Option<u32>, &'static str> {
+    let step = pattern_of(theme, foe, round)?;
+    Ok(if step.announced && !has(&foe.active, "pinned") { Some(step.deed) } else { None })
+}
+
+/// The lowest and the hardest blow of an enemy with its effects.
+fn reached(foe: &Foe) -> (u32, u32) {
+    let mut gain = 0u32;
+    let mut copies = 0u32;
+    for a in foe.active.iter() {
+        if let Some(e) = nature(a.origin) {
+            if e.stat == "attack" { gain = gain.saturating_add(e.modifier.unsigned_abs()); }
+            if e.stat == "attackPercent" { copies = copies.saturating_add(1); }
+        }
+    }
+    reach(foe.own.low, foe.own.high, gain, copies)
+}
+
+/// The damage that an announced deed is going to do to a member, as things are now. Everything that raid monsters announce
+/// is meant for everyone, so it does not matter who has their attention.
+fn expected(foe: &Foe, what: u32, m: &Member) -> Option<u32> {
+    let (low, high) = reached(foe);
+    let stats = &m.fighter.stats;
+    let armour = match magical(what) {
+        Some(true) => shift(stats.magic_defence, &[&m.active], "magicDefence"),
+        Some(false) => shift(stats.defence, &[&m.active], "defence"),
+        None => return None,
+    };
+    let power = match deed(what) { Some(d) => d.power, None => 0 };
+    Some(onlineplans::expected(low, high, power, 100, armour))
+}
+
+/// What a member sees of the enemies now.
+fn sight(foes: &[Foe], m: &Member) -> onlineplans::Sight {
+    let mut seen = onlineplans::Sight { foes: Vec::new(), warnings: Vec::new(), chosen: Some(m.target) };
+    for foe in foes {
+        if foe.hp == 0 { continue; }
+        seen.foes.push(onlineplans::Foe { place: foe.id, hp: foe.hp, cap: foe.own.cap, high: foe.own.high });
+        if let Some(what) = foe.tells {
+            let magic = magical(what) == Some(true);
+            seen.warnings.push(onlineplans::Warning { place: foe.id, magic, damage: expected(foe, what, m) });
+        }
+    }
+    seen
+}
+
+fn drinkable(action: u32, m: &Member) -> bool {
+    !has(&m.active, "potionSickness") && flask(action, &m.stock).is_some()
+        && (action != CLEANSING_POTION || ailments(&m.active).len() > 0)
+}
+
+/// The step of the template, or the first of its reactions that applies.
+fn choose(m: &mut Member, foes: &[Foe]) -> Pick {
+    let mut marks = Vec::new();
+    for a in &m.active {
+        if let Some(e) = nature(a.origin) {
+            marks.push(onlineplans::Mark { name: e.name, buff: e.modifier > 0, weakens: weakens(a), poisons: poisons(a) });
+        }
+    }
+    let mut potions = 0u32;
+    for action in 6..12u32 {
+        if drinkable(action, m) { potions |= 1u32 << action; }
+    }
+    let me = onlineplans::Me {
+        hp: m.hp, hp_cap: m.fighter.stats.cap, stamina: m.stamina, stamina_cap: m.fighter.stamina,
+        mana: m.mana, mana_cap: m.fighter.mana, marks, book: UNLOCKED, potions, bound: false,
+    };
+    let choice = onlineplans::decide(&m.slots, &m.wits, m.turn, &me, &sight(foes, m));
+    m.aim = choice.aim;
+    onlinetactics::pick(&rotations::plain(choice.action), &UNLOCKED, 0, false, m.stamina, m.mana)
+}
+
+// One-based. The members before this one may have felled somebody since everyone decided.
+fn aim(foes: &[Foe], m: &Member) -> usize {
+    let found = match onlineplans::target(&sight(foes, m), m.aim) {
+        Some(foe) => foe.place,
+        None => return 0,
+    };
+    let mut place = 0usize;
+    for foe in foes {
+        place = place.saturating_add(1);
+        if foe.id == found { return place; }
+    }
+    0
+}
+
+// Everyone reads the same log. So it only says how much damage to expect if there is just one member.
+fn warning(foe: &Foe, what: u32, party: &[Member]) -> Line {
+    let mut entry = line(WARNING, foe.id, what);
+    if party.len() == 1 { entry.amount = expected(foe, what, &party[0]).unwrap_or(0); }
+    entry
+}
+
+#[cfg(test)]
+mod announced_tests {
+    use super::*;
+    use onlineplans::{ANNOUNCING, ENEMIES_AT_LEAST, PHYSICAL_ANNOUNCED, MAGIC_ANNOUNCED, Reaction, STRONGEST, TARGET_HP_BELOW, WEAKEST};
+    use planexamples::{field, items, list, number, rows, whole, word};
+
+    const COCOON_BURST: u32 = 11;
+    const DEATH_BLOOM: u32 = 12;
+    const PINNING_SHOT: u32 = 26;
+
+    fn hero(slots: Vec<Slot>, reactions: Vec<Reaction>) -> Member {
+        let all = list("fighter");
+        let stats = all[0].get("stats").unwrap();
+        let n = |name: &str| whole(stats, name).unwrap();
+        let real = |entry, name: &str| MaybeNan::new(field(entry, name).unwrap());
+        let (stamina, mana) = (whole(&all[0], "maxStamina").unwrap(), whole(&all[0], "maxMana").unwrap());
+        Member {
+            fighter: Fighter {
+                stats: damage::Player { skill: 0, hp: n("hp"), cap: n("maxHp"), attack: n("attack"), accuracy: n("accuracy"),
+                    defence: n("defence"), magic_defence: n("magicDefence"), dodge: n("dodge"), evasion: n("evasion"),
+                    low: n("damageMin"), high: n("damageMax"), speed: n("speed"), magical: 0,
+                    crit_chance: real(stats, "critChance"), crit_damage: real(stats, "critDamage") },
+                stamina, mana, energy: real(&all[0], "staminaRegenPerRound"), magic: real(&all[0], "manaRegenPerRound"),
+                taunts: false, double: 0, splash: 0,
+            },
+            slots, wits: Wits { aims: Vec::new(), reactions }, aim: WEAKEST, stock: [0; 17], target: NOBODY, ally: NOBODY,
+            hp: n("hp"), stamina: fp(stamina), mana: fp(mana), threat: 0, taunt: 0, turn: 1, active: Vec::new(), dealt: 0, healed: 0,
+        }
+    }
+
+    fn reaction(action: u32, condition: u32, threshold: u32, aim: u32) -> Reaction {
+        let mut slot = rotations::plain(action);
+        slot.condition = condition;
+        slot.threshold = threshold;
+        Reaction { slot, aim }
+    }
+
+    fn spider() -> Room { Room { theme: 0, hazard: false, calls: [5, 6].map(|kind| enemy(0, kind).unwrap()) } }
+
+    /// The last boss of the spiders in the round before it strikes, in its second or third pattern.
+    fn queen(phase: u32) -> Foe {
+        let mut queen = foe(BOSS, enemy(0, BOSS).unwrap());
+        queen.phase = phase;
+        queen.hp /= 2 * phase - 1;
+        queen
+    }
+
+    fn brute(place: u32, hp: u32, high: u32) -> Foe {
+        let own = enemy(0, 0).unwrap();
+        let mut brute = foe(8 * place, Enemy { cap: 1000, high, dodge: 0, ..own });
+        brute.hp = hp;
+        brute
+    }
+
+    #[test]
+    fn raid_monsters_announce_as_in_the_original() {
+        let hero = hero(Vec::new(), Vec::new());
+        let wolf = foe(2, Enemy { low: 13, high: 21, ..enemy(1, 2).unwrap() });
+        let mut seen = 0;
+        for case in list("raidWarnings") {
+            for told in items(&case, "announced").iter().map(rows) {
+                let what = match word(&told[1]) { "boss_execution_strike" => data::EXECUTION, "boss_venom_cloud" => 8, _ => 6 };
+                let kind = match word(&told[2]) { "physical" => Some(false), "magic" => Some(true), _ => None };
+                assert_eq!(magical(what), kind);
+                if case.get("hasAttention") != Some(&json::Json::Flag(true)) { continue; }
+                assert_eq!(expected(&wolf, what, &hero), number(&told[3]).map(|n| n as u32));
+                seen += 1;
+            }
+        }
+        assert!(seen > 2);
+    }
+
+    #[test]
+    fn all_that_is_announced_is_meant_for_everyone() {
+        for row in 0..40 {
+            let (count, steps) = data::pattern(row);
+            for &packed in &steps[..count as usize] { assert!(packed < 64 || packed / 32 % 2 == 1, "{row}"); }
+        }
+    }
+
+    #[test]
+    fn a_member_reacts_to_an_announced_attack() {
+        for (phase, round, what, answer, condition) in
+            [(2, 6, COCOON_BURST, COUNTER, PHYSICAL_ANNOUNCED), (3, 4, DEATH_BLOOM, WARD, MAGIC_ANNOUNCED)]
+        {
+            let steps = || vec![rotations::plain(0)];
+            let quiet = |threshold| hero(steps(), vec![reaction(answer, condition, threshold, WEAKEST)]);
+            let mut party = [quiet(15), quiet(100), hero(steps(), Vec::new())];
+            let mut foes = vec![queen(phase)];
+            let report = advance(&spider(), round, &mut foes, &mut party, 9).unwrap();
+            let struck: Vec<_> = report.log.iter().filter(|l| l.kind == STRUCK && l.what == what).map(|l| (l.whom, l.mark)).collect();
+            assert_eq!(struck.len(), 3);
+            assert_eq!(struck[0], (0, BLOCKED));
+            assert!(struck[1].1 != BLOCKED && struck[2].1 != BLOCKED);
+            // In the round before, everyone was warned, and nobody reacts to what is not coming yet.
+            let mut party = [quiet(15)];
+            let mut foes = vec![queen(phase)];
+            let report = advance(&spider(), round - 1, &mut foes, &mut party, 9).unwrap();
+            let warned: Vec<_> = report.log.iter().filter(|l| l.kind == WARNING).map(|l| (l.what, l.amount)).collect();
+            assert_eq!(warned, [(what, expected(&foes[0], what, &party[0]).unwrap())]);
+            assert!(report.log.iter().all(|l| l.kind != STANCE) && warned[0].1 > 15);
+        }
+    }
+
+    #[test]
+    fn a_pinned_enemy_announces_nothing() {
+        let mut boss = queen(2);
+        assert_eq!(announced(0, &boss, 6), Ok(Some(COCOON_BURST)));
+        boss.active.push(Active { origin: PINNING_SHOT, left: 1, bite: 0 });
+        assert_eq!(nature(PINNING_SHOT).unwrap().stat, "pinned");
+        assert_eq!(announced(0, &boss, 6), Ok(None));
+        let mut party = [hero(vec![rotations::plain(0)], vec![reaction(COUNTER, PHYSICAL_ANNOUNCED, 0, WEAKEST)])];
+        let report = advance(&spider(), 6, &mut vec![boss], &mut party, 9).unwrap();
+        assert!(report.log.iter().all(|l| l.kind != STANCE));
+    }
+
+    #[test]
+    fn every_move_has_its_own_target() {
+        // The weakest, the strongest, and two more.
+        let foes = || vec![brute(0, 900, 20), brute(1, 300, 14), brute(2, 700, 40), brute(3, 800, 30)];
+        let aimed = |aim: u32, target: u32, tells: Option<usize>| {
+            let mut foes = foes();
+            if let Some(i) = tells { foes[i].tells = Some(COCOON_BURST); }
+            let mut m = hero(Vec::new(), Vec::new());
+            m.aim = aim;
+            m.target = target;
+            super::aim(&foes, &m)
+        };
+        assert_eq!([WEAKEST, STRONGEST, ANNOUNCING].map(|rule| aimed(rule, NOBODY, None)), [2, 3, 2]);
+        assert_eq!(aimed(ANNOUNCING, NOBODY, Some(3)), 4);
+        assert_eq!([WEAKEST, STRONGEST, ANNOUNCING].map(|rule| aimed(rule, 0, Some(3))), [1, 1, 1]);
+        // The chosen one has fallen.
+        assert_eq!(aimed(WEAKEST, 99, None), 2);
+    }
+
+    #[test]
+    fn a_reaction_sees_the_enemies() {
+        let seen = |condition, threshold, aim| {
+            let mut m = hero(vec![rotations::plain(0)], vec![reaction(DEFEND, condition, threshold, aim)]);
+            choose(&mut m, &[brute(0, 900, 20), brute(1, 300, 14), brute(2, 700, 40)]).action == DEFEND
+        };
+        assert!(seen(ENEMIES_AT_LEAST, 3, WEAKEST) && !seen(ENEMIES_AT_LEAST, 4, WEAKEST));
+        assert!(seen(TARGET_HP_BELOW, 31, WEAKEST) && !seen(TARGET_HP_BELOW, 30, WEAKEST));
+        assert!(seen(TARGET_HP_BELOW, 71, STRONGEST) && !seen(TARGET_HP_BELOW, 70, STRONGEST));
+    }
+
+    #[test]
+    fn a_missing_potion_is_replaced_before_the_round() {
+        // Counter, or a health potion below half of the health.
+        for (potions, drunk) in [(0, false), (1, true)] {
+            let mut step = rotations::plain(COUNTER);
+            step.condition = 1;
+            step.threshold = 50;
+            step.then = HEALTH_POTION;
+            let mut m = hero(vec![step], Vec::new());
+            m.hp = 60;
+            m.stamina = fp(50);
+            m.stock[0] = potions;
+            let mut party = [m];
+            let report = advance(&spider(), 1, &mut vec![brute(0, 900, 20)], &mut party, 9).unwrap();
+            assert_eq!(report.log.iter().any(|l| l.kind == POTION), drunk);
+            assert_eq!(report.log.iter().any(|l| l.kind == STRUCK && l.mark == BLOCKED), !drunk);
+            if !drunk {
+                // It costs and recovers once.
+                let (_, cost, _) = rotations::costs(COUNTER, &UNLOCKED);
+                assert_eq!(party[0].stamina, stored(refill(fp(50), cost, party[0].fighter.energy, party[0].fighter.stamina)));
+                assert_eq!(party[0].hp, 60);
+            }
+        }
+    }
+}
