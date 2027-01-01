@@ -242,10 +242,13 @@ No clause covers this layer, nor the sums that a trip keeps in memory. Trials do
   rows or of messages is no failure, but the trial prints where it saw one.
 - [`lost`](../../realm/online/trial/world.py) cuts the connection with each packet of a trip in turn. Its turns, its fight,
   its log and its receipt must be saved once.
+- The random heroes never found a boss, because that is rare. So `found` in the same file makes long trips until a boss and an
+  ordinary event have each woken between two fights of one trip. It compares their rows, the chat and the number of kills.
 
 Of the runtime faults below 11 change the packets, and 11 change what a trip keeps in memory. Before
-this release the same random heroes also compared this server with the released one before it: 99 worlds with 12,645 requests to
-act, some of them refused, ended the same. That comparison used an earlier build of these rules, and its logs are unpublished.
+this release the same random heroes also compared this server with the released one before it: 102 worlds with 13,052 requests to
+act, some of them refused, ended the same. That comparison used an earlier build of the same rules with all its proofs, and its
+logs are unpublished.
 
 One rule is new with this, for a shared world. PocketRealm's server takes only the guild when a member leaves or is removed, so
 this can happen while an action of that member runs on the Rattle server. Then the old guild gets nothing for this member. The
