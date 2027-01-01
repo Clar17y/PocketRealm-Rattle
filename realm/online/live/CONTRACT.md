@@ -85,7 +85,9 @@ goes or travels. So `Others` asks everybody for their people (number 5 for `chat
 - at the first look that is five minutes after the last complete count.
 
 A server that is alone and has no other counts left asks nobody. A report that is lost without a break of the connection can leave a
-number wrong for five and a half minutes, and longer if an answer is missing then. So can a server that takes somebody out of a room before a message, because that alone is no report.
+number wrong for five and a half minutes, and longer if an answer is missing then. So can two changes of a room that are no report:
+a server takes somebody out of a room before a message, or a player with two windows travels in one and writes in the other, which moves
+the second window to the new zone. The original reports neither.
 An unchanged total needs no new broadcast. A server that has just started knows the people of an original
 that is quiet, and one that was killed is forgotten. If an answer is missing or Redis is too slow, the old numbers stay and the
 next look asks again. Without old numbers the answers that came count until then. If an answer is missing in three counts in a row, those
@@ -100,7 +102,8 @@ not asked gets a new part. The first count of a new server can be partial. Then 
 place of another one until the next count that is complete, usually 30 seconds later. The same can happen after three
 incomplete counts. Then it lasts until the other one tells its numbers again or the next count is complete, five minutes later at the earliest.
 An answer that is too long for the link ends the connection that listens. So if this connection breaks while a count is under way,
-the next one waits until five minutes after it. After a complete count a new connection counts again as soon as 30 seconds
+the next one waits until five minutes after it. A dead connection shows only after up to 35 seconds of silence. If a count begins in that time,
+a report that got lost in it can leave a number wrong for about six and a half minutes. After a complete count a new connection counts again as soon as 30 seconds
 have passed since then. If Redis gives no list after reconnection, we ask for the list again in two seconds.
 
 Limits: 256 messages in one room, for 30 seconds while the database gives no answer. After a failure 250 ms until the next try.
