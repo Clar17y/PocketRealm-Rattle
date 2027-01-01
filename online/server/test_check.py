@@ -998,7 +998,7 @@ class Records(unittest.TestCase):
         self.assertIn(f"In the replay {equal} steps match completely.", report)
         # No difference with a later version has a name.
         later = self.base["later"]
-        self.assertEqual(sorted(later), ["later-costs", "later-raid-sets"])
+        self.assertEqual(sorted(later), ["later-attributes", "later-bonuses", "later-costs", "later-raid-sets"])
         self.assertIn(f"all\n{sum(case['steps'] for case in later.values())} steps match completely", report)
         for name in later:
             with self.subTest(name=name), patch.dict(replay, {name: dict(replay[name], fields=1, changed=1)}):
