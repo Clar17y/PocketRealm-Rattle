@@ -61,7 +61,7 @@ pub struct After { pub bank: onlineturns::State, pub hp: Hp, pub resources: Reso
 /// resources if nobody has loaded the skills.
 pub fn ahead(tx: &mut Tx<'_>, player: &str, gear: bool, levels: bool) {
     tx.soon(|tx| load(tx, player));
-    if gear { tx.soon(|tx| onlinegear::stats(tx, player)); }
+    if gear { onlinegear::ahead(tx, player); }
     if levels { tx.soon(|tx| skills(tx, player)); }
 }
 
@@ -225,7 +225,7 @@ pub fn load(tx: &mut Tx<'_>, player: &str) -> Work<Option<Player>> {
 
 fn health(tx: &mut Tx<'_>, p: &Player, numbers: &Numbers) -> Work<(resources::Pool, onlinegear::Stats)> {
     let (stats, _) = onlinegrowth::stored(&p.attributes)?;
-    let gear = onlinegear::stats(tx, &p.id)?;
+    let gear = onlinegear::stats(tx, &p.id, numbers)?;
     let bonus = gear.health;
     if bonus < 0.0 || bonus > 65535.0 || bonus.floor() != bonus { return Err(Fault::BadRow); }
     let pool = vital(&numbers.rules(), p.character_level.max(0) as u32, stats.vitality, bonus as u32, p.current_hp.max(0) as u32,

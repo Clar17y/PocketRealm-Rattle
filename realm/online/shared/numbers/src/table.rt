@@ -8,8 +8,8 @@ use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 
 /// The ambushes of a road, the levels for the raids of tier 1 to 3, the points that gear asks for, the percentages of
 /// the raid sets, the finds of an exploration, the costs in the order of `Cost`, the K-factor of the Arena, the road scenes of
-/// explorations and journeys, and what attributes give in the order of `onlinestats::Rules`.
-const KEYS: [&str; 40] = [
+/// explorations and journeys, what attributes give in the order of `onlinestats::Rules`, and the two bonuses of each jewellery set.
+const KEYS: [&str; 48] = [
     "EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN",
     "EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1",
     "EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.2",
@@ -50,8 +50,16 @@ const KEYS: [&str; 40] = [
     "CHARACTER_CONSTANTS.INITIATIVE_PER_SPEED",
     "CHARACTER_CONSTANTS.FIND_BONUS_PER_PERCEPTION",
     "CHARACTER_CONSTANTS.MAX_FIND_BONUS",
+    "JEWELLERY_SET_CONSTANTS.MIGHT_SMALL_BONUS",
+    "JEWELLERY_SET_CONSTANTS.MIGHT_BIG_BONUS",
+    "JEWELLERY_SET_CONSTANTS.STONE_SMALL_BONUS",
+    "JEWELLERY_SET_CONSTANTS.STONE_BIG_BONUS",
+    "JEWELLERY_SET_CONSTANTS.WIND_SMALL_BONUS",
+    "JEWELLERY_SET_CONSTANTS.WIND_BIG_BONUS",
+    "JEWELLERY_SET_CONSTANTS.FORTUNE_SMALL_BONUS",
+    "JEWELLERY_SET_CONSTANTS.FORTUNE_BIG_BONUS",
 ];
-/// The highest value of each of the last 14 keys, and whether it has to be whole. The lowest is 0.
+/// The highest value of each of the 14 keys for attributes, and whether it has to be whole. The lowest is 0.
 const STATS: [(f64, bool); 14] = [
     (20.0, true), (20.0, true), (1.0, false), (0.05, false), (1.0, false), (1.0, false), (1.0, true), (10.0, false),
     (20.0, true), (2.0, false), (0.05, false), (2.0, false), (1.0, false), (1.0, false),
@@ -79,6 +87,7 @@ pub struct Numbers {
     k: u32,
     scenes: [f64; 2],
     stats: [f64; 14],
+    sets: [u32; 8],
 }
 
 impl Default for Numbers {
@@ -87,7 +96,7 @@ impl Default for Numbers {
         Self {
             chance: 0.04, bar: 171_798_692, levels: [1, 2, 3].map(raids::least_level), armor: 0.0, weapon: 0.0,
             percents: [10, 10, 15, 15, 30], finds: [0.005, 0.0015, 0.0005, 0.0002],
-            costs: [50, 30, 200, 300, 200, 100, 500, 250], k: 32, scenes: [0.0; 2], stats: onlinestats::ORIGINAL,
+            costs: [50, 30, 200, 300, 200, 100, 500, 250], k: 32, scenes: [0.0; 2], stats: onlinestats::ORIGINAL, sets: [0; 8],
         }
     }
 }
@@ -120,6 +129,7 @@ impl Numbers {
                 if allowed { self.stats[at - 26] = value; }
                 allowed
             }
+            Some(at @ 40..=47) => whole(value, 0, 100).map(|bonus| self.sets[at - 40] = bonus).is_some(),
             _ => false,
         }
     }
@@ -134,6 +144,12 @@ impl Numbers {
 
     /// What the attributes of a player give.
     pub fn rules(&self) -> onlinestats::Rules { onlinestats::Rules::of(self.stats) }
+
+    /// What so many worn pieces of a jewellery set add. The sets have the order of the page: Might, Stone, Wind, Fortune.
+    pub fn jewellery(&self, set: usize, pieces: u32) -> f64 {
+        if pieces < 2 || set > 3 { return 0.0; }
+        f64::from(self.sets[set * 2 + usize::from(pieces > 2)])
+    }
 
     /// The chances of one turn for an ambush, an encounter site, a resource node and a hidden cache. `perception` are
     /// the points of the player.
@@ -156,7 +172,7 @@ impl Numbers {
     pub(crate) fn shown(&self) -> Json {
         let values = [self.chance].into_iter().chain(self.levels.map(f64::from)).chain([self.armor, self.weapon])
             .chain(self.percents.map(f64::from)).chain(self.finds).chain(self.costs.map(f64::from)).chain([f64::from(self.k)])
-            .chain(self.scenes).chain(self.stats);
+            .chain(self.scenes).chain(self.stats).chain(self.sets.map(f64::from));
         Json::Object(KEYS.iter().zip(values).map(|(key, value)| (key.to_string(), Json::Number(value))).collect())
     }
 }

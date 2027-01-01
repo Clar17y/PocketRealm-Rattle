@@ -39,6 +39,8 @@ a hidden cache, the workshop, the forge or an administrator.
 6. Speed, Spirit and Perception come only from the points of a character. No item, set or bonus gives them.
 7. An item keeps the bonuses it has. They only change at the forge.
 
+Two or three pieces of a [jewellery set](NUMBERS.md#jewellery-sets) give something on top. That doesn't depend on their rarity.
+
 ## The forge and the workshop
 
 - A successful upgrade adds one bonus. The answer and the log name it in `addedBonusStats`, an object like `bonusStats`, because power can be three stats at once. The original has `addedBonusStat` and `addedBonusValue` in its place. A reroll replaces all bonuses.

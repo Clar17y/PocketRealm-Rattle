@@ -85,9 +85,9 @@ pub fn resolve(tx: &mut Tx<'_>, request: &str, id: &str, user: &str) -> Work<Don
     let row = names.get(0).ok_or(Fault::BadRow)?;
     let who = required(row, 0)?;
     let other = required(row, 1)?;
-    let rules = onlinenumbers::read(tx)?.rules();
-    let a = onlinearena::ghost_fighter(tx, &left, &rules)?;
-    let b = onlinearena::ghost_fighter(tx, &right, &rules)?;
+    let numbers = onlinenumbers::read(tx)?;
+    let a = onlinearena::ghost_fighter(tx, &left, &numbers)?;
+    let b = onlinearena::ghost_fighter(tx, &right, &numbers)?;
     let fight = pvp::fight(&a, [a.hp, a.stamina, a.mana], &b, tx.rng.x).map_err(|_| Fault::BadRow)?;
     tx.rng.x = fight.seed;
     let (outcome, winner, name) = match fight.outcome {

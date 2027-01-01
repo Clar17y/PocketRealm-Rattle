@@ -59,8 +59,11 @@ WORTH = {f"{group}_CONSTANTS.{name}": numbers for group, name, *numbers in (
     ("CHARACTER", "INITIATIVE_PER_SPEED", 0, (0.5, 2), (-1e-9, 2.0000001)),
     ("CHARACTER", "FIND_BONUS_PER_PERCEPTION", 0, (0.03, 1), (-1e-9, 1.0000001)),
     ("CHARACTER", "MAX_FIND_BONUS", 0.6, (0, 1), (-1e-9, 1.0000001)))}
+# What two and three pieces of a jewellery set add, in the same form.
+JEWELS = {f"JEWELLERY_SET_CONSTANTS.{name}_{size}_BONUS": (0, (1, 55, 100), (-1, 12.5, 101))
+          for name in ("MIGHT", "STONE", "WIND", "FORTUNE") for size in ("SMALL", "BIG")}
 ORIGINAL = {CHANCE: 0.04, TIERS[0]: 10, TIERS[1]: 16, TIERS[2]: 23, ARMOR: 0, WEAPON: 0, **dict(zip(SETS, (10, 10, 15, 15, 30))),
-            **{key: usual for key, (usual, _, _) in (COSTS | WORTH).items()}}
+            **{key: usual for key, (usual, _, _) in (COSTS | WORTH | JEWELS).items()}}
 PAGE = "/api/v1/game-numbers"
 RAID = "/api/v1/expedition/"
 WOOD, TOWN = player(210), player(242)
@@ -112,7 +115,7 @@ def page(program):
             assert shown() == ORIGINAL
             for key, values in ((CHANCE, (0, 0.03, 0.15)), (TIERS[0], (1, 15, 95)), (TIERS[1], (95,)), (TIERS[2], (1,)),
                                 (ARMOR, (0.75, 1)), (WEAPON, (0.5, 1)), *((key, (0, 55, 100)) for key in SETS),
-                                *((key, allowed) for key, (_, allowed, _) in (COSTS | WORTH).items())):
+                                *((key, allowed) for key, (_, allowed, _) in (COSTS | WORTH | JEWELS).items())):
                 for value in values:
                     change(key, value)
                     assert shown() == ORIGINAL | {key: value}
@@ -123,7 +126,7 @@ def page(program):
             for key, values in ((CHANCE, (-1e-9, 0.15000001, *strange)), (TIERS[0], (0, 0.5, 10.5, 96, -10, 2**32 + 15, *strange)),
                                 (ARMOR, (-1e-9, 1.00000001, *strange)), (WEAPON, (-1e-9, 1.00000001, *strange)),
                                 *((key, (-1, 12.5, 101, 2**32 + 12, *strange)) for key in SETS),
-                                *((key, (*beyond, 2**32 + 12, *strange)) for key, (_, _, beyond) in (COSTS | WORTH).items())):
+                                *((key, (*beyond, 2**32 + 12, *strange)) for key, (_, _, beyond) in (COSTS | WORTH | JEWELS).items())):
                 for value in values:
                     change(key, value)
                     assert shown() == ORIGINAL, (key, value)

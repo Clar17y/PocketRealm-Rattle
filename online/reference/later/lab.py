@@ -49,6 +49,9 @@ VERSIONS = (
             ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql", "trial/dungeon.sql"),
             ("GET /api/v1/dungeon", *(f"POST /api/v1/dungeon/{step}" for step in ("enter", "fight", "start", "round", "bonus", "leave"))),
             ("skills",), ("fight",)),
+    Version("a3775dd4b2682c8a6976311fc3e47e04290c4401", ("later-jewellery",),
+            ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql"), (),
+            ("skills", "equipment", "durabilityLost", "attacker", "defender")),
 )
 
 

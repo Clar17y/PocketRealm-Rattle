@@ -1,4 +1,5 @@
-"""What the nine attributes give, as the shared table says at that moment: "What attributes give" in NUMBERS.md.
+"""What the nine attributes and the jewellery sets give, as the shared table says at that moment: "What attributes give" and
+"Jewellery sets" in NUMBERS.md.
 
     attributes.py SERVER [NAME...]
 
@@ -16,8 +17,8 @@ from faults import fresh_players
 import raid_sets
 import rounds
 from shared_costs import FINDS, KINDS, LATER, TURNS, foretold, woods
-from shared_numbers import CHANCE, COSTS, SCROLL, WORTH, arm, change, member, mobs, phases, refusal, table
-from world import A, ZONE, meadow
+from shared_numbers import CHANCE, COSTS, JEWELS, SCROLL, WORTH, arm, change, member, mobs, phases, refusal, table
+from world import A, B, ZONE, meadow, trip, tutorial
 
 HEALTH, GROWTH, REST, CRITICAL, CRAFT, GLANCING, MISSES, FURY, WELLS, FLOW, DOUBLE, INITIATIVE, FINDING, MOST = WORTH
 SIX = "vitality", "strength", "dexterity", "intelligence", "luck", "evasion"
@@ -174,17 +175,112 @@ def work(program):
             assert status == 200 and isclose(body["gemCrit"]["critChance"], chance), ("the rock", share, body.get("gemCrit", body))
 
 
+# A ring, a necklace and a charm of each jewellery set, in the order of its numbers.
+WORN = (("Death Knight's Ring", "Wolf Fang Necklace", "Spectral Lantern"), ("Golem Band", "Primordial Shard Necklace", "Crystal Core Charm"),
+        ("Naga Queen's Ring", "Windsong Necklace", "Fae Crown"), ("Pixie Dust Ring", "Clover Pendant", "Goblin Trinket Charm"))
+
+
+def jewellery(program):
+    """Two pieces of a jewellery set give its small bonus and three the big one: power, health, dodge or Luck. A broken piece doesn't count,
+    and pieces of three sets give nothing. A bonus is like a stat of the gear: in a fight, for an opponent, at the rock, at the forge and
+    in the workshop."""
+    fresh_players()
+    meadow()
+    tutorial(A)
+    friends, recipe, *blades = map(player, range(660, 664))
+    quoted = lambda name: "'" + name.replace("'", "''") + "'"
+    sql(f"""INSERT INTO zones(id,name,travel_cost,zone_type,max_crafting_level) VALUES ('town','Haven',1,'town',20);
+            INSERT INTO item_templates(id,name,item_type,slot,required_level,max_durability,base_stats) VALUES
+                ('blade','Blade','weapon','main_hand',1,100,'{{}}'),('ruby','Rough Ruby','resource',NULL,1,1,'{{}}'),
+                {",".join(f"({quoted(name)},{quoted(name)},'armor','{slot}',1,100,'{{}}')" for names in WORN for name, slot in zip(names, ("ring", "neck", "charm")))};
+            UPDATE item_templates SET stackable=true WHERE id='ruby';
+            INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,turn_cost,materials,xp_reward)
+                VALUES ('{recipe}','weaponsmithing',1,'blade',1,'[]',1);
+            INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at) VALUES ('smith','{A}','weaponsmithing',{NOW});
+            UPDATE accounts SET id=p.id,active_player_id=p.id FROM players p WHERE p.account_id=accounts.id AND p.id IN ('{A}','{B}');
+            INSERT INTO friendships(id,sender_id,receiver_id,status,accepted_at) VALUES ('{friends}','{A}','{B}','accepted',now())""")
+    # The first draw makes a better blade from a Luck of 4 on.
+    seed = next(n for n in range(0, 2**32, 99_991) if 0.056 < next(dice(n)) < 0.058)
+    with server(standstill(program)) as s, table():
+        ask = asker(s, seed)
+        for who in (A, B):
+            member(s, who, who)
+
+        def post(path, zone, body, who=A):
+            put(A, 10000, last=LATER)
+            put(B, 10000, last=LATER)
+            sql(f"""UPDATE players SET current_zone_id='{zone}' WHERE id IN ('{A}','{B}');
+                    UPDATE player_skills SET level=1,xp=0 WHERE player_id='{A}';
+                    UPDATE player_resource_nodes SET remaining_capacity=1000 WHERE player_id='{A}'""")
+            status, answer, _ = ask(path, who, body)
+            assert status == 200, (path, status, answer)
+            return answer
+
+        def read(*names, broken=()):
+            """Health, dodge, the power in the Arena, the chance of a gem and the chance at the forge. Then the blows in two fights, and what
+            the workshop made."""
+            things = [(blade, "blade", 100) for blade in blades] + [(name, name, 0 if name in broken else 50) for name in names]
+            sql(f"""DELETE FROM player_equipment WHERE player_id='{A}';
+                    DELETE FROM items WHERE owner_id='{A}';
+                    DELETE FROM activity_logs WHERE player_id='{A}';
+                    INSERT INTO items(id,template_id,owner_id,rarity,max_durability,current_durability) VALUES
+                        {",".join(f"({quoted(thing)},{quoted(kind)},'{A}','common',100,{left})" for thing, kind, left in things)};
+                    INSERT INTO player_equipment(player_id,slot,item_id)
+                        SELECT i.owner_id,t.slot,i.id FROM items i JOIN item_templates t ON t.id=i.template_id WHERE i.owner_id='{A}' AND t.id<>'blade';
+                    UPDATE players SET current_zone_id='{ZONE}',tutorial_step=6 WHERE id='{A}'""")
+            give(A)
+            give(B)
+            put(A, 10000, last=LATER)
+            mouse, = [event["details"]["playerMaxHp"] for event in trip(s, 1, 100)["events"] if event["type"] == "ambush_victory"]
+            (log,), = sql(f"SELECT result->'log' FROM activity_logs WHERE player_id='{A}' AND result->>'source'='exploration_ambush'")
+            spar = post(f"friends/{friends}/spar", "town", {}, B)["combat"]
+            health = s.ask("GET", "/api/v1/hp", A)[1]["maxHp"]
+            assert mouse == spar["combatantBMaxHp"] == health, ("the health in a fight", names, mouse, spar["combatantBMaxHp"], health)
+            fights = (json.loads(log), "combatantA"), (spar["log"], "combatantB")
+            blows = [line["rawDamage"] for fight, me in fights for line in fight if line["actor"] == me and "rawDamage" in line]
+            dodge, = {line["targetDodge"] for line in spar["log"] if line["actor"] == "combatantA" and "targetDodge" in line}
+            return (health, dodge, post("pvp/scout", "town", {"targetId": B})["myPowerRating"],
+                    post("gathering/mine", ZONE, {"playerNodeId": player(220), "turns": 3000})["gemCrit"]["critChance"],
+                    post("crafting/forge/upgrade", "town", {"itemId": blades[0], "sacrificialItemId": blades[1]})["forge"]["successChance"]), blows, \
+                post("crafting/craft", "town", {"recipeId": recipe})["craftedItemDetails"][0]["rarity"]
+
+        def given(*names, **more):
+            """The power, the health, the dodge and the Luck that the gear gives."""
+            now, blows, made = read(*names, **more)
+            health, dodge, rating, gems, forge = (a - b for a, b in zip(now, bare))
+            power, luck, lucky = rating - health - dodge, round(gems / 0.003), round(forge / 0.001)
+            assert luck == lucky and made == ("uncommon" if luck else "common"), ("Luck", names, luck, lucky, made)
+            assert 1 + (1 + power) // 5 <= max(blows) <= 5 + (1 + power) // 2, ("the blows", names, power, blows)
+            return power, health, dodge, luck
+
+        bare, *_ = read()
+        assert all(given(*names) == (0, 0, 0, 0) for names in WORN), "a set without its numbers"
+        bonuses = (30, 70), (11, 29), (2, 5), (4, 9)
+        for key, value in zip(JEWELS, sum(bonuses, ())):
+            change(key, value)
+        for place, (names, (small, big)) in enumerate(zip(WORN, bonuses)):
+            for worn, bonus in ((names[:1], 0), (names[:2], small), (names[1:], small), (names, big)):
+                now = given(*worn)
+                assert now == tuple(bonus if i == place else 0 for i in range(4)), ("a set", worn, now)
+            now = given(*names, broken=names[2:])
+            assert now == tuple(small if i == place else 0 for i in range(4)), ("a broken piece", names, now)
+        mixed = [WORN[place][slot] for slot, place in enumerate((3, 0, 1))]
+        assert given(*mixed) == (0, 0, 0, 0), ("three sets", mixed)
+
+
 # With a number of 0.05 for each, every hit of this hero is critical and lands twice.
 QUICK = {"vitality": 100, "luck": 20, "speed": 20}
 
 
-def asker(s):
-    """Each request comes from another address, because one has few of them a minute, and has the same dice in every run."""
+def asker(s, seed=None):
+    """Each request comes from another address, because one has few of them a minute, and has the same dice in every run.
+    With a seed all requests have the same ones."""
     number = iter(range(1, 65536))
 
     def ask(path, who, body):
         n = next(number)
-        return s.ask("POST", "/api/v1/" + path, who, body, headers={"x-forwarded-for": f"192.0.{n >> 8}.{n & 255}", "x-request-id": seeded(n)})
+        return s.ask("POST", "/api/v1/" + path, who, body,
+                     headers={"x-forwarded-for": f"192.0.{n >> 8}.{n & 255}", "x-request-id": seeded(n if seed is None else seed)})
     return ask
 
 
@@ -468,7 +564,7 @@ def bosses(program):
             assert now != whole and all(blow in both for blow, both in zip(now, zip(whole, left))), ("the storm", share, whole, now)
 
 
-TESTS = names, health, wells, finds, work, blows, glancing, raids, bosses
+TESTS = names, health, wells, finds, work, jewellery, blows, glancing, raids, bosses
 
 
 if __name__ == "__main__":

@@ -125,6 +125,19 @@ fn resource(row: &Row) -> Work<Option<&'static str>> {
     Ok((!known).then_some("resource_nodes.resource_type/zone"))
 }
 
+/// The pieces that came with the jewellery sets: their places, and the skill of each recipe.
+fn newer(name: &str) -> Option<(&'static str, &'static str)> {
+    match name {
+        "Ancient Staff" => Some(("main_hand", "weaponsmithing")),
+        "Mithril Bulwark" => Some(("off_hand", "armorsmithing")),
+        "Naga Scale Buckler" => Some(("off_hand", "leatherworking")),
+        "Fae Orb" | "Cursed Grimoire" | "Spectral Grimoire" => Some(("off_hand", "tailoring")),
+        "Golem Band" => Some(("ring", "jewelcrafting")),
+        "Windsong Necklace" | "Clover Pendant" => Some(("neck", "jewelcrafting")),
+        _ => None,
+    }
+}
+
 fn item(row: &Row) -> Work<Option<&'static str>> {
     let name = text(row, 1)?;
     let known = if rowbase::flag(row, 4)? == Some(true) {
@@ -135,7 +148,8 @@ fn item(row: &Row) -> Work<Option<&'static str>> {
         let first = if name == "Goblin Hoarder's Crown" { "Goblin King's Crown" } else { name };
         let level = rowbase::int(row, 2)?.is_some_and(|level| (1..=100).contains(&level));
         let slot = rowbase::text(row, 3)?;
-        level && (1..=wardrobe::COUNT).filter_map(wardrobe::piece).any(|p| p.name == first && slot.as_deref() == Some(p.slot))
+        level && (newer(name).is_some_and(|(place, _)| slot.as_deref() == Some(place))
+                || (1..=wardrobe::COUNT).filter_map(wardrobe::piece).any(|p| p.name == first && slot.as_deref() == Some(p.slot)))
             || slot.is_some_and(|slot| onlinerounds::sold(name, &slot))
     };
     Ok((!known).then_some("item_templates.name/level/slot"))
@@ -152,7 +166,7 @@ fn bottle(row: &Row) -> Work<Option<&'static str>> {
 
 fn recipe(row: &Row) -> Work<Option<&'static str>> {
     let (skill, name) = (text(row, 1)?, text(row, 2)?);
-    let known = (0..artisan::COUNT).filter_map(artisan::recipe).any(|r| {
+    let known = newer(name).is_some_and(|(_, craft)| craft == skill) || (0..artisan::COUNT).filter_map(artisan::recipe).any(|r| {
         artisan::skill(r.skill) == skill && if r.equipment == 0 {
             artisan::part(r.output).is_some_and(|part| part.name == name)
         } else { wardrobe::piece(r.equipment).is_some_and(|p| p.name == name) }

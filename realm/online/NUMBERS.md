@@ -72,6 +72,14 @@ but also a server when an administrator creates a season.
 | `CHARACTER_CONSTANTS.INITIATIVE_PER_SPEED` | 0 | 0 | 2 | no | Initiative for each point of Speed |
 | `CHARACTER_CONSTANTS.FIND_BONUS_PER_PERCEPTION` | 0 | 0 | 1 | no | How much more often somebody finds something for each point of Perception |
 | `CHARACTER_CONSTANTS.MAX_FIND_BONUS` | 0.6 | 0 | 1 | no | The most that Perception can add to that |
+| `JEWELLERY_SET_CONSTANTS.MIGHT_SMALL_BONUS` | 0 | 0 | 100 | yes | Power for two pieces of Might, see [Jewellery sets](#jewellery-sets) |
+| `JEWELLERY_SET_CONSTANTS.MIGHT_BIG_BONUS` | 0 | 0 | 100 | yes | The same for three pieces |
+| `JEWELLERY_SET_CONSTANTS.STONE_SMALL_BONUS` | 0 | 0 | 100 | yes | Health for two pieces of Stone |
+| `JEWELLERY_SET_CONSTANTS.STONE_BIG_BONUS` | 0 | 0 | 100 | yes | The same for three pieces |
+| `JEWELLERY_SET_CONSTANTS.WIND_SMALL_BONUS` | 0 | 0 | 100 | yes | Dodge for two pieces of Wind |
+| `JEWELLERY_SET_CONSTANTS.WIND_BIG_BONUS` | 0 | 0 | 100 | yes | The same for three pieces |
+| `JEWELLERY_SET_CONSTANTS.FORTUNE_SMALL_BONUS` | 0 | 0 | 100 | yes | Luck for two pieces of Fortune |
+| `JEWELLERY_SET_CONSTANTS.FORTUNE_BIG_BONUS` | 0 | 0 | 100 | yes | The same for three pieces |
 | `STATIC_DATA_REVISION` | 0 | 0 | 9007199254740991 | yes | Not a number of the game, see [Rows that servers keep](#rows-that-servers-keep) |
 
 A key is the place of the number in the original's `gameConstants.ts`. The last part of a raid's level is the tier, counted from 1.
@@ -79,6 +87,7 @@ The pinned original has no `EQUIPMENT_CONSTANTS`. It asks for no attribute, and 
 It has no `EXPEDITION_SET_CONSTANTS` either. It shows these percentages in its raid shop, but nobody could buy a piece.
 And it has no scenes on the road, so their two chances are 0.
 Of the 14 numbers for attributes it only has the health for a point of Vitality. The others have the values with which nothing changes.
+It has no jewellery sets, and at 0 none of them gives anything.
 Bots for testing a raid are five levels above the required level, and nobody is above level 100. So the level ends at 95.
 
 The [balanced version](../../online/balance/README.md) shows what the table is good for. It changes four of these numbers and many rows of gear,
@@ -187,6 +196,24 @@ The raid shop of the original promises a bonus for two and for four pieces of a 
 8. Splash: Minor Heal and Heal Ally of somebody with four pieces of Arcanist also reach a second member. It is the one with the least health among all who stand and miss some, except the one who was just healed. The healer can be this member. Of two with the same health the first at sign-up gets it. It restores `floor(heal × percent / 100)`, or less if less is missing, where `heal` is what the spell restores without a limit. It counts as healing and as threat of the healer. A heal in place of a refused potion only reaches the healer, as in the original, so it has no splash.
 9. The log of a round has an own line for a second hit and for a splash. They are named after the action, such as `Aimed Shot (double hit)` and `Heal Ally (splash)`. The line of a second hit has no hit roll, because there was none, and no costs.
 10. The shop writes the percentages of the table into the original's texts, such as `+10% max HP`.
+
+## Jewellery sets
+
+Eighteen rings, necklaces and charms belong to four sets. Unlike a raid set they count in every fight.
+
+| Set | Gives | Rings | Necklaces | Charms |
+| --- | --- | --- | --- | --- |
+| Might | Attack, ranged power and magic power | Warlord's Signet, Death Knight's Ring | Wolf Fang Necklace, Coven Amulet | Storm Crystal Charm, Spectral Lantern |
+| Stone | Health | Golem Band | Primordial Shard Necklace | Crystal Core Charm |
+| Wind | Dodge | Sprite Dust Ring, Naga Queen's Ring | Windsong Necklace | Fae Crown, Windcaller's Charm |
+| Fortune | Luck | Bandit's Lucky Ring, Pixie Dust Ring | Clover Pendant | Goblin Trinket Charm |
+
+1. Two pieces of a set give its `SMALL_BONUS`. Three pieces give its `BIG_BONUS` in place of the small one. Might gives the same bonus to each of the three powers.
+2. The name in `item_templates` says which set a piece belongs to. `set_id` is for the raid sets only.
+3. A piece counts while a player wears it and it is not broken. There are three places for jewellery, so nobody has two sets.
+4. The bonus is added to what all worn pieces together give, and from then on it is like a stat of a piece. So Luck also counts for critical hits, in the workshop, for gathering and at the forge, and an opponent's power in the Arena includes the sets.
+5. A server counts the sets whenever it adds up the gear. What [has already begun](#what-has-already-begun) keeps what it has.
+6. No answer has a new field for them. The website works out which set somebody wears. It shows a set only if its server names these numbers and one of the two is above 0.
 
 ## What exploring finds
 
@@ -299,8 +326,8 @@ If the server has no such answer, the website shows its own.
 - The scene [`numbers`](../../online/together/scenarios/numbers.mjs) changes the table and the rows while two servers play, for every pair of the Rattle server and a later original. The [laboratory](../../online/together/README.md) has the results.
 - The scene [`sets`](../../online/together/scenarios/sets.mjs) does the same with the bonuses of the raid sets, and [`costs`](../../online/together/scenarios/costs.mjs)
   with prices, the K-factor and the chances of exploring, also for a room and a boss that have already begun.
-- The later original recorded [a whole raid in raid sets, everything that costs turns at other prices, and what the nine attributes
-  give](../../online/reference/later/README.md). The Rattle server plays these games again. Only seven duels differ there, because its
+- The later original recorded [a whole raid in raid sets, everything that costs turns at other prices, what the nine attributes
+  give, and four heroes in the jewellery sets](../../online/reference/later/README.md). The Rattle server plays these games again. Only seven duels differ there, because its
   answer also says what the opponent wears.
 - The two chances of a scene have [checks of their own](ROADS.md#how-it-is-checked).
 - [raid_sets.py](trial/raid_sets.py) fights raids with other percentages, half a set, broken gear and gear that comes off or goes on during a raid.
@@ -308,8 +335,9 @@ If the server has no such answer, the website shows its own.
 - [shared_costs.py](trial/shared_costs.py) tries each price with one turn too few and with some to spare, also the lowest and the highest one. It changes prices between two actions
   and in the middle of a room and a boss, and works out all finds of thirteen trips from their dice.
 - [attributes.py](trial/attributes.py) changes the numbers for attributes between two actions and works out what each of them must give then: for health and rest, stamina and mana,
-  trips, mining and the workshop, in every kind of fight, in a raid and against world bosses.
-- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value of the numbers that they concern: a road has exactly the ambushes of its dice, its chance, the levels and the points stay within their limits, and the price of gathering during an event and the points of a fight follow their rules. The chances of exploring and the number of gathering actions are tested and not proved. Tests also compare the exact chances, levels and points. The parts of a number for the [raid sets](shared/sets/CONTRACT.md), the draw for a second hit and what a [glancing blow](shared/stats/CONTRACT.md) leaves have proofs too. The other rules for attributes are tested.
+  trips, mining and the workshop, in every kind of fight, in a raid and against world bosses. One of its trials wears two and three pieces of each
+  [jewellery set](#jewellery-sets), a broken one and pieces of three sets, and finds what they give in two fights, in the Arena, at a rock, at the forge and in the workshop.
+- The Rattle rules have [proofs](shared/numbers/CONTRACT.md) for every value of the numbers that they concern: a road has exactly the ambushes of its dice, its chance, the levels and the points stay within their limits, and the price of gathering during an event and the points of a fight follow their rules. The chances of exploring and the number of gathering actions are tested and not proved. Tests also compare the exact chances, levels and points. The parts of a number for the [raid sets](shared/sets/CONTRACT.md), the draw for a second hit and what a [glancing blow](shared/stats/CONTRACT.md) leaves have proofs too. The other rules for attributes and those of the jewellery sets are tested.
 
 ## What this does not do
 

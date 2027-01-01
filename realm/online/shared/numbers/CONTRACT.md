@@ -26,6 +26,8 @@ such address. So [the application](../../app/src/entry.rt) asks for it after its
   those of [Gear that asks for an attribute](../../NUMBERS.md#gear-that-asks-for-an-attribute).
 - `Numbers::percents` are the five percentages of the raid sets. [`onlinesets`](../sets/CONTRACT.md) says what they do.
 - `Numbers::rules` are the 14 numbers for [attributes](../../NUMBERS.md#what-attributes-give). [`onlinestats`](../stats/CONTRACT.md) says what they do.
+- `Numbers::jewellery` is what so many worn pieces of a [jewellery set](../../NUMBERS.md#jewellery-sets) add.
+  [`onlinegear`](../gear/CONTRACT.md) knows which pieces belong to it and to which stats it adds.
 - `Numbers::finds` are the four chances for a turn of [exploring](../../NUMBERS.md#what-exploring-finds), with the factors of
   the zone, the prospector, the Champion and the Perception of the hero. Each is a product of doubles from left to right.
 - `Numbers::cost` is the price of an [action](../../NUMBERS.md#what-actions-cost).

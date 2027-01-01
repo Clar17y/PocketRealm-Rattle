@@ -76,7 +76,8 @@ impl Goods {
             replacement = Some(stats);
         } else {
             let attributes = growth::progression(tx, p)?.ok_or(Fault::BadRow)?.attributes;
-            let luck = gear::stats(tx, p)?.luck + f64::from(attributes.luck);
+            let numbers = onlinenumbers::read(tx)?;
+            let luck = gear::stats(tx, p, &numbers)?.luck + f64::from(attributes.luck);
             let bonus = growth::buff(tx, p, "forge_luck")?.map_or(0.0, |b| b.bonus);
             let protection = growth::buff(tx, p, "forge_protection")?.is_some();
             let draw = tx.rng.unit();

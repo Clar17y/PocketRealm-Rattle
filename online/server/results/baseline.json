@@ -175,6 +175,10 @@
       "sha256": "3b0182ea3e28399fa2948caa971345db4c117b6c8a8c32239adddb4aa05ec382",
       "steps": 47
     },
+    "later-jewellery": {
+      "sha256": "c7f32ee4a1f899287c58fbf5483c0173219ef7012edec49cf8c567998ae1fd5f",
+      "steps": 68
+    },
     "later-raid-sets": {
       "sha256": "c988117db20220947fb7548e89f4fbfe303e21dc63bb959871d50a1da87160d1",
       "steps": 53
@@ -199,6 +203,7 @@
     "attributes.py": {
       "blind_estimate": "finds",
       "blind_finds": "finds",
+      "broken_jewels": "jewellery",
       "calm_boss": "bosses",
       "dry_signup": "raids",
       "fixed_health": "health",
@@ -209,13 +214,20 @@
       "hidden_points": "names",
       "old_helpers": "raids",
       "old_rest": "health",
+      "one_set": "jewellery",
       "one_sided": "blows",
       "open_attributes": "names",
       "plain_boss": "bosses",
       "plain_duel": "blows",
+      "plain_forge": "jewellery",
+      "plain_health": "jewellery",
+      "plain_opponent": "jewellery",
       "plain_raid": "raids",
+      "plain_rock": "jewellery",
       "plain_room": "blows",
       "plain_training": "blows",
+      "plain_workshop": "jewellery",
+      "small_sets": "jewellery",
       "sure_boss": "bosses",
       "sure_raid": "raids",
       "sure_room": "glancing"
@@ -665,6 +677,7 @@
       "twice_counted": "shop",
       "twice_rolled": "caches",
       "unknown_gear": "known",
+      "unknown_jewels": "known",
       "unlisted": "shop",
       "untold_spare": "caches"
     },
@@ -1612,7 +1625,7 @@
       "steps": 301
     }
   },
-  "template": "805c9cb113871028e58b1031f1029f2290c270f123af92c68be416659056deb6",
+  "template": "16f351d9100655b442162d479cf0bee82bc1ffa5c849fd200c9a9a7e57ae9d10",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000

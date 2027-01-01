@@ -26,7 +26,7 @@ fn gems(tx: &mut Tx<'_>, player: &str, node: &Node, level: i32, premium: bool, a
     let Some(r) = rows.get(0) else { return Ok(None) };
     let id = string(r, 0)?;
     let own = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes.luck;
-    let luck = numbers.rules().profession(onlinegear::stats(tx, player)?.luck, own);
+    let luck = numbers.rules().profession(onlinegear::stats(tx, player, numbers)?.luck, own);
     let p = rolls::gem(level.max(0) as u32, node.level.max(0) as u32, luck as u32, u32::from(premium));
     let chance = f64::from_bits(p.to_bits());
     let n = (0..actions).filter(|_| tx.rng.unit() < chance).count();

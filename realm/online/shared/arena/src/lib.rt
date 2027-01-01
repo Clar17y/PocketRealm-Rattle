@@ -3,17 +3,19 @@
 //! Arena fights with full resources on both sides.
 use json::Json;
 use onlinefighters as fighters;
+use onlinenumbers::Numbers;
 use onlineworks::{Fault, Tx, Work};
 
 mod journal;
 use journal::line;
 
 /// A missing allocation is empty. Never create one or consult the player's current pools.
-pub fn ghost_fighter(tx: &mut Tx<'_>, player: &str, rules: &onlinegrowth::Rules) -> Work<pvp::Fighter> {
+pub fn ghost_fighter(tx: &mut Tx<'_>, player: &str, numbers: &Numbers) -> Work<pvp::Fighter> {
+    let rules = numbers.rules();
     let progression = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?;
-    let gear = onlinegear::stats(tx, player)?;
+    let gear = onlinegear::stats(tx, player, numbers)?;
     let hand = fighters::main_hand(tx, player)?;
-    let (mask, worn) = fighters::equipped(hand.as_deref(), &gear, &progression, rules);
+    let (mask, worn) = fighters::equipped(hand.as_deref(), &gear, &progression, &rules);
     let template = fighters::active_template(tx, player)?;
     let allocations = tx.ask("SELECT allocations::text FROM skill_point_allocations WHERE player_id=$1", &[&player])?;
     let raw = allocations.get(0).map(|row| rowbase::text(row, 0)).transpose()?.flatten();

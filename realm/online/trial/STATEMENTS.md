@@ -9,8 +9,8 @@ measures again and changes both. Each case restores its own public rows for play
 The clock is fixed. The measured HTTP requests reuse their recorded IDs. The defeat uses
 one HP in the recorded danger zone. The rounds add seeded bots in ID order.
 The boss survives the first round. Chat measures a send through receipt of the live message.
-The database also has the [shared numbers](../numbers.sql). Two statements read them, for a fight, a room, a trip, gathering, a journey,
-putting gear on, a place at a boss and a round of a raid.
+The database also has the [shared numbers](../numbers.sql). Two statements read them, for the start of the website, a fight, a room, a trip,
+gathering, crafting, a journey, putting gear on, a contribution to a guild, a place at a boss, and a round of a boss or a raid.
 It has the tables of the [scenes on the road](../road_scenes.sql), too, without a scene in them. Because of them one more statement
 reads the player's own effects in the zone, for the start of the website, a fight, a room, a trip, gathering and a journey.
 And it has the two tables for the [reactions and targets of templates](../ANNOUNCED.md). The server looks for them with one statement
@@ -33,25 +33,25 @@ to find the viewer's place and reads the viewer's crown counts separately.
 
 | Request | Statements | Waits | After lock | Rows read |
 |---|---:|---:|---:|---:|
-| bootstrap | 33 | 32 | 0 | 620 |
-| explore | 70 | 4 | 68 | 246 |
-| won fight | 56 | 39 | 54 | 94 |
-| lost fight | 64 | 47 | 62 | 98 |
-| room | 52 | 37 | 50 | 90 |
-| clear site | 65 | 50 | 63 | 107 |
-| gather | 57 | 43 | 55 | 205 |
-| craft | 57 | 41 | 55 | 61 |
+| bootstrap | 35 | 34 | 0 | 670 |
+| explore | 70 | 4 | 68 | 268 |
+| won fight | 56 | 39 | 54 | 116 |
+| lost fight | 64 | 47 | 62 | 120 |
+| room | 52 | 37 | 50 | 112 |
+| clear site | 65 | 50 | 63 | 129 |
+| gather | 58 | 44 | 56 | 228 |
+| craft | 59 | 43 | 57 | 111 |
 | repair | 12 | 8 | 10 | 7 |
-| equip | 17 | 14 | 15 | 59 |
+| equip | 16 | 13 | 14 | 80 |
 | buy | 11 | 10 | 9 | 9 |
 | quest board | 4 | 3 | 0 | 5 |
-| travel | 78 | 44 | 76 | 235 |
+| travel | 78 | 44 | 76 | 257 |
 | guild | 5 | 4 | 0 | 3 |
-| contribute | 14 | 10 | 12 | 24 |
-| boss signup | 22 | 20 | 20 | 41 |
-| boss 5 | 52 | 49 | 46 | 47 |
-| boss 40 | 262 | 259 | 256 | 381 |
-| expedition 5 | 97 | 96 | 94 | 156 |
+| contribute | 16 | 11 | 14 | 74 |
+| boss signup | 22 | 20 | 20 | 63 |
+| boss 5 | 54 | 51 | 48 | 97 |
+| boss 40 | 264 | 261 | 258 | 431 |
+| expedition 5 | 97 | 96 | 94 | 178 |
 | chat | 7 | 6 | 4 | 4 |
 | leaderboard | 6 | 5 | 0 | 5 |
 | bet | 15 | 13 | 13 | 10 |
@@ -76,7 +76,7 @@ Larger inventories or a missing ranking board can change the cost.
 | merge 1 | 43 | 43 | 36 | 11 |
 | merge 2 | 64 | 64 | 55 | 15 |
 | merge 3 | 85 | 85 | 74 | 19 |
-| boss 64 | 406 | 403 | 400 | 681 |
-| boss 40 renewed | 386 | 342 | 380 | 569 |
-| boss 64 renewed | 602 | 534 | 596 | 965 |
-| expedition 64 | 1430 | 1429 | 1427 | 1734 |
+| boss 64 | 408 | 405 | 402 | 731 |
+| boss 40 renewed | 386 | 342 | 380 | 591 |
+| boss 64 renewed | 602 | 534 | 596 | 987 |
+| expedition 64 | 1430 | 1429 | 1427 | 1756 |
