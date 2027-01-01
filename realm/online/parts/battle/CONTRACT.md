@@ -107,6 +107,27 @@ The original gives up with 409 `TURN_STATE_CHANGED` when somebody else changes t
 attempts to settle the last round. Here the bank is held, so the other one waits and the room is settled
 (recording `rooms`, `concurrent-round-3` and `concurrent-check`).
 
+## Moves by hand
+
+With both tables of the [announced attacks](../../ANNOUNCED.md#the-two-tables-are-the-switch) a room follows a later version of the
+original. In each round the player can pick a move or a target, or leave it to the template. Its page [Rounds by Hand][rounds] is the contract
+for every server: what makes a fight one by hand, what that costs, requests, answers and refusals. What it changes here:
+
+- A new room stores a `course`: whether the player has decided anything, the steps and reactions of the template in the last round, and
+  what was announced for the first one. Its stored rounds are those of automatic play. It goes by the rules of automatic play too,
+  so fallen enemies stay down after a defeat and the enemies win after 100 rounds.
+- A room without a `course` goes on as above to its end, whatever tables come. Nobody can pick a move there.
+- Automatic play no longer discards an open fight of ours. It plays the rest and answers with all rounds. First it asks, like `start-room`,
+  whether the player has left the site or cleared this room elsewhere. Then it drops the fight and begins the next room.
+- A manual start stores all potions of the bag, and not only those that the plan drinks.
+- The reply names the next move of the template by the same code that then plays it. An action of the player becomes a plan of one step for
+  that round.
+
+`trial/by_hand.py` tries each of these, and the later original has recorded
+[three camps](../../../../online/reference/later/README.md#what-the-announced-attacks-show) with moves by hand.
+
+[rounds]: https://github.com/Clar17y/PocketRealm/blob/16803c940ce66e98469706b6fc670f4d9bcc2714/docs/reference/rounds-by-hand.md
+
 ## Plans and practice
 
 The first template is active. After field validation, check the creation limit or edit

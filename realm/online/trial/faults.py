@@ -241,6 +241,22 @@ CASES = {
         "deaf_hand": ("rooms", r"AssertionError\(\('the strongest, the chosen one, the weakest', \['0', '0', '1'\]\)\)"),
         "old_hunt": ("single", r"AssertionError\('an enemy that announces nothing'\)"),
     },
+    "by_hand.py": {
+        "free_hand": ("decisions", r"AssertionError\(\('the move of the template', False\)\)"),
+        "free_target": ("decisions", r"AssertionError\(\('a target', False\)\)"),
+        "free_switch": ("decisions", r"AssertionError\(\('another template', False\)\)"),
+        "early_switch": ("decisions", r"AssertionError\(\('another template in time', True\)\)"),
+        "tired_promise": ("promises", r"AssertionError\(\('the next move', \{'actionId': 'heavy_attack', .*\}, \{'actionId': 'defend', .*\}\)\)"),
+        "deaf_promise": ("promises", r"AssertionError\(\('the next move', \{.*'intendedActionId': 'heavy_attack'\}, \{'actionId': 'counter', .*\}\)\)"),
+        "bare_hand": ("bottles", r"AssertionError\('no potion for the hand'\)"),
+        "full_bag": ("bottles", r"AssertionError\(\('potions left', \{'hp': 3\}\)\)"),
+        "fresh_start": ("remainder", r"AssertionError\('the fight began again'\)"),
+        "short_story": ("remainder", r"AssertionError\(\('all rounds', \[3\b.*\]\)\)"),
+        "risen": ("fallen", r"AssertionError\(\('the monsters after a defeat', \[\['alive'\], \['alive'\]\]\)\)"),
+        "late_hand": ("refused", r"AssertionError\(\('picked', 'normal_attack', 200, .*\)\)"),
+        "any_move": ("refused", r"AssertionError\(\('picked', 'power_strike', 200, .*\)\)"),
+        "blind_auto": ("elsewhere", r"AssertionError\(\('a room that has ended elsewhere', 409\)\)"),
+    },
     "beside.py": {
         "unchecked_seat": ("unanswered", r"AssertionError\(\('unchecked seat', 200, 800\)\)"),
         "wait_expiry": ("expiry", r"AssertionError\('kill waits behind expiry'\)"),
@@ -417,6 +433,7 @@ def change(path, text):
     if path == "parts/battle/src/clear.rt":
         now = f"{READ}.cost(onlinenumbers::Cost::Fight)"
         text = either(text, "late_price", 'uint(base, "turnCost")?', now)
+        text = either(text, "risen", "f.by_hand && !won", "!won")
         return replace(text, "else { 50 }", f'else if {switch("older_price")} {{ {now} }} else {{ 50 }}')
     if path == "parts/rounds/src/boss.rt":
         return either(text, "old_note", "cost as i32", "200")
@@ -514,7 +531,13 @@ def change(path, text):
                       'store.ask(&[b"GET", key.as_bytes()], onlinelink::PATIENCE)')
     if path == "parts/battle/src/rounds.rt":
         text = either(text, "deaf_hand", 'target.is_some() && session::number(m, "slot").ok() == target', "false")
+        text = either(text, "tired_promise", "siteplay::made(f, intended)", "intended")
+        text = either(text, "deaf_promise", "template.wits().unwrap_or_else(onlineplans::simple)", "onlineplans::simple()")
+        text = either(text, "full_bag", "held.saturating_sub(*drunk)", "*held")
         return either(text, "own_target", 'text(target, "mobId")?', 'text(m, "mobId")?')
+    if path == "parts/battle/src/session.rt":
+        text = either(text, "free_switch", "course.template != content", "false")
+        return either(text, "early_switch", "self.fight.rounds > 0", "true")
     if path == "parts/battle/src/load.rt":
         return replace(text, "&plan, wits.as_ref(),", f'&plan, wits.as_ref().filter(|_| !({switch("old_hunt")})),')
     if path == "parts/battle/src/templates.rt":
@@ -540,6 +563,14 @@ def change(path, text):
         text = either(text, "blind_delete", "onlinelink::delete_if(store, &key, &value)",
                       '{ let _ = store.ask(&[b"DEL", key.as_bytes()], onlinelink::PATIENCE); }')
         text = either(text, "blind_round", "self.elsewhere.get().is_err()", "false")
+        text = either(text, "free_hand", "action.is_some()", "false")
+        text = either(text, "free_target", "target.is_some()", "false")
+        text = either(text, "late_hand", "room.course.is_none()", "false")
+        text = either(text, "any_move", "fresh.actions.get(name).is_none()", "false")
+        text = either(text, "fresh_start", "manual || fighters::has_parts(tx)?", "manual")
+        text = replace(text, "if goes_on && displaced(", f'if goes_on && (manual || !({switch("blind_auto")})) && displaced(')
+        text = either(text, "bare_hand", "manual && picks_moves", "false")
+        text = replace(text, "rounds = room.logs.clone();", f'if !({switch("short_story")}) {{ rounds = room.logs.clone(); }}')
         text = replace(text, "let fresh = fighters::fresh(", f'if {switch("late_rules")} {{ for foe in &mut room.fight.foes {{ foe.start = Some(0); }} }}\n'
                        "        let fresh = fighters::fresh(")
         return replace(text, "self.occupied() { return Ok(refusal); }",

@@ -148,8 +148,8 @@
   "fields": 1655,
   "later": {
     "later-announced": {
-      "sha256": "cd4a2e0d0186238d0c3969182f1ce73f23be76758ae0ce5a361410f6b3c7f63e",
-      "steps": 133
+      "sha256": "db38a265cd7bb7a0ee3d66a9b589f21d23e0f1bc3930e0b085c98b58093bf489",
+      "steps": 144
     },
     "later-companions": {
       "sha256": "eeabec2df089c4c71d5a5ccaa326d075a14308f2e5658ed5dfc5a6709e270c88",
@@ -204,6 +204,22 @@
       "unlock_other": "stray_site",
       "wait_expiry": "expiry",
       "whole_fight": "long_fight"
+    },
+    "by_hand.py": {
+      "any_move": "refused",
+      "bare_hand": "bottles",
+      "blind_auto": "elsewhere",
+      "deaf_promise": "promises",
+      "early_switch": "decisions",
+      "free_hand": "decisions",
+      "free_switch": "decisions",
+      "free_target": "decisions",
+      "fresh_start": "remainder",
+      "full_bag": "bottles",
+      "late_hand": "refused",
+      "risen": "fallen",
+      "short_story": "remainder",
+      "tired_promise": "promises"
     },
     "check.py": {
       "assume": "lost",
@@ -1527,7 +1543,7 @@
       "steps": 301
     }
   },
-  "template": "ec3545945e17a873af0abcbf96e6f6ece9c1cf432e67784b2b6225778c14a3f7",
+  "template": "29749a339bef628392ac453747f97b1a2925fb557c6f7e583fdb70e8e4676d04",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000

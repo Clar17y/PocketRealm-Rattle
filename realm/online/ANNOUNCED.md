@@ -29,6 +29,8 @@ for them. `GET /api/v1/templates/active` has no `reactions`, and by that the web
 A fight by hand that began before keeps the moves of its monsters to the end of the room. The next room, and every other fight,
 follows the new rules. Reactions and targets count at once.
 
+The same tables let a player pick moves and targets round by round in a camp. [Moves by hand](parts/battle/CONTRACT.md#moves-by-hand) says how.
+
 Update every server of a world before you make the tables, or soon afterwards. [An earlier server](HOSTING.md#from-a-version-without-announced-attacks)
 knows neither, so on its website monsters announce nothing and a template plays only its steps.
 
@@ -56,12 +58,13 @@ uses, and stops if the text that they replace is gone.
 ## How it is checked
 
 - The later original recorded [a game with announced attacks](../../online/reference/later/README.md#what-the-announced-attacks-show):
-  three rooms of a camp for each of four templates, fights with single monsters, trips, practice, a duel with a friend, the Arena, two
-  raids and a world boss. The Rattle server plays it again without a difference.
+  three rooms of a camp for each of four templates, some of them with moves by hand, fights with single monsters, trips, practice, a duel
+  with a friend, the Arena, three raids and a world boss. The Rattle server plays it again without a difference.
 - [The worked examples](shared/plans/examples/src/examples.json) of the contract. The later original writes them with its own code, and the
   tests of each kind of fight here play them.
 - [announced.py](trial/announced.py) plays on the Rattle server alone: the tables come while it runs, each right is missing once, templates
   are saved, changed and refused, a reaction is tried at its threshold and one below, and a monster loses a move.
+- [by_hand.py](trial/by_hand.py) tries the moves by hand: what counts as one, what it costs, and what a player can't pick.
 - All recordings and trials that are older than these rules run without the two tables. So they still check the original's rules.
 
 None of the new rules has a proof.

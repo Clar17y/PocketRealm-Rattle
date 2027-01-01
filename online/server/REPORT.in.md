@@ -255,13 +255,18 @@ template can react to that, and each of its steps can choose whom to hit. This s
 [the same rules](../../realm/online/ANNOUNCED.md) as soon as it finds the two tables in which that version keeps these parts of a
 template. The replay runs without them, so there it fights as the original does.
 
+With the same tables a player can pick moves and targets round by round in a camp. One pick of their own costs the bonus that the
+chest pays for a room won by the template alone. Automatic play then goes on with an open fight, where the original begins it anew.
+
 In [the case](../reference/later/README.md#what-the-announced-attacks-show) that the later version recorded, four heroes fight in
-camps, on trips, in practice, in duels, in two raids and against a world boss. This server repeats every roll of them.
+camps, on trips, in practice, in duels, in three raids and against a world boss. This server repeats every roll of them.
 
 [Six trials](../../realm/online/trial/announced.py) let the tables come under a running server and take one right to them away after
 another. They save, change and refuse templates, and try a reaction at its threshold and one below. A counter has to cost a monster its
 next move, and the target that somebody chose by hand goes before the one of the template.
-@@ANNOUNCED_FAULTS@@ of the runtime faults below belong to these trials. None of the new rules has a proof.
+[Seven more](../../realm/online/trial/by_hand.py) try what makes a fight one by hand and what its chest pays, the next move that the answer
+names, potions without a step for them, the rest that automatic play does, and moves that are refused. @@ANNOUNCED_FAULTS@@ of the runtime
+faults below belong to the first six trials and @@HAND_FAULTS@@ to the others. None of the new rules has a proof.
 
 ### Five repairs
 
