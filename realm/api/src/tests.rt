@@ -23,7 +23,8 @@ fn error(checked: Result<Input, Refusal>) -> Option<Refusal> {
 fn no_route_hides_another()
     panics_only_if { ⊤ }
 {
-    assert_eq!(ROUTES.len(), 278);
+    // Those of the pinned original, and the seven of the endless dungeon.
+    assert_eq!(ROUTES.len(), 278 + 7);
     for route in ROUTES {
         let path = route.path.replace(':', "");
         let (found, _) = find(route.method, &path).unwrap();
@@ -90,6 +91,29 @@ fn nine_routes_look_at_the_state_before_they_refuse_the_fields()
     let call = Call { sender: Sender::Nobody, address, query: Json::Null, body: Json::Null };
     assert!(matches!(check(route, &call), Err(it) if it.status == 401));
     assert!(request(Method::Post, "zones/travel", "{}", "{}").is_err());
+}
+
+#[test]
+fn rounds_and_bonuses_of_the_dungeon()
+    panics_only_if { ⊤ }
+{
+    let refused = |path: &str, body: &str| panics_only_if { ⊤ } {
+        error(request(Method::Post, &format!("dungeon/{path}"), "{}", body)).map(|it| it.message)
+    };
+    let round = request(Method::Post, "dungeon/round", "{}", "{}");
+    assert!(matches!(round, Ok(Input::DungeonRound { action: None, target_mob_slot: None })));
+    let round = request(Method::Post, "dungeon/round", "{}", r#"{"action":"counter","targetMobSlot":0}"#);
+    assert!(matches!(round, Ok(Input::DungeonRound { action: Some(id), target_mob_slot: Some(slot) }) if id == "counter" && slot == 0.0));
+    assert_eq!(
+        refused("round", r#"{"action":"","targetMobSlot":-1}"#).unwrap(),
+        "action: String must contain at least 1 character(s); targetMobSlot: Number must be greater than or equal to 0"
+    );
+    let bonus = request(Method::Post, "dungeon/bonus", "{}", r#"{"bonusId":"mending"}"#);
+    assert!(matches!(bonus, Ok(Input::DungeonBonus { bonus_id }) if bonus_id == "mending"));
+    for body in ["{}", r#"{"bonusId":7}"#, r#"{"bonusId":"toString"}"#] {
+        assert_eq!(refused("bonus", body).unwrap(), "bonusId: Unknown bonus");
+    }
+    assert_eq!(refused("bonus", "[]").unwrap(), ": Expected object, received array");
 }
 
 // zod asks a rule about several fields only if each of them has the right type.

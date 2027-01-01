@@ -24,7 +24,9 @@ assert.equal(heads.size, table.size);
 const known = JSON.parse(readFileSync(join(folder, 'routes.json')));
 const names = {authenticate: 'SignedIn', requireActiveSeason: 'Season', requireAdmin: 'Admin'};
 const inventory = [...known.included, ...Object.keys(known.excluded)].sort();
-assert.deepEqual([...table.keys()].sort(), inventory);
+// The endless dungeon belongs to a later original.
+const later = ['GET /api/v1/dungeon', ...['bonus', 'enter', 'fight', 'leave', 'round', 'start'].map(name => 'POST /api/v1/dungeon/' + name)];
+assert.deepEqual([...table.keys()].sort(), [...inventory, ...later].sort());
 for (const [route, guards] of Object.entries(known.guards)) assert.deepEqual(table.get(route), guards.map(name => names[name]), route);
 
 const plan = routes();

@@ -95,6 +95,7 @@ impl Room {
             h.defence = guildworks::boosted(h.defence, defence);
             h.magic_defence = guildworks::boosted(h.magic_defence, defence);
         }
+        if let Some(run) = base.get("dungeon") { dungeon::strengthen(&mut hero, run)?; }
         let mut party = Vec::new();
         for member in list(&base, "party")? {
             party.push(dens::Slot { mob: uint(member, "mob")?, role: uint(member, "rank")?,
@@ -136,7 +137,9 @@ impl Room {
     }
 
     pub fn resume(state: &Json, seed: u32) -> Work<Self> {
-        let mut room = Self::open(state.get("base").ok_or(Fault::BadRow)?.clone(), seed, true)?;
+        let base = state.get("base").ok_or(Fault::BadRow)?;
+        // The dungeon plays every round like one of a plan, also if the player picks the move.
+        let mut room = Self::open(base.clone(), seed, base.get("dungeon").is_none())?;
         room.logs = list(state, "logs")?.to_vec();
         for id in list(state, "bottles")? {
             let Json::Text(value) = id else { return Err(Fault::BadRow); };

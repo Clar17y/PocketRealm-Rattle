@@ -139,6 +139,10 @@ psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sq
   'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
 ```
 
+The [endless dungeon](parts/battle/CONTRACT.md#the-endless-dungeon) has three tables of its own, which PocketRealm's migration
+`20270101190000_add_endless_dungeon` makes. Without that migration run [dungeon.sql](trial/dungeon.sql) once in the same way.
+If they are missing, only the requests of the dungeon fail.
+
 Then run this in the database `realm` as `realm_owner`, and once more after new migrations or after `numbers.sql`:
 
 ```sql

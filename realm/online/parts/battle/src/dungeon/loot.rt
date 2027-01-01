@@ -1,0 +1,76 @@
+#![dialect(Rust)]
+
+//! What a run finds. It stays with the run until that ends, and only then goes into the backpack.
+use super::*;
+use onlinebag::Granted;
+
+/// Items by template. Each stands there once, in the order in which the run found them.
+pub(super) type Loot = Vec<(String, i32)>;
+
+pub(super) fn add(loot: &mut Loot, more: &[(String, i32)]) {
+    for (id, quantity) in more {
+        match loot.iter_mut().find(|(own, _)| own == id) {
+            Some((_, n)) => *n = n.saturating_add(*quantity),
+            None => loot.push((id.clone(), *quantity)),
+        }
+    }
+}
+
+pub(super) fn read(list: &[Json]) -> Work<Loot> {
+    list.iter().map(|item| Ok((text(item, "itemTemplateId")?.to_string(), uint(item, "quantity")?.min(i32::MAX as u32) as i32))).collect()
+}
+
+pub(super) fn write(loot: &[(String, i32)]) -> Vec<Json> {
+    loot.iter().map(|(id, n)| object! { "itemTemplateId": id.as_str(), "quantity": f64::from(*n) }).collect()
+}
+
+/// What is left of the loot after a defeat.
+pub(super) fn kept(run: &Run) -> Loot {
+    run.loot.iter().map(|(id, n)| (id.clone(), numbers::kept((*n).max(0) as u32, &run.bonuses) as i32)).filter(|(_, n)| *n > 0).collect()
+}
+
+/// Rolls what a cleared floor gives. The finds come from the chests of the monsters in those zones that suit the player's level.
+pub(super) fn finds(tx: &mut Tx<'_>, run: &Run, ranks: &[u32], by_hand: bool, season: Option<&str>) -> Work<Loot> {
+    let count = numbers::finds(ranks, &run.bonuses, by_hand, tx.rng.unit());
+    let mut sources = Vec::new();
+    for row in &tx.ask("SELECT f.mob_family_id,f.zone_id FROM zone_mob_families f JOIN zones z ON z.id=f.zone_id
+        WHERE z.season_id IS NOT DISTINCT FROM $1::text AND z.difficulty=$2::integer",
+        &[&season, &(numbers::difficulty(run.level) as i32)])? {
+        sources.push((rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, rowbase::text(row, 1)?.ok_or(Fault::BadRow)?));
+    }
+    let mut loot = Vec::new();
+    for _ in 0..count {
+        let Some((family, zone)) = sources.get((tx.rng.unit() * sources.len() as f64) as usize) else { break };
+        if let Some(found) = onlineground::find(tx, family, zone, numbers::rarity(run.floor), season)? { add(&mut loot, &[found]); }
+    }
+    Ok(loot)
+}
+
+/// Loot with the names and the kinds of its items. An item that the world no longer has is left out.
+pub(super) fn describe(tx: &mut Tx<'_>, loot: &[(String, i32)]) -> Work<Vec<Json>> {
+    if loot.is_empty() { return Ok(Vec::new()); }
+    let ids: Vec<String> = loot.iter().map(|(id, _)| id.clone()).collect();
+    let mut templates = std::collections::HashMap::new();
+    for row in &tx.ask("SELECT id,name,item_type FROM item_templates WHERE id=ANY($1::text[])", &[&ids])? {
+        let column = |index| -> Work<String> { rowbase::text(row, index)?.ok_or(Fault::BadRow) };
+        templates.insert(column(0)?, (column(1)?, column(2)?));
+    }
+    Ok(loot.iter().filter_map(|(id, n)| templates.get(id).map(|(name, kind)| object! { "itemTemplateId": id.as_str(),
+        "name": name.as_str(), "itemType": kind.as_str(), "quantity": f64::from(*n) })).collect())
+}
+
+/// Puts the loot into the backpack and says what the player takes home. What has no room there waits like any other loot.
+pub(super) fn pay(tx: &mut Tx<'_>, player: &str, loot: &[(String, i32)], slots: u32) -> Work<(Json, Granted)> {
+    let (granted, overflow) = onlineground::give(tx, player, loot, slots)?;
+    let pending = if overflow.is_empty() { None } else { Some(onlinebag::store_pending(tx, player, &overflow)?) };
+    Ok((object! { "loot": describe(tx, loot)?, "pendingLootSessionId": pending }, granted))
+}
+
+#[cfg(test)]
+#[test]
+fn loot_keeps_one_entry_for_each_item() {
+    let mut loot = vec![("hide".to_string(), 2)];
+    add(&mut loot, &[("tooth".into(), 1), ("hide".into(), 3), ("tooth".into(), 4)]);
+    assert_eq!(loot, [("hide".to_string(), 5), ("tooth".to_string(), 5)]);
+    assert_eq!(read(&write(&loot)).unwrap(), loot);
+}

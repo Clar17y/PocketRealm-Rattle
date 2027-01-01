@@ -1,0 +1,54 @@
+{
+  "strengthPercentByFloor": [[1, 80], [2, 88], [3, 97], [4, 107], [5, 117], [10, 179], [11, 193], [16, 275], [20, 352], [30, 592], [50, 1272], [100, 4139]],
+  "mobLevelByPlayerLevel": [[1, 1], [12, 12], [30, 30], [31, 30], [32, 31], [45, 37], [100, 65]],
+  "scaledMobs": [
+    { "mob": { "level": 3, "hp": 20, "accuracy": 9, "defence": 4, "magicDefence": 3, "evasion": 2, "damageMin": 2, "damageMax": 5, "xpReward": 12 }, "familyRole": "trash", "playerLevel": 3, "floor": 1, "scaled": { "hp": 16, "accuracy": 9, "defence": 4, "magicDefence": 3, "evasion": 2, "damageMin": 1, "damageMax": 4, "xpReward": 7 } },
+    { "mob": { "level": 3, "hp": 20, "accuracy": 9, "defence": 4, "magicDefence": 3, "evasion": 2, "damageMin": 2, "damageMax": 5, "xpReward": 12 }, "familyRole": "trash", "playerLevel": 20, "floor": 7, "scaled": { "hp": 94, "accuracy": 16, "defence": 11, "magicDefence": 8, "evasion": 3, "damageMin": 7, "damageMax": 19, "xpReward": 29 } },
+    { "mob": { "level": 3, "hp": 20, "accuracy": 9, "defence": 4, "magicDefence": 3, "evasion": 2, "damageMin": 2, "damageMax": 5, "xpReward": 12 }, "familyRole": "trash", "playerLevel": 1, "floor": 1, "scaled": { "hp": 11, "accuracy": 8, "defence": 3, "magicDefence": 2, "evasion": 1, "damageMin": 1, "damageMax": 3, "xpReward": 4 } },
+    { "mob": { "level": 28, "hp": 96, "accuracy": 22, "defence": 24, "magicDefence": 18, "evasion": 11, "damageMin": 12, "damageMax": 19, "xpReward": 70 }, "familyRole": "elite", "playerLevel": 28, "floor": 5, "scaled": { "hp": 70, "accuracy": 22, "defence": 17, "magicDefence": 12, "evasion": 11, "damageMin": 10, "damageMax": 17, "xpReward": 26 } },
+    { "mob": { "level": 28, "hp": 96, "accuracy": 22, "defence": 24, "magicDefence": 18, "evasion": 11, "damageMin": 12, "damageMax": 19, "xpReward": 70 }, "familyRole": "mini_boss", "playerLevel": 45, "floor": 20, "scaled": { "hp": 216, "accuracy": 26, "defence": 18, "magicDefence": 14, "evasion": 13, "damageMin": 36, "damageMax": 58, "xpReward": 27 } },
+    { "mob": { "level": 28, "hp": 96, "accuracy": 22, "defence": 24, "magicDefence": 18, "evasion": 11, "damageMin": 12, "damageMax": 19, "xpReward": 70 }, "familyRole": "elite", "playerLevel": 1, "floor": 1, "scaled": { "hp": 7, "accuracy": 8, "defence": 3, "magicDefence": 2, "evasion": 4, "damageMin": 1, "damageMax": 2, "xpReward": 3 } },
+    { "mob": { "level": 1, "hp": 1, "accuracy": 1, "defence": 0, "magicDefence": 0, "evasion": 0, "damageMin": 1, "damageMax": 1, "xpReward": 1 }, "familyRole": "trash", "playerLevel": 1, "floor": 1, "scaled": { "hp": 1, "accuracy": 1, "defence": 0, "magicDefence": 0, "evasion": 0, "damageMin": 1, "damageMax": 1, "xpReward": 1 } },
+    { "mob": { "level": 1, "hp": 1, "accuracy": 1, "defence": 0, "magicDefence": 0, "evasion": 0, "damageMin": 1, "damageMax": 1, "xpReward": 1 }, "familyRole": "trash", "playerLevel": 30, "floor": 12, "scaled": { "hp": 13, "accuracy": 2, "defence": 0, "magicDefence": 0, "evasion": 0, "damageMin": 9, "damageMax": 9, "xpReward": 5 } }
+  ],
+  "fighter": { "maxHp": 157, "staminaRegenPerRound": 2.6, "manaRegenPerRound": 1.5, "damageMin": 17, "damageMax": 26, "defence": 41, "magicDefence": 13, "dodge": 9, "critChance": 0.05, "critDamage": 0 },
+  "fightersWithBonuses": [
+    { "bonuses": [], "playerLevel": 20, "floor": 1, "after": { "maxHp": 157, "staminaRegenPerRound": 2.6, "manaRegenPerRound": 1.5, "damageMin": 17, "damageMax": 26, "defence": 41, "magicDefence": 13, "dodge": 9, "critChance": 0.05, "critDamage": 0 } },
+    { "bonuses": ["keen_edge"], "playerLevel": 20, "floor": 3, "after": { "maxHp": 157, "staminaRegenPerRound": 2.6, "manaRegenPerRound": 1.5, "damageMin": 19, "damageMax": 29, "defence": 41, "magicDefence": 13, "dodge": 9, "critChance": 0.05, "critDamage": 0 } },
+    { "bonuses": ["giant_slayer"], "playerLevel": 20, "floor": 4, "after": { "maxHp": 157, "staminaRegenPerRound": 2.6, "manaRegenPerRound": 1.5, "damageMin": 17, "damageMax": 26, "defence": 41, "magicDefence": 13, "dodge": 9, "critChance": 0.05, "critDamage": 0 } },
+    { "bonuses": ["giant_slayer", "keen_edge"], "playerLevel": 20, "floor": 5, "after": { "maxHp": 157, "staminaRegenPerRound": 2.6, "manaRegenPerRound": 1.5, "damageMin": 25, "damageMax": 38, "defence": 41, "magicDefence": 13, "dodge": 9, "critChance": 0.05, "critDamage": 0 } },
+    { "bonuses": ["hawk_eye", "battle_rhythm", "battle_rhythm"], "playerLevel": 20, "floor": 10, "after": { "maxHp": 157, "staminaRegenPerRound": 4.68, "manaRegenPerRound": 2.7, "damageMin": 17, "damageMax": 26, "defence": 41, "magicDefence": 13, "dodge": 9, "critChance": 0.15, "critDamage": 0.2 } },
+    { "bonuses": ["stone_skin", "stout_heart", "stout_heart", "light_step"], "playerLevel": 20, "floor": 2, "after": { "maxHp": 182, "staminaRegenPerRound": 2.6, "manaRegenPerRound": 1.5, "damageMin": 17, "damageMax": 26, "defence": 49, "magicDefence": 16, "dodge": 12, "critChance": 0.05, "critDamage": 0 } },
+    { "bonuses": ["light_step", "light_step", "light_step"], "playerLevel": 45, "floor": 2, "after": { "maxHp": 157, "staminaRegenPerRound": 2.6, "manaRegenPerRound": 1.5, "damageMin": 17, "damageMax": 26, "defence": 41, "magicDefence": 13, "dodge": 24, "critChance": 0.05, "critDamage": 0 } },
+    { "bonuses": ["mending", "second_wind", "deep_breath", "treasure_sense", "safe_bag"], "playerLevel": 20, "floor": 10, "after": { "maxHp": 157, "staminaRegenPerRound": 2.6, "manaRegenPerRound": 1.5, "damageMin": 17, "damageMax": 26, "defence": 41, "magicDefence": 13, "dodge": 9, "critChance": 0.05, "critDamage": 0 } }
+  ],
+  "maximums": { "maxHp": 157, "maxStamina": 124, "maxMana": 65 },
+  "rests": [
+    { "vitals": { "hp": 40, "stamina": 3.7, "mana": 0 }, "bonuses": [], "after": { "hp": 64, "stamina": 65, "mana": 33 } },
+    { "vitals": { "hp": 150, "stamina": 100, "mana": 64 }, "bonuses": ["mending"], "after": { "hp": 157, "stamina": 124, "mana": 65 } },
+    { "vitals": { "hp": 12, "stamina": 60.2, "mana": 20.9 }, "bonuses": ["mending", "mending", "stout_heart"], "after": { "hp": 72, "stamina": 122, "mana": 53 } }
+  ],
+  "bonusesTaken": [
+    { "vitals": { "hp": 40, "stamina": 62, "mana": 33 }, "bonuses": [], "chosen": "stout_heart", "after": { "hp": 53, "stamina": 62, "mana": 33 } },
+    { "vitals": { "hp": 40, "stamina": 62, "mana": 33 }, "bonuses": ["stout_heart"], "chosen": "stout_heart", "after": { "hp": 52, "stamina": 62, "mana": 33 } },
+    { "vitals": { "hp": 40, "stamina": 62, "mana": 33 }, "bonuses": ["stout_heart"], "chosen": "second_wind", "after": { "hp": 125, "stamina": 62, "mana": 33 } },
+    { "vitals": { "hp": 140, "stamina": 62, "mana": 33 }, "bonuses": [], "chosen": "deep_breath", "after": { "hp": 157, "stamina": 124, "mana": 65 } },
+    { "vitals": { "hp": 40, "stamina": 62, "mana": 33 }, "bonuses": [], "chosen": "keen_edge", "after": { "hp": 40, "stamina": 62, "mana": 33 } }
+  ],
+  "chestRarityByFloor": [[1, "common"], [2, "common"], [3, "uncommon"], [5, "uncommon"], [6, "rare"], [10, "rare"], [11, "epic"], [15, "epic"], [16, "legendary"], [40, "legendary"]],
+  "zoneDifficultyByPlayerLevel": [[1, 1], [4, 1], [5, 2], [9, 2], [10, 3], [17, 3], [18, 4], [27, 4], [28, 5], [60, 5]],
+  "finds": [
+    { "roles": ["trash", "trash"], "bonuses": [], "byHand": true, "fewest": 0, "most": 1 },
+    { "roles": ["trash", "trash", "trash"], "bonuses": [], "byHand": false, "fewest": 1, "most": 2 },
+    { "roles": ["trash", "trash", "trash", "trash"], "bonuses": ["treasure_sense"], "byHand": false, "fewest": 3, "most": 3 },
+    { "roles": ["trash", "elite"], "bonuses": [], "byHand": true, "fewest": 1, "most": 2 },
+    { "roles": ["trash", "trash", "mini_boss"], "bonuses": ["treasure_sense", "treasure_sense"], "byHand": false, "fewest": 7, "most": 8 }
+  ],
+  "lootAfterDefeat": [
+    { "quantity": 1, "bonuses": [], "kept": 1 },
+    { "quantity": 2, "bonuses": [], "kept": 1 },
+    { "quantity": 9, "bonuses": [], "kept": 5 },
+    { "quantity": 9, "bonuses": ["safe_bag"], "kept": 6 },
+    { "quantity": 9, "bonuses": ["safe_bag", "safe_bag", "safe_bag"], "kept": 9 }
+  ]
+}

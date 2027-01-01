@@ -103,6 +103,28 @@ The original gives up with 409 `TURN_STATE_CHANGED` when somebody else changes t
 attempts to settle the last round. Here the bank is held, so the other one waits and the room is settled
 (recording `rooms`, `concurrent-round-3` and `concurrent-check`).
 
+## The endless dungeon
+
+`/api/v1/dungeon` follows the [rules of a later original](https://github.com/Clar17y/PocketRealm/blob/main/docs/reference/endless-dungeon.md).
+`dungeonExamples.json` is a copy of the examples beside that original's engine, and the tests of `numbers.rt` go through all of them.
+All servers share the tables `dungeon_floors`, `dungeon_runs` and `dungeon_records`. The original makes them. Without that original
+run [dungeon.sql](../../trial/dungeon.sql) once. Nothing checks them at the start, so only the dungeon fails without them.
+
+A floor is a room of `siteplay` that always plays like one of a plan, also if the player picks the moves. So a double knockout
+clears the floor and after 100 rounds the monsters have won. The bonuses of the run change the hero before the fight, after the
+bonuses of the guild, and the rounds know nothing about them. HP, stamina and mana of the run stay in the dungeon. Potions come
+from the backpack, which is read again at every request. `nextAction` names what the round will play, also if a potion is no use.
+
+The fight by hand is in `dungeon_runs.fight` with `"server": "rattle"`, and only this form is read here. A fight of another server is
+shown without its rounds, can't go on here (409 `DUNGEON_FIGHT_ELSEWHERE`) and can be left. Turns are paid when a fight begins.
+
+Every request that changes a run checks and raises its `step`. Of two requests of one player at the same moment the second gets
+409 `DUNGEON_CHANGED`, here already because it waits behind the first one. Two that come through different servers meet
+at the player's row.
+
+What a run leaves behind goes through the same steps as a chest. Loot without room waits in `rattle.pending_loot`, saved
+together with the end of the run. A monster that the roster doesn't know fails here, as in the rooms. The player can still leave.
+
 ## Plans and practice
 
 The first template is active. After field validation, check the creation limit or edit

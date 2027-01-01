@@ -7,8 +7,9 @@ pub fn get_logs(call: &Call) -> Checked {
     let page = super::page(&mut query);
     let page_size = super::page_size(&mut query);
     let outcome = query.at("outcome").given().map(|it| it.one_of(&["victory", "defeat", "fled"]));
-    let source = query.at("source").given()
-        .map(|it| it.one_of(&["zone_combat", "encounter_site", "encounter_site_room", "exploration_ambush", "travel_ambush"]));
+    // The floors of the dungeon belong to a later original.
+    let source = query.at("source").given().map(|it| it.one_of(&["zone_combat", "encounter_site", "encounter_site_room",
+        "dungeon_floor", "exploration_ambush", "travel_ambush"]));
     let zone_id = query.at("zoneId").given().map(|it| it.text().uuid().get());
     let mob_template_id = query.at("mobTemplateId").given().map(|it| it.text().uuid().get());
     let sort = query.at("sort").given().map(|it| it.one_of(&["recent", "xp"])).unwrap_or(String::from("recent"));

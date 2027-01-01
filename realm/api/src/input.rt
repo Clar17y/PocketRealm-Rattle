@@ -68,6 +68,8 @@ pub enum Input {
     Sites { zone_id: Option<String>, mob_family_id: Option<String>, sort: String, page: f64, page_size: f64 },
     Abandon { zone_id: Option<String> },
     SiteRound { id: String, action: Option<String>, target_mob_slot: Option<f64> },
+    DungeonRound { action: Option<String>, target_mob_slot: Option<f64> },
+    DungeonBonus { bonus_id: String },
     Fight { zone_id: String, mob_template_id: Option<String>, attack_skill: Option<String> },
     Estimate { turns: f64, zone_id: Option<String> },
     Explore {

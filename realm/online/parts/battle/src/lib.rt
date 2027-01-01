@@ -18,6 +18,7 @@ use std::cell::Cell;
 use std::time::Instant;
 
 mod clear;
+mod dungeon;
 mod history;
 mod load;
 mod rooms;
@@ -47,6 +48,8 @@ enum Action {
     Logs(history::Query),
     Detail(String, bool),
     Start(String, Option<String>, Option<String>),
+    /// With the season of the sender.
+    Dungeon(dungeon::Visit, Option<String>),
     /// Wrong fields. Only an activity elsewhere has another answer.
     Refuse(Refusal),
 }
@@ -67,7 +70,7 @@ struct Battle {
 }
 
 pub fn handles(route: &Route) -> bool {
-    ["/api/v1/combat/", "/api/v1/templates", "/api/v1/training/"].iter().any(|start| route.path.starts_with(start))
+    ["/api/v1/combat/", "/api/v1/dungeon", "/api/v1/templates", "/api/v1/training/"].iter().any(|start| route.path.starts_with(start))
 }
 
 pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
@@ -107,11 +110,15 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Get, "/api/v1/training/cooldown", Input::Empty) => Action::Cooldown,
         (Method::Post, "/api/v1/training/fight", Input::Training { mob_template_id, prefix }) =>
             Action::Train(mob_template_id.clone(), prefix.clone()),
-        _ => return Ok(None),
+        _ => match dungeon::visit(route, input) {
+            Some(visit) => Action::Dungeon(visit, claims.and_then(|c| c.season.clone())),
+            None => return Ok(None),
+        },
     };
     let Some(sender) = claims else { return Ok(None); };
     let order = match &action {
         Action::Enter(id, false) | Action::Round(id, _) => Some(rooms::Order::admit(&sender.player, id)),
+        Action::Dungeon(visit, _) if visit.goes_on() => Some(rooms::Order::admit(&sender.player, "dungeon")),
         _ => None,
     };
     Ok(Some(Box::new(Battle {
@@ -143,7 +150,7 @@ impl Act for Battle {
         match self.action {
             Action::Logs(_) | Action::Detail(..) | Action::Cooldown |
             Action::Template(Command::List | Command::Active) => Mode::Snapshot,
-            Action::Sites(_) => Mode::View,
+            Action::Sites(_) | Action::Dungeon(dungeon::Visit::Look, _) => Mode::View,
             _ => Mode::Write,
         }
     }
@@ -174,6 +181,7 @@ impl Act for Battle {
             Action::Detail(id, children) => self.detail(tx, id, *children),
             Action::Start(zone, mob, skill) =>
                 self.guarded(tx, |tx| self.start(tx, zone, mob.as_deref(), skill.as_deref(), &mut dues)),
+            Action::Dungeon(visit, season) => self.dungeon(tx, visit, season.as_deref(), &mut dues),
             Action::Refuse(refusal) => self.guarded(tx, |_| Ok(refused(refusal, &self.request))),
         }?;
         onlinesettle::settle(tx, &self.player, &dues, &mut done.live)?;

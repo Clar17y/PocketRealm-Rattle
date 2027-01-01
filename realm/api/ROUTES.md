@@ -19,6 +19,7 @@ Nine routes look at the state before they refuse the fields. The source marks th
 Refused with that refusal. A boss and its sign-up resolve due rounds first. The guild log checks membership and the
 expedition history the guild before the page. The two starts, scouting, challenging and training check first
 whether the player is inside an encounter site. Exploration start checks turns after activity, health and zone.
+The seven operations of the endless dungeon belong to a later original, so the replay leaves them out.
 
 | Route | Guards | Inputs | Variant | Field refusals | Later refusals |
 | --- | --- | --- | --- | --- | --- |
@@ -109,6 +110,13 @@ whether the player is inside an encounter site. Exploration start checks turns a
 | GET /api/v1/crafting/recipes | S | — | Empty | — | — |
 | POST /api/v1/crafting/salvage | S CRAFTING Y | body itemId | Item | 5 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, INSUFFICIENT_TURNS, INVALID_ITEM_TYPE, INVALID_RECIPE, INVALID_STACK, ITEM_EQUIPPED, ITEM_SOULBOUND, NOT_FOUND, NOT_SALVAGEABLE, NO_CRAFTING_FACILITY, NO_ZONE, SALVAGE_ITEM_UNAVAILABLE, TURN_STATE_CHANGED |
 | POST /api/v1/crafting/salvage/batch | S CRAFTING Y | body itemIds | Items | 1 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, INSUFFICIENT_TURNS, INVALID_RECIPE, NOT_FOUND, NO_CRAFTING_FACILITY, NO_SALVAGEABLE_ITEMS, NO_ZONE, SALVAGE_ITEMS_UNAVAILABLE, TURN_STATE_CHANGED |
+| GET /api/v1/dungeon | S | — | Empty | — | DUNGEON_EMPTY |
+| POST /api/v1/dungeon/bonus | S Y | body bonusId | DungeonBonus | Not compared | BONUS_NOT_OFFERED, DUNGEON_CHANGED, NO_DUNGEON_RUN |
+| POST /api/v1/dungeon/enter | S Y | — | Empty | — | DUNGEON_EMPTY, DUNGEON_RUN_EXISTS, IS_RECOVERING, OVER_ENCUMBERED |
+| POST /api/v1/dungeon/fight | S Y | — | Empty | — | DUNGEON_CHANGED, DUNGEON_FIGHT_ELSEWHERE, INSUFFICIENT_TURNS, IS_RECOVERING, NO_DUNGEON_RUN, OVER_ENCUMBERED, TURN_STATE_CHANGED |
+| POST /api/v1/dungeon/leave | S Y | — | Empty | — | DUNGEON_CHANGED, NO_DUNGEON_RUN |
+| POST /api/v1/dungeon/round | S Y | body action?, targetMobSlot? | DungeonRound | Not compared | DUNGEON_CHANGED, DUNGEON_FIGHT_ELSEWHERE, NO_DUNGEON_RUN, UNKNOWN_ACTION |
+| POST /api/v1/dungeon/start | S Y | — | Empty | — | DUNGEON_CHANGED, INSUFFICIENT_TURNS, IS_RECOVERING, NO_DUNGEON_RUN, OVER_ENCUMBERED, TURN_STATE_CHANGED |
 | POST /api/v1/equipment/equip | S | body itemId, slot | Equip | 3 | INSUFFICIENT_LEVEL, INVALID_ITEM_TYPE, INVALID_SLOT, INVALID_STACK, INVALID_TEMPLATE, IS_RECOVERING, NOT_EQUIPABLE, NOT_FOUND |
 | POST /api/v1/equipment/init | S | — | Empty | — | — |
 | POST /api/v1/equipment/unequip | S | body slot | Unequip | 3 | IS_RECOVERING |

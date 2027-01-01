@@ -24,6 +24,8 @@ impl Order {
         *count = count.saturating_add(1);
         Self { key, overlap }
     }
+
+    pub fn overlaps(&self) -> bool { self.overlap }
 }
 
 impl Drop for Order {
@@ -74,7 +76,7 @@ fn displaced(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<bool> {
     row.get_bool(0).ok().flatten().ok_or(Fault::BadRow)
 }
 
-fn plan(slots: &[fighters::Slot]) -> Work<Vec<rotations::Slot>> { slots.iter().map(fighters::slot).collect() }
+pub(super) fn plan(slots: &[fighters::Slot]) -> Work<Vec<rotations::Slot>> { slots.iter().map(fighters::slot).collect() }
 
 fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, site: &EncounterSite, zone: &str, modifiers: &onlineevents::Modifiers)
     -> Work<Vec<Json>>

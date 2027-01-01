@@ -1,0 +1,324 @@
+#![dialect(Rust)]
+
+//! The fight on a floor. It is a room that always plays like one of a plan, also if the player picks the moves. So every
+//! round has the same form, a knockout of both sides clears the floor, and after 100 rounds the monsters have won.
+use super::*;
+use onlinebag::{Field, Granted};
+use onlineturns::iso;
+
+/// Every server keeps a fight in a form of its own, so it goes on where it began. Only this form is read here.
+const SERVER: &str = "rattle";
+
+pub(super) struct Fight {
+    room: Room,
+    /// The player has picked a move or a target. Then the floor pays like a room fought by hand.
+    by_hand: bool,
+    plan: Vec<rotations::Slot>,
+    /// What the player could put into a plan.
+    actions: Json,
+}
+
+impl Fight {
+    /// The fight of a run between two requests. None if there is none, or if another server has it.
+    pub fn resume(tx: &mut Tx<'_>, player: &str, run: &Run) -> Work<Option<Self>> {
+        let Some(saved) = run.fight.as_ref().filter(|saved| text(saved, "server").is_ok_and(|server| server == SERVER)) else {
+            return Ok(None);
+        };
+        let room = Room::resume(saved.get("room").ok_or(Fault::BadRow)?, tx.rng.x)?;
+        let fresh = fighters::fresh(tx, player, room.fight.hero.stats.cap)?;
+        let mut fight = Self { room, by_hand: matches!(saved.get("byHand"), Some(Json::Flag(true))),
+            plan: rooms::plan(&fresh.template)?, actions: fresh.actions };
+        fight.pack(tx, player)?;
+        Ok(Some(fight))
+    }
+
+    fn saved(&self) -> Json { object! { "server": SERVER, "byHand": self.by_hand, "room": self.room.snapshot() } }
+
+    /// Takes along the potions that are in the backpack now. What earlier requests have drunk is gone from it.
+    fn pack(&mut self, tx: &mut Tx<'_>, player: &str) -> Work<()> {
+        let Room { base, fight, consumed, .. } = &mut self.room;
+        // They are only read for a plan that drinks. Here the player can do that without one.
+        let drink = fighters::Slot { action_id: "use_hp_potion".into(), ..Default::default() };
+        let (stock, bottles) = foes::stock(&fighters::potions(tx, player, fight.hero.stats.cap, &[drink])?)?;
+        put(base, "stock", session::potions(&stock));
+        put(base, "bottles", bottles.into_iter()
+            .map(|b| object! { "index": b.index, "id": b.id, "name": b.name, "count": b.count }).collect::<Vec<_>>());
+        fight.stock = stock;
+        fight.consumed = [0; 17];
+        consumed.clear();
+        Ok(())
+    }
+
+    /// The player's own, without the bonuses of the run.
+    pub fn maximums(&self) -> Work<Vitals> {
+        let hero = &self.room.fight.hero;
+        Ok(Vitals { hp: uint(&self.room.base, "hp")?, stamina: hero.stamina, mana: hero.mana })
+    }
+
+    fn cost(&self) -> Work<u32> { uint(&self.room.base, "turnCost") }
+
+    pub fn view(&self) -> Work<Json> {
+        let f = &self.room.fight;
+        let (taken, meant) = f.next(&siteplay::played(&self.plan, f.rounds.saturating_add(1)));
+        let id = |action| rotations::action(action).map(|a| a.id).ok_or(Fault::BadRow);
+        Ok(object! { "rounds": self.room.logs.clone(), "byHand": self.by_hand,
+            "nextAction": object! { "actionId": id(taken)?, "intendedActionId": id(meant)? }, "potions": left(f) })
+    }
+}
+
+/// The potions that are left, by what they do. Kinds without any are missing.
+fn left(f: &siteplay::Fight) -> Json {
+    let mut counts = object! {};
+    for (action, name) in [(6, "hp"), (7, "stamina"), (8, "mana"), (9, "cleanse"), (11, "buff_attack"), (10, "buff_defence")] {
+        let count = (0u32..).zip(f.stock.iter().zip(&f.consumed)).filter(|(kind, _)| tactics::draught(*kind).0 == action)
+            .fold(0u32, |all, (_, (held, used))| all.saturating_add(held.saturating_sub(*used)));
+        if count > 0 { put(&mut counts, name, count); }
+    }
+    counts
+}
+
+/// Sets up the fight on the next floor of a run.
+fn prepare(act: &Battle, tx: &mut Tx<'_>, run: &Run) -> Step<Fight> {
+    let player = act.player.as_str();
+    let hp = able(act, tx)?;
+    let floor = floors::floor(tx, &run.week, run.floor)?;
+    let party = floors::party(tx, &floor, run.level)?;
+    let cost = floors::cost(tx, &party)?;
+    let prep = fighters::prepare(tx, player, None, &hp)?;
+    let levels = prep.scaling.levels;
+    let (mask, worn) = fighters::gear(&prep);
+    let s = prep.progression.attributes;
+    let base = object! {
+        "playerId": player, "username": act.username.clone(), "mobFamilyName": floor.family_name, "room": 1u32, "turnCost": cost,
+        "marks": Json::List(Vec::new()), "party": party,
+        "attributes": vec![s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion],
+        "skills": vec![levels.melee as u32, levels.ranged as u32, levels.magic as u32, 0], "mask": mask, "worn": worn.to_vec(),
+        "attackSkill": prep.attack_skill, "boost": prep.guild.xp_boost, "stock": Json::List(Vec::new()), "bottles": Json::List(Vec::new()),
+        "guildDamage": prep.guild.combat_damage, "guildDefence": prep.guild.defense_boost, "hp": hp.max,
+        "stamina": run.now.stamina.min(prep.resources.stamina.max), "mana": run.now.mana.min(prep.resources.mana.max),
+        "dungeon": object! { "bonuses": names(&run.bonuses), "level": run.level, "floor": run.floor, "hp": run.now.hp }
+    };
+    let mut fight = Fight { room: Room::open(base, tx.rng.x, false)?, by_hand: false, plan: rooms::plan(&prep.template)?,
+        actions: Json::Null };
+    fight.pack(tx, player)?;
+    Ok(fight)
+}
+
+/// The fight that has begun on this floor.
+fn begun(act: &Battle, tx: &mut Tx<'_>, run: &Run) -> Step<Fight> {
+    match Fight::resume(tx, &act.player, run)? {
+        Some(fight) => Ok(fight),
+        None => refuse(409, "DUNGEON_FIGHT_ELSEWHERE", "You are fighting on another website. Finish the fight there."),
+    }
+}
+
+fn pay(act: &Battle, tx: &mut Tx<'_>, cost: u32) -> Step<Json> {
+    let step = onlineturns::checked_change(tx, &act.player, cost, false)??;
+    Ok(object! { "previousTurns": step.previous, "spent": cost, "currentTurns": step.balance, "lastRegenAt": iso(tx.now),
+        "timeToCapMs": step.wait })
+}
+
+/// Begins the fight for a player who wants to choose the moves. It costs its turns now, so nobody can leave a fight that
+/// looks bad and begin it again for nothing.
+pub(super) fn start(act: &Battle, tx: &mut Tx<'_>) -> Step<Json> {
+    let mut run = run::require(act, tx, &["ready"])?;
+    let fight = prepare(act, tx, &run)?;
+    let turns = pay(act, tx, fight.cost()?)?;
+    run.state = "fighting".into();
+    run.fight = Some(fight.saved());
+    run::save(tx, &act.player, &run)?;
+    Ok(object! { "run": run::view(tx, &act.player, &run, Some(&fight))?, "turns": turns })
+}
+
+/// Plays one round, with the next move of the plan or with one of the player's own. That takes the place of a step of
+/// the plan, which goes on after it.
+pub(super) fn round(act: &Battle, tx: &mut Tx<'_>, action: Option<&str>, target: Option<f64>, season: Option<&str>,
+    dues: &mut Dues) -> Step<Json>
+{
+    let run = run::require(act, tx, &["fighting"])?;
+    let mut fight = begun(act, tx, &run)?;
+    let own = match action {
+        Some(id) if fight.actions.get(id).is_none() => return refuse(400, "UNKNOWN_ACTION", "You do not know this move"),
+        Some(id) => Some(vec![rotations::plain(rotations::lookup(id))]),
+        None => None,
+    };
+    fight.by_hand |= action.is_some() || target.is_some();
+    let round = fight.room.play(tx, own.as_deref().unwrap_or(&fight.plan), target)?;
+    settle(act, tx, run, fight, vec![round], None, season, dues)
+}
+
+/// Lets the plan play the next floor, or what is left of a fight that has begun.
+pub(super) fn finish(act: &Battle, tx: &mut Tx<'_>, season: Option<&str>, dues: &mut Dues) -> Step<Json> {
+    let run = run::require(act, tx, &["ready", "fighting"])?;
+    let (mut fight, turns) = if run.state == "fighting" { (begun(act, tx, &run)?, None) } else {
+        let fight = prepare(act, tx, &run)?;
+        let turns = pay(act, tx, fight.cost()?)?;
+        (fight, Some(turns))
+    };
+    let mut rounds = Vec::new();
+    while fight.room.fight.outcome == 0 { rounds.push(fight.room.play(tx, &fight.plan, None)?); }
+    rounds::finish_effects(&mut rounds)?;
+    settle(act, tx, run, fight, rounds, turns, season, dues)
+}
+
+/// Saves what these rounds have done, and what follows if they have decided the fight.
+fn settle(act: &Battle, tx: &mut Tx<'_>, mut run: Run, mut fight: Fight, rounds: Vec<Json>, turns: Option<Json>,
+    season: Option<&str>, dues: &mut Dues) -> Step<Json>
+{
+    let player = act.player.as_str();
+    fight.room.logs.extend(rounds.iter().cloned());
+    let Room { base, fight: f, logs, consumed } = &fight.room;
+    let (over, cleared) = (f.outcome != 0, f.outcome == 1);
+    let outcome = if cleared { "cleared" } else if over { "defeated" } else { "ongoing" };
+    let party = list(base, "party")?;
+    let mobs = floors::healthy(party)?;
+    let floor = run.floor;
+    let ranks = party.iter().map(|m| uint(m, "rank")).collect::<Work<Vec<_>>>()?;
+    let found = if cleared { loot::finds(tx, &run, &ranks, fight.by_hand, season)? } else { Vec::new() };
+    let xp = if cleared { f.foes.iter().fold(0u32, |all, m| all.saturating_add(m.xp)) } else { 0 };
+
+    // Only the end of a run pays out its loot. An empty potion bottle makes no room for it.
+    let slots = if over && !cleared { Some(onlinebag::state(tx, player)?.available_slots) } else { None };
+    let drunk = onlinebag::deduct_potions(tx, player, consumed)?;
+    let now = Vitals { hp: f.hp, stamina: real(f.stamina).floor() as u32, mana: real(f.mana).floor() as u32 };
+    let (mut payout, mut granted) = (Json::Null, Granted::default());
+    if let Some(slots) = slots {
+        run::end(tx, player, &run)?;
+        (payout, granted) = loot::pay(tx, player, &loot::kept(&run), slots)?;
+    } else {
+        if cleared {
+            run.now = numbers::rest(now, fight.maximums()?, &run.bonuses);
+            run.state = "choosing".into();
+            run.fight = None;
+            loot::add(&mut run.loot, &found);
+            ranking::record(tx, &run.week, player, floor)?;
+        } else {
+            run.now = now;
+            run.fight = Some(fight.saved());
+        }
+        run::save(tx, player, &run)?;
+    }
+    if over {
+        settle::log(tx, player, fight.cost()?, object! {
+            "source": "dungeon_floor", "siteName": "Endless Dungeon", "zoneName": "Endless Dungeon",
+            "mobFamilyName": text(base, "mobFamilyName")?, "room": floor, "outcome": outcome,
+            "mode": if fight.by_hand { "manual" } else { "auto" }, "roundsResolved": f.rounds, "rounds": logs.clone(),
+            "initialMobs": mobs.clone(), "rewards": object! { "xp": xp, "loot": loot::write(&found) }
+        })?;
+        let worn = onlinegear::degrade(tx, player, f.player_hits, f.mob_hits, 1.0)?;
+        granted.updated_item_ids.extend(drunk.partially_consumed_ids.iter().cloned());
+        granted.updated_item_ids.extend(worn.into_iter().map(|loss| loss.item_id));
+    } else { granted.updated_item_ids.extend(drunk.partially_consumed_ids.iter().cloned()); }
+
+    let (mut grants, mut quests) = (Vec::new(), Vec::new());
+    if cleared {
+        for (skill, amount) in fighters::split(xp, text(base, "attackSkill")?, f.damage, f.cost)? {
+            let boost = session::number(base, "boost")?;
+            grants.push(settle::xp(&onlinegrowth::grant_skill_xp(tx, player, skill, amount, Some(boost))?));
+        }
+        let kills: Vec<Option<String>> = party.iter().map(|m| text(m, "prefix").ok().map(String::from)).collect();
+        quests = clear::track(tx, player, &kills)?;
+        // Like a room, a floor pays no experience to the guild.
+        let killed = kills.len() as u32;
+        dues.contracts.extend([("kill_count", killed), ("kill_family", killed)]);
+    }
+
+    let shown = if over && !cleared { None } else {
+        Some(run::view(tx, player, &run, if over { None } else { Some(&fight) })?)
+    };
+    let mut reply = object! { "outcome": outcome, "floor": floor, "initialMobs": mobs, "rounds": rounds, "byHand": fight.by_hand,
+        "found": loot::describe(tx, &found)?, "payout": payout, "run": shown };
+    if let Some(turns) = turns { put(&mut reply, "turns", turns); }
+    if !quests.is_empty() { put(&mut reply, "questProgress", quests); }
+    put(&mut reply, "skillXpGrants", grants);
+
+    let mut fields = Vec::new();
+    if over { fields.extend([Field::Hp, Field::Resources, Field::Buffs, Field::Skills, Field::CharacterProgression]); }
+    if !drunk.fully_consumed_ids.is_empty() { fields.extend([Field::InventoryUsedSlots, Field::MaterialTotals]); }
+    let mut updates = onlinebag::updates(tx, player, &fields)?;
+    if !drunk.fully_consumed_ids.is_empty() { put(&mut updates, "inventoryRemoved", drunk.fully_consumed_ids); }
+    onlinebag::merge_loot(tx, player, &granted, &mut updates)?;
+    put(&mut reply, "stateUpdates", updates);
+    Ok(reply)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::num::MaybeNan;
+    use rotations::{Slot, plain};
+    use siteplay::Active;
+
+    fn room(bonuses: &[&str]) -> Room {
+        let bonuses = bonuses.iter().map(|&id| Json::from(id)).collect::<Vec<_>>();
+        Room::open(object! {
+            "attributes": vec![5u32, 0, 0, 0, 0, 0], "skills": vec![20u32, 1, 1, 0], "mask": 0u32, "worn": vec![0u32; 12],
+            "stock": Json::List(Vec::new()), "marks": Json::List(Vec::new()), "room": 1u32,
+            "party": vec![object! { "mob": 1u32, "rank": 0u32, "modifier": 0u32, "cap": 1_000u32, "xp": 1u32 }],
+            "hp": 100u32, "stamina": 100u32, "mana": 50u32,
+            "dungeon": object! { "bonuses": bonuses, "level": 1u32, "floor": 1u32, "hp": 90u32 }
+        }, 456, false).unwrap()
+    }
+
+    #[test]
+    fn the_named_move_is_the_one_that_the_round_plays() {
+        fn suffers(f: &mut siteplay::Fight, stat: &'static str, loss: u32) {
+            f.effects.push(Active { name: stat, stat, gain: 0, loss, left: 2, damage: 0, physical: false, skill: 3 });
+        }
+        fn hurt(f: &mut siteplay::Fight) { f.hp = 40; }
+        fn tired(f: &mut siteplay::Fight) { f.stamina = MaybeNan::new(10.0); }
+        // One potion of every kind, and a wounded hero.
+        fn full(f: &mut siteplay::Fight) { hurt(f); f.stock = [1; 17]; }
+        let heals = |normal| Slot { normal, condition: 1, resource: 0, threshold: 50, then: 6, ..plain(0) };
+        let cleans = || Slot { normal: 0, condition: 2, resource: 0, threshold: 10, then: 9, ..plain(0) };
+        let cases: [(&str, fn(&mut siteplay::Fight), Slot, (u32, u32)); 12] = [
+            ("no condition", |_| (), plain(1), (1, 1)),
+            ("a condition that is not met", |f| f.stock = [1; 17], heals(0), (0, 0)),
+            ("a condition that is met", full, heals(0), (6, 6)),
+            ("no potion left", hurt, heals(0), (0, 0)),
+            ("the last potion is gone", |f| { full(f); f.consumed = [1; 17]; }, heals(0), (0, 0)),
+            ("potion sickness", |f| { full(f); suffers(f, "potionSickness", 0); }, heals(0), (0, 0)),
+            ("nothing to cleanse", full, cleans(), (0, 0)),
+            ("something to cleanse", |f| { full(f); suffers(f, "accuracy", 5); }, cleans(), (9, 9)),
+            ("no potion, and too tired for the other move", |f| { hurt(f); tired(f); }, heals(16), (6, 6)),
+            ("too tired", tired, plain(16), (3, 16)),
+            ("rooted", |f| suffers(f, "rooted", 0), plain(1), (3, 1)),
+            ("rooted with a potion in mind", |f| { full(f); suffers(f, "rooted", 0); }, heals(0), (3, 6)),
+        ];
+        for (case, set_up, slot, wanted) in cases {
+            let mut fight = room(&[]).fight;
+            set_up(&mut fight);
+            assert_eq!(fight.next(&slot), wanted, "{case}");
+            siteplay::round(&mut fight, &slot, 0).unwrap();
+            assert_eq!(fight.log.last().unwrap().action, wanted.0, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_saved_fight_goes_on_with_its_bonuses_and_in_the_same_form() {
+        let mut room = room(&["stout_heart", "battle_rhythm", "gone"]);
+        assert_eq!((room.fight.hp, room.fight.by_hand), (90, false));
+        siteplay::round(&mut room.fight, &plain(0), 0).unwrap();
+        room.logs.push(Json::Null);
+        let saved = parse(&onlineparts::encode(&room.snapshot())).unwrap();
+        let again = Room::resume(&saved, room.fight.seed).unwrap();
+        assert!(!again.fight.by_hand && again.snapshot() == room.snapshot());
+        let pace = |room: &Room| { let (stamina, mana) = room.fight.hero.rates(); (real(stamina), real(mana)) };
+        assert_eq!((again.fight.hero.stats.cap, pace(&again)), (room.fight.hero.stats.cap, pace(&room)));
+        let plain = self::room(&[]);
+        assert_eq!(room.fight.hero.stats.cap, numbers::max_hp(plain.fight.hero.stats.cap, &[numbers::bonus("stout_heart").unwrap()]));
+        assert!(pace(&room).0 > pace(&plain).0);
+    }
+
+    #[test]
+    fn potions_are_counted_by_what_they_do() {
+        let mut fight = room(&[]).fight;
+        assert_eq!(onlineparts::encode(&left(&fight)), "{}");
+        // Three of two sizes for HP, one of them drunk, one for stamina from an older world, and a last cleansing one that is gone.
+        for (kind, held, used) in [(0, 2, 1), (3, 1, 0), (15, 1, 0), (9, 1, 1), (4, 2, 0), (5, 1, 0)] {
+            fight.stock[kind] = held;
+            fight.consumed[kind] = used;
+        }
+        assert_eq!(onlineparts::encode(&left(&fight)), r#"{"hp":2,"stamina":1,"buff_attack":1,"buff_defence":2}"#);
+    }
+}

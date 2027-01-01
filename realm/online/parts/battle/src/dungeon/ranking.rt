@@ -1,0 +1,61 @@
+#![dialect(Rust)]
+
+//! How deep everybody has been in a week. Both statements are the original's, so every website shows the same.
+use super::*;
+
+/// Places that the ranking shows.
+const SIZE: i32 = 20;
+
+/// Only a deeper floor changes what a player has reached, so the time is that of the first visit.
+pub(super) fn record(tx: &mut Tx<'_>, week: &str, player: &str, depth: u32) -> Work<()> {
+    tx.ask(r#"INSERT INTO "dungeon_records" ("week", "player_id", "depth", "reached_at")
+        VALUES ($1::text, $2::text, $3::integer, now() AT TIME ZONE 'UTC')
+        ON CONFLICT ("week", "player_id") DO UPDATE SET "depth" = EXCLUDED."depth", "reached_at" = EXCLUDED."reached_at"
+        WHERE "dungeon_records"."depth" < EXCLUDED."depth""#, &[&week, &player, &(depth as i32)])?;
+    Ok(())
+}
+
+// Computer players don't really go down. Their depth is 4 plus half the product of two dice from 0 to 7, and that and the
+// moment in the week when they get there follow from their ID and the week.
+const RANKING: &str = r#"WITH "entries" AS (
+      SELECT r."player_id", r."depth", r."reached_at"
+      FROM "dungeon_records" r
+      JOIN "players" p ON p."id" = r."player_id"
+      WHERE r."week" = $1::text AND NOT p."is_bot" AND p."season_id" IS NOT DISTINCT FROM $2::text
+      UNION ALL
+      SELECT
+        p."id",
+        4::int + (get_byte(h."hash", 0) % 8::int) * (get_byte(h."hash", 1) % 8::int) / 2,
+        $1::text::date + interval '7 days' * (((get_byte(h."hash", 2) * 256 + get_byte(h."hash", 3)) / 65536.0) ^ 2)::float8
+      FROM "players" p
+      CROSS JOIN LATERAL (SELECT decode(md5(p."id" || ':' || $1::text), 'hex') AS "hash") h
+      WHERE p."is_bot" AND p."season_id" IS NOT DISTINCT FROM $2::text
+    ), "ranked" AS (
+      SELECT
+        "player_id", "depth",
+        row_number() OVER (ORDER BY "depth" DESC, "reached_at", "player_id" COLLATE "C")::int AS "rank"
+      FROM "entries"
+      WHERE "reached_at" <= now() AT TIME ZONE 'UTC'
+    )
+    SELECT
+      r."rank", p."id" AS "playerId", p."username", p."character_level" AS "characterLevel", p."is_bot" AS "isBot", r."depth"
+    FROM "ranked" r
+    JOIN "players" p ON p."id" = r."player_id"
+    WHERE r."rank" <= $3::integer OR p."id" = $4::text
+    ORDER BY r."rank""#;
+
+/// The deepest players of a week and the place of this one, which can be among them.
+pub(super) fn ranking(tx: &mut Tx<'_>, week: &str, player: &str, season: Option<&str>) -> Work<(Vec<Json>, Option<Json>)> {
+    let (mut best, mut own) = (Vec::new(), None);
+    for row in &tx.ask(RANKING, &[&week, &season, &SIZE, &player])? {
+        let number = |index| -> Work<i32> { rowbase::int(row, index)?.ok_or(Fault::BadRow) };
+        let (rank, id) = (number(0)?, rowbase::text(row, 1)?.ok_or(Fault::BadRow)?);
+        let mine = id == player;
+        let entry = object! { "rank": f64::from(rank), "playerId": id, "username": rowbase::text(row, 2)?.ok_or(Fault::BadRow)?,
+            "characterLevel": f64::from(number(3)?), "isBot": rowbase::flag(row, 4)?.ok_or(Fault::BadRow)?,
+            "depth": f64::from(number(5)?) };
+        if mine { own = Some(entry.clone()); }
+        if rank <= SIZE { best.push(entry); }
+    }
+    Ok((best, own))
+}

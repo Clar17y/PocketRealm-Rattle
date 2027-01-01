@@ -1,0 +1,166 @@
+#![dialect(Rust)]
+
+//! The endless dungeon: one run for each player, floor by floor, with the rules of the original's `services/dungeon`.
+//! All websites of one world share its tables. Only a fight that is going on stays with the server that began it.
+use super::*;
+use numbers::{Bonuses, Vitals};
+use run::Run;
+use session::{Room, list, real, uint};
+
+mod fight;
+mod floors;
+mod loot;
+mod numbers;
+mod ranking;
+mod run;
+
+/// What a player can do in the dungeon.
+pub(super) enum Visit {
+    Look,
+    Enter,
+    /// The plan plays the floor, or what is left of a fight that has begun.
+    Fight,
+    /// The player wants to play the floor round by round.
+    Start,
+    Round { action: Option<String>, target: Option<f64> },
+    Bonus(String),
+    Leave,
+}
+
+/// What this request wants in the dungeon. None if it belongs to another route.
+pub(super) fn visit(route: &Route, input: &Input) -> Option<Visit> {
+    Some(match (route.method, route.path.strip_prefix("/api/v1/dungeon")?, input) {
+        (Method::Get, "", Input::Empty) => Visit::Look,
+        (Method::Post, "/enter", Input::Empty) => Visit::Enter,
+        (Method::Post, "/fight", Input::Empty) => Visit::Fight,
+        (Method::Post, "/start", Input::Empty) => Visit::Start,
+        (Method::Post, "/round", Input::DungeonRound { action, target_mob_slot }) =>
+            Visit::Round { action: action.clone(), target: *target_mob_slot },
+        (Method::Post, "/bonus", Input::DungeonBonus { bonus_id }) => Visit::Bonus(bonus_id.clone()),
+        (Method::Post, "/leave", Input::Empty) => Visit::Leave,
+        _ => return None,
+    })
+}
+
+impl Visit {
+    /// Whether it changes a run that is there already. Of two such requests at the same moment only one counts.
+    pub fn goes_on(&self) -> bool { !matches!(self, Visit::Look | Visit::Enter) }
+}
+
+/// Why there is nothing to tell: the player gets a refusal, or the transaction has failed.
+enum Stop { Refused(Refusal), Failed(Fault) }
+
+impl From<Refusal> for Stop {
+    fn from(refusal: Refusal) -> Self { Stop::Refused(refusal) }
+}
+
+impl From<Fault> for Stop {
+    fn from(fault: Fault) -> Self { Stop::Failed(fault) }
+}
+
+type Step<T> = Result<T, Stop>;
+
+fn refuse<T>(status: u16, code: &'static str, message: &str) -> Step<T> {
+    Err(Stop::Refused(api::refusal(status, code, message)))
+}
+
+/// The hero of a fight in the dungeon: stronger by the bonuses of the run, and as healthy as the run says.
+pub(super) fn strengthen(hero: &mut siteplay::Hero, run: &Json) -> Work<()> {
+    numbers::strengthen(hero, &numbers::known(list(run, "bonuses")?), uint(run, "level")?, uint(run, "floor")?);
+    hero.stats.hp = uint(run, "hp")?.min(hero.stats.cap);
+    Ok(())
+}
+
+fn names(bonuses: &[&numbers::Bonus]) -> Vec<Json> { bonuses.iter().map(|b| b.id.into()).collect() }
+
+/// The Monday of this week as the tables have it, and the moment when the week ends.
+fn week(now: u64) -> (String, String) {
+    let monday = quests::week(now);
+    (onlineturns::iso(monday).chars().take(10).collect(), onlineturns::iso(monday.saturating_add(604_800_000)))
+}
+
+impl Battle {
+    pub(super) fn dungeon(&self, tx: &mut Tx<'_>, visit: &Visit, season: Option<&str>, dues: &mut Dues) -> Work<Done> {
+        let answer = match visit {
+            Visit::Look => look(self, tx, season),
+            Visit::Enter => enter(self, tx),
+            Visit::Fight => fight::finish(self, tx, season, dues),
+            Visit::Start => fight::start(self, tx),
+            Visit::Round { action, target } => fight::round(self, tx, action.as_deref(), *target, season, dues),
+            Visit::Bonus(id) => choose(self, tx, id),
+            Visit::Leave => leave(self, tx),
+        };
+        match answer {
+            Ok(reply) => Ok(json(200, &reply)),
+            Err(Stop::Refused(refusal)) => Ok(refused(&refusal, &self.request)),
+            Err(Stop::Failed(fault)) => Err(fault),
+        }
+    }
+}
+
+/// What stops a player everywhere: a recovery, or a backpack that is too heavy.
+fn able(act: &Battle, tx: &mut Tx<'_>) -> Step<onlinepools::Hp> {
+    let hp = onlinepools::hp(tx, &act.player)?.ok_or(Fault::BadRow)?;
+    if hp.recovering { return refuse(400, "IS_RECOVERING", "Cannot perform action while recovering"); }
+    onlinebag::assert_not_over_encumbered(tx, &act.player)??;
+    Ok(hp)
+}
+
+/// This week's dungeon as the player sees it: their own run, and who has been deepest.
+fn look(act: &Battle, tx: &mut Tx<'_>, season: Option<&str>) -> Step<Json> {
+    let player = act.player.as_str();
+    let (week, end) = week(tx.now);
+    let run = match run::find(tx, player)? {
+        Some(run) => {
+            let fight = fight::Fight::resume(tx, player, &run)?;
+            Some(run::view(tx, player, &run, fight.as_ref())?)
+        }
+        None => None,
+    };
+    let (rows, own) = ranking::ranking(tx, &week, player, season)?;
+    Ok(object! { "week": week, "weekEndsAt": end, "run": run, "ranking": rows, "ownRank": own })
+}
+
+/// Everybody comes in rested. What happens to their HP, stamina and mana in the dungeon stays there.
+fn enter(act: &Battle, tx: &mut Tx<'_>) -> Step<Json> {
+    let player = act.player.as_str();
+    able(act, tx)?;
+    let level = onlinepools::load(tx, player)?.ok_or(Fault::BadRow)?.character_level;
+    let most = run::maximums(tx, player)?;
+    let (week, _) = week(tx.now);
+    let begun = tx.ask("INSERT INTO dungeon_runs(player_id,week,level,hp,stamina,mana)
+        VALUES($1::text,$2::text,$3::integer,$4::integer,$5::integer,$6::integer) ON CONFLICT DO NOTHING",
+        &[&player, &week, &level, &(most.hp as i32), &(most.stamina as i32), &(most.mana as i32)])?;
+    if begun.rows_affected() != Some(1) { return refuse(409, "DUNGEON_RUN_EXISTS", "You are in the dungeon already"); }
+    let run = run::require(act, tx, &["ready"])?;
+    Ok(object! { "run": run::view(tx, player, &run, None)? })
+}
+
+/// Takes one of the three bonuses after a floor, which opens the way to the next one.
+fn choose(act: &Battle, tx: &mut Tx<'_>, id: &str) -> Step<Json> {
+    let player = act.player.as_str();
+    let mut run = run::require(act, tx, &["choosing"])?;
+    let offer = floors::floor(tx, &run.week, run.floor)?.offer;
+    let Some(chosen) = offer.into_iter().find(|b| b.id == id) else {
+        return refuse(400, "BONUS_NOT_OFFERED", "This bonus is not on offer");
+    };
+    run.now = numbers::take(run.now, run::maximums(tx, player)?, &run.bonuses, chosen);
+    run.state = "ready".into();
+    run.floor = run.floor.saturating_add(1);
+    run.bonuses.push(chosen);
+    run::save(tx, player, &run)?;
+    Ok(object! { "run": run::view(tx, player, &run, None)? })
+}
+
+/// Ends the run with all of its loot. Whoever runs away from a fight pays for it like after a defeat.
+fn leave(act: &Battle, tx: &mut Tx<'_>) -> Step<Json> {
+    let player = act.player.as_str();
+    let run = run::require(act, tx, &["ready", "fighting", "choosing"])?;
+    let slots = onlinebag::state(tx, player)?.available_slots;
+    let fled = run.state == "fighting";
+    run::end(tx, player, &run)?;
+    let (payout, granted) = loot::pay(tx, player, &if fled { loot::kept(&run) } else { run.loot }, slots)?;
+    let mut updates = object! {};
+    onlinebag::merge_loot(tx, player, &granted, &mut updates)?;
+    Ok(object! { "payout": payout, "stateUpdates": updates })
+}

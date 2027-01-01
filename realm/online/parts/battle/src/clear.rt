@@ -58,7 +58,7 @@ fn deliver(tx: &mut Tx<'_>, player: &str, c: Option<Rewards>, reply: &mut Json) 
     Ok(c.granted)
 }
 
-fn track(tx: &mut Tx<'_>, player: &str, killed: &[Option<String>]) -> Work<Vec<Json>> {
+pub(super) fn track(tx: &mut Tx<'_>, player: &str, killed: &[Option<String>]) -> Work<Vec<Json>> {
     use onlineprogress::{Metadata, track};
     if killed.is_empty() { return Ok(Vec::new()); }
     let mut meta = Metadata::default();

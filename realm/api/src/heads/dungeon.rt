@@ -1,0 +1,23 @@
+//! The endless dungeon. The original of the pinned commit has none. A later one checks the fields so (routes/dungeon.ts).
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+const BONUSES: &[&str] = &["keen_edge", "hawk_eye", "giant_slayer", "battle_rhythm", "stone_skin", "stout_heart", "light_step",
+    "mending", "second_wind", "deep_breath", "treasure_sense", "safe_bag"];
+
+pub fn dungeon_round(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let action = body.at("action").given().map(|it| it.text().least(1).most(64).get());
+    let target_mob_slot = body.at("targetMobSlot").given().map(|it| it.whole().least(0).get());
+    body.end()?;
+    Ok(Input::DungeonRound { action, target_mob_slot })
+}
+
+pub fn dungeon_bonus(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let bonus_id = super::string(&call.body, "bonusId").unwrap_or_default();
+    body.refuse_if(!BONUSES.contains(&bonus_id.as_str()), "bonusId", "Unknown bonus");
+    body.end()?;
+    Ok(Input::DungeonBonus { bonus_id })
+}
