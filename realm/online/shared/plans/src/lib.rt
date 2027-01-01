@@ -218,7 +218,7 @@ pub fn decide(slots: &[Slot], wits: &Wits, round: u32, me: &Me, sight: &Sight) -
         choice = Choice { action: reaction.slot.normal, aim: reaction.aim, refused: false };
         tired = false;
     }
-    if !tired && is_potion(choice.action) && me.potions & 1u32.wrapping_shl(choice.action) == 0 {
+    if !tired && is_potion(choice.action) && me.potions & (1u32 << choice.action.min(31)) == 0 {
         if let Some(way) = other { return way; }
         choice.refused = true;
     }
