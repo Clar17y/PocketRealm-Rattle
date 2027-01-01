@@ -55,7 +55,7 @@ pub fn status(e: &Run) -> &str {
 pub fn view(e: &Run, count: u32) -> Work<Json> {
     let rooms = array(Some(&e.room_definitions));
     let room = rooms.get(e.current_room as usize);
-    let enemies = enemies(room.map(mobs).unwrap_or(&[]));
+    let enemies = match room { Some(r) => enemies(mobs(r)), None => Vec::new() };
     Ok(object! {
         "id": e.id.as_str(), "guildId": e.guild_id.as_str(), "tier": f64::from(e.tier), "status": status(e),
         "currentRoom": f64::from(e.current_room), "totalRooms": f64::from(e.total_rooms),

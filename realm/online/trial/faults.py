@@ -155,6 +155,13 @@ CASES = {
         "no_crit": ("fights", r"AssertionError\(\('critical', \d+, \d+, \d+\)\)"),
         "idle_counter": ("taunts", r"AssertionError\(\('threat', 140, \d+\.\d+\)\)"),
     },
+    "companions.py": {
+        "no_companions": ("absent", r"AssertionError\(\('without the tables', ''\)\)"),
+        "free_companions": ("twice", r"AssertionError\(\('the price', \(30000, 0\)\)\)"),
+        "blind_order": ("twice", r"AssertionError\('fought twice'\)"),
+        "open_raid": ("twice", r"AssertionError\(\('open again', 201\)\)"),
+        "blind_save": ("overtaken", r"AssertionError\(\('paid for a raid that was over', \(20000, 6\)\)\)"),
+    },
     "repairs.py": {
         "plain_gear": ("caches", r"AssertionError\(\('(uncommon|rare|epic|legendary)', None, False\)\)"),
         "epic_rolls": ("caches", r"AssertionError\(\('common', \(\(.*\)\), False\)\)"),
@@ -351,12 +358,19 @@ def change(path, text):
         return replace(text, "is_soulbound: true, ..Default::default()", "is_soulbound: true, "
                        f'bonus_stats: ({switch("twice_counted")}).then(|| onlineparts::encode(&template.stats)), ..Default::default()')
     if path == "parts/rounds/src/layout.rt":
-        season = "(season_id IS NULL OR season_id=(SELECT season_id FROM guilds WHERE id=$1::text))"
+        season = """(season_id IS NULL OR season_id=(SELECT season_id FROM guilds WHERE id=$1::text
+            UNION ALL SELECT season_id FROM players WHERE id=$1::text))"""
         query = literal(text, " WHERE is_expedition_mob")
         text = replace(text, query, f'(if {switch("any_season")} {{ {replace(query, season, "$1::text IS NOT NULL")} }} '
                                     f'else if {switch("no_season")} {{ {replace(query, season, "season_id IS NULL AND $1::text IS NOT NULL")} }} '
                                     f'else {{ {query} }})')
         return text
+    if path == "parts/rounds/src/solo.rt":
+        text = either(text, "no_companions", "tx.ask(THERE, &[])?.is_empty()", "false")
+        text = either(text, "free_companions", "hired.iter().map(|c| c.price).sum()", "0")
+        text = either(text, "open_raid", "opens_at(&past, theme, tx.now).is_some()", "false")
+        text = either(text, "blind_order", "orders.seen != seen.map(f64::from)", "false")
+        return either(text, "blind_save", "saved.rows_affected() != Some(1)", "false")
     if path == "parts/rounds/src/raid_party.rt":
         text = either(text, "program_sets", READ, ORIGINAL)
         # The number stays in the statement, which has a place for it.

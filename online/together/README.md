@@ -32,6 +32,7 @@ The clock is the real one, because the casino, boss rounds and sessions of both 
 | [wheel](scenarios/wheel.mjs) | Six players bet in three rounds at the casino, while both sites are asked again and again. They listen for bets, results and phases. With two Rattle servers only the phase `result` may come twice. Then all of them open a round in the same moment |
 | [boss](scenarios/boss.mjs) | Six fighters sign up at both sites for eight rounds. Both sites are asked at the moment when each round is due |
 | [raid](scenarios/raid.mjs) | Five members of a guild go through the start and six rounds of a raid in the same way. Then both sites get the order to play a whole room at once. After a wipe a member comes back in other clothes, once in each direction |
+| [companions](scenarios/companions.mjs) | One player hires four companions and fights [a raid](../../realm/online/COMPANIONS.md) at both sites in turns. Starts, rounds and rooms are ordered at both in the same moment, and only one of each may count and cost or pay something. The original has no such raids, so it sits this one out |
 | [words](scenarios/words.mjs) | World and place chat, notices, a new password, API logout, pinned notes and online numbers. A guild member on each site must hear both posts once in order on the guild channel. A member who leaves hears only the first |
 | [caches](scenarios/caches.mjs) | New clothes, a new guild and a journey on one site, read on the other. With Redis responding, the old guild and place keys must be present before the change and gone immediately afterwards, before reading history |
 | [crowd](scenarios/crowd.mjs) | Ten players sell each of 40 items on both sites at once and change turns into gold at both |
@@ -58,8 +59,9 @@ until then with `ENCOUNTER_SITE_LOCKED`. So `costs` waits for this moment.
 ## Results
 
 [`plays.json`](results/plays.json) names every check, the commits of the Rattle server and of the later version, and the SHA-256 of our program.
+Scenarios that came afterwards are under `added`, each time with the commits and the program that played them.
 In a pair the first server is site `a`, the second is site `b`.
-The table counts the checks recorded at that commit. For new runs [results.py](results.py) checks the pair,
+The table counts the checks recorded at these commits. For new runs [results.py](results.py) checks the pair,
 the requested and completed scenes, the number of checks, the exit status and whether both servers
 were running at the final inspection. A failed check still appears in the table. An interrupted scene
 or a missing final record prevents publication.

@@ -121,7 +121,7 @@ The raid shop of the original promises a bonus for two and for four pieces of a 
 | Sharpshooter | `SHARPSHOOTER_CRIT_CHANCE_PERCENT` points more chance of a critical hit | `SHARPSHOOTER_DOUBLE_HIT_PERCENT` chance that a hit lands twice |
 | Arcanist | `ARCANIST_MANA_REGEN_PERCENT` more mana back in each round | A heal also gives `ARCANIST_HEAL_SPLASH_PERCENT` of itself to somebody else |
 
-1. The bonuses count in guild raids and nowhere else: not on the road, not in the Arena and not against world bosses.
+1. The bonuses count in raids, those of a guild and [those for one player](COMPANIONS.md), and nowhere else: not on the road, not in the Arena and not against world bosses.
 2. A piece counts while a player wears it and it is not broken. Its row in `item_templates` says with `set_id` which set it belongs to: `vanguard`, `sharpshooter` or `arcanist`. Four pieces give both bonuses. With two pieces each of two sets a player has both small ones.
 3. Health: whoever has `h` without the bonus has `h + floor(h × percent / 100)`. This counts at sign-up, when somebody comes back from a knock-out, and for every room from its first round to its last. A round and a return write the maximum they used into `guild_expedition_members.max_hp`, and the rest after a room heals up to that. Nobody begins a round with more health than this maximum. So a set that is worn at sign-up only gives nothing. In the original the maximum of the sign-up stayed for all rests, whatever a player took off or put on later. So this changes raids for all gear with health, not only for sets.
 4. Critical hits: `percent / 100` is added to the chance that the worn gear gives.

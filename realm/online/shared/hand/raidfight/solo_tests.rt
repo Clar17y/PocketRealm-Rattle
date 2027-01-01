@@ -12,8 +12,11 @@ fn a_room_in_one_call_goes_like_a_room_at_once() {
             let first = sweep(&room, &mut foes, &mut party, seed).unwrap();
             let second = resume(&room, 0, 100, &mut others, &mut again, seed).unwrap();
             assert_eq!((second.rounds, second.seed, second.log.len()), (first.rounds, first.seed, first.log.len()));
-            assert!(others.iter().map(|f| (f.id, f.hp)).eq(foes.iter().map(|f| (f.id, f.hp))));
-            assert!(again.iter().map(|m| (m.hp, m.threat, m.turn)).eq(party.iter().map(|m| (m.hp, m.threat, m.turn))));
+            let (here, there): (Vec<_>, Vec<_>) = (others.iter().map(|f| (f.id, f.hp)).collect(), foes.iter().map(|f| (f.id, f.hp)).collect());
+            assert_eq!(here, there);
+            let state = |m: &Member| (m.hp, m.threat, m.turn);
+            let (here, there): (Vec<_>, Vec<_>) = (again.iter().map(state).collect(), party.iter().map(state).collect());
+            assert_eq!(here, there);
         }
     }
 }

@@ -580,6 +580,11 @@ class Records(unittest.TestCase):
             "program_sets": "AssertionError(('heals', 100, [('Heal Ally', '57a944dd', 150), ('Heal Ally (splash)', 'b24582f5', 45)]))",
             "no_mana": "AssertionError(('mana', 100, 33))",
             "no_crit": "AssertionError(('critical', 4, 4, 1))",
+            "no_companions": "AssertionError(('without the tables', ''))",
+            "free_companions": "AssertionError(('the price', (30000, 0)))",
+            "blind_order": "AssertionError('fought twice')",
+            "open_raid": "AssertionError(('open again', 201))",
+            "blind_save": "AssertionError(('paid for a raid that was over', (20000, 6)))",
             "first_bots": "AssertionError('bots of another level')",
             "any_season": "AssertionError('NULL')",
             "no_season": "AssertionError(\"'frost'\")",
@@ -974,7 +979,7 @@ class Records(unittest.TestCase):
         seal("trials")
         self.assertIn(f"`{IMAGE}`", report)
         self.assertIn("took 5,400 seconds in an empty folder.\nIts programs `online` with 9,950,456 bytes", report)
-        self.assertIn("used\nanother build of `standstill`.", report)
+        self.assertIn("used another build of `standstill`.", report)
         self.assertIn("It has another SHA-256 than\nthe program of the trials.", report)
         with patch.dict(proof, programs=dict(PROGRAMS, online=check.EVENING)):
             self.assertIn("It has the same SHA-256 as\nthe program of the trials.", check.render(self.base, entries))
@@ -998,8 +1003,8 @@ class Records(unittest.TestCase):
         self.assertIn(f"In the replay {equal} steps match completely.", report)
         # No difference with a later version has a name.
         later = self.base["later"]
-        self.assertEqual(sorted(later), ["later-costs", "later-raid-sets"])
-        self.assertIn(f"all\n{sum(case['steps'] for case in later.values())} steps match completely", report)
+        self.assertEqual(sorted(later), ["later-companions", "later-costs", "later-raid-sets"])
+        self.assertIn(f"all {sum(case['steps'] for case in later.values())} steps match completely", report)
         for name in later:
             with self.subTest(name=name), patch.dict(replay, {name: dict(replay[name], fields=1, changed=1)}):
                 seal("replay")

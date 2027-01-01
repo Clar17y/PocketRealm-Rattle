@@ -1,5 +1,5 @@
 -- The two tables of the raids for one player, for a database that no TypeScript server migrates. That server's own
--- migration 20270101170000_add_companion_raids is the same. REPAIRS.md
+-- migration 20270101170000_add_companion_raids is the same. COMPANIONS.md
 BEGIN;
 
 -- CreateTable
