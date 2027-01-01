@@ -237,7 +237,7 @@ the rows. In the second two players, one of them
 in a season, buy all fifteen items. Names, prices and texts must be the ones that the original recorded, the bonuses those of
 the rows. The third runs the start check. @@REPAIR_FAULTS@@ of the runtime faults below belong to these three. Three more belong to the
 Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
-(`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)). One belongs to the spar between two accounts (`duel_partners` in `people.py`).
+(`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)). Two belong to the spar between two accounts (`duel_partners` in `people.py`).
 
 ### Trials and faults
 
@@ -520,7 +520,7 @@ recruitment gives `NO_THEMES`.
 
 An [earlier run](results/observations.json) of @@OBSERVED_SUITES@@ suites on `@@SERIES@@` had only differences listed
 at the time, before the service suites. In the default order the [current](differences.json) list has @@FIELDS@@ fields at @@CHANGED@@
-steps. The earlier run had @@SEEN@@.
+steps, and @@LATER_FIELDS@@ more for the [later version](#shared-numbers). The earlier run had @@SEEN@@.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
 A log does not name its build, so the commits are the author's word.

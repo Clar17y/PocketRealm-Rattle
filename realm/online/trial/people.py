@@ -11,8 +11,7 @@ import uuid
 
 from gear import SCORE, armed, ring
 from hall import NOW, meet
-from check import (Proxy, Server, Session, player, put_many, receipts, run_tests, server, sql, standstill, token, turns, waits,
-                   warm_visit)
+from check import Proxy, Server, Session, player, put_many, receipts, run_tests, server, sql, standstill, token, turns, warm_visit
 
 
 def setup_active_players() -> None:
@@ -334,7 +333,7 @@ def duel_partners(program: str) -> None:
         INSERT INTO player_equipment(player_id,slot,item_id) VALUES ('{player(b)}','head','frost'),('{player(b)}','belt',NULL);
     """)
     put_many([player(a)], 199, 0, NOW)
-    gate = Session()
+    gate, keeper = Session(), Session()
     with server(standstill(program), WORKERS=2) as s, ThreadPoolExecutor(1) as pool:
         def duel(where=path, who=a):
             status, body, _ = call(s, "POST", where + "/spar", who)
@@ -363,15 +362,21 @@ def duel_partners(program: str) -> None:
         sql(f"UPDATE accounts SET active_player_id='{player(b)}' WHERE id='account-{b}'")
         found = duel()
         assert found == (f"Trial{b}", {"head": "Frost Helm"}), ("a broken item", found)
-        # While the duel waits, the friend begins a season. The new character was not among the players of the plan.
+        # While the duel waits, the friend begins a season. The new character was not among the players of the plan, so the duel
+        # begins again and has to wait for that one too.
         try:
             gate.ask(f"BEGIN; SELECT id FROM players WHERE id='{player(a)}' FOR NO KEY UPDATE;")
             job = pool.submit(duel)
-            waits()
-            gate.ask(f"""INSERT INTO players(id,account_id,username,season_id) VALUES ('{winter}','account-{b}','Winter','frost');
-                UPDATE accounts SET active_player_id='{winter}' WHERE id='account-{b}'; COMMIT;""")
+            gate.blocks()
+            sql(f"""INSERT INTO players(id,account_id,username,season_id) VALUES ('{winter}','account-{b}','Winter','frost');
+                UPDATE accounts SET active_player_id='{winter}' WHERE id='account-{b}';""")
+            keeper.ask(f"BEGIN; SELECT id FROM players WHERE id='{winter}' FOR NO KEY UPDATE;")
+            gate.ask("COMMIT;")
+            keeper.blocks()
+            keeper.ask("COMMIT;")
         finally:
             gate.close()
+            keeper.close()
         found = job.result()
         assert found == ("Winter", {}) and turns(player(a)) == 600, ("the new character", found)
         # One account has one postbox for all its characters.

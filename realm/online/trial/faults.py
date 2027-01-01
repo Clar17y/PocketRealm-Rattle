@@ -39,6 +39,7 @@ CASES = {
         "idle_quests": ("guild_credit", r"AssertionError\(\('quests', 2, .*\)\)"),
         "player_friend": ("duel_partners", r"AssertionError\(\('recovering', \(404, 'NOT_FOUND', 'Friendship not found'\)\)\)"),
         "bare_gear": ("duel_partners", r"AssertionError\(\('a broken item', \('Trial144', \{\}\)\)\)"),
+        "unplanned_friend": ("duel_partners", r"AssertionError\(\[\['0'\]\]\)"),
         "stored_order": ("ranks", r"AssertionError\(\('the list', \[0, 1, 2\]\)\)"),
         "own_target": ("ranks", r"AssertionError\(\('the jump', 'encounter-mob-1'\)\)"),
     },
@@ -326,6 +327,7 @@ def change(path, text):
         whole = replace(query, "i.id = pe.item_id", "i.id = pe.item_id AND i.current_durability > 0")
         return replace(text, "tx.ask(SELECT_PLAYER_EQUIPMENT,", f'tx.ask(if {switch("bare_gear")} {{ {whole} }} else {{ SELECT_PLAYER_EQUIPMENT }},')
     if path == "parts/people/src/duel.rt":
+        text = either(text, "unplanned_friend", "!tx.players.contains(&friend.id)", "false")
         for fault, deed in (("fixed_spar", "Spar"), ("fixed_scout", "Scout")):
             text = either(text, fault, f"{READ}.cost(Cost::{deed})", f"{ORIGINAL}.cost(Cost::{deed})")
         text = replace(text, f"let numbers = {READ};", f'let numbers = if {switch("fixed_challenge")} {{ {ORIGINAL} }} else {{ {READ} }};')

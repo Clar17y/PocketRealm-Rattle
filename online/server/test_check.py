@@ -452,6 +452,7 @@ class Records(unittest.TestCase):
             "idle_quests": "AssertionError(('quests', 2, {193: [3, 0], 194: [90, 1]}, {193: [3, 0], 194: [180, 2]}))",
             "player_friend": "AssertionError(('recovering', (404, 'NOT_FOUND', 'Friendship not found')))",
             "bare_gear": "AssertionError(('a broken item', ('Trial144', {})))",
+            "unplanned_friend": "AssertionError([['0']])",
             "stored_order": "AssertionError(('the list', [0, 1, 2]))",
             "own_target": "AssertionError(('the jump', 'encounter-mob-1'))",
             "unheard_loser": "AssertionError('no word to the beaten player')",
@@ -1007,6 +1008,7 @@ class Records(unittest.TestCase):
         steps_of_later = sum(case["steps"] for case in later.values())
         self.assertIn(f"{steps_of_later} steps {steps_of_later - 3} match completely", report)
         self.assertIn("The other 3 are duels", report)
+        self.assertIn("steps, and 3 more for the [later version](#shared-numbers)", report)
         for name in later:
             more = {key: replay[name][key] + 1 for key in ("fields", "changed")}
             with self.subTest(name=name), patch.dict(replay, {name: replay[name] | more}):

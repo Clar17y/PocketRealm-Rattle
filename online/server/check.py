@@ -230,6 +230,7 @@ def render(base, records):
               "CONTROLS": ", ".join(f"{len(plan[k])} by `{k}`" for k in sorted(plan) if k.endswith(".py")),
               "STEPS": sum(s["steps"] for s in base["suites"].values()),
               "FIELDS": base["fields"], "CHANGED": base["changed"],
+              "LATER_FIELDS": sum(len(g["fields"]) for g in expected() if g["suite"] in base["later"]),
               "NAMES": table(expected()), "CAPACITY": base["capacity"],
               "WORLD": f"{base['world']:,}", "SEASON": f"{base['season']:,}",
               "SCALE": ", ".join(f"{r['summary_ms']:,} ms at {r['characters']:,}" for r in base["scale"]),

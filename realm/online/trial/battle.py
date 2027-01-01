@@ -726,7 +726,7 @@ def ranks(s):
         kept = sql(f"SELECT result#>>'{{rounds,0,log,phases,playerAttacks,0,splashCascade,0,targetMobId}}' FROM activity_logs WHERE player_id='{who}'")
         assert kept == [["encounter-mob-2"]], kept
         assert turns(who) == 850
-        print(role, "slot order in preview, ranked start, targeted miss, jump, reply and automatic party")
+        print(role, "ranked list and start, targeted miss, jump, reply and automatic party")
 
 
 def expired_room(s):
