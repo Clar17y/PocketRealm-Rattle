@@ -126,6 +126,8 @@ Every request that changes a run checks and raises its `step`. Of two requests o
 409 `DUNGEON_CHANGED`, here already because it waits behind the first one. Two that come through different servers meet
 at the player's row.
 
+The history keeps every decided fight with the source `dungeon_floor`. An unknown source is refused with a list that names it too.
+
 What a run leaves behind goes through the same steps as a chest. Loot without room waits in `rattle.pending_loot`, saved
 together with the end of the run. A monster that the roster doesn't know fails here, as in the rooms. The player can still leave.
 In a world without any ordinary monster 503 `DUNGEON_EMPTY` saves nothing of the request, also of one that has won a fight.

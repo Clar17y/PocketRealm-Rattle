@@ -16,6 +16,7 @@ from awards import NEXT_DAY, WEEK_END, WEEK_START
 from battle import NOW
 from check import held, ids, player, put, put_many, run_tests, seeded, server, sql, standstill, token, turns, waits
 from faults import fresh_players
+from shared_numbers import change, table
 
 BASE, LOGS = "/api/v1/dungeon", "/api/v1/combat/logs"
 # The Monday before the day on which the server's clock stands still.
@@ -25,6 +26,7 @@ LATER = "TIMESTAMP '2099-01-01'"
 OFFER = ["keen_edge", "stout_heart", "treasure_sense"]
 CHANGED = 409, "DUNGEON_CHANGED"
 A, B = player(1), player(3)
+FIGHT = "COMBAT_CONSTANTS.ENCOUNTER_TURN_COST"
 LIGHT = {"actionId": "light_attack", "intendedActionId": "light_attack"}
 
 
@@ -141,7 +143,7 @@ def descends(program):
             "choosing", 1, OFFER, found, 2, None), run
 
         assert ask(s, "fight") == ask(s, "start") == ask(s, "round", {}) == CHANGED
-        assert ask(s, "bonus", {"bonusId": "mending"}) == (400, "BONUS_NOT_OFFERED")
+        assert ask(s, "bonus", {"bonusId": "mending"}) == (400, "BONUS_NOT_OFFERED"), "a bonus that is not on offer"
         for body in ({"bonusId": "toString"}, {"bonusId": 1}, {}, None):
             assert ask(s, "bonus", body) == (400, "VALIDATION_ERROR"), body
         after = ok(s, "bonus", {"bonusId": "stout_heart"})["run"]
@@ -203,6 +205,22 @@ def by_hand(program):
         assert sql("SELECT state,fight IS NULL FROM dungeon_runs") == [["choosing", "t"]]
 
 
+def prices(program):
+    """Each monster costs what the shared table asks for a fight at that moment."""
+    cellar()
+    with table(), dungeon(), server(standstill(program)) as s:
+        floor(1, "weak", "weak")
+        floor(2, "weak", "weak", "weak")
+        change(FIGHT, 70)
+        for number, step, price in (1, "fight", 1), (2, "start", 90):
+            shown = ok(s, "bonus", {"bonusId": "keen_edge"}) if number == 2 else ok(s, "enter")
+            assert shown["run"]["nextFloor"]["turnCost"] == 70 * (number + 1), ("the next floor", shown["run"]["nextFloor"])
+            change(FIGHT, price)
+            before, spent = turns(A), ok(s, step)["turns"]["spent"]
+            assert spent == before - turns(A) == price * (number + 1), (step, price, spent)
+            change(FIGHT, 70)
+
+
 def potions(program):
     """A potion leaves the backpack in the round that drinks it. Nobody can drink another one right after it.
     One with an amount that the rules don't know stays there, as in a world raid."""
@@ -222,7 +240,7 @@ def potions(program):
             run, updates = answer["run"], answer["stateUpdates"]
             assert run["fight"]["potions"] == ({"hp": left} if left else {}) and run["player"]["hp"] > health, (left, run)
             health = run["player"]["hp"]
-            assert sql("SELECT quantity FROM items WHERE id='bottles'") == ([[str(left)]] if left else []), left
+            assert sql("SELECT quantity FROM items WHERE id='bottles'") == ([[str(left)]] if left else []), ("bottles", left)
             assert ([item["id"] for item in updates.get("inventoryUpdated", [])], updates.get("inventoryRemoved", [])) == (
                 (["bottles"], []) if left else ([], ["bottles"])), updates
             if left:
@@ -450,7 +468,7 @@ def earns(program):
         won = ok(s, "fight")
         quest, = won["questProgress"]
         assert sql("SELECT current_value,status FROM player_quests") == [["3", "active"]] and quest["current"] == 3, quest
-        assert sql("SELECT current_value FROM guild_contracts") == [["3"]]
+        assert sql("SELECT current_value FROM guild_contracts") == [["3"]], "the guild's contract"
         worn, = sql("SELECT current_durability FROM items WHERE id='sword'")[0]
         assert float(worn) < 50 and "sword" in [item["id"] for item in won["stateUpdates"]["inventoryUpdated"]], (worn, won["stateUpdates"])
         gained = sum(grant["xpGained"] for grant in won["skillXpGrants"])
@@ -521,7 +539,7 @@ def absent(program):
             assert ok(s, "enter")["run"]["state"] == "ready", "the tables came later"
 
 
-TESTS = descends, by_hand, potions, leaves, flees, full, defeats, twice, elsewhere, floors, refused, earns, ranking, seasons, absent
+TESTS = descends, by_hand, prices, potions, leaves, flees, full, defeats, twice, elsewhere, floors, refused, earns, ranking, seasons, absent
 
 
 if __name__ == "__main__":

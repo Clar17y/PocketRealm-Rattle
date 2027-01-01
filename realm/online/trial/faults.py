@@ -171,6 +171,25 @@ CASES = {
         "twice_counted": ("shop", r"AssertionError\('bonuses beside those of the row'\)"),
         "unknown_gear": ("known", r"AssertionError\('15 unknown items'\)"),
     },
+    "dungeon.py": {
+        "any_bonus": ("descends", r"AssertionError\('a bonus that is not on offer'\)"),
+        "cheap_start": ("by_hand", r"AssertionError\(\{.*'spent': 1,.*\}\)"),
+        "quiet_hand": ("by_hand", r"AssertionError\(\{'outcome': 'ongoing', .*'byHand': False, 'found': .*\}\)"),
+        "fixed_floor": ("prices", r"AssertionError\(\('the next floor', \{'floor': 1, .*'turnCost': 100\}\)\)"),
+        "endless_potions": ("potions", r"AssertionError\(\('bottles', 1\)\)"),
+        "drunk_twice": ("potions", r"AssertionError\(\{'outcome': 'ongoing', .*'inventoryRemoved': \['bottles'\]\}\}\)"),
+        "whole_flight": ("leaves", r"AssertionError\(\('fighting', \{'payout': \{'loot': \[\{.*'quantity': 9\}\], .*\}\)\)"),
+        "spared_gear": ("flees", r"AssertionError\(\(False, 50\.0, 50\.0\)\)"),
+        "lost_rest": ("full", r"AssertionError\(\{'payout': \{.*'pendingLootSessionId': None\}, 'stateUpdates': \{\}\}\)"),
+        "whole_defeat": ("defeats", r"AssertionError\(\{'loot': \[\{.*'quantity': 9\}\], 'pendingLootSessionId': None\}\)"),
+        "second_answer": ("twice", r"AssertionError\(\('round', \{.*\}, \(200, \{.*\}\)\)\)"),
+        "foreign_fight": ("elsewhere", r"AssertionError\(\('', None, 500, 'INTERNAL_ERROR'\)\)"),
+        "own_floors": ("floors", r"AssertionError\(\((\{'floor': 2, .*\}), (?!\1)\{'floor': 2, .*\}\)\)"),
+        "weary_hero": ("refused", r"AssertionError\(\('enter', \(409, 'DUNGEON_RUN_EXISTS'\)\)\)"),
+        "unpaid_kills": ("earns", r"""AssertionError\("the guild's contract"\)"""),
+        "last_floor": ("ranking", r"AssertionError\(\[\(1, '[0-9a-f-]+3', False, 99\), \(2, '[0-9a-f-]+', True, \d+\)\]\)"),
+        "plain_loot": ("seasons", r"AssertionError\('white'\)"),
+    },
     "beside.py": {
         "unchecked_seat": ("unanswered", r"AssertionError\(\('unchecked seat', 200, 800\)\)"),
         "wait_expiry": ("expiry", r"AssertionError\('kill waits behind expiry'\)"),
@@ -230,9 +249,19 @@ def either(text, fault, old, new):
     return replace(text, old, f'(if {switch(fault)} {{ {new} }} else {{ {old} }})')
 
 
+def ahead(text, fault, line, old, new):
+    """Like `either`, with the expression in a line of its own before the one that uses it."""
+    return replace(text, line, f'let value = if {switch(fault)} {{ {new} }} else {{ {old} }};\n    {replace(line, old, "value")}')
+
+
 def literal(text, start):
     """The string of the source that begins like this, with its quotation marks."""
     return f'"{start}' + text.split(f'"{start}', 1)[1].split('"', 1)[0] + '"'
+
+
+def raw(text, start):
+    """The same for a string with quotation marks of its own."""
+    return f'r#"{start}' + text.split(f'r#"{start}', 1)[1].split('"#', 1)[0] + '"#'
 
 
 # The numbers of the shared table, and in their place the ones of the original.
@@ -269,6 +298,11 @@ REPAIRS = {
     "parts/world/src/estimate.rt": ("fixed_estimate", READ, ORIGINAL),
     "parts/world/src/mine.rt": ("fixed_gathering", READ, ORIGINAL),
     "parts/rounds/src/boss.rt": ("fixed_boss", READ, ORIGINAL),
+    "parts/battle/src/dungeon.rt": ("any_bonus", "offer.into_iter().find(|b| b.id == id)", "numbers::bonus(id)"),
+    "parts/battle/src/dungeon/fight.rt": ("quiet_hand", "action.is_some() || target.is_some()", "false"),
+    "parts/battle/src/dungeon/floors.rt": ("fixed_floor", READ, ORIGINAL),
+    "parts/battle/src/dungeon/loot.rt": ("lost_rest", "overflow.is_empty()", "true"),
+    "parts/battle/src/dungeon/run.rt": ("second_answer", "act.order.as_ref().is_some_and(|order| order.overlaps())", "false"),
 }
 
 
@@ -397,6 +431,29 @@ def change(path, text):
         text = either(text, "blind_round", "self.elsewhere.get().is_err()", "false")
         return replace(text, "self.occupied() { return Ok(refusal); }",
                        f'self.occupied().filter(|_| !({switch("stray_round")})) {{ return Ok(refusal); }}')
+    if path == "parts/battle/src/dungeon.rt":
+        text = either(text, "weary_hero", "hp.recovering", "false")
+        text = either(text, "spared_gear", "fight::wear(tx, player, &room.fight)?", "Vec::new()")
+        return either(text, "whole_flight", 'run.state == "fighting"', "false")
+    if path == "parts/battle/src/dungeon/fight.rt":
+        text = either(text, "foreign_fight", "Ok(None)", "Err(Fault::BadRow)")
+        packs = "fight.pack(tx, player)?;"
+        text = replace(text, packs + "\n        Ok(Some", f'if !({switch("drunk_twice")}) {{ {packs} }}\n        Ok(Some')
+        text = ahead(text, "cheap_start", 'let turns = pay(act, tx, fight.cost()?)?;\n    run.state', "fight.cost()?", "1")
+        text = ahead(text, "whole_defeat", "(payout, granted) = loot::pay(tx, player, &loot::kept(&run), slots)?;", "loot::kept(&run)", "run.loot.clone()")
+        taken, found = "let Room { base, fight: f, logs, consumed } = &fight.room;", "let found = if cleared {"
+        text = replace(text, taken, f'if {switch("endless_potions")} {{ fight.room.consumed.clear(); }}\n    {taken}')
+        text = replace(text, found, f'let season = season.filter(|_| !({switch("plain_loot")}));\n    {found}')
+        credit = 'dues.contracts.extend([("kill_count", killed), ("kill_family", killed)]);'
+        return replace(text, credit, f'if !({switch("unpaid_kills")}) {{ {credit} }}')
+    if path == "parts/battle/src/dungeon/floors.rt":
+        query = literal(text, "INSERT INTO dungeon_floors")
+        rolled = ",".join(f"{column}=EXCLUDED.{column}" for column in ("mob_family_id", "mobs", "bonus_offer"))
+        text = ahead(text, "own_floors", f"tx.ask({query},", query, replace(query, "DO NOTHING", f"(week,floor) DO UPDATE SET {rolled}"))
+        return replace(text, "= find(tx, week, number)? {", f'= find(tx, week, number)?.filter(|_| !({switch("own_floors")})) {{')
+    if path == "parts/battle/src/dungeon/ranking.rt":
+        query = raw(text, 'INSERT INTO "dungeon_records"')
+        return ahead(text, "last_floor", f"tx.ask({query},", query, replace(query, 'WHERE "dungeon_records"."depth" < EXCLUDED."depth"', ""))
     if path == "parts/rounds/src/rest.rt":
         text = either(text, "no_resume", "!tx.shared()", "tx.shared()")
         # Keep the deadline live through rest and let the matching reopen succeed.

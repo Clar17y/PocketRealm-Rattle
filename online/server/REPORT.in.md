@@ -207,6 +207,18 @@ boss go on while their price changes. The finds of thirteen trips must be exactl
 @@NUMBER_FAULTS@@ of the runtime faults below belong to the first trials and @@COST_FAULTS@@ to the others, and @@NUMBER_PROOFS@@ of the proof faults to the
 [rules](../../realm/online/shared/numbers/CONTRACT.md). In the laboratory above the numbers change while two servers play.
 
+### The endless dungeon
+
+A later version of the TypeScript server has a dungeon whose floors get harder. It is the same for everybody for a week, with a choice of
+three bonuses after each floor and a ranking. This server plays it by the [same rules](../../realm/online/parts/battle/CONTRACT.md#the-endless-dungeon),
+and a run can go on at another server between two floors. Its three tables are not in the original's database, so the replay runs without them.
+
+[Sixteen trials](../../realm/online/trial/dungeon.py) make the tables and drop them again. They play floors by the plan, by hand and through two
+servers, leave, run away and lose, and compare the loot, the turns, the potions and the gear with what was there before. Of two
+requests at the same moment one counts, and two players who reach a floor together find the same monsters. The places of the computer
+players are worked out a second time. @@DUNGEON_FAULTS@@ of the runtime faults below belong to these trials. The history can show the
+dungeon's fights alone, so the message that lists its filters is longer than in the recording, which is a named difference.
+
 ### Bonuses of the raid sets
 
 The original sells three sets of armour for raids and promises a bonus for two and for four pieces, but no code gives one.

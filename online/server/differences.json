@@ -9615,6 +9615,19 @@
     ]
   },
   {
+    "suite": "walk-odd-6",
+    "step": "387-source-padded",
+    "reason": "The history can also show the fights in the endless dungeon alone, so the list of its filters has one entry more.",
+    "reference": "parts/battle/CONTRACT.md, An unknown source is refused with a list that names it too.",
+    "fields": [
+      {
+        "path": "/responses/0/json/error/message",
+        "expected": "source: Invalid enum value. Expected 'zone_combat' | 'encounter_site' | 'encounter_site_room' | 'exploration_ambush' | 'travel_ambush', received 'travel_ambush '",
+        "actual": "source: Invalid enum value. Expected 'zone_combat' | 'encounter_site' | 'encounter_site_room' | 'dungeon_floor' | 'exploration_ambush' | 'travel_ambush', received 'travel_ambush '"
+      }
+    ]
+  },
+  {
     "suite": "walk-guild-26",
     "step": "85-sweep",
     "reason": "After the sign-up a member put on gear with less health, so there are 20 points more than the maximum. In the original Regeneration takes them away and counts as -20. Here nobody begins a round with more.",
