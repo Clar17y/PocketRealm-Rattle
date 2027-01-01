@@ -61,7 +61,8 @@ In all other modes `Tx::tell` and `Tx::one` are sent at once, and `Tx::soon` doe
 
 - `Tx::tell` is for a change of which nobody needs the answer. A statement that the database can refuse for a reason the
   rules expect needs `ask`, because the refusal of a `tell` comes out of a later call.
-- `Tx::one` is for an UPDATE that has to change exactly one row. Otherwise the action ends with `row`, and nothing is saved.
+- `Tx::one` is for an UPDATE or DELETE that has to hit exactly one row. Otherwise somebody has changed what the action has read,
+  and it starts again from its beginning, like after every `replan`.
 - `Tx::soon` runs a step that comes later up to its first question without an answer. This question travels with the next
   packet, and the step stops there. It may compute and draw before it, but do nothing else: its draws are put back, and a
   change, a callback, an optional step or a lock ends it. Its failures do not count, because the real call says them again.
@@ -69,8 +70,10 @@ In all other modes `Tx::tell` and `Tx::one` are sent at once, and `Tx::soon` doe
   what the previous holder has saved. `Tx::now` is 0 there, because the time is taken after the lock.
 
 The beginning of each transaction waits for its first question. A refused action throws away what waits, also a statement that
-would have failed. An optional step begins and ends with an empty line, so a failure of an earlier change is never taken for
-its own, and the other way round. Changes travel with COMMIT, and a lost answer is settled by the receipt as before.
+would have failed. What waits goes out with the savepoint of an optional step, and what the step says goes out before its end.
+So a failure of an earlier change is never taken for its own, and the other way round. Changes travel with COMMIT, and a lost
+answer is settled by the receipt as before. Only a `View` that has become a `Write` sends them before it, because it can still
+show what is saved if one of them takes too long.
 
 ## A shared world
 

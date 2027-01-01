@@ -4,8 +4,8 @@
     foreign.py FOLDER --propose   print the lists of SOURCES.json for the present files, for a reader to judge
 
 SOURCES.json names the origin and the commit, the SHA-256 of every file, each place that can reach
-something outside the program, and each module of tests that was left out. Whatever is not on a list
-fails: a new file, a changed byte, `unsafe`, foreign functions, an unknown macro or attribute, and any
+something outside the program, and each module of tests that was left out. Its `ours` are files that we
+have put beside them. Whatever is not on a list fails: a new file, a changed byte, `unsafe`, foreign functions, an unknown macro or attribute, and any
 new use of files, network, programs, environment, threads or clock.
 """
 import collections
@@ -31,6 +31,10 @@ BUILDS = {
     "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59",
 }
 OWN = {"LICENSE", "NOTICE", "README.md", "SOURCES.json", *BUILDS}
+# Our lines in a file of a package. Without them it is the file that was read.
+ADDED = {"postgres/src/lib.rs": (
+    b"// Changed by PocketRealm-Rattle: this comment and the two lines with `batch` are ours. The rest is as it came.\n",
+    b"mod batch;\n", b"pub use batch::{Answers, Order};\n")}
 TOKEN = re.compile(
     r"""(?P<skip>\s+|//[^\n]*)
     |(?P<open>/\*)
@@ -203,17 +207,23 @@ def present(folder):
     return names
 
 
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def digest(path, name=""):
+    data = path.read_bytes()
+    for line in ADDED.get(name, ()):
+        if data.count(line) != 1:
+            raise Refused(f"{name}: changed")
+        data = data.replace(line, b"")
+    return hashlib.sha256(data).hexdigest()
 
 
 def check(folder):
     listed = json.loads((folder / "SOURCES.json").read_text(encoding="utf-8"))
     names = present(folder)
-    for name in sorted(set(names) ^ set(listed["files"])):
+    hashes = {**listed["files"], **listed["ours"]}
+    for name in sorted(set(names) ^ set(hashes)):
         raise Refused(f"{name}: {'not on the list' if name in names else 'missing'}")
     for name in names:
-        if digest(folder / name) != listed["files"][name]:
+        if digest(folder / name, name) != hashes[name]:
             raise Refused(f"{name}: changed")
     packages = {name.partition("/")[0] for name in names}
     for name, expected in BUILDS.items():
@@ -227,7 +237,7 @@ def check(folder):
     for key, value in seen.items():
         if value != listed[key]:
             raise Refused(f"{key}: {json.dumps(value)} instead of {json.dumps(listed[key])}")
-    return len(names)
+    return len(listed["files"])
 
 
 def main():
@@ -235,7 +245,10 @@ def main():
     try:
         if sys.argv[2:] == ["--propose"]:
             names = present(folder)
-            print(json.dumps(dict(files={name: digest(folder / name) for name in names}, **lists(folder, names)),
+            ours = json.loads((folder / "SOURCES.json").read_text(encoding="utf-8"))["ours"]
+            hashes = {name: digest(folder / name, name) for name in names}
+            print(json.dumps(dict(files={name: hashes[name] for name in names if name not in ours},
+                                  ours={name: hashes[name] for name in names if name in ours}, **lists(folder, names)),
                              indent=2))
         else:
             print(f"{check(folder)} foreign files are as they were read")

@@ -1,0 +1,138 @@
+#![dialect(Rust)]
+
+//! The same statements one by one in one session and as packets in another. Both have to say and to store the same.
+use postgres::{Config, Connection, Error, Options, Order, Rows, ToParam, TxStatus};
+use std::env;
+use storageclient::Address;
+
+/// A small generator, so that every run plays the same lists.
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, end: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) % end
+    }
+}
+
+type Said = (String, Vec<Option<String>>);
+
+fn statement(dice: &mut Dice) -> Said {
+    let (key, other) = (dice.below(12), dice.below(12));
+    // Several texts of each kind, more than some sessions may keep.
+    let text = dice.below(30);
+    let some = |values: &[String]| values.iter().cloned().map(Some).collect::<Vec<_>>();
+    match dice.below(240) {
+        0 => ("SELECT 1/(n-n) FROM pairs".to_string(), vec![]),
+        1 => ("SELECT nothing FROM pairs".to_string(), vec![]),
+        2 => ("INSERT INTO pairs(id,n,note) SELECT id,n,note FROM pairs".to_string(), vec![]),
+        3 => ("SELECT $1::int".to_string(), some(&["word".to_string()])),
+        4 => (String::new(), vec![]),
+        5..=20 => ("DELETE FROM pairs WHERE id=$1::int".to_string(), some(&[key.to_string()])),
+        21..=90 => (format!("INSERT INTO pairs(id,n,note) VALUES($1::int,$2::int,$3) ON CONFLICT(id) DO UPDATE SET n=(pairs.n+{text}+excluded.n)%1000,note=excluded.note"),
+            vec![Some(key.to_string()), Some(other.to_string()), (other != 3).then(|| "x".repeat(dice.below(16_000) as usize))]),
+        91..=150 => (format!("UPDATE pairs SET n=(n*3+{text})%1000 WHERE id>$1::int RETURNING id,n"), some(&[key.to_string()])),
+        151..=154 => ("SHOW transaction_isolation".to_string(), vec![]),
+        _ => (format!("SELECT id,n+{text} AS n,length(note) FROM pairs WHERE id<>$1::int ORDER BY id"), some(&[key.to_string()])),
+    }
+}
+
+fn open(address: &Address, kept: usize) -> Connection {
+    let config = Config::new(&address.host, address.port, &address.user).password(&address.password).database(&address.database);
+    let mut open = Connection::connect(&config, &Options { max_statements: kept, ..Options::default() }).unwrap();
+    open.query("CREATE TEMP TABLE pairs(id int PRIMARY KEY, n int, note text)", &[]).unwrap();
+    open
+}
+
+/// The answers, and the code of the statement after them if it failed.
+type Heard = (Vec<Rows>, Option<String>);
+
+fn singly(open: &mut Connection, said: &[Said]) -> Heard {
+    let mut heard = Vec::new();
+    for (text, values) in said {
+        let values: Vec<&dyn ToParam> = values.iter().map(|value| value as &dyn ToParam).collect();
+        match open.query(text, &values) {
+            Ok(rows) => heard.push(rows),
+            Err(Error::Server(error)) => return (heard, Some(error.sqlstate)),
+            Err(error) => panic!("{error}"),
+        }
+    }
+    (heard, None)
+}
+
+fn order((text, values): &Said) -> Order<'_> {
+    let short = ["INSERT", "UPDATE", "DELETE"].iter().any(|word| text.starts_with(word)) && !text.contains("RETURNING");
+    Order { sql: text, values, short }
+}
+
+fn together(open: &mut Connection, said: &[Said]) -> Heard {
+    let orders: Vec<_> = said.iter().map(order).collect();
+    let answers = open.together(&orders).unwrap();
+    (answers.rows, answers.failed.map(|error| error.sqlstate))
+}
+
+fn main() {
+    let address = Address::read(&env::var("DATABASE_URL").unwrap()).unwrap();
+    assert!(address.database == "pocketrealm_parity");
+    let (mut statements, mut failures, mut longest) = (0, 0, 0);
+    for kept in [0, 1, 3, 200] {
+        let (mut one, mut all) = (open(&address, kept), open(&address, kept));
+        let mut dice = Dice(0x49b2bb4e + kept as u64);
+        let mut most = 0;
+        for round in 0..150 {
+            let mut said: Vec<Said> = (0..1 + dice.below(40)).map(|_| statement(&mut dice)).collect();
+            // A whole transaction in one packet, or a transaction over several.
+            let whole = round % 3 == 0;
+            let plain = |text: &str| (text.to_string(), Vec::new());
+            if whole {
+                said.insert(0, plain("BEGIN"));
+                said.push(plain("COMMIT"));
+            } else {
+                for open in [&mut one, &mut all] { open.query("BEGIN", &[]).unwrap(); }
+            }
+            let mut rest = said.as_slice();
+            while !rest.is_empty() {
+                let size = if whole { rest.len() } else { 1 + dice.below(rest.len() as u64) as usize };
+                let (now, later) = rest.split_at(size);
+                let (left, right) = (singly(&mut one, now), together(&mut all, now));
+                assert_eq!(left, right, "{kept} {round}");
+                assert_eq!(one.tx_status(), all.tx_status(), "{kept} {round}");
+                statements += left.0.len();
+                longest = longest.max(now.iter().map(|(text, values)| text.len() + values.iter().flatten().map(String::len).sum::<usize>()).sum());
+                if left.1.is_some() {
+                    failures += 1;
+                    break;
+                }
+                rest = later;
+            }
+            let end = if one.tx_status() == TxStatus::Idle { "SELECT 1" } else if round % 4 == 1 { "ROLLBACK" } else { "COMMIT" };
+            let look = "SELECT id,n,md5(note),xmin IS NOT NULL FROM pairs ORDER BY id";
+            let [left, right] = [&mut one, &mut all].map(|open| {
+                open.query(end, &[]).unwrap();
+                (open.tx_status(), open.query(look, &[]).unwrap(), open.query("SELECT count(*)::int FROM pg_prepared_statements", &[]).unwrap())
+            });
+            assert_eq!((left.0, left.1), (right.0, right.1), "{kept} {round}");
+            let held: usize = right.2.get(0).unwrap().get_text(0).unwrap().unwrap().parse().unwrap();
+            most = most.max(held);
+        }
+        // The database waits for us to take its answers while the rest of a full part is still on its way.
+        let wide: Vec<Said> = (0..30).map(|i| ("SELECT repeat('x',400000),length($1::text)".to_string(), vec![Some("y".repeat(3_000 + i))])).collect();
+        assert_eq!(singly(&mut one, &wide), together(&mut all, &wide));
+        // More changes, and longer ones, than fit into the buffers, and a question behind them.
+        let note = |i: usize, length| ("INSERT INTO pairs(id,note) VALUES($1::int,$2)".to_string(), vec![Some((100 + i).to_string()), Some("z".repeat(length))]);
+        let mut many: Vec<Said> = (0..600).map(|i| note(i, 20)).chain((600..620).map(|i| note(i, 300_000))).collect();
+        many.push(("SELECT sum(length(note)) FROM pairs".to_string(), vec![]));
+        assert_eq!(singly(&mut one, &many), together(&mut all, &many));
+        // A list of new texts can take it over the limit, once and by less than their number. One more waits to be closed.
+        assert!(if kept == 0 { most == 0 } else { most <= kept + 42 }, "{kept} {most}");
+        println!("kept {kept}: 150 rounds, at most {most} prepared");
+        // Nothing of this goes out.
+        let plain = |sql| Order { sql, values: &[], short: false };
+        assert!(matches!(all.together(&[plain("LISTEN x")]), Err(Error::BadRequest(_))));
+        assert!(matches!(all.together(&[plain("SELECT 1"), plain("SELECT \0")]), Err(Error::BadRequest(_))));
+        assert_eq!(together(&mut all, &[]), (Vec::new(), None));
+        assert!(all.is_usable() && all.query("SELECT 1", &[]).is_ok());
+    }
+    assert!(failures > 100 && longest > 100_000, "{failures} {longest}");
+    println!("packets ok: {statements} statements, {failures} failures, up to {longest} bytes at once");
+}

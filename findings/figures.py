@@ -459,7 +459,8 @@ def server(game: list[dict], own: list[dict]) -> dict:
         p.read_text(encoding="utf-8") for p in (ROOT / c["path"] / "src").glob("*.rt") if p.stem in ("lib", "main"))]
     needed = {p.relative_to(ROOT).as_posix() for p in needed_by(SERVER / "app")}
     rules = [c for c in game if c["path"] in needed]
-    foreign = sorted((ROOT / "realm" / "foreign").rglob("*.rs"))
+    # Without our own file beside them.
+    foreign = [p for p in sorted((ROOT / "realm" / "foreign").rglob("*.rs")) if p.name != "batch.rs"]
     records = ROOT / "online" / "server"
     named = json.loads((records / "differences.json").read_text(encoding="utf-8"))
     website = json.loads((records / "results" / "website-sample.json").read_text(encoding="utf-8"))["chapters"].values()

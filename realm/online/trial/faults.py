@@ -27,6 +27,17 @@ CASES = {
         "stop": ("farewell", r"(RemoteDisconnected|ConnectionResetError)\(.*\)"),
         "left_behind": ("farewell", r"AssertionError\('what waited for the database is lost'\)"),
         "visit": ("traces", r"AssertionError\(\[\['f'\]\]\)"),
+        # A name that the record has closed, and answers behind a failure.
+        "kept_names": ("packets", r"AssertionError\(\[.*'assertion `left == right` failed: [13] \d+'\]\)"),
+        "later_answers": ("packets", r"AssertionError\(\[.*'assertion `left == right` failed: 0 \d+'\]\)"),
+        "kept_answer": ("packed", r"AssertionError\(\('packet', .*left: 0.*right: 5.*\)\)"),
+        "first_question": ("packed", r"AssertionError\(\['run packet .*'error Broken unsent WITH hit AS .*'\]\)"),
+        "missed_refusal": ("packed", r"AssertionError\(\[.*'error Broken 22012 WITH hit AS .*'\]\)"),
+        "kept_question": ("packed", r"AssertionError\(\('random', .*\)\)"),
+        "kept_lock": ("packed", r"AssertionError\(\('random', .*\)\)"),
+        "late_failure": ("packed", r"AssertionError\(\('random', .*\)\)"),
+        "kept_draws": ("packed", r"AssertionError\(\('random', .*\)\)"),
+        "late_page": ("view", r"AssertionError\(\[.*'error Busy 55P03 SELECT pg_advisory_xact_lock\(.*'\]\)"),
     },
     "faults.py": {
         "unarmed": ("unarmed", r"AssertionError\(\('ranged', 'damageByScalingStat', .*\)\)"),
@@ -457,7 +468,24 @@ def change(path, text):
         text = either(text, "repeat_phase", "last == Some(phase.as_bytes())", "false")
         lock = "take(store, &round.id)? { Seat::Ours"
         return replace(text, lock, f'{switch("any_draw")} || {lock}')
+    if path == "../foreign/openrattle/postgres/src/batch.rs":
+        text = replace(text, "parsed.clear();", "if !(" + switch("kept_names") + ") { parsed.clear(); }")
+        last = "if answers.failed.is_some()"
+        return replace(text, last, f'{last} && !({switch("later_answers")})')
+    if path == "base/src/line.rt":
+        text = either(text, "kept_answer", "!answer.statement.contains(table)", "true")
+        text = either(text, "kept_question", "one.role != Role::Question || !one.statement.contains(table)", "true")
+        return replace(text, 'Effect::Anything => ""', "Effect::Anything => if " + switch("kept_lock") + ' { return } else { "" }')
+    if path == "base/src/lib.rt":
+        text = either(text, "missed_refusal", 'error.sqlstate == "22012"', "false")
+        question = "asked.map(|(sql, values)| Order { sql, values, short: false })"
+        last = f"orders.extend({question});"
+        first = f"if let Some(question) = {question} {{ orders.insert(0, question); }}"
+        return replace(text, last, f'if {switch("first_question")} {{ {first} }} else {{ {last} }}')
     if path == "works/src/act.rt":
+        text = either(text, "late_failure", "step(self).and_then(|value| { self.base.send()?; Ok(value) })", "step(self)")
+        text = replace(text, "self.rng = Draw { x, count };", "if !(" + switch("kept_draws") + ") { self.rng = Draw { x, count }; }")
+        text = replace(text, "if saves && act.mode() == Mode::View", "if saves && act.mode() == Mode::View && !(" + switch("late_page") + ")")
         text = either(text, "stale_membership", "COPIES.iter()", '["equipment:stats", "guild:modifiers"].iter()')
         text = replace(text, "if keys.is_empty() { return; }", "if " + switch("old_values") + " || keys.is_empty() { return; }")
         text = replace(text, "if local_refusal(&error) =>", "if local_refusal(&error) && !(" + switch("signup") + ") =>")
@@ -467,7 +495,7 @@ def change(path, text):
         unlocked = hold.replace(" FOR NO KEY UPDATE", "")
         bank = hold.replace(r'player_id COLLATE \"C\" FOR NO KEY UPDATE', r'player_id COLLATE \"C\"')
         assert unlocked != bank != hold and "FOR NO KEY UPDATE" not in unlocked
-        text = replace(text, "base.ask(HOLD,", "base.ask(if " + switch("unlocked") + " { " + unlocked +
+        text = replace(text, "base.keep(HOLD,", "base.keep(if " + switch("unlocked") + " { " + unlocked +
                        " } else if " + switch("bank") + " { " + bank + " } else { HOLD },")
         settle = "settle(source, &number, tries, end)"
         text = replace(text, settle, "if " + switch("repeat") + " { Next::Again } else if " + switch("assume") +

@@ -2,6 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
     name = "onlinebase",
+    const_eval = True,
     deps = [
         "//realm/foreign/openrattle/postgres",
         "//realm/storage/client:storageclient",

@@ -1,0 +1,85 @@
+//! Random steps on two tables, once as the rules may write them and once with a wait after each statement.
+//! Both have to hear the same answers and leave the same rows.
+use super::*;
+
+pub struct Steps { pub seed: u64, pub plain: bool }
+
+/// What a list of steps has heard so far.
+type Heard = Vec<String>;
+
+impl Act for Steps {
+    fn mode(&self) -> Mode { Mode::Write }
+    fn players(&self) -> &[String] { &[] }
+    fn seed(&self) -> u32 { self.seed as u32 }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        for table in ["left", "right"] {
+            tx.ask(&format!("CREATE TEMP TABLE its_{table}(id int PRIMARY KEY, n int) ON COMMIT DROP"), &[])?;
+            tx.ask(&format!("INSERT INTO its_{table} SELECT i, i FROM generate_series(1, 5) i"), &[])?;
+        }
+        let (mut dice, mut heard) = (Dice(self.seed), Heard::new());
+        for _ in 0..30 { self.step(tx, &mut dice, &mut heard, true)?; }
+        // Everything that waits comes before this.
+        for table in ["left", "right"] { question(tx, table, 0, &mut heard)?; }
+        Ok(Done { status: 409, body: heard.join(" "), ..Done::default() })
+    }
+}
+
+fn question(tx: &mut Tx<'_>, table: &str, from: i32, heard: &mut Heard) -> Work<()> {
+    let rows = match table {
+        "both" => tx.ask("SELECT its_left.n, its_right.n FROM its_left JOIN its_right USING(id) WHERE id > $1::int ORDER BY id", &[&from])?,
+        _ => tx.ask(&format!("SELECT id, n FROM its_{table} WHERE id > $1::int ORDER BY id"), &[&from])?,
+    };
+    for row in &rows { heard.push(format!("{:?}{:?}", row.get_i32(0).unwrap(), row.get_i32(1).unwrap())); }
+    heard.push(format!("{}", tx.rng.unit()));
+    Ok(())
+}
+
+impl Steps {
+    fn change(&self, tx: &mut Tx<'_>, statement: &str, values: &[&dyn ToParam]) -> Work<()> {
+        if self.plain { tx.ask(statement, values).map(|_| ()) } else { tx.tell(statement, values) }
+    }
+
+    fn step(&self, tx: &mut Tx<'_>, dice: &mut Dice, heard: &mut Heard, outside: bool) -> Work<()> {
+        let table = ["left", "right", "both"][dice.below(3) as usize];
+        let own = if table == "both" { "left" } else { table };
+        let (id, n) = (1 + dice.below(8) as i32, dice.below(100) as i32);
+        match dice.below(100) {
+            0..=34 => question(tx, table, id - 1, heard)?,
+            35..=64 if self.plain => {}
+            // Something that comes later. What it has heard counts only then.
+            35..=54 => tx.soon(|tx| question(tx, table, id - 1, &mut Heard::new())),
+            55..=64 => tx.soon(|tx| {
+                tx.soon(|tx| question(tx, own, id, &mut Heard::new()));
+                question(tx, table, id - 1, &mut Heard::new())?;
+                self.change(tx, "DELETE FROM its_left", &[])
+            }),
+            65..=76 => self.change(tx, &format!("UPDATE its_{own} SET n = (n * 3 + $2::int) % 1000 WHERE id >= $1::int"), &[&id, &n])?,
+            77..=83 => self.change(tx, &format!("INSERT INTO its_{own}(id, n) VALUES($1::int, $2::int) ON CONFLICT(id) DO UPDATE SET n = excluded.n"), &[&id, &n])?,
+            84..=86 => self.change(tx, &format!("DELETE FROM its_{own} WHERE id = $1::int"), &[&id])?,
+            87..=88 => { tx.ask(&format!("SELECT id FROM its_{own} ORDER BY id FOR UPDATE"), &[])?; }
+            89..=91 => {
+                // Often there is no such row.
+                let statement = format!("UPDATE its_{own} SET n = n + 1 WHERE id = $1::int");
+                if !self.plain { tx.one(&statement, &[&id])?; }
+                else if tx.ask(&statement, &[&id])?.rows_affected() != Some(1) { return Err(Fault::Replan); }
+            }
+            // It often is there already.
+            92..=93 if !outside => self.change(tx, &format!("INSERT INTO its_{own}(id, n) VALUES($1::int, $2::int)"), &[&id, &n])?,
+            94..=99 if outside => {
+                let (count, mut inside) = (dice.below(7), Heard::new());
+                // Both take the same steps, also after one of them has failed in the other.
+                let mut own = Dice(dice.below(u64::MAX));
+                match tx.aside(|tx| {
+                    for _ in 0..count { self.step(tx, &mut own, &mut inside, false)?; }
+                    Ok(())
+                })? {
+                    Some(()) => heard.append(&mut inside),
+                    None => heard.push("nothing".to_string()),
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}

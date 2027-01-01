@@ -20,7 +20,7 @@ everything that waits goes out as one packet, with one `Sync` at its end.
 |---|---|
 | `ask` | Sends what waits and then this statement, and returns its answer |
 | `tell` | Lets a statement wait. Nobody needs its answer |
-| `one` | The same for an UPDATE without RETURNING that has to change exactly one row. If it does not, the packet fails with `Missed` |
+| `one` | The same for an UPDATE or DELETE without RETURNING that has to hit exactly one row. If it does not, the packet fails with `Missed` |
 | `keep` | The same as `tell`, and `kept` returns the answer after the packet |
 | `note` | Lets a question wait that somebody will ask soon. Anything but a plain SELECT is left out |
 | `send` | Sends what waits |
@@ -38,9 +38,10 @@ everything that waits goes out as one packet, with one `Sync` at its end.
 4. **COMMIT.** It travels with the changes before it. Without its answer nobody knows whether any of them is saved.
 5. **Nothing is sent twice.** A packet without an answer ends the connection.
 6. **Limits.** We take no answer before we have written everything, and the server reads nothing while it waits for us to take one.
-   So at most 32 KiB are on their way. A longer packet goes out in parts, and no part follows a failure. All parts together have
-   the time of one statement. New texts in one packet can take the number of prepared statements over `kept`, by less than their
-   number.
+   So at most 32 KiB may follow the first statement that can have a long answer. Changes without RETURNING have short ones, so
+   many long changes still are one packet. More goes out in parts with one wait each, and no part follows a failure. All parts
+   together have the time of one statement. New texts in one packet can take the number of prepared statements over `kept`, by
+   less than their number.
 
 With `AGAIN` every answer that came ahead is asked once more when somebody takes it, and a difference is refused with the code
 `ahead`. Only the comparison program and the trials switch it on.

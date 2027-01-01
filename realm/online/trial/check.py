@@ -1238,13 +1238,18 @@ def startup(program):
             sql(f"ALTER TABLE {table} RENAME COLUMN trial_hidden TO {column};")
 
 
-def example(name, saves, proxy=None):
+def example_program(name):
+    """The trials of ./bin/faulty need the program that has the same faults."""
+    return f"./bin/faulty_{name}" if sys.argv[1:2] == ["./bin/faulty"] else f"./bin/{name}"
+
+
+def example(name, saves, proxy=None, **settings):
     """An actual board, with test actions that have no public endpoint."""
     sql("CREATE TABLE rattle.example(id int PRIMARY KEY, n int); INSERT INTO rattle.example VALUES(1, 0);")
     try:
         before = receipts()
-        run = subprocess.run(["./bin/exercise", name], env={"DATABASE_URL": proxy.url if proxy else DATABASE},
-                             text=True, capture_output=True, timeout=25)
+        env = {"DATABASE_URL": proxy.url if proxy else DATABASE, "TRIAL_FAULT": os.environ.get("TRIAL_FAULT", ""), **settings}
+        run = subprocess.run([example_program("exercise"), name], env=env, text=True, capture_output=True, timeout=25)
         assert run.returncode == 0, (name, run.stderr)
         lines = run.stdout.splitlines()
         assert sql("SELECT n FROM rattle.example WHERE id = 1;") == [[str(saves)]], lines
@@ -1279,6 +1284,9 @@ def view(_program):
         assert len(lines) == 2 and lines[1].startswith("error Busy 55P03 SELECT pg_advisory_xact_lock("), lines
         # Any other fault in the second read is reported as it is.
         assert example("kept-bad", 0)[2:] == ["error Broken row SHOW transaction_read_only"]
+        # The same if the slow statement could travel with COMMIT.
+        lines = example("kept-told", 0)
+        assert [line.split()[0] for line in lines] == ["run", "run", "run", "answer"], lines
     finally:
         holder.close()
 
@@ -1338,6 +1346,63 @@ def repeat(_program):
         assert all(row[1:] == ["1196435762", "2"] for row in draws), lines
         assert lines[-1] == ("error Busy replan UPDATE rattle.example SET n = n + 1 WHERE id = 1" if not saves
                              else "live retry second"), lines
+
+
+def packets(_program):
+    """The client alone: random lists of statements say and store the same together as one by one."""
+    run = subprocess.run([example_program("packets")], text=True, capture_output=True, timeout=60)
+    assert run.returncode == 0, run.stderr.splitlines()[:2]
+    print(run.stdout.splitlines()[-1])
+
+
+def packed(_program):
+    """Actions with questions ahead and changes that wait."""
+    for settings in ({}, {"KEPT": "3"}, {"ASK_AGAIN": "1"}):
+        for name in ("packet", "packet-long"):
+            lines = example(name, 1, **settings)
+            assert lines[1:] == ["first 0", f"answer 200 {name}"], lines
+        # The failure of a change comes out later and names it. Nothing of its packet stays.
+        assert example("packet-refused", 0, **settings)[2:] == [
+            "error Broken 23505 INSERT INTO rattle.example(id, n) VALUES(1, 0)"]
+        lines = example("packet-missed", 0, **settings)
+        assert [line.split()[0] for line in lines] == ["run", "first"] * 3 + ["error"] and lines[6:] == [
+            "error Busy replan WITH hit AS (UPDATE rattle.example SET n = n + $1::int WHERE id = $2::int RETURNING 1) SELECT 1/(count(*)=1)::int FROM h"
+        ], lines
+        # Random steps hear and leave the same as with a wait after each statement.
+        whole, failed = map(int, example("random", 0, **settings)[0].removeprefix("random ").split())
+        assert whole > 50 and failed > 25, (whole, failed)
+    # The first change outside of a transaction that writes is refused at once, and the action starts again with its draws.
+    lines = example("packet-view", 1)
+    assert [line.split()[0] for line in lines] == ["run", "first", "run", "first", "answer"], lines
+    assert lines[0].split()[3:] == lines[2].split()[3:], lines
+    for name in ("packet", "packet-long"):
+        for plan in ("before", "after", "late"):
+            proxy = Proxy()
+            proxy.plan = plan
+            lines = example(name, 1, proxy)
+            assert proxy.probes == 1 and proxy.plan is None, lines
+            assert lines.count(f"answer 200 {name}") == 1 and len(lines) == (5 if plan == "before" else 3), (name, plan, lines)
+    # A question that travels behind the lock sees what its holder has saved meanwhile.
+    holder = Session()
+    try:
+        holder.ask(f"BEGIN; SELECT id FROM players WHERE id = '{player(1)}' FOR NO KEY UPDATE;")
+        with ThreadPoolExecutor(1) as pool:
+            job = pool.submit(example, "packet-wait", 1)
+            try:
+                waits()
+                holder.ask("UPDATE rattle.example SET n = 7 WHERE id = 1;")
+            finally:
+                holder.ask("COMMIT;")
+            assert job.result()[1:] == ["first 7", "answer 200 packet-wait"]
+    finally:
+        holder.close()
+    # The comparison finds an answer that has become untrue behind the back of the rules.
+    sql("CREATE FUNCTION rattle.add_one() RETURNS void LANGUAGE plpgsql AS 'BEGIN UPDATE rattle.example SET n = n + 1 WHERE id = 1; END'")
+    try:
+        assert "old 5" in example("packet-hidden", 1)
+        assert example("packet-hidden", 0, ASK_AGAIN="1")[2:] == ["error Broken ahead SELECT n FROM rattle.example WHERE id = $1::int"]
+    finally:
+        sql("DROP FUNCTION rattle.add_one();")
 
 
 def timer(_program):
@@ -1784,7 +1849,7 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, view, cleanup, release, abandoned, disband_log, traces, unique, refusal, shared, roster, repeat, timer, grant,
+         empty, view, cleanup, release, abandoned, disband_log, traces, unique, refusal, shared, roster, repeat, packets, packed, timer, grant,
          visit_order, admission, private, private_keys, startup, probes, input_edges, polling_cache, session,
          presence, departed, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
 
