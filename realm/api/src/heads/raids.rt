@@ -21,11 +21,19 @@ pub fn post_raids(call: &Call) -> Checked {
 pub fn post_raids_fight(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let mode = body.at("mode").one_of(&["round", "room"]);
+    let id = body.at("id").text().get();
     let attempt = body.at("attempt").whole().get();
     let current_room = body.at("currentRoom").whole().get();
     let round_number = body.at("roundNumber").whole().get();
     let target_mob_id = body.at("targetMobId").given().map(|it| it.text().get());
     let heal_target_id = body.at("healTargetId").given().map(|it| it.text().get());
     body.end()?;
-    Ok(Input::RaidFight { mode, attempt, current_room, round_number, target_mob_id, heal_target_id })
+    Ok(Input::RaidFight { mode, id, attempt, current_room, round_number, target_mob_id, heal_target_id })
+}
+
+pub fn post_raids_abandon(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let id = body.at("id").text().get();
+    body.end()?;
+    Ok(Input::Id { id })
 }

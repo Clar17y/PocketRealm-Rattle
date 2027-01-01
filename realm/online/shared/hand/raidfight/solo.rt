@@ -1,14 +1,19 @@
 
 /// Fight on behind round `last` until one side is down, but at most this many rounds. This is for the raids of one
-/// player. There a taunt lasts from call to call, and only the caller forgets it after the room.
+/// player. There a taunt lasts from call to call, and only the caller forgets it after the room. `called` gets all enemies
+/// that came in these rounds, also those that have fallen again.
 pub fn resume(
-    room: &Room, last: u32, most: u32, foes: &mut Vec<Foe>, party: &mut [Member], seed: u32,
+    room: &Room, last: u32, most: u32, foes: &mut Vec<Foe>, party: &mut [Member], seed: u32, called: &mut Vec<u32>,
 ) -> Result<Report, &'static str> {
     admit(room, last.saturating_add(1), foes, party)?;
     let mut report = Report { rounds: 0, seed, log: Vec::new() };
     while report.rounds < most && foes.len() > 0 && standing(party) {
         report.rounds = report.rounds.saturating_add(1);
-        resolve(room, last.saturating_add(report.rounds), foes, party, &mut report)?;
+        let round = last.saturating_add(report.rounds);
+        resolve(room, round, foes, party, &mut report)?;
+        for foe in foes.iter() {
+            if foe.id / SUMMONED == round { called.push(foe.id); }
+        }
     }
     for foe in foes.iter_mut() { foe.linked = false; }
     for m in party.iter_mut() {

@@ -26,7 +26,7 @@ export default async function () {
   const look = () => both(async site => (await me.ask(site, 'GET', '/raids')).json)
   const same = pages => fields(pages[0]) === fields(pages[1])
   const ask = (site, path, body) => me.ask(site, 'POST', '/raids' + path, body)
-  const orders = ({ attempt, current_room, round_number }, mode) => ({ mode, attempt, currentRoom: current_room, roundNumber: round_number })
+  const orders = ({ id, attempt, current_room, round_number }, mode) => ({ id, mode, attempt, currentRoom: current_room, roundNumber: round_number })
 
   const empty = await look()
   check('both sites offer the same companions and raids', same(empty) && empty[0].companions.length === 6 && empty[0].raid === null &&
@@ -39,7 +39,7 @@ export default async function () {
     const after = await purse(), pages = await look()
     check('of two starts in the same moment one is paid', once(replies, 201, [409, 'ALREADY_IN_RAID']) && before.gold - after.gold === 10000 &&
       before.turns - after.turns === 300 && same(pages) && pages[0].raid.themeId === themeId, [statuses(replies), before, after])
-    if (i < THEMES.length - 1) await ask(i % 2 ? 'a' : 'b', '/abandon')
+    if (i < THEMES.length - 1) await ask(i % 2 ? 'a' : 'b', '/abandon', { id: pages[0].raid.id })
   }
   // These monsters hardly hurt and never fall by themselves.
   const hold = async (hp, rooms) => {

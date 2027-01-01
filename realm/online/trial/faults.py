@@ -159,6 +159,7 @@ CASES = {
         "no_companions": ("absent", r"AssertionError\(\('without the tables', ''\)\)"),
         "free_companions": ("twice", r"AssertionError\(\('the price', \(30000, 0\)\)\)"),
         "blind_order": ("twice", r"AssertionError\('fought twice'\)"),
+        "any_raid": ("outdated", r"AssertionError\('fought in a newer raid'\)"),
         "open_raid": ("twice", r"AssertionError\(\('open again', 201\)\)"),
         "blind_save": ("overtaken", r"AssertionError\(\('paid for a raid that was over', \(20000, 6\)\)\)"),
     },
@@ -370,6 +371,7 @@ def change(path, text):
         text = either(text, "free_companions", "hired.iter().map(|c| c.price).sum()", "0")
         text = either(text, "open_raid", "opens_at(&past, theme, tx.now).is_some()", "false")
         text = either(text, "blind_order", "orders.seen != seen.map(f64::from)", "false")
+        text = either(text, "any_raid", "orders.raid != raid.id", "false")
         return either(text, "blind_save", "saved.rows_affected() != Some(1)", "false")
     if path == "parts/rounds/src/raid_party.rt":
         text = either(text, "program_sets", READ, ORIGINAL)

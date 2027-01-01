@@ -228,9 +228,9 @@ A later version also has raids that one player fights with hired companions, and
 [the same ones](../../realm/online/COMPANIONS.md). That version recorded
 [five of them](../reference/later/README.md#what-the-raids-for-one-player-show), and this server repeats every answer and every row.
 
-[Six trials](../../realm/online/trial/companions.py) look at what no recording shows: a world without the two new tables, two equal
-orders in the same moment, a raid that another server gives up during a round, a connection that breaks at `COMMIT`,
-a companion whose row has gone, and the end of a season. @@COMPANION_FAULTS@@ of the runtime faults below belong to them.
+[Seven trials](../../realm/online/trial/companions.py) look at what no recording shows: a world without the two new tables, two equal
+orders in the same moment, an order from a page that still shows an older raid, a raid that another server gives up during a round,
+a connection that breaks at `COMMIT`, a companion whose row has gone, and the end of a season. @@COMPANION_FAULTS@@ of the runtime faults below belong to them.
 In the laboratory above two servers fight one raid in turns and get the same orders in the same moment.
 
 ### Four repairs

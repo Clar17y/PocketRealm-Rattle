@@ -21,12 +21,12 @@ raids are there as soon as the tables are. No server needs a restart, also not w
 4. Everybody begins at full health, stamina and mana.
 5. The fight is the one of a guild raid, with the bonuses of the [raid sets](NUMBERS.md#bonuses-of-a-raid-set). But nothing is kept for a whole room: each order reads the gear, the plan and the potions of the player and the numbers of the companions again. A companion whose row has gone stays behind.
 6. An order plays one round or the rest of the room. It can name one enemy for everybody and one member for all heals, and both count for this order only.
-7. An order says which attempt, room and round the player has seen. If the raid is somewhere else by then, the answer is 409 `CONCURRENT_MODIFICATION` and nothing happens. So an order that arrives twice is fought once.
+7. An order names the raid, attempt, room and round that the player has seen, and whoever gives up names the raid. If that is not where the player stands by then, the answer is 409 `CONCURRENT_MODIFICATION` and nothing happens. So an order that arrives twice is fought once, and an old page never touches a newer raid.
 8. A room is lost when nobody stands any more, or after 100 rounds. It begins again with its monsters and the whole party at full strength. The third lost room of a raid ends it, and so does giving up.
 9. After a won room everybody gets up and gets back 20 percent of the health and 30 percent of the stamina and the mana. The next slot of each plan goes on where the last room ended.
 10. A won room pays the tokens of a guild raid of the first tier, and a quarter more if one order fought the whole room from its first round. The last room also pays what all rooms together are worth without that quarter.
 11. Whoever has won a room can begin the same raid again a week after its start. Without a won room it stays open.
-12. Every fallen monster counts in the raid bestiary of the player. There is no experience, no loot and no share for a guild.
+12. Every fallen monster counts in the raid bestiary of the player, also those that a boss called and that fell within the same order. There is no experience, no loot and no share for a guild.
 13. The row keeps the rounds of the current room. Until the first round of a new room these are the ones of the last room, and a raid that is over keeps none.
 
 ## Two websites at once
@@ -42,5 +42,5 @@ keeps fewer digits of it, and this server saves the same ones.
 
 - The TypeScript server has played [five raids](../../online/reference/later/README.md#what-the-raids-for-one-player-show), and every other server must give the same answers and the same rows.
 - [`companions`](../../online/together/scenarios/companions.mjs) plays one raid on two servers in turns and sends the same order to both in the same moment.
-- [companions.py](trial/companions.py) tries a world without the tables, two orders at once, a connection that breaks at `COMMIT`, a companion whose row has gone, and the end of a season.
+- [companions.py](trial/companions.py) tries a world without the tables, two orders at once, an order from an old page, a connection that breaks at `COMMIT`, a companion whose row has gone, and the end of a season.
 - The [tests of the fight](shared/hand/raidfight/solo_tests.rt) resume a room in the middle.

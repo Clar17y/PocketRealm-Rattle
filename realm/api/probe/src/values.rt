@@ -173,6 +173,6 @@ pub fn converted(input: Input) -> Option<(&'static str, Json)> {
         Training { mob_template_id, prefix },
         Vex { exchange_key; target_item_id },
         NewRaid { theme_id, companion_ids },
-        RaidFight { mode, attempt, current_room, round_number; target_mob_id, heal_target_id },
+        RaidFight { mode, id, attempt, current_room, round_number; target_mob_id, heal_target_id },
     )
 }

@@ -211,12 +211,15 @@ fn a_raid_names_each_companion_once_and_an_order_its_round()
         "companionIds: A companion can only join once");
     invalid(Post, "raids", "{}", r#"{"companionIds":["a","b","c","d","e"]}"#,
         "themeId: Required; companionIds: Array must contain at most 4 element(s)");
-    let order = request(Post, "raids/fight", "{}", r#"{"mode":"room","attempt":1,"currentRoom":2,"roundNumber":3,"targetMobId":"m"}"#);
-    assert!(matches!(order, Ok(Input::RaidFight { mode, attempt: 1.0, current_room: 2.0, round_number: 3.0, target_mob_id: Some(mob), heal_target_id: None })
-        if mode == "room" && mob == "m"));
+    let order = request(Post, "raids/fight", "{}", r#"{"mode":"room","id":"r","attempt":1,"currentRoom":2,"roundNumber":3,"targetMobId":"m"}"#);
+    assert!(matches!(order, Ok(Input::RaidFight {
+        mode, id, attempt: 1.0, current_room: 2.0, round_number: 3.0, target_mob_id: Some(mob), heal_target_id: None
+    }) if mode == "room" && id == "r" && mob == "m"));
     invalid(Post, "raids/fight", "{}", r#"{"mode":"raid","attempt":1.5,"currentRoom":0}"#,
-        "mode: Invalid enum value. Expected 'round' | 'room', received 'raid'; attempt: Expected integer, received float; \
+        "mode: Invalid enum value. Expected 'round' | 'room', received 'raid'; id: Required; attempt: Expected integer, received float; \
          roundNumber: Required");
+    assert!(matches!(request(Post, "raids/abandon", "{}", r#"{"id":"r"}"#), Ok(Input::Id { id }) if id == "r"));
+    invalid(Post, "raids/abandon", "{}", "{}", "id: Required");
 }
 
 #[test]

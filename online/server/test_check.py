@@ -583,6 +583,7 @@ class Records(unittest.TestCase):
             "no_companions": "AssertionError(('without the tables', ''))",
             "free_companions": "AssertionError(('the price', (30000, 0)))",
             "blind_order": "AssertionError('fought twice')",
+            "any_raid": "AssertionError('fought in a newer raid')",
             "open_raid": "AssertionError(('open again', 201))",
             "blind_save": "AssertionError(('paid for a raid that was over', (20000, 6)))",
             "first_bots": "AssertionError('bots of another level')",

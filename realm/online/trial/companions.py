@@ -4,7 +4,8 @@
 
 Only for the closed box. The other trials know the original's 87 tables, so each case makes the two new ones with companions.sql
 and drops them again. Five whole raids, which the later original has recorded, are in online/reference/later. Here is what no
-recording shows: a world without the tables, two orders in the same moment, a lost answer and an ended season.
+recording shows: a world without the tables, two orders in the same moment, an order from an old page, a lost answer and an
+ended season.
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -25,8 +26,18 @@ MOVED = (409, "CONCURRENT_MODIFICATION", "The raid has moved on in the meantime"
 BUSY = (409, "ALREADY_IN_RAID", "You are already in a raid")
 
 
-def order(mode="round", attempt=1, room=0, done=0):
-    return {"mode": mode, "attempt": attempt, "currentRoom": room, "roundNumber": done}
+def latest():
+    """The raid that began last."""
+    return sql("SELECT id FROM companion_raids ORDER BY started_at DESC LIMIT 1")[0][0]
+
+
+def order(mode="round", room=0, raid=None):
+    """For the first round of a room that nobody has lost."""
+    return "/fight", {"id": raid or latest(), "mode": mode, "attempt": 1, "currentRoom": room, "roundNumber": 0}
+
+
+def leave(raid=None):
+    return "/abandon", {"id": raid or latest()}
 
 
 @contextmanager
@@ -83,14 +94,14 @@ def absent(program):
     before = database_check(program)
     with server(program) as s:
         member(s, who, account)
-        for path, body in ("", START), ("/fight", order()), ("/abandon", {}):
+        for path, body in ("", START), order(raid="none"), leave("none"):
             assert refusal(ask(s, who, path, body)) == GONE, ("without the tables", path)
         assert refusal(s.ask("GET", RAIDS, who)) == GONE
         assert s.ask("GET", "/api/v1/expedition/active", who)[0] == 200
         with tables():
             status, page, _ = s.ask("GET", RAIDS, who)
             assert status == 200 and len(page["companions"]) == 6 and page["raid"] is None, (status, page)
-            assert refusal(ask(s, who, "/abandon", {})) == NOWHERE
+            assert refusal(ask(s, who, *order(raid="none"))) == NOWHERE
             assert database_check(program) == before, "two tables more"
         assert refusal(s.ask("GET", RAIDS, who)) == GONE
 
@@ -112,21 +123,32 @@ def twice(program):
         assert raids() == [["in_progress", 1, 0, 0, 0, 0]] and 700 <= turns(who) <= 710, (raids(), turns(who))
         assert purse(who) == (20000, 0), ("the price", purse(who))
         weaken()
-        fight = "/fight", order("room")
+        fight = order("room")
         assert both(fight, fight) == [MOVED, 200], "fought twice"
         (_, _, room, _, tokens, _), = raids()
         assert room == 1 and tokens == 6 and purse(who) == (20000, 6), (raids(), purse(who))
 
-        fight, leave = ("/fight", order(room=1)), ("/abandon", {})
-        replies = both(fight, leave)
+        fight, give_up = order(room=1), leave()
+        replies = both(fight, give_up)
         assert replies in ([200, 200], [NOWHERE, 200]), replies
         (status, _, _, _, _, logs), = raids()
         assert status == "failed" and logs == 0 and purse(who)[0] == 20000, raids()
-        assert refusal(ask(s, who, *fight)) == refusal(ask(s, who, *leave)) == NOWHERE
+        assert refusal(ask(s, who, *fight)) == NOWHERE and refusal(ask(s, who, *give_up)) == MOVED
         # A cleared room closes this raid for a week, and the others stay open.
         status, body, _ = ask(s, who, *start)
         assert status == 400 and body["error"]["code"] == "RAID_CLOSED" and purse(who)[0] == 20000, ("open again", status)
         assert ask(s, who, "", START | {"themeId": "bandit_camp"})[0] == 201 and purse(who)[0] == 10000
+
+
+def outdated(program):
+    """Somebody gives a raid up and begins another one. A page that still shows the first one changes nothing in the second."""
+    with hero(program) as (s, who):
+        assert ask(s, who, "", START)[0] == 201
+        first = latest()
+        assert ask(s, who, *leave())[0] == 200 and ask(s, who, "", START)[0] == 201
+        assert refusal(ask(s, who, *order("room", raid=first))) == MOVED, "fought in a newer raid"
+        assert refusal(ask(s, who, *leave(first))) == MOVED, "gave a newer raid up"
+        assert raids() == [["failed", 1, 0, 0, 0, 0], ["in_progress", 1, 0, 0, 0, 0]] and purse(who) == (10000, 0), raids()
 
 
 def overtaken(program):
@@ -137,7 +159,7 @@ def overtaken(program):
         other = Session()
         try:
             other.ask("BEGIN; UPDATE companion_raids SET status='failed',round_logs='[]',completed_at=now();")
-            job = pool.submit(ask, s, who, "/fight", order("room"))
+            job = pool.submit(ask, s, who, *order("room"))
             waits()
             other.ask("COMMIT;")
         finally:
@@ -161,11 +183,11 @@ def lost(program):
             assert purse(who) == (gold, paid) and receipts() == count + 1
             weaken()
             proxy.plan = cut
-            status, body, _ = ask(s, who, "/fight", order("room"))
+            status, body, _ = ask(s, who, *order("room"))
             paid += 6
             assert status == 200 and proxy.plan is None and body["tokensAwarded"] == 6 and body["raid"]["currentRoom"] == 1, (cut, status, body)
             assert purse(who) == (gold, paid) and receipts() == count + 2
-            assert ask(s, who, "/abandon", {})[0] == 200
+            assert ask(s, who, *leave())[0] == 200
         assert [raid[:5] for raid in raids()] == [["failed", 1, 1, 0, 6]] * 2, raids()
 
 
@@ -175,13 +197,13 @@ def dismissed(program):
         assert ask(s, who, "", START)[0] == 201
         weaken()
         sql("DELETE FROM companions WHERE id='ysolde'")
-        status, body, _ = ask(s, who, "/fight", order("room"))
+        status, body, _ = ask(s, who, *order("room"))
         assert status == 200 and body["outcome"] == "cleared" and len(body["raid"]["party"]) == 5, (status, body)
         busy = {deed["playerId"] for log in body["raid"]["roundLogs"] for deed in log["phases"]["playerAttacks"]}
         assert busy and "ysolde" not in busy, busy
         sql("DELETE FROM companions WHERE id<>'ragna'")
-        assert ask(s, who, "/fight", order("room", room=1))[0] == 200
-        assert ask(s, who, "/abandon", {})[0] == 200
+        assert ask(s, who, *order("room", room=1))[0] == 200
+        assert ask(s, who, *leave())[0] == 200
         status, code, _ = refusal(ask(s, who, "", {"themeId": "bandit_camp", "companionIds": ["ragna", "torvin"]}))
         assert (status, code) == (400, "INVALID_COMPANION") and purse(who)[0] == 20000
         assert ask(s, who, "", {"themeId": "bandit_camp", "companionIds": ["ragna"]})[0] == 201 and purse(who)[0] == 17500
@@ -197,12 +219,12 @@ def season(program):
         s.tokens[who] = token(who, accountId=account, seasonId="over")
         status, page, _ = s.ask("GET", RAIDS, who)
         assert status == 200 and page["raid"]["themeId"] == "wolf_pack", (status, page)
-        for path, body in ("", START), ("/fight", order()), ("/abandon", {}):
+        for path, body in ("", START), order(), leave():
             assert refusal(ask(s, who, path, body))[:2] == (403, "SEASON_ENDED"), path
         assert raids() == [["in_progress", 1, 0, 0, 0, 0]] and purse(who) == (20000, 0)
 
 
-TESTS = absent, twice, overtaken, lost, dismissed, season
+TESTS = absent, twice, outdated, overtaken, lost, dismissed, season
 
 if __name__ == "__main__":
     run_tests(TESTS)

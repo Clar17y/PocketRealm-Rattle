@@ -8,12 +8,12 @@ So here those later versions are the yardstick. They played three cases, and oth
 
 | Recording | Steps | Play |
 | --- | --- | --- |
-| [later-companions](later-companions.mjs) | 56 | An archer begins five raids. Companions help to win two of them, the first round by round and the second room by room, and the third is given up. Alone the archer loses the fourth and gives the fifth up |
+| [later-companions](later-companions.mjs) | 58 | An archer begins five raids. Companions help to win two of them, the first round by round and the second room by room, and the third is given up. Alone the archer loses the fourth and gives the fifth up |
 | [later-costs](later-costs.mjs) | 42 | Everything that costs turns at other prices, two Arena fights with another K-factor, and four trips with other chances |
 | [later-raid-sets](later-raid-sets.mjs) | 53 | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 single rounds, the others with Auto-Resolve |
 
 The later version is the commit [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4), and for
-`later-companions` it is [`04575884`](https://github.com/Clar17y/PocketRealm/commit/04575884121fee8513f23528f45bfeb9a32c4ed7).
+`later-companions` it is [`27e84121`](https://github.com/Clar17y/PocketRealm/commit/27e841219de785194b9caa9e604c70baa0d8d963).
 [lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and with three more tables: the
 [shared numbers](../../../realm/online/numbers.sql), the companions and [their raids](../../../realm/online/companions.sql). So it compares the same things:
 answers, live messages and all changed rows. Every case begins with empty tables. Without shared numbers the original's count, and the case adds the companions.
@@ -75,13 +75,13 @@ Counter, the second hit and the splash each by itself.
 ## What the raids for one player show
 
 - Every refusal before a start: an unknown raid, an unknown companion, a level, a knock-out, a purse and a turn bank that are too small, and a raid that is under way.
-- An order that arrives again, and orders for another room and another attempt, change nothing.
+- An order that arrives again, and orders for another room, another attempt and another raid, change nothing. Nobody gives up a raid that they don't see.
 - The archer takes the hood off after two rounds and puts it on again after the room, and both count from the next round on. At the same time the numbers and the plan of a companion change in the table.
 - Single rounds name an enemy and somebody to heal. Potions are drunk until the bag is empty.
 - A room that is lost and then won, also with its tokens, and a last room with the reward for the whole raid.
 - The raid that was won is closed for a week. The one that was lost three times without a won room can begin again at once.
 - A raid without companions.
-- The raid bestiary counts every monster that fell. Four of them have fallen often enough to show their strength and their moves.
+- The raid bestiary counts every monster that fell, also those that a boss called and that fell within the same order. Six of them have fallen often enough to show their strength and their moves.
 
 The monsters of the last two rooms of the first raid have a third of their usual health, because the heroes of the original's world are weak.
 [companions.py](../../../realm/online/trial/companions.py) tries what no recording can show, such as two orders in the same moment.

@@ -106,6 +106,12 @@ pub fn area(room: &Json, theme: u32, callable: &[Json]) -> Work<raid::Room> {
     Ok(raid::Room { theme, hazard, calls: calls.try_into().map_err(|_| Fault::BadRow)? })
 }
 
+/// The row of somebody whom a boss has called.
+pub fn summoned(id: u32, callable: &[Json]) -> Work<&Json> {
+    let at = CALLED.iter().position(|&code| code == id % 8).ok_or(Fault::BadRow)?;
+    callable.get(at).ok_or(Fault::BadRow)
+}
+
 pub fn update_room(room: &mut Json, theme: u32, foes: &[Foe], callable: &[Json]) -> Work<Vec<String>> {
     let mut killed = Vec::new();
     let mut list = expedition::mobs(room).to_vec();
@@ -127,8 +133,7 @@ pub fn update_room(room: &mut Json, theme: u32, foes: &[Foe], callable: &[Json])
     for f in foes.iter().filter(|f| f.id >= raid::SUMMONED) {
         let id = raid_log::mob_id(0, f.id);
         if list.iter().any(|m| text(m, "id").ok() == Some(id.as_str())) { continue; }
-        let at = CALLED.iter().position(|&code| code == f.id % 8).ok_or(Fault::BadRow)?;
-        let mut mob = callable.get(at).ok_or(Fault::BadRow)?.clone();
+        let mut mob = summoned(f.id, callable)?.clone();
         put(&mut mob, "id", Json::Text(id))?;
         put(&mut mob, "hp", Json::Number(f64::from(f.hp)))?;
         put(&mut mob, "activeEffects", effects(&f.active)?)?;

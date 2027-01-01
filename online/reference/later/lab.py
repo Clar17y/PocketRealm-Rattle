@@ -23,7 +23,7 @@ from online.sandbox import _run, local_docker
 HERE = Path(__file__).resolve().parent
 COMMIT = "e2cd7987a4bf57dd9d96787b65567ccd16eddcd4"
 # The cases that this version can't play yet, and the one that has recorded them.
-NEWER = {"later-companions": "04575884121fee8513f23528f45bfeb9a32c4ed7"}
+NEWER = {"later-companions": "27e841219de785194b9caa9e604c70baa0d8d963"}
 NUMBERS, COMPANIONS = (HERE.parents[2] / "realm/online" / name for name in ("numbers.sql", "companions.sql"))
 ROUTES = HERE.parent / "recordings/routes.json"
 

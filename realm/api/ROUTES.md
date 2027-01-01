@@ -240,8 +240,8 @@ whether the player is inside an encounter site. Exploration start checks turns a
 | POST /api/v1/quests/:id/reroll | S Y | id uuid | Id | 1 | NO_ALTERNATIVES, NO_REROLLS, QUEST_NOT_ACTIVE |
 | GET /api/v1/raids | S | — | Empty | — | — |
 | POST /api/v1/raids | S Y | body themeId, companionIds | NewRaid | Not compared | ALREADY_IN_RAID, INSUFFICIENT_GOLD, INSUFFICIENT_TURNS, INVALID_COMPANION, IS_RECOVERING, LEVEL_TOO_LOW, NOT_FOUND, RAID_CLOSED |
-| POST /api/v1/raids/abandon | S Y | — | Empty | — | NOT_IN_RAID |
-| POST /api/v1/raids/fight | S Y | body mode, attempt, currentRoom, roundNumber, targetMobId?, healTargetId? | RaidFight | Not compared | CONCURRENT_MODIFICATION, NOT_IN_RAID |
+| POST /api/v1/raids/abandon | S Y | body id | Id | Not compared | CONCURRENT_MODIFICATION, NOT_FOUND |
+| POST /api/v1/raids/fight | S Y | body mode, id, attempt, currentRoom, roundNumber, targetMobId?, healTargetId? | RaidFight | Not compared | CONCURRENT_MODIFICATION, NOT_IN_RAID |
 | GET /api/v1/resources | S | — | Empty | — | NOT_FOUND |
 | GET /api/v1/resources/estimate | S | query type, turns | Rest | 4 | NOT_FOUND |
 | POST /api/v1/resources/rest | S Y | body type, turns | Rest | 5 | INSUFFICIENT_TURNS, NOT_FOUND, RESOURCE_FULL, TURN_STATE_CHANGED |

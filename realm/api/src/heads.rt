@@ -74,7 +74,7 @@ checks! {
         get_quests, post_bonus, get_resources, get_seasons_active, get_archives, get_shop, get_skillpoints,
         post_respec, get_templates, get_templates_active, get_cooldown, get_turns, get_exchanges, get_travel,
         get_health, get_live, get_ready, get_notifications_status, get_purchases, post_checkout, get_link,
-        delete_link, stripe_hook, get_raids, post_raids_abandon],
+        delete_link, stripe_hook, get_raids],
     payments::get_admin_purchases,
     discord::duel_replay,
     discord::lookup => [lookup_item, lookup_mob, lookup_resource],
@@ -229,6 +229,7 @@ checks! {
     pvp::post_notifications_scouts_read,
 
     raids::post_raids,
+    raids::post_raids_abandon,
     raids::post_raids_fight,
 
     resources::get_estimate,

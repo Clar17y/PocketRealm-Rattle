@@ -249,6 +249,7 @@ pub enum Input {
     NewRaid { theme_id: String, companion_ids: Vec<String> },
     RaidFight {
         mode: String,
+        id: String,
         attempt: f64,
         current_room: f64,
         round_number: f64,

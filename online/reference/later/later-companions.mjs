@@ -30,8 +30,8 @@ export default async function ({ db, users, call, refuse }) {
   const read = (id = raid.id) => db.companionRaid.findUniqueOrThrow({ where: { id } })
   let raid
 
-  await refuse(404, 'NOT_IN_RAID', 'fight-without', 'a', FIGHT, { mode: 'round', attempt: 1, currentRoom: 0, roundNumber: 0 })
-  await refuse(404, 'NOT_IN_RAID', 'give-up-without', 'a', GIVE_UP)
+  await refuse(404, 'NOT_IN_RAID', 'fight-without', 'a', FIGHT, { mode: 'round', id: 'somewhere', attempt: 1, currentRoom: 0, roundNumber: 0 })
+  await refuse(409, 'CONCURRENT_MODIFICATION', 'give-up-without', 'a', GIVE_UP, { id: 'somewhere' })
   await db.companion.createMany({ data: COMPANIONS })
 
   // An archer in four pieces of a set, with drinks for both pools.
@@ -77,8 +77,8 @@ export default async function ({ db, users, call, refuse }) {
     return raid
   }
   const orders = (mode, more) => {
-    const { attempt, currentRoom, roundNumber } = raid
-    return { mode, attempt, currentRoom, roundNumber, ...more }
+    const { id, attempt, currentRoom, roundNumber } = raid
+    return { mode, id, attempt, currentRoom, roundNumber, ...more }
   }
   const fight = async (name, mode, more) => {
     const reply = await call(name, 'a', FIGHT, orders(mode, more), { expected: '200' })
@@ -97,6 +97,7 @@ export default async function ({ db, users, call, refuse }) {
   await refuse(409, 'CONCURRENT_MODIFICATION', 'round-1-again', 'a', FIGHT, seen)
   await refuse(409, 'CONCURRENT_MODIFICATION', 'another-room', 'a', FIGHT, { ...orders('room'), currentRoom: 1 })
   await refuse(409, 'CONCURRENT_MODIFICATION', 'another-attempt', 'a', FIGHT, { ...orders('room'), attempt: 2 })
+  await refuse(409, 'CONCURRENT_MODIFICATION', 'another-raid', 'a', FIGHT, { ...orders('room'), id: 'somewhere' })
   await fight('round-2', 'round', { targetMobId: 'nobody', healTargetId: 'nobody' })
   await call('in-the-fight', 'a', 'GET /raids')
 
@@ -133,7 +134,7 @@ export default async function ({ db, users, call, refuse }) {
   assert.ok(raid.currentRoom > 0, 'the second raid ended in its first room')
   await start('third', 2, CREW)
   for (let n = 1; raid.currentRoom === 0; n++) await fight('third-' + n, 'room')
-  await call('give-up', 'a', GIVE_UP, undefined, { expected: '200' })
+  await call('give-up', 'a', GIVE_UP, { id: raid.id }, { expected: '200' })
 
   // Nobody helps in the fourth one. Whoever clears no room can come back at once.
   await start('alone', 3, [])
@@ -142,8 +143,10 @@ export default async function ({ db, users, call, refuse }) {
   await db.companionRaid.update({ where: { id: raid.id }, data: { rooms, mobs } })
   for (let n = 1; n <= 3; n++) assert.equal((await fight('alone-' + n, 'room')).outcome, 'lost')
   assert.equal(raid.status, 'failed')
+  const over = raid.id
   await start('alone-again', 3, [])
-  await call('give-up-again', 'a', GIVE_UP, undefined, { expected: '200' })
+  await refuse(409, 'CONCURRENT_MODIFICATION', 'give-up-the-old-one', 'a', GIVE_UP, { id: over })
+  await call('give-up-again', 'a', GIVE_UP, { id: raid.id }, { expected: '200' })
 
   await call('at-the-end', 'a', 'GET /raids')
   await call('bestiary', 'a', 'GET /bestiary/expeditions')

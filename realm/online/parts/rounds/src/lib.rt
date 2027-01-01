@@ -177,11 +177,11 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Get, "/api/v1/raids", Input::Empty) => Action::Solo(solo::Errand::Page),
         (Method::Post, "/api/v1/raids", Input::NewRaid { theme_id, companion_ids }) =>
             Action::Solo(solo::Errand::Start { theme: theme_id.clone(), companions: companion_ids.clone() }),
-        (Method::Post, "/api/v1/raids/abandon", Input::Empty) => Action::Solo(solo::Errand::Abandon),
+        (Method::Post, "/api/v1/raids/abandon", Input::Id { id }) => Action::Solo(solo::Errand::Abandon(id.clone())),
         (Method::Post, "/api/v1/raids/fight",
-            Input::RaidFight { mode, attempt, current_room, round_number, target_mob_id, heal_target_id }) =>
+            Input::RaidFight { mode, id, attempt, current_room, round_number, target_mob_id, heal_target_id }) =>
             Action::Solo(solo::Errand::Fight(solo::Orders {
-                at_once: mode == "room", seen: [*attempt, *current_room, *round_number],
+                at_once: mode == "room", raid: id.clone(), seen: [*attempt, *current_room, *round_number],
                 target: target_mob_id.clone(), ally: heal_target_id.clone(),
             })),
         _ => return Ok(None),

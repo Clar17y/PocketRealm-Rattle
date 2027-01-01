@@ -10,7 +10,7 @@ fn a_room_in_one_call_goes_like_a_room_at_once() {
             let (mut foes, mut party) = start();
             let (mut others, mut again) = start();
             let first = sweep(&room, &mut foes, &mut party, seed).unwrap();
-            let second = resume(&room, 0, 100, &mut others, &mut again, seed).unwrap();
+            let second = resume(&room, 0, 100, &mut others, &mut again, seed, &mut Vec::new()).unwrap();
             assert_eq!((second.rounds, second.seed, second.log.len()), (first.rounds, first.seed, first.log.len()));
             let (here, there): (Vec<_>, Vec<_>) = (others.iter().map(|f| (f.id, f.hp)).collect(), foes.iter().map(|f| (f.id, f.hp)).collect());
             assert_eq!(here, there);
@@ -29,7 +29,7 @@ fn a_taunt_lasts_into_the_next_call() {
     party[1].slots = vec![rotations::plain(rotations::lookup("taunt")), rotations::plain(DEFEND)];
     let mut foes = vec![rock()];
     for (last, left) in [(0, 1), (1, 0)] {
-        let report = resume(&room, last, 1, &mut foes, &mut party, 9).unwrap();
+        let report = resume(&room, last, 1, &mut foes, &mut party, 9, &mut Vec::new()).unwrap();
         let targets: Vec<_> = report.log.iter().filter(|l| l.kind == super::STRUCK).map(|l| l.whom).collect();
         assert_eq!((report.rounds, targets, party[1].taunt), (1, vec![1], left));
     }
@@ -40,9 +40,24 @@ fn a_boss_goes_on_with_the_number_of_the_round() {
     let room = Room { theme: 0, hazard: false, calls: calls(0) };
     let mut foes = vec![super::foe(FINAL, Enemy { cap: 100_000, ..enemy(0, FINAL).unwrap() })];
     let mut party = [member(1_000_000)];
-    let report = resume(&room, 2, 3, &mut foes, &mut party, 9).unwrap();
+    let report = resume(&room, 2, 3, &mut foes, &mut party, 9, &mut Vec::new()).unwrap();
     let moves: Vec<u32> = report.log.iter().filter(|l| l.kind == super::MOVE && l.who == FINAL).map(|l| l.what).collect();
     assert_eq!((report.rounds, moves), (3, vec![9, 0, 5]));
-    assert_eq!(resume(&room, 5, 0, &mut foes, &mut party, 9).unwrap().rounds, 0);
-    assert!(resume(&room, u32::MAX, 1, &mut foes, &mut party, 9).is_err());
+    assert_eq!(resume(&room, 5, 0, &mut foes, &mut party, 9, &mut Vec::new()).unwrap().rounds, 0);
+    assert!(resume(&room, u32::MAX, 1, &mut foes, &mut party, 9, &mut Vec::new()).is_err());
+}
+
+#[test]
+fn everybody_who_came_is_named_once() {
+    let room = Room { theme: 0, hazard: false, calls: calls(0).map(|own| Enemy { cap: 1, ..own }) };
+    let mut foes = vec![super::foe(FINAL, Enemy { cap: 1_000_000, ..enemy(0, FINAL).unwrap() })];
+    let mut party = [member(1_000_000), member(1_000_000)];
+    let mut called = Vec::new();
+    resume(&room, 0, 30, &mut foes, &mut party, 9, &mut called).unwrap();
+    let standing: Vec<u32> = foes.iter().map(|f| f.id).filter(|&id| id >= SUMMONED).collect();
+    assert!(standing.iter().all(|id| called.contains(id)) && called.len() > standing.len(), "{called:?} {standing:?}");
+    assert!(called.iter().enumerate().all(|(at, id)| (1..=30).contains(&(id / SUMMONED)) && !called[..at].contains(id)), "{called:?}");
+    let mut later = Vec::new();
+    resume(&room, 30, 9, &mut foes, &mut party, 9, &mut later).unwrap();
+    assert!(later.iter().all(|id| id / SUMMONED > 30) && later.len() > 0, "{later:?}");
 }

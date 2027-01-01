@@ -21,13 +21,15 @@ pub enum Errand {
     Page,
     Start { theme: String, companions: Vec<String> },
     Fight(Orders),
-    Abandon,
+    Abandon(String),
 }
 
 pub struct Orders {
     /// The whole room in place of one round.
     pub at_once: bool,
-    /// The attempt, the room and the round that the player saw. An order that arrives twice must not fight twice.
+    /// What the player saw: the raid with its attempt, room and round. An order that arrives twice must not fight twice,
+    /// and one from an old page not in another raid.
+    pub raid: String,
     pub seen: [f64; 3],
     pub target: Option<String>,
     pub ally: Option<String>,
@@ -211,11 +213,13 @@ impl Rounds {
             Errand::Page => self.solo_page(tx),
             Errand::Start { theme, companions } => self.solo_start(tx, theme, companions),
             Errand::Fight(orders) => self.solo_fight(tx, orders),
-            Errand::Abandon => self.solo_end(tx),
+            Errand::Abandon(id) => self.solo_end(tx, id),
         }
     }
 
     fn without_raid(&self) -> Done { self.fail(404, "NOT_IN_RAID", "You are not in a raid") }
+
+    fn moved_on(&self) -> Done { self.fail(409, "CONCURRENT_MODIFICATION", "The raid has moved on in the meantime") }
 
     fn solo_page(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let companions = companions(tx)?.into_iter().map(|c| c.view).collect();
@@ -319,9 +323,7 @@ impl Rounds {
     fn solo_fight(&self, tx: &mut Tx<'_>, orders: &Orders) -> Work<Done> {
         let Some(mut raid) = current(tx, &self.player)? else { return Ok(self.without_raid()) };
         let seen = [raid.attempt, raid.room, raid.round];
-        if orders.seen != seen.map(f64::from) {
-            return Ok(self.fail(409, "CONCURRENT_MODIFICATION", "The raid has moved on in the meantime"));
-        }
+        if orders.raid != raid.id || orders.seen != seen.map(f64::from) { return Ok(self.moved_on()); }
         let theme = layout::theme(Some(&raid.theme)).ok_or(Fault::BadRow)?;
         let mut room = raid.rooms.get(raid.room as usize).ok_or(Fault::BadRow)?.clone();
         put(&mut room, "mobs", Json::List(raid.mobs.clone()))?;
@@ -332,9 +334,15 @@ impl Rounds {
         let callable = raid_party::callable(tx, &self.player, theme, &foes)?;
         let area = raid_party::area(&room, theme, &callable)?;
         let most = if orders.at_once { PATIENCE.saturating_sub(raid.round) } else { 1 };
-        let report = raidfight::resume(&area, raid.round, most, &mut foes, &mut party.fighters, tx.rng.x).map_err(|_| Fault::BadRow)?;
+        let mut called = Vec::new();
+        let report = raidfight::resume(&area, raid.round, most, &mut foes, &mut party.fighters, tx.rng.x, &mut called)
+            .map_err(|_| Fault::BadRow)?;
         tx.rng.x = report.seed;
-        let killed = raid_party::update_room(&mut room, theme, &foes, &callable)?;
+        let mut killed = raid_party::update_room(&mut room, theme, &foes, &callable)?;
+        // The room has never held whoever came and fell during this order.
+        for id in called {
+            if foes.iter().all(|f| f.id != id) { killed.push(text(raid_party::summoned(id, &callable)?, "mobTemplateId")?.to_string()); }
+        }
         let rounds = raid_log::logs(&report, theme, raid.room, raid.round.saturating_add(1), &party.names, &party.bags)?;
 
         let untouched = raid.round == 0;
@@ -399,12 +407,12 @@ impl Rounds {
         onlinebag::inventory_updates(&used.fully_consumed_ids, &[], &items, slots, None)
     }
 
-    fn solo_end(&self, tx: &mut Tx<'_>) -> Work<Done> {
+    fn solo_end(&self, tx: &mut Tx<'_>, id: &str) -> Work<Done> {
         let now = tx.now;
         let ended = tx.ask("UPDATE public.companion_raids SET status='failed',round_logs='[]',
-            completed_at=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms' WHERE player_id=$1::text AND status='in_progress'",
-            &[&self.player, &now])?;
-        if ended.rows_affected() == Some(0) { return Ok(self.without_raid()); }
+            completed_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms' WHERE id=$1::text AND player_id=$2::text AND status='in_progress'",
+            &[&id, &self.player, &now])?;
+        if ended.rows_affected() == Some(0) { return Ok(self.moved_on()); }
         Ok(json(200, &object! { "success": true }))
     }
 }
