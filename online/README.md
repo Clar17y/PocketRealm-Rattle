@@ -12,7 +12,8 @@ how to check it and where it differs. The local game runs independently.
 | [Two servers, one world](together/README.md) | Plays on two servers at once with one database and one Redis, for every pair of the original and the Rattle server |
 | [Balanced version](balance/README.md) | Two files with fairer values for gear, monsters, loot and raids, measured with the original's own rules |
 | [Findings](reference/FINDINGS.md) | What the original really does where its code or its website suggest something else |
-| [Speed](reference/measurements/README.md) | Compares both servers on the same machine: for how many people each stays quick, and how much work it gets done |
+| [Speed](speed/README.md) | Compares today's servers on the same machine: for how many people each stays quick, and how much work it gets done |
+| [First speed tests](reference/measurements/README.md) | The same for the original and the first release of the Rattle server, and how we measure |
 | [Schema](postgres/README.md) | Builds the 87 tables from the original's own 107 migrations |
 
 The [route inventory](reference/recordings/routes.json) names 246 of the original's 278 routes under

@@ -25,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.append(str(ROOT))
 from online.reference import timings  # Reads and checks the records of how many people a server bears.
+from online.speed import tables as speed  # The same for the versions of New Year's Day 2027.
 
 FIGURES = HERE / "figures.json"
 AREAS = HERE / "AREAS.md"
@@ -152,6 +153,7 @@ CITED = {
     "storm_busy_bets": ("realm/online/trial/STORM.md", r"exploration and (\d+) roulette bet requests"),
     "boss_round_fighters": ("realm/online/HOSTING.md", r"Boss round, (\d+) fighters \|[^\n]*\n\| Boss round, 64 fighters \|"),
     "boss_round_statements": ("realm/online/HOSTING.md", r"Boss round, 40 fighters \| (\d+) \|"),
+    "explore_statements": ("realm/online/trial/STATEMENTS.md", r"\| explore \| (\d+) \|"),
     "small_machine_mb": ("realm/online/HOSTING.md", r"\| Half a processor, (\d+) MB"),
     "larger_machine_gb": ("realm/online/HOSTING.md", r"\| One processor, (\d+) GB"),
     "waiting_limit": ("online/reference/measurements/README.md", r"workers are busy and (\d+) requests are already waiting"),
@@ -495,38 +497,44 @@ def server(game: list[dict], own: list[dict]) -> dict:
     }
 
 
-NAMES = {"original": "original", "candidate": "server"}  # What the timing records and the figures call both servers.
+NAMES = {"PocketRealm before": "before", "PocketRealm": "typescript", "Rattle": "server"}  # What online/speed and the figures call the servers.
+EXPLORE = "POST /api/v1/exploration/start"
 
 
 def people() -> dict:
-    """The largest crowd that each server bore in both runs, what each needed for the original's largest on half a
+    """The largest crowd that each server bore in both runs, what the newer three needed for the same crowd on half a
     processor, and how quick the original is on Alpine and on Ubuntu."""
-    runs = {size: timings.collect([timings.ROOT / "people" / f"{size}-{run}" for run in (1, 2)], "people")[1]
+    runs = {size: timings.collect([timings.ROOT / "people" / f"{size}-{run}" for run in (1, 2)], "people")[1]["original"]
             for size in ("half", "one", "whole", "alpine")}
     data = {"people_open_end": [], "people_only_refused": []}
-    for size in ("half", "one", "whole"):
-        for name, who in NAMES.items():
-            data[f"people_{who}_{size}"], open_end = timings.highest(runs[size][name])
+    for size in speed.SIZES:
+        newer = {who: speed.crowds(size, name) for name, who in NAMES.items()}
+        for who, reports in {"original": runs[size], **newer}.items():
+            data[f"people_{who}_{size}"], open_end = timings.highest(reports)
             data["people_open_end"] += [f"{who}_{size}"] * open_end
-        # The original's true limit lies below the next larger crowd that was tried.
-        data[f"people_failed_{size}"] = above = min(n for n, _ in runs[size]["original"] if n > data[f"people_original_{size}"])
-        codes = {code for (n, _), report in runs[size]["original"].items() if n == above for code in report["trials"][0]["statuses"]}
+            if not open_end:  # The true limit lies below the next larger crowd that was tried.
+                data[f"people_failed_{who}_{size}"] = min(n for n, _ in reports if n > data[f"people_{who}_{size}"])
+        codes = {code for (n, _), report in runs[size].items() if n == data[f"people_failed_original_{size}"]
+                 for code in report["trials"][0]["statuses"]}
         data["people_only_refused"] += [size] * (codes == {"200", "503:ACTIVITY_BUSY"})
-    crowd = data["people_original_half"]
-    assert crowd, "the original bore no crowd on half a processor, so the page has to compare another one"
-    data["alpine_people"], = {n for n, _ in runs["alpine"]["original"]}
+    data["alpine_people"], = {n for n, _ in runs["alpine"]}
     for place, size in (("alpine", "alpine"), ("ubuntu", "whole")):
-        reports = [report for (n, _), report in runs[size]["original"].items() if n == data["alpine_people"]]
+        reports = [report for (n, _), report in runs[size].items() if n == data["alpine_people"]]
         assert len(reports) == 2 and not any("broken" in report for report in reports), \
             f"the original broke down on {place}, so the page needs another sentence"
         data[f"{place}_ms"] = round(max(report["trials"][0]["p95Ms"] for report in reports))
         data[f"{place}_failed_percent"] = round(max(failed(report["trials"][0]) for report in reports))
+    data |= {"crowd_people": speed.common("half"), "explore_room_people": 1200}
     for name, who in NAMES.items():
-        trials = [report["trials"][0] for (n, _), report in runs["half"][name].items() if n == crowd]
-        uses = [[trial["use"][part] for part in ("server", "redis") if trial["use"][part]] for trial in trials]
+        trials = speed.trials(speed.crowds("half", name), data["crowd_people"])
+        uses = [speed.own(trial) for trial in trials]
         data[f"crowd_ms_{who}"] = round(max(trial["p50Ms"] for trial in trials), 1)
         data[f"crowd_cpu_{who}"] = round(max(100 * sum(use["cpuMs"] for use in part) / trial["useMs"] for trial, part in zip(trials, uses)))
         data[f"crowd_mib_{who}"] = round(max(sum(use["memoryMiB"] for use in part) for part in uses))
+        for share, key in (("half", "p50Ms"), ("most", "p95Ms")):
+            data[f"explore_{share}_ms_{who}"] = round(max(trial["byRoute"][EXPLORE][key] for trial in trials))
+        roomy = speed.trials(speed.crowds("one", name), data["explore_room_people"])
+        data[f"explore_room_ms_{who}"] = round(max(trial["byRoute"][EXPLORE]["p95Ms"] for trial in roomy))
     return data
 
 
@@ -537,18 +545,22 @@ def failed(result: dict) -> float:
 
 def hurry() -> dict:
     """What the largest crowd got whose players never pause. There the Rattle server is not always the quicker one."""
-    data = {}
+    data = {"hurry_typical_later": []}
     for storage in ("memory", "disk"):
-        servers = timings.collect([timings.ROOT / "compare" / storage], "players")[1]
-        original, own = (servers[name][max(servers[name])] for name in NAMES)
-        assert original["players"] == own["players"], "both servers need the same crowd"
-        data[f"hurry_routes_slower_{storage}"] = sum(own["routes"][route] > ms for route, ms in original["routes"].items())
+        servers = {who: speed.hurry(storage)[name] for name, who in NAMES.items()}
+        theirs, own = (servers[who][max(servers[who])] for who in ("typescript", "server"))
+        assert theirs["players"] == own["players"], "both servers need the same crowd"
+        data[f"hurry_routes_slower_{storage}"] = sum(own["routes"][route] > ms for route, ms in theirs["routes"].items())
+        data["hurry_typical_later"] += [f"{storage}_{players}" for players, report in servers["server"].items()
+                                        if report["combined"]["p50Ms"] >= servers["typescript"][players]["combined"]["p50Ms"]]
     # The page gives the other results for the data on disk.
-    data |= {"hurry_players": own["players"], "hurry_routes": len(own["routes"])}
-    for who, report in (("original", original), ("server", own)):
-        data[f"hurry_ms_{who}"] = round(report["combined"]["p50Ms"])
-        data[f"hurry_answers_s_{who}"] = round(report["combined"]["successesPerSec"])
-        data[f"hurry_failed_percent_{who}"] = round(failed(report["combined"]))
+    data |= {"hurry_players": own["players"], "hurry_routes": len(own["routes"]), "explore_players": 100}
+    for who, reports in servers.items():
+        largest = reports[own["players"]]["combined"]
+        data[f"hurry_ms_{who}"] = round(largest["p50Ms"])
+        data[f"hurry_answers_s_{who}"] = round(largest["successesPerSec"])
+        data[f"hurry_failed_{who}"] = largest["requests"] - largest["successes"]
+        data[f"explore_ms_{who}"] = round(reports[data["explore_players"]]["routes"][EXPLORE])
     return data
 
 

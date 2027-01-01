@@ -1,0 +1,238 @@
+{
+  "run": "6c21dc8d-828a-4b71-8866-446e0b1c6ea8",
+  "server": "original",
+  "people": 600,
+  "trials": [
+    {
+      "turn": 1,
+      "threads": 2,
+      "busiestThread": 0.084,
+      "requests": 9959,
+      "successes": 9959,
+      "statuses": {
+        "200": 9959
+      },
+      "meanMs": 54.388,
+      "p50Ms": 16.614,
+      "p90Ms": 125.151,
+      "p95Ms": 198.837,
+      "p99Ms": 487.536,
+      "maxMs": 3087.01,
+      "late": 21,
+      "requestsPerSec": 165.98,
+      "successesPerSec": 167.33,
+      "clientDelayP99Ms": 1.8,
+      "byRoute": {
+        "GET /api/v1/player/skills": {
+          "requests": 599,
+          "successes": 599,
+          "statuses": {
+            "200": 599
+          },
+          "meanMs": 29.304,
+          "p50Ms": 5.205,
+          "p90Ms": 80.85,
+          "p95Ms": 128.758,
+          "p99Ms": 248.375,
+          "maxMs": 293.338
+        },
+        "GET /api/v1/hp": {
+          "requests": 1200,
+          "successes": 1200,
+          "statuses": {
+            "200": 1200
+          },
+          "meanMs": 38.072,
+          "p50Ms": 7.857,
+          "p90Ms": 93.631,
+          "p95Ms": 153.706,
+          "p99Ms": 354.255,
+          "maxMs": 572.424
+        },
+        "GET /api/v1/resources": {
+          "requests": 1192,
+          "successes": 1192,
+          "statuses": {
+            "200": 1192
+          },
+          "meanMs": 31.834,
+          "p50Ms": 7.004,
+          "p90Ms": 83.439,
+          "p95Ms": 119.831,
+          "p99Ms": 241.345,
+          "maxMs": 358.08
+        },
+        "GET /api/v1/zones": {
+          "requests": 610,
+          "successes": 610,
+          "statuses": {
+            "200": 610
+          },
+          "meanMs": 75.604,
+          "p50Ms": 20.952,
+          "p90Ms": 184.458,
+          "p95Ms": 289.611,
+          "p99Ms": 854.508,
+          "maxMs": 956.37
+        },
+        "GET /api/v1/turns": {
+          "requests": 1195,
+          "successes": 1195,
+          "statuses": {
+            "200": 1195
+          },
+          "meanMs": 26.197,
+          "p50Ms": 5.055,
+          "p90Ms": 73.987,
+          "p95Ms": 92.771,
+          "p99Ms": 183.311,
+          "maxMs": 290.576
+        },
+        "GET /api/v1/achievements/unclaimed-count": {
+          "requests": 600,
+          "successes": 600,
+          "statuses": {
+            "200": 600
+          },
+          "meanMs": 27.281,
+          "p50Ms": 6.174,
+          "p90Ms": 76.649,
+          "p95Ms": 92.744,
+          "p99Ms": 160.477,
+          "maxMs": 252.88
+        },
+        "GET /api/v1/pvp/notifications/count": {
+          "requests": 120,
+          "successes": 120,
+          "statuses": {
+            "200": 120
+          },
+          "meanMs": 34.231,
+          "p50Ms": 10.411,
+          "p90Ms": 88.521,
+          "p95Ms": 106.191,
+          "p99Ms": 161.422,
+          "maxMs": 246.69
+        },
+        "GET /api/v1/friends/mail/unread-count": {
+          "requests": 120,
+          "successes": 120,
+          "statuses": {
+            "200": 120
+          },
+          "meanMs": 37.893,
+          "p50Ms": 12.815,
+          "p90Ms": 94.446,
+          "p95Ms": 119.767,
+          "p99Ms": 170.966,
+          "maxMs": 325.497
+        },
+        "GET /api/v1/friends/requests/incoming": {
+          "requests": 120,
+          "successes": 120,
+          "statuses": {
+            "200": 120
+          },
+          "meanMs": 37.874,
+          "p50Ms": 11.915,
+          "p90Ms": 93.747,
+          "p95Ms": 124.697,
+          "p99Ms": 176.922,
+          "maxMs": 326.836
+        },
+        "PATCH /api/v1/player/settings": {
+          "requests": 602,
+          "successes": 602,
+          "statuses": {
+            "200": 602
+          },
+          "meanMs": 38.542,
+          "p50Ms": 4.05,
+          "p90Ms": 81.73,
+          "p95Ms": 150.201,
+          "p99Ms": 424.047,
+          "maxMs": 735.083
+        },
+        "POST /api/v1/zones/travel": {
+          "requests": 1202,
+          "successes": 1202,
+          "statuses": {
+            "200": 1202
+          },
+          "meanMs": 42.608,
+          "p50Ms": 19.66,
+          "p90Ms": 99.765,
+          "p95Ms": 142.327,
+          "p99Ms": 212.274,
+          "maxMs": 300.244
+        },
+        "POST /api/v1/exploration/start": {
+          "requests": 602,
+          "successes": 602,
+          "statuses": {
+            "200": 602
+          },
+          "meanMs": 115.286,
+          "p50Ms": 82.024,
+          "p90Ms": 249.031,
+          "p95Ms": 337.115,
+          "p99Ms": 474.093,
+          "maxMs": 692.064
+        },
+        "POST /api/v1/combat/start": {
+          "requests": 580,
+          "successes": 580,
+          "statuses": {
+            "200": 580
+          },
+          "meanMs": 232.356,
+          "p50Ms": 106.687,
+          "p90Ms": 459.637,
+          "p95Ms": 599.161,
+          "p99Ms": 2592.986,
+          "maxMs": 3087.01
+        },
+        "GET /api/v1/player": {
+          "requests": 1217,
+          "successes": 1217,
+          "statuses": {
+            "200": 1217
+          },
+          "meanMs": 45.103,
+          "p50Ms": 4.341,
+          "p90Ms": 84.654,
+          "p95Ms": 161.609,
+          "p99Ms": 664.22,
+          "maxMs": 1594.369
+        }
+      },
+      "sockets": {
+        "connected": 600,
+        "disconnected": 0,
+        "events": {
+          "chat:presence": 500,
+          "chat:message": 600
+        }
+      },
+      "use": {
+        "server": {
+          "cpuMs": 27834.831,
+          "memoryMiB": 171.5
+        },
+        "redis": {
+          "cpuMs": 973.949,
+          "memoryMiB": 4.3
+        },
+        "postgresql": {
+          "cpuMs": 18693.842,
+          "memoryMiB": 156.2
+        },
+        "client": {
+          "cpuMs": 8801.292,
+          "memoryMiB": 438.8
+        }
+      },
+      "useMs": 60000.446
+    }
+  ]
+}

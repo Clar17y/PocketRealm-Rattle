@@ -200,7 +200,9 @@ and `CONNECTIONS=16384`. Each simulated player had a live connection and clicked
 We chose that pause. We expect twice as many clicks per player to cut capacity roughly in half.
 In both runs at least 95% of planned requests had to finish in under 500 ms from their scheduled time.
 At least 99.9% had to return HTTP 200. PostgreSQL ran alongside the server without a limit of its own.
-We tried no larger crowds. The labels 512 MB and 2 GB below stand for limits of 512 MiB and 2 GiB respectively.
+We tried no larger crowds then. A [later version](../../online/speed/README.md) bore the same crowds, and 1,400 and
+2,800 people were too many. In a [shared world](SHARED.md) it bore 1,200 on half a processor too.
+The labels 512 MB and 2 GB below stand for limits of 512 MiB and 2 GiB respectively.
 
 | Server | People at the same time | Memory of the program | Processor time of PostgreSQL |
 | --- | ---: | ---: | ---: |
@@ -710,7 +712,7 @@ or raid started elsewhere. Without a visit it can wait indefinitely. Restart the
 
 Let rounds and rewards finish before a planned stop. After an interruption pause play and check where work stopped
 before repeating an order. [Concurrent requests on the original](SHARED.md#when-two-requests-meet) can also
-spend or pay twice on a single website.
+spend or pay twice on a single website. PocketRealm's [newer server](SHARED.md#pocketrealms-newer-server) no longer does that.
 
 - **Redis lost keys.** Suspend original draws and boss rounds through any restart. A round ID left without its lock
   lets an original draw again and pay twice. Check stored results, bets and credits, wait for old wheel keys to
