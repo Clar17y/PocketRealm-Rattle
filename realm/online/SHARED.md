@@ -90,9 +90,10 @@ same moment, many times each. They kept the rules on one such server, on two, an
 broke them in 63 of these cases on its own.
 
 Beside another website some gaps stay open, which that trial does not show. They need one account that acts on both in the
-same moment. Two rests can charge for one refill of stamina or mana, and one last potion or scroll can help twice. The forge can work on an old reading of the piece. A camp fight that
-starts while another one ends there can begin with old health or without the lock. A raid that fails in the moment of a
-sign-up can still cost the latecomer's turns.
+same moment. Two rests can charge for one refill of stamina or mana, and one last potion or scroll can help twice. The forge
+can work on an old reading of the piece. A camp fight that starts while another one ends there can begin with old health or
+without the lock. One more gap needs no second website: a raid that fails in the moment of a sign-up can still cost the
+latecomer's turns.
 
 A guild raid needs no more care there than here. That version saves a round only for the room and the attempt that it has
 seen, and it leaves a cleared room before it pays. It goes on with a raid that an older server left without a deadline after

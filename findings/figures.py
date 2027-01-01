@@ -524,7 +524,7 @@ def people() -> dict:
             f"the original broke down on {place}, so the page needs another sentence"
         data[f"{place}_ms"] = round(max(report["trials"][0]["p95Ms"] for report in reports))
         data[f"{place}_failed_percent"] = round(max(failed(report["trials"][0]) for report in reports))
-    data["crowd_people"] = speed.common("half")
+    data |= {"crowd_people": speed.common("half"), "explore_room_people": 1200}
     for name, who in NAMES.items():
         trials = speed.trials(speed.crowds("half", name), data["crowd_people"])
         uses = [speed.own(trial) for trial in trials]
@@ -533,6 +533,8 @@ def people() -> dict:
         data[f"crowd_mib_{who}"] = round(max(sum(use["memoryMiB"] for use in part) for part in uses))
         for share, key in (("half", "p50Ms"), ("most", "p95Ms")):
             data[f"explore_{share}_ms_{who}"] = round(max(trial["byRoute"][EXPLORE][key] for trial in trials))
+        roomy = speed.trials(speed.crowds("one", name), data["explore_room_people"])
+        data[f"explore_room_ms_{who}"] = round(max(trial["byRoute"][EXPLORE]["p95Ms"] for trial in roomy))
     return data
 
 

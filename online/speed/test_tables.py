@@ -76,7 +76,7 @@ class Claims(unittest.TestCase):
             self.assertGreater(trial["successes"] / trial["requests"], 0.98, "nearly all")
             others = {status: count for status, count in trial["statuses"].items() if status != "200"}
             self.assertLessEqual(set(others), {"503:BUSY", "unsent"})
-            self.assertTrue(not others or others["503:BUSY"] > others["unsent"], "it refused most of the others")
+            self.assertTrue(not others or others.get("503:BUSY", 0) > others.get("unsent", 0), "it refused most of the others")
 
     def test_what_the_same_crowd_costs(self):
         for size in tables.SIZES:
@@ -119,11 +119,20 @@ class Claims(unittest.TestCase):
         told = re.search(r"took up to (\d+) ms on PocketRealm's server and (\d+) ms on the Rattle server. Before, .+? needed (\d+) ms", text)
         took = {name: round(reports[100]["routes"]["POST /api/v1/exploration/start"]) for name, reports in tables.hurry("disk").items()}
         self.assertEqual([*map(int, told.groups())], [took["PocketRealm"], took["Rattle"], took["PocketRealm before"]])
-        people, *told = map(int, re.search(r"For (\d+) people on half a processor, half of them took up to (\d+) ms there and (\d+) ms on the "
-                                           r"Rattle server, but 95% of them up to (\d+) ms there and (\d+) ms on the Rattle server", text).groups())
-        self.assertEqual(people, tables.common("half"))
-        self.assertEqual(told, [round(max(trial["byRoute"]["POST /api/v1/exploration/start"][key] for trial in tables.trials(tables.crowds("half", name), people)))
-                                for key in ("p50Ms", "p95Ms") for name in ("PocketRealm", "Rattle")])
+        told = re.search(r"For ([\d,]+) people on one processor, 95% of the explorations took up to (\d+) ms on PocketRealm's server and (\d+) ms on "
+                         r"the Rattle server. ([\d,]+) people on half a processor are .+? Half of their explorations took up to (\d+) ms there and "
+                         r"(\d+) ms on the Rattle server, but 95% of them up to (\d+) ms there and (\d+) ms on the Rattle server", text).groups()
+        roomy, *few, close, half, more, slow, fast = (int(number.replace(",", "")) for number in told)
+
+        def paused(size, people, key):
+            return [round(max(trial["byRoute"]["POST /api/v1/exploration/start"][key] for trial in tables.trials(tables.crowds(size, name), people)))
+                    for name in ("PocketRealm", "Rattle")]
+
+        self.assertEqual([few, [half, more], [slow, fast]],
+                         [paused("one", roomy, "p95Ms"), paused("half", close, "p50Ms"), paused("half", close, "p95Ms")])
+        self.assertLess(few[0], few[1], "quicker on PocketRealm's server")
+        self.assertLess(roomy, tables.bears("one", "PocketRealm")[0])
+        self.assertEqual(close, tables.common("half"))
         counted = (tables.HERE.parents[1] / "realm/online/trial/STATEMENTS.md").read_text(encoding="utf-8")
         self.assertEqual(re.search(r"^\| explore \| (\d+) ", counted, re.M)[1], re.search(r"\[(\d+) commands\]", text)[1])
 
