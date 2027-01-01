@@ -870,9 +870,9 @@ sed -n '/^INSERT INTO "game_numbers"/,/;$/p' realm/online/numbers.sql | sed '$ s
 Without the tables of the [scenes](ROADS.md) this version plays as before, and nobody meets a scene. An earlier server
 ignores the effects that a choice has on a zone. So in this order:
 
-1. Make the tables with PocketRealm's own migration. Without it use [road_scenes.sql](road_scenes.sql), and the command
-   [above](#from-a-version-with-the-shared-numbers) for the two new numbers. The file makes no scenes. They are in the
-   migration `write_road_scenes`, which also runs alone.
+1. Make the tables and their trigger with PocketRealm's own migrations. Without them use [road_scenes.sql](road_scenes.sql),
+   and the command [above](#from-a-version-with-the-shared-numbers) for the two new numbers. The file makes no scenes. They
+   are in the migration `write_road_scenes`, which also runs alone.
 2. Repeat the `GRANT` commands of [Roles and tables](#roles-and-tables).
 3. Update every server of the world.
 4. [Raise the two chances](ROADS.md#switching-it-on). Until then they are 0.

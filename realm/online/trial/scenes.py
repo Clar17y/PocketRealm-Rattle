@@ -11,9 +11,10 @@ import json
 from itertools import islice
 from pathlib import Path
 import tempfile
+from unittest import mock
 
 import battle
-from check import dice, ids, player, put, put_many, run_tests, seeded, server, sql, standstill, turns
+from check import DATABASE, PSQL, dice, ids, player, put, put_many, run_tests, seeded, server, sql, standstill, turns
 from faults import fresh_players
 from hosted import INDEXES, build, guest
 from shared_numbers import CHANCE, TOWN, TRAVELLERS, WOOD, change, table
@@ -45,7 +46,7 @@ def scenes():
         try:
             yield
         finally:
-            sql("DROP TABLE player_zone_effects, player_road_scenes, road_scenes")
+            sql("DROP FUNCTION leave_road_scene CASCADE; DROP TABLE player_zone_effects, player_road_scenes, road_scenes")
 
 
 def grove():
@@ -70,6 +71,23 @@ def grove():
         UPDATE players SET tutorial_step=12,gold=100,attributes='{{"vitality":100}}',current_hp=600,last_hp_regen_at={battle.NOW}
             WHERE id IN ('{A}','{B}');
     """)
+
+
+def haven():
+    """A town beside the wild zone, with a road in both directions. It is the home of one of the two players."""
+    sql(f"""
+        UPDATE zones SET travel_cost=50 WHERE id='{ZONE}';
+        INSERT INTO zones(id,name,zone_type,travel_cost,is_starter) VALUES ('{TOWN}','Haven','town',1,true);
+        INSERT INTO zone_connections(id,from_zone_id,to_zone_id) VALUES ('out','{ZONE}','{TOWN}'),('back','{TOWN}','{ZONE}');
+        INSERT INTO player_zone_discoveries(id,player_id,zone_id) VALUES ('haven','{A}','{TOWN}');
+        UPDATE players SET home_town_id='{TOWN}' WHERE id='{A}';
+    """)
+
+
+def travel(s, who, zone, seed=1):
+    status, body, _ = s.ask("POST", "/api/v1/zones/travel", who, {"zoneId": zone},
+                            headers={"x-request-id": seeded(seed), "x-forwarded-for": f"192.0.2.{seed % 250}"})
+    return status, body
 
 
 def explore(s, who, seed=1, spent=2500):
@@ -119,8 +137,10 @@ def without(program):
 
 
 def rights(program):
-    """A server whose role lacks one of the rights to the tables answers as before, too. Another role owns them."""
+    """A server whose role lacks one of the rights to the tables answers as before, too. Another role owns them. Without any right
+    it still moves players, and their scenes end."""
     grove()
+    haven()
     with scenes(), guest() as url:
         for name in INDEXES:
             build(name)
@@ -132,6 +152,23 @@ def rights(program):
                 assert "roadScene" not in explore(s, A), ("a scene without", right)
                 sql(f"GRANT {right} TO guest")
             assert explore(s, A)["roadScene"]["key"] == "toll"
+            sql("REVOKE ALL ON road_scenes, player_road_scenes, player_zone_effects FROM guest")
+            put(A, 100, last=LATER)
+            assert travel(s, A, TOWN)[0] == 200, "a journey without a right"
+            assert sql("SELECT count(*) FROM player_road_scenes") == [["0"]], "a scene that outlives a journey without a right"
+            # What ends a scene has the rights of the owner. A table of the guest's own can't take the place of the real one.
+            wait(A, "toll")
+            with mock.patch("check.PSQL", [url if word == DATABASE else word for word in PSQL]):
+                caught = sql(f"""
+                    CREATE TEMP TABLE player_road_scenes(player_id text, choice text);
+                    CREATE TEMP TABLE caught(role text);
+                    CREATE FUNCTION pg_temp.catch() RETURNS trigger LANGUAGE plpgsql AS
+                        $$ BEGIN INSERT INTO caught VALUES (current_user); RETURN OLD; END $$;
+                    CREATE TRIGGER catch BEFORE DELETE ON player_road_scenes FOR EACH ROW EXECUTE FUNCTION pg_temp.catch();
+                    INSERT INTO player_road_scenes VALUES ('{A}',NULL);
+                    UPDATE players SET current_zone_id='{ZONE}' WHERE id='{A}';
+                    SELECT current_user,(SELECT count(*) FROM caught)""")
+            assert caught == [["guest", "0"]] and sql("SELECT count(*) FROM player_road_scenes") == [["0"]], ("the guest acts as the owner", caught)
 
 
 def meets(program):
@@ -321,6 +358,95 @@ def stories(program):
         assert told == ["toll", "toll", "revenge", "toll", "toll"], told
 
 
+def leaves(program):
+    """A scene waits only while the player stays. Every way out of the zone ends it for this player, and the way back doesn't bring
+    it back. Only chance can, and a scene that follows from a decision comes first again."""
+    grove()
+    haven()
+    stone, scroll = player(711), player(712)
+    sql(f"""
+        INSERT INTO shop_items(id,key,name,description,cost,category) VALUES
+            ('{stone}','hearthstone','Hearthstone','Home',1,'travel'),('{scroll}','teleport_scroll','Scroll','Away',1,'travel');
+        INSERT INTO player_quest_state(id,player_id,last_daily_reset,last_weekly_reset,quest_tokens)
+            VALUES ('quests','{A}',{battle.NOW},{battle.NOW},40);
+    """)
+    with server(standstill(program)) as s, scenes():
+        change(CHANCE, 0)
+        scene("toll", option("rob", {"gold": 1}), place="explore")
+        scene("well")
+        met = lambda who: sql(f"SELECT scene_key,times,choice FROM player_road_scenes WHERE player_id='{who}' ORDER BY 1")
+        seen = lambda who: (s.ask("GET", CURRENT, who)[1]["scene"] or {}).get("key")
+        here = lambda: sql(f"SELECT current_zone_id FROM players WHERE id='{A}'")[0][0]
+        over = lambda key="toll": (seen(A), choose(s, A, key, "go")) == (None, (409, "SCENE_IS_OVER"))
+
+        def buy(item, **more):
+            status, body, _ = s.ask("POST", f"/api/v1/shop/purchase/{item}", A, more)
+            assert status == 200, body
+
+        # What was decided stays, and so does the scene of the other player.
+        wait(A, "well")
+        assert choose(s, A, "well", "go")[0] == 200
+        wait(B, "toll")
+        wait(A, "toll")
+        explore(s, A)
+        buy(scroll, targetZoneId=ZONE)
+        put(A, 49, last=LATER)
+        assert travel(s, A, TOWN)[1]["error"]["code"] == "INSUFFICIENT_TURNS" and travel(s, A, ZONE)[1]["error"]["code"] == "ALREADY_IN_ZONE"
+        assert (here(), seen(A), met(A)) == (ZONE, "toll", [["toll", "1", ""], ["well", "1", "go"]]), "gone without leaving"
+
+        put(A, 10000, last=LATER)
+        for way, leave in (("a journey", lambda: travel(s, A, TOWN)), ("a scroll", lambda: buy(scroll, targetZoneId=TOWN)),
+                           ("a hearthstone", lambda: buy(stone))):
+            wait(A, "toll")
+            leave()
+            assert here() == TOWN and over() and met(A) == [["well", "1", "go"]], ("still there after", way, met(A))
+            # The way back is free, and it is a way out of the town.
+            assert travel(s, A, ZONE)[1]["breadcrumbReturn"] and here() == ZONE and over(), ("back again after", way)
+
+        # A journey can end one scene and bring the next. That one waits in the town for the wild zone behind the player.
+        change(TRAVELLING, 0.01)
+        scene("ford", place="travel")
+        seed = next(seed for seed in range(1000) if next(islice(dice(seed), 50, None)) < 1 - 0.99 ** 50)
+        for decide in True, False:
+            wait(A, "toll")
+            sql(f"UPDATE players SET last_travelled_from_zone_id=NULL WHERE id='{A}'")
+            card = travel(s, A, TOWN, seed)[1]["roadScene"]
+            assert (card["key"], card["zone"]["id"], here(), seen(A)) == ("ford", ZONE, TOWN, "ford") and len(met(A)) == 2, (card, met(A))
+            if decide:
+                assert choose(s, A, "ford", "go")[0] == 200
+                sql("DELETE FROM player_road_scenes WHERE scene_key='ford'")
+            assert travel(s, A, ZONE)[0] == 200 and over("ford"), "a scene of the road outlives the next one"
+
+        # Nobody escapes from what follows.
+        change(EXPLORING, 0.01)
+        scene("revenge", after=("toll", "rob"))
+        wait(A, "toll")
+        assert choose(s, A, "toll", "rob")[0] == 200
+        for seed, leave in ((2, lambda: buy(stone)), (3, lambda: choose(s, A, "revenge", "go"))):
+            assert explore(s, A, seed)["roadScene"]["key"] == "revenge", ("who leaves escapes", met(A))
+            leave()
+            travel(s, A, ZONE)
+        assert explore(s, A, 4)["roadScene"]["key"] != "revenge"
+
+        # Who escapes from a lost fight stays. Who is knocked out wakes up at home.
+        sql(f"UPDATE mob_templates SET level=100,hp=100000,accuracy=1000,damage_min=9999,damage_max=9999 WHERE id='{MOUSE}'")
+        ends = set()
+        for seed in range(50):
+            sql(f"""UPDATE players SET current_zone_id='{ZONE}',current_hp=600,is_recovering=false WHERE id='{A}';
+                    DELETE FROM player_road_scenes WHERE player_id='{A}'""")
+            wait(A, "toll")
+            put(A, 10000, last=LATER)
+            status, body, _ = s.ask("POST", "/api/v1/combat/start", A, {"zoneId": ZONE, "mobTemplateId": MOUSE},
+                                    headers={"x-request-id": seeded(seed), "x-forwarded-for": f"192.0.2.{seed + 100}"})
+            assert status == 200, body
+            end = body["combat"]["fleeResult"]["outcome"]
+            assert (here(), seen(A)) == ((TOWN, None) if end == "knockout" else (ZONE, "toll")), ("after a lost fight", end)
+            ends.add(end)
+            if {"knockout"} < ends:
+                break
+        assert {"knockout"} < ends and seen(B) == "toll" and met(B) == [["toll", "1", ""]], (ends, met(B))
+
+
 def newer(program):
     """A scene that only a newer server understands stays out, and the log names it."""
     grove()
@@ -337,7 +463,7 @@ def newer(program):
         assert "does not understand the road scene moon" in log.read(), "left out in silence"
 
 
-TESTS = without, rights, meets, roads, refusals, outcomes, alone, stories, newer
+TESTS = without, rights, meets, roads, refusals, outcomes, alone, stories, leaves, newer
 
 
 if __name__ == "__main__":

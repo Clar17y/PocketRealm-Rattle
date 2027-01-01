@@ -213,10 +213,11 @@ An exploration or a journey can end with a scene that asks the player for a deci
 the effects of it are rows of [three more tables](../../realm/online/ROADS.md), which the original does not have. Without them,
 without a right to them, or while both chances are 0, this server answers as before.
 
-[Nine trials](../../realm/online/trial/scenes.py) make the tables and drop them again. They compare the scenes of 40 journeys and the
+[Ten trials](../../realm/online/trial/scenes.py) make the tables and drop them again. They compare the scenes of 40 journeys and the
 outcome of an option with unequal chances with the dice. A refused choice changes nothing, and six taps at the same moment buy an
-option once. Effects count for one player and for nobody else, until they end. A scene that only a newer server understands
-stays out. @@SCENE_FAULTS@@ of the runtime faults below belong to these trials.
+option once. Effects count for one player and for nobody else, until they end. A scene that waits ends as soon as the player leaves
+the zone by a journey, a teleport, a hearthstone or a knockout, and the way back does not bring it back. A scene that only a
+newer server understands stays out. @@SCENE_FAULTS@@ of the runtime faults below belong to these trials.
 
 ### Bonuses of the raid sets
 

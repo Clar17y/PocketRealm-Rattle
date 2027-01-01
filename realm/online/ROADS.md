@@ -18,11 +18,13 @@ as in [One world, several servers](SHARED.md).
 | `player_road_scenes` | One row for each player and scene: the zone and the time of the last meeting, how often they met, and the choice. A scene without a choice waits for it |
 | `player_zone_effects` | What a choice changes in a zone for some hours, only for this player. `source` is the key of the scene |
 
-A migration of the later original makes the three tables, and another one writes the scenes. For a database that it never
-migrates, [road_scenes.sql](road_scenes.sql) makes the same tables. Never use that file where the migration still has to run.
+Migrations of the later original make the three tables, write the scenes and add the trigger `leave_road_scene` on `players`,
+which ends a scene when the player [leaves the zone](#who-meets-a-scene). For a database that it never migrates,
+[road_scenes.sql](road_scenes.sql) makes the same tables and the same trigger. Never use that file where a migration still has to run.
 
 The role of a server needs `SELECT` on all three, and `INSERT`, `UPDATE` and `DELETE` on the last two. Without the tables
-or without these rights the Rattle server works as before, and nobody meets a scene.
+or without these rights the Rattle server works as before, and nobody meets a scene. The trigger runs with the rights of its
+owner, so a server without them still moves players.
 
 ## Who meets a scene
 
@@ -30,8 +32,10 @@ or without these rights the Rattle server works as before, and nobody meets a sc
 2. At a chance of 0 the server draws nothing. The free way back to the last zone has no chance.
 3. Nobody meets a scene after a defeat, or while the tutorial is at the steps 0 to 11.
 4. A journey has its scene in the wild zone where it ends, or else in the one where it began. Between two towns there is none.
-5. A scene waits until the player has chosen. Until then there is no other one, and the next hit shows the same scene again.
-6. Otherwise a server takes the scenes that fit the place and the zone. Those that follow from a decision come before all others, and once for each decision. Of the others only those count that this player has met least often. One draw chooses among them, in the order of their keys.
+5. A scene waits until the player decides or leaves the zone. Until then there is no other one, and the next hit shows the same scene again.
+6. Every change of `current_zone_id` leaves the zone: a journey, also the free way back, a teleport, a hearthstone, or a knockout that ends at home. The trigger then deletes the row, whichever server moved the player. So the scene counts as never met. Chance can bring it again, and one that follows from a decision comes first again.
+7. After a journey into a town the scene belongs to the wild zone behind the player. It waits until the player leaves the town, so a server must not compare the two zones.
+8. If no scene waits, a server takes the scenes that fit the place and the zone. Those that follow from a decision come before all others, and once for each decision. Of the others only those count that this player has met least often. One draw chooses among them, in the order of their keys.
 
 Zones, monster families and resources have names here and no ids, because every season has its own copies of them.
 
@@ -81,7 +85,7 @@ A choice is refused in this order:
 | --- | ---: | --- |
 | `ENCOUNTER_SITE_LOCKED`, `EXPEDITION_LOCKED` | 400 | The player is in an encounter site or a raid |
 | `IS_RECOVERING`, `OVER_ENCUMBERED` | 400 | The player is knocked out or carries too much |
-| `SCENE_IS_OVER` | 409 | This scene does not wait, or the player has already chosen |
+| `SCENE_IS_OVER` | 409 | This scene does not wait. The player has already chosen, or has left the zone |
 | `INVALID_OPTION` | 400 | The scene has no such option |
 | `INSUFFICIENT_LEVEL`, `INSUFFICIENT_GOLD`, `INSUFFICIENT_TURNS` | 400 | The player lacks the skill or cannot pay |
 
@@ -109,5 +113,5 @@ Both back at 0 end it within ten seconds. Scenes that wait can still be decided,
 ## How it is checked
 
 - The later original recorded [a game with scenes](../../online/reference/later/README.md#what-the-scenes-show): explorations and journeys that meet them, every kind of outcome, eight refusals, and two players in one zone under different effects. The Rattle server plays it again without a difference.
-- [scenes.py](trial/scenes.py) plays on the Rattle server alone: without the tables, without one of the rights and without a chance, two choices at the same moment, every refusal and what it leaves as it was, every kind of outcome with its dice, effects wherever they count, and scenes that only a newer server understands.
+- [scenes.py](trial/scenes.py) plays on the Rattle server alone: without the tables, without one of the rights and without a chance, two choices at the same moment, every refusal and what it leaves as it was, every kind of outcome with its dice, effects wherever they count, every way out of the zone while a scene waits, and scenes that only a newer server understands.
 - Tests of the rules try the chance, what makes a scene valid, and the choice among the scenes that fit. They have no proofs.
