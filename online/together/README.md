@@ -130,9 +130,10 @@ These reasons come from reading the source of the original. Its gaps can make a 
 original plays beside a Rattle server. The results above show which checks failed. Whether two copies open two rounds at the wheel
 depends on the moment. The later version has the same gaps.
 
-Two of the failed checks have no gap of their own. In `faults` the two later checks of the bets count all bets since the beginning.
-In the runs that failed only the round lost with Redis had no result, and every other bet was paid once.
-We read this in the output of the runs, which is not published.
+Three of the failed checks can fail without a gap of their own. In `faults` the two later checks of the bets count all bets since the
+beginning. In the runs that failed only the round lost with Redis had no result, and every other bet was paid once. In `wheel` the last
+check looks for forgotten rounds in the whole world, so it finds that same round again. For two later TypeScript servers it was the
+only one. We read this in the output of the runs, which is not published.
 
 | Check | Reason |
 | --- | --- |
