@@ -1,7 +1,7 @@
 """Check full replay logs against a closed list of exact differences."""
 
 import argparse
-from collections import Counter, defaultdict
+from collections import ChainMap, Counter, defaultdict
 import hashlib
 import json
 from pathlib import Path
@@ -53,7 +53,7 @@ def extra(row):
 
 
 def generated_ids(rows):
-    """Bind a fresh UUID only to its exact inserted row in this step."""
+    """Bind a fresh UUID only to its exact inserted row. Under the name of the suite the place has its step too."""
     result = {}
     for row in rows:
         if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k] for k in ("suite", "case", "path")):
@@ -68,6 +68,7 @@ def generated_ids(rows):
             if identity in step:
                 raise ValueError("ambiguous generated ID")
             step[identity] = "/" + row["path"].split("/", 2)[2]
+            result.setdefault(row["suite"], {}).setdefault(identity, row["path"])
     return result
 
 
@@ -98,7 +99,8 @@ def observation(row, generated=None):
             operation = "insert" if before is None else "delete" if after is None else "update"
             field[operation] = value["table"]
         if key == "actual" and generated:
-            value = references(value, generated.get((row["suite"], row["case"]), {}))
+            # A later step can show a row from an earlier one, for example a letter.
+            value = references(value, ChainMap(generated.get((row["suite"], row["case"]), {}), generated.get(row["suite"], {})))
         field[key] = compact(value)
     return field
 
@@ -182,8 +184,9 @@ def difference(row, generated=None, target=None):
     return signature(row["suite"], step, field)
 
 
-def match_rows(step, rows, expected, ids):
+def match_rows(step, rows, expected, generated):
     """Try a bijection of whole row positions within one step, phase and table."""
+    ids = generated.get(step, {})
     if len(rows) != len(expected):
         return False
     blocks = defaultdict(list)
@@ -214,6 +217,7 @@ def match_rows(step, rows, expected, ids):
                     for source in inserts}
     order = sorted(blocks, key=lambda source: len(dependencies[source]) if source in inserts else len(ids) + 1)
     bound = {}
+    places = ChainMap({step: bound}, generated)
 
     def assign(index, pending, remaining):
         if index == len(order):
@@ -230,7 +234,7 @@ def match_rows(step, rows, expected, ids):
                 ready, deferred = fields, pending
             else:
                 ready, deferred = [], pending + fields
-            items = {difference(row, {step: bound}, dest) for row, dest in ready}
+            items = {difference(row, places, dest) for row, dest in ready}
             choices.remove(target)
             if len(items) == len(ready) and items <= remaining and assign(index + 1, deferred, remaining - items):
                 return True
@@ -280,7 +284,7 @@ def check(lines, groups):
         items = [item for _, item in fields]
         if any(item not in needed for item in items):
             wanted = {item for item in needed if item[:2] == step}
-            if match_rows(step, fields, wanted, generated.get(step, {})):
+            if match_rows(step, fields, wanted, generated):
                 items = wanted
         found.update(items)
     errors = []
