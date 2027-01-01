@@ -192,8 +192,8 @@ table. So the replay runs without it, and this server then uses the original's n
 
 Later versions of the TypeScript server read the same table. They recorded [three cases](../reference/later/README.md): one with
 other prices, another K-factor and other chances, one with a whole raid, and one with [announced attacks](#announced-attacks). This server
-plays them again. Of their @@LATER_STEPS@@ steps @@LATER_EQUAL@@ match completely: every answer, message and changed row. The other
-@@LATER_NAMED@@ are duels of the first case. There this server also
+plays them again. Of their @@LATER_STEPS@@ steps @@LATER_EQUAL@@ match completely: every answer, message and changed row.
+The other @@LATER_NAMED@@ are duels of the first case. There this server also
 [names the opponent's gear](../../realm/online/parts/people/CONTRACT.md#sparring-and-arena), as the version of the third case does.
 
 [Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
