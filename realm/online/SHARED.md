@@ -99,13 +99,14 @@ can read the roster before the signup commits. The player can pay for the seat a
 `MONDAY` is the first day of the week in UTC as `YYYY-MM-DD`.
 
 Rattle also locks rows in the database, in this order: the season, the boss, the raid or the round of the wheel, then the
-players with their turn banks, then their guilds. Rows of one kind are sorted by the bytes of their ids (`COLLATE "C"`).
-Most of these locks are `FOR NO KEY UPDATE`, which leaves the checks of foreign keys alone. A bet takes the round of the
-wheel with `FOR SHARE` and the draw takes it with `FOR UPDATE`, so that no bet comes in while the round is drawn. The advisory
-lock of a whole job, such as that draw, comes before any row. A new guild takes `pg_advisory_xact_lock(71001, 1)` after the row
-of its founder. A server that changes several of these rows in one transaction should take them in the same order. Otherwise
-two servers can wait for each other until PostgreSQL ends one of the transactions with `40P01`. Rattle plays its action again
-then, the original answers with an error.
+players with their turn banks, then their guilds. What belongs to one player, such as a monster camp, comes after this
+player. Rows of one kind are sorted by the bytes of their ids (`COLLATE "C"`). Most of these locks are `FOR NO KEY UPDATE`,
+which leaves the checks of foreign keys alone. A bet takes the round of the wheel with `FOR SHARE` and the draw takes it
+with `FOR UPDATE`, so that no bet comes in while the round is drawn. An advisory lock for a whole job, such as the weekly
+crowns, comes before any row. The draw has its lock in Redis instead. A new guild takes `pg_advisory_xact_lock(71001, 1)`
+after the row of its founder. A server that changes several of these rows in one transaction should take them in the same
+order. Otherwise two servers can wait for each other until PostgreSQL ends one of the transactions with `40P01`. Rattle
+plays its action again then, the original answers with an error.
 
 ## The wheel
 

@@ -97,7 +97,8 @@ a deploy of the original, nobody knows which is which. So every look counts agai
 that was asked and said nothing during the count keeps its name on an answer with the same world and zone counts. The report of
 any other one that was asked replaces the nearest part without a name, which can be the wrong one until the next look. Whoever was
 not asked gets a new part. The first count of a new server can be partial. Then a server whose answer was missing can take the
-place of another one until the next count that is complete, usually 30 seconds later.
+place of another one until the next count that is complete, usually 30 seconds later. The same can happen after three
+incomplete counts. Then it lasts until the other one tells its numbers again or the next count is complete, five minutes later at the earliest.
 An answer that is too long for the link ends the connection that listens. So if this connection breaks while a count is under way,
 the next one waits until five minutes after it. After a complete count a new connection counts again as soon as 30 seconds
 have passed since then. If Redis gives no list after reconnection, we ask for the list again in two seconds.
