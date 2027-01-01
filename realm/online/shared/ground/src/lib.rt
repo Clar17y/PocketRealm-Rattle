@@ -7,7 +7,13 @@ use onlineworks::{Fault, Tx, Work};
 use json::Json;
 
 pub enum ZoneKey<'a> { Id(&'a str), Name { name: &'a str, season: Option<&'a str> } }
-pub struct Exploration { pub turns_explored: i32, pub percent: f64, pub turns_to_explore: Option<i32> }
+pub struct Exploration {
+    pub turns_explored: i32,
+    pub percent: f64,
+    pub turns_to_explore: Option<i32>,
+    /// False as long as the player has no row for this zone.
+    pub begun: bool,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Status { Alive, Defeated, Decayed }
@@ -69,10 +75,11 @@ pub fn exploration(tx: &mut Tx<'_>, player: &str, zone: &str) -> Work<Exploratio
         (SELECT turns_explored FROM player_zone_explorations WHERE player_id=$1::text AND zone_id=$2::text),
         (SELECT turns_to_explore FROM zones WHERE id=$2::text)", &[&player, &zone])?;
     let row = found.get(0).ok_or(Fault::BadRow)?;
-    let turns_explored = rowbase::int(row, 0)?.unwrap_or(0);
+    let stored = rowbase::int(row, 0)?;
+    let turns_explored = stored.unwrap_or(0);
     let turns_to_explore = rowbase::int(row, 1)?;
     let percent = percent(turns_explored, turns_to_explore);
-    Ok(Exploration { turns_explored, percent, turns_to_explore })
+    Ok(Exploration { turns_explored, percent, turns_to_explore, begun: stored.is_some() })
 }
 
 pub fn percent(turns_explored: i32, turns_to_explore: Option<i32>) -> f64 {
@@ -112,6 +119,28 @@ pub fn serialize(mobs: &[Mob]) -> Json {
             "prefix": m.prefix.as_deref(), "status": status, "mobTemplateId": m.template_id.as_str() }
     }).collect();
     json::object! { "mobs": items }
+}
+
+/// zoneDiscoveryService.ts, `createStarterSite`. A small site of the zone's most common family, with these monsters in
+/// one room. A zone that lacks one of them gets none.
+pub fn starter_site(tx: &mut Tx<'_>, player: &str, zone: &str, names: &[&str]) -> Work<()> {
+    let mut site = EncounterSite { player_id: player.to_string(), zone_id: zone.to_string(), size: "small".to_string(),
+        ..Default::default() };
+    let mut mobs = Vec::new();
+    for name in names {
+        let found = tx.ask("SELECT f.id, 'Small ' || f.name || ' ' || f.site_noun_small, m.id FROM zone_mob_families z \
+            JOIN mob_families f ON f.id = z.mob_family_id JOIN mob_templates m ON m.zone_id = z.zone_id \
+            WHERE z.zone_id = $1 AND m.name = $2 ORDER BY z.discovery_weight DESC LIMIT 1", &[&zone, name])?;
+        let Some(row) = found.get(0) else { return Ok(()) };
+        site.mob_family_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        site.name = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let template_id = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
+        mobs.push(Mob { slot: mobs.len() as i32, template_id, role: "trash".to_string(), prefix: None,
+            status: Status::Alive, room: 1 });
+    }
+    site.mobs = onlineparts::encode(&serialize(&mobs));
+    site.create(tx, &[])?;
+    Ok(())
 }
 
 /// combat/helpers.ts:73

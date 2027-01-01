@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "packets",
+    deps = [
+        "//realm/foreign/openrattle/postgres",
+        "//realm/storage/client:storageclient",
+        "@rattle//library/std",
+    ],
+)

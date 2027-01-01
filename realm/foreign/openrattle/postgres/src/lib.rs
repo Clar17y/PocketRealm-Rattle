@@ -1,3 +1,4 @@
+// Changed by PocketRealm-Rattle: this comment and the two lines with `batch` are ours. The rest is as it came.
 //! `postgres`: a blocking PostgreSQL client for the Rattle back end. See
 //! issue #282.
 //!
@@ -57,6 +58,7 @@
 //! them today; contracts come when a file is renamed to `.rt`.
 
 pub mod base64;
+mod batch;
 pub mod binding;
 pub mod copy;
 pub mod error;
@@ -75,6 +77,7 @@ pub mod statements;
 pub mod upgrade;
 pub mod value;
 
+pub use batch::{Answers, Order};
 pub use copy::{CopyIn, CopyOut};
 pub use error::{Error, ServerError};
 pub use message::{Column, TxStatus};

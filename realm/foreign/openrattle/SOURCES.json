@@ -57,6 +57,7 @@
     "crypto/src/sha1.rs": {"new": 5},
     "crypto/src/sha2.rs": {"new": 21},
     "crypto/src/x25519.rs": {"fs": 1, "new": 8, "read_to_string": 1, "var": 1},
+    "postgres/src/batch.rs": {"Instant": 3, "new": 5, "now": 1, "write": 1},
     "postgres/src/copy.rs": {"Instant": 11, "io": 4, "new": 12, "now": 3, "write": 8},
     "postgres/src/error.rs": {"io": 3, "write": 10},
     "postgres/src/exchange.rs": {"new": 6},
@@ -215,5 +216,8 @@
     "x509/src/time.rs": "bddd46131d284a14aedf580558dae19a0f30accac7923f129dc0861275527f86",
     "x509/src/trust.rs": "412f3987d76945951930251c15c44b98558d1613ef6101164092e0cf09768024",
     "x509/src/verify.rs": "0679249c8605384f2b3c6e1e2a4bc5ae6579496e88dbaa8cdbf50fe479efcbd7"
+  },
+  "ours": {
+    "postgres/src/batch.rs": "e7ff5e4a43f8940d118eef72b2220b4dd784f5b7ec8791f16df6660904a4ce38"
   }
 }

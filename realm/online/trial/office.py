@@ -618,10 +618,11 @@ def integration(program):
             CREATE FUNCTION slow_exchange() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN PERFORM pg_sleep(3.5); RETURN NEW; END $$;
             CREATE TRIGGER slow_bank BEFORE UPDATE ON turn_banks FOR EACH ROW EXECUTE FUNCTION slow_exchange();
-            CREATE TRIGGER slow_player BEFORE UPDATE OF gold ON players FOR EACH ROW EXECUTE FUNCTION slow_exchange();
+            CREATE CONSTRAINT TRIGGER slow_player AFTER UPDATE OF gold ON players DEFERRABLE INITIALLY DEFERRED
+                FOR EACH ROW EXECUTE FUNCTION slow_exchange();
         """)
         post(app, SEASONS+"/delay/end")
-        # Two different statements, each below the five-second timeout. The role lookup queues behind both.
+        # The changes wait and so does COMMIT, each below the five-second timeout. The role lookup queues behind both.
         busy = pool.submit(app.ask, "POST", "/api/v1/casino/exchange", player(1), {"turns": 10})
         with_sleep = "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event='PgSleep' LIMIT 1"
         until = time.monotonic()+4

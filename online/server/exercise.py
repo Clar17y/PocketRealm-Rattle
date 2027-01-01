@@ -62,14 +62,17 @@ def settlement(fault):
     os.environ["TRIAL_FAULT"] = "" if fault == "clean" else fault
     if fault == "clean":
         settle.rise()
+        settle.moved()
         print("settlement clean")
         return
-    expected = {"twice": [5, 41, 250, 7],
-                "reverse": [["guild_level_up", "Guild reached level 5", None], settle.done("kill_count", "Mob Slayer")]}
+    trial, failure = {
+        "twice": (settle.rise, [5, 41, 250, 7]),
+        "reverse": (settle.rise, [["guild_level_up", "Guild reached level 5", None], settle.done("kill_count", "Mob Slayer")]),
+        "other_guild": (settle.moved, [1, 5, 0, 0])}[fault]
     try:
-        settle.rise()
+        trial()
     except AssertionError as error:
-        if error.args != (expected[fault],):
+        if error.args != (failure,):
             raise
     else:
         raise ValueError(f"settle.py missed {fault}")

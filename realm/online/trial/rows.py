@@ -21,6 +21,15 @@ def tables():
     return names
 
 
+def insert(table, fields, records):
+    """The commands that put these rows into a table. They go through the temporary table `fixture(payload jsonb)`."""
+    fields = ",".join(f'"{field}"' for field in fields)
+    # A single JSON array per COPY. The input is data, including any embedded SQL or newlines.
+    return ["COPY fixture FROM STDIN;", json.dumps(records, ensure_ascii=False).replace("\\", "\\\\"), r"\.",
+            f'INSERT INTO public."{table}" ({fields}) SELECT {fields} FROM fixture, '
+            f'LATERAL jsonb_populate_recordset(NULL::public."{table}", fixture.payload) AS r;', "TRUNCATE fixture;"]
+
+
 def load(names, changes=()):
     world = recording("world")
     data = {table: list(records.values()) for table, records in world.items()}
@@ -54,12 +63,7 @@ def load(names, changes=()):
     for table, records in data.items():
         if table not in names or any(set(r) != set(columns[table]) for r in records):
             raise ValueError("fixture columns differ")
-        fields = ",".join(f'"{col}"' for col in columns[table])
-        # A single JSON array per COPY. The input is data, including any embedded SQL or newlines.
-        commands += ["COPY fixture FROM STDIN;", json.dumps(records, ensure_ascii=False).replace("\\", "\\\\"), r"\.",
-                     f'INSERT INTO public."{table}" ({fields}) SELECT {fields} FROM fixture, '
-                     f'LATERAL jsonb_populate_recordset(NULL::public."{table}", fixture.payload) AS r;',
-                     "TRUNCATE fixture;"]
+        commands += insert(table, columns[table], records)
     query("\n".join(commands + ["COMMIT;"]))
     return sum(map(len, data.values()))
 

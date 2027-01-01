@@ -5,6 +5,7 @@ mod admin;
 mod profile;
 mod rest;
 mod skill;
+mod starter;
 
 use json::Json;
 use onlinebag::{Field, updates};

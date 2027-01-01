@@ -16,6 +16,12 @@ No route of this part sets a header of its own or looks at the state before its 
 - Claiming a starter weapon creates one item with the template's durability. Owning any starter weapon
   blocks another claim, even if the weapon is in the stash. As in the original, a player can delete
   the weapon and claim another as often as they like.
+- At tutorial step 0 or 1 the claim also prepares the first fight and moves on to step 2, which the
+  reply names in `tutorialStep`. The weapon goes into an empty main hand. A player without a combat
+  template gets the plan `First Strike`, already active. Headgear for the chosen style goes into the bag,
+  for the next lesson. A site with two Field Mice and a Forest Rat appears in the current zone if both live there.
+  At every other step a claim gives the weapon alone. This is the rule of PocketRealm since its
+  [pull request 412](https://github.com/Clar17y/PocketRealm/pull/412). The pinned version only gave the weapon.
 - Completing the tutorial increments the statistic and inserts the achievement once.
   On first unlock, queue the personal event. Announce it in the current zone only when the
   shared achievement cooldown allows another message.
@@ -64,7 +70,7 @@ be fractional. The reply shows the fraction in `currentHp`. The row and `stateUp
 The original returns the fraction if the write to its integer column succeeds. No recording tests that write.
 
 The closed database trial `trial/hero.py` checks bank limits, expiry, concurrent spends, recovery,
-taxed rest, announcement cooldown, talent purchases after a level decrease, a reset, the limits of the
-host, both views beside a held player, equipment and two XP grants.
+taxed rest, announcement cooldown, the first weapon with and without its fight, talent purchases after a
+level decrease, a reset, the limits of the host, both views beside a held player, equipment and two XP grants.
 Replay checks wire data, changed rows and messages.
 These are integration checks. They do not establish a proof of SQL or transport behavior.
