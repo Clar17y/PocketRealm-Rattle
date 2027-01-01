@@ -93,7 +93,8 @@ An original cannot see our fights. A site that has gone
 while the player is still locked into it ends the fight only in its last round, as in the original (recording `rooms`, `gone-round-1`).
 If two fights in one room end one after the other, the second one finds the room gone or its enemies dead, and nobody pays for it
 again. Only if both end in the same moment can an original pay twice, because it changes the site without a condition.
-Two of its own requests can do that too. If Redis is away, no other fight is seen.
+Two of its own requests can do that too. [PocketRealm's newer server](../../SHARED.md#pocketrealms-newer-server) refuses the
+second one with 409 `ENCOUNTER_SITE_UNAVAILABLE`. If Redis is away, no other fight is seen.
 Then `start-room` can begin a second fight. A round without a fight here gets 503 `COMBAT_SESSION_UNAVAILABLE`, as in the original.
 Nothing is saved, and the player stays locked into the site. A fight that began here goes on.
 `trial/beside.py` tries this with a small Redis.

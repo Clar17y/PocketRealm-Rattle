@@ -1,0 +1,162 @@
+"""The tables of README.md, computed from the runs beside it.
+
+    python -B -m online.speed.tables --check
+    python -B -m online.speed.tables --write
+
+online/reference/timings.py reads each run and compares it with the samples of its client first.
+"""
+from __future__ import annotations
+
+import argparse
+from functools import cache
+from pathlib import Path
+import re
+
+from online.reference import timings
+
+HERE = Path(__file__).resolve().parent
+README = HERE / "README.md"
+# The machines with the series of runs on each. `edge` looks closer at the crowds around the limits of PocketRealm's server.
+SIZES = {"half": ("half", "edge"), "one": ("one",), "whole": ("whole",)}
+# The three servers of the page: the runs that hold each, and what the laboratory calls it there.
+SERVERS = {"PocketRealm before": ("before", "original"), "PocketRealm": ("now", "original"), "Rattle": ("now", "candidate")}
+# What the runs vary on purpose. Everything else has to be the same in all of them.
+VARIED = {"servers", "original.image", "candidate.settings", "lab.machine", "storage.kind", "storage.filesystem", "steps", "turns"}
+
+
+@cache
+def runs(series):
+    """The reports of each server by number of people and run, and the limits of its machine."""
+    plan, servers = timings.collect([HERE / "runs" / f"{series}-{run}" for run in (1, 2)], "people")
+    return servers, timings.size(plan["lab"]["machine"])
+
+
+def crowds(size, name):
+    """All reports of one of the three servers on a machine."""
+    version, server = SERVERS[name]
+    return {key: report for series in SIZES[size] for key, report in runs(f"{series}-{version}")[0].get(server, {}).items()}
+
+
+def trials(reports, people):
+    return [report["trials"][0] for (n, _), report in sorted(reports.items()) if n == people]
+
+
+def bears(size, name):
+    """The largest crowd that a server bore in both runs, and the next larger one that was tried."""
+    reports = crowds(size, name)
+    best, _ = timings.highest(reports)
+    return best, min((n for n, _ in reports if n > best), default=None)
+
+
+def common(size):
+    """The largest crowd that all three servers bore."""
+    return min(bears(size, name)[0] for name in SERVERS)
+
+
+def machine(size):
+    return runs(f"{size}-now")[1]
+
+
+def both(trials, text):
+    """One value of both runs."""
+    return " and ".join(dict.fromkeys(map(text, trials)))
+
+
+def quick(trials):
+    return both(trials, lambda trial: f"{trial['p95Ms']:,.0f}") + " ms" if all(trial["p95Ms"] for trial in trials) else "–"
+
+
+def needs(trials):
+    """How long the answers took, and what the server needed together with its Redis."""
+    def own(trial):
+        return [use for use in (trial["use"]["server"], trial["use"]["redis"]) if use]
+    return [both(trials, lambda trial: f"{trial['p50Ms']:,.1f}") + " ms", quick(trials),
+            both(trials, lambda trial: f"{sum(use['cpuMs'] for use in own(trial)) / trial['useMs']:.0%}"),
+            both(trials, lambda trial: f"{trial['use']['postgresql']['cpuMs'] / trial['useMs']:.0%}"),
+            both(trials, lambda trial: f"{sum(use['memoryMiB'] for use in own(trial)):,.0f}") + " MiB"]
+
+
+NEEDS = ("Half of the answers", "95% of the answers", "CPU", "CPU of PostgreSQL", "Memory")
+
+
+def limits():
+    return timings.table(("The server gets", *SERVERS), [
+        [machine(size), *(f"{best:,}{' or more' * (above is None)}" for best, above in (bears(size, name) for name in SERVERS))]
+        for size in SIZES])
+
+
+def above():
+    rows = []
+    for size in SIZES:
+        for name in SERVERS:
+            _, people = bears(size, name)
+            if people:
+                tried = trials(crowds(size, name), people)
+                rows.append([machine(size), name, f"{people:,}",
+                             both(tried, lambda trial: f"{trial['successes'] / trial['requests']:.1%}"), quick(tried)])
+    return timings.table(("The server gets", "Server", "People", "Answered", NEEDS[1]), rows)
+
+
+def costs():
+    rows = []
+    for size in SIZES:
+        rows += [[f"{common(size):,}", name, *needs(trials(crowds(size, name), common(size)))] for name in SERVERS]
+    return timings.table(("People", "Server", *NEEDS), rows)
+
+
+def shared():
+    people, _ = bears("half", "Rattle")
+    return timings.table(("People", "Server", *NEEDS), [
+        [f"{people:,}", name, *needs(trials(runs(series)[0]["candidate"], people))]
+        for name, series in (("Rattle alone", "half-now"), ("Rattle in a shared world", "half-shared"))])
+
+
+@cache
+def hurry(storage):
+    """What each of the three servers got done without pauses, by number of players."""
+    found = {version: timings.collect([HERE / "runs" / f"work-{version}-{storage}"], "players")[1] for version in ("before", "now")}
+    return {name: {n: report for (n, _), report in found[version][server].items()} for name, (version, server) in SERVERS.items()}
+
+
+def work(storage):
+    rows = []
+    for players in hurry(storage)["Rattle"]:
+        for name, reports in hurry(storage).items():
+            done = reports[players]["combined"]
+            rows.append([f"{players:,}", name, f"{done['successesPerSec']:,.0f}", f"{done['requests'] - done['successes']:,}",
+                         f"{done['p50Ms']:,.1f} ms", f"{done['p95Ms']:,.0f} ms"])
+    return timings.table(("Players", "Server", "Good answers per second", "Failed", *NEEDS[:2]), rows)
+
+
+TABLES = {"limits": limits, "above": above, "costs": costs, "shared": shared, "work": work}
+
+
+def page():
+    """The README with its tables computed again."""
+    known = {}
+    for folder in sorted((HERE / "runs").iterdir()):
+        timings.same(timings.read_plan(folder), folder, known, VARIED)
+
+    def fill(match):
+        begin, name, words = match.groups()
+        return f"{begin}\n{TABLES[name](*words.split())}\n<!-- end -->"
+
+    return re.sub(r"(<!-- table (\w+)(.*?) -->)\n.*?<!-- end -->", fill, README.read_text(encoding="utf-8"), flags=re.S)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    one = parser.add_mutually_exclusive_group(required=True)
+    one.add_argument("--check", action="store_true", help="compare the tables of README.md with the runs")
+    one.add_argument("--write", action="store_true", help="write these tables again")
+    opt = parser.parse_args(argv)
+    text = page()
+    if opt.write:
+        README.write_text(text, encoding="utf-8", newline="\n")
+    elif text != README.read_text(encoding="utf-8"):
+        raise SystemExit("online/speed/README.md doesn't fit the runs, repeat with --write")
+    print("The tables of online/speed/README.md fit the runs")
+
+
+if __name__ == "__main__":
+    main()

@@ -79,6 +79,25 @@ on the earlier head count. Let one officer give orders, one at a time. Two autom
 bestiary kills. A late start or wipe can reopen a failed raid and a late abandonment can erase a victory.
 Forcing a round while an original saves it can lose a knockout or count a potion twice.
 
+### PocketRealm's newer server
+
+On these pages "the original" is the game at `49b2bb4e`. Since [`ea843a74`](https://github.com/Clar17y/PocketRealm/commit/ea843a74794829a9a2fb65efd00d895ce25c5300),
+PocketRealm's own server takes turns in the same way as Rattle. Inside one process the requests of an account that change
+something wait for each other. In the database they lock the same rows in the same [order](#locks) as ours. An exploration
+is worked out in memory and saved in one transaction, also under its player's lock. So beside that version the table above
+no longer holds. In [a trial](https://github.com/Clar17y/PocketRealm/pull/399) 74 kinds of requests met in the same moment,
+many times each. They kept the rules on one such server, on two, and beside a Rattle server. The version before broke them
+in 63 of these cases on its own.
+
+Some gaps stay open when one account acts on two websites in the same moment. Two rests can charge for one refill of stamina
+or mana, and one last potion or scroll can help twice. The forge can work on an old reading of the piece. A camp fight that
+starts while another one ends there can begin with old health or without the lock. A raid that fails in the moment of a
+sign-up can still cost the latecomer's turns.
+
+A guild raid needs no more care there than here. That version saves a round only for the room and the attempt that it has
+seen, and it leaves a cleared room before it pays. It goes on with a raid that an older server left without a deadline after
+a cleared room, and it never takes the deadline away for an automatic fight.
+
 ## Locks
 
 | Work | Key | How to take it | How to return it |
@@ -229,7 +248,7 @@ These are limits of the original too, or cost more than they are worth.
 - Any Rattle server can resume a manual fight saved in PostgreSQL while the player stays locked to that site. A late round or abandonment elsewhere leaves the lock alone. Rattle refuses a start at another site during a live fight saved by Rattle. It does not look for a fight that an original holds at another site. A start on Rattle then takes the lock, as a start on the original does.
 - An original can still clear or replace that lock with a stray round, an abandonment or another start, so Rattle discards the displaced fight without healing or unlocking the player and the same room can start again for free.
 - Finish a manual fight on the original before switching. With no local fight, Rattle refuses a manual start or round for a fight it sees in Redis with 409. When Redis is away the round gets 503 but another manual fight can start. Auto-Resolve checks under the player lock and refuses with 409 for a fight or 503 for a failed check.
-- An original cannot see Rattle's fight. If both fights end together, the original can pay the room a second time. Two requests on one original can do that too. After a confirmed final manual round or single-site abandonment Rattle asks Redis once to delete the fight if its length and first and last 2,000 bytes still match. A change of equal length in the middle can escape this check. A crash or missed deletion can leave the original able to resume an old fight and charge again.
+- An original cannot see Rattle's fight. If both fights end together, the original can pay the room a second time. Two requests on one original can do that too. [PocketRealm's newer server](#pocketrealms-newer-server) refuses the second one with 409. After a confirmed final manual round or single-site abandonment Rattle asks Redis once to delete the fight if its length and first and last 2,000 bytes still match. A change of equal length in the middle can escape this check. A crash or missed deletion can leave the original able to resume an old fight and charge again.
 - Loot that waits for space in the bag can be claimed for ten minutes with the session ID. Any Rattle server can find loot saved by Rattle in PostgreSQL. Any original can find loot saved by an original in Redis.
 - Rattle counts requests per address locally. Originals count the broad API limit locally too, but share Redis limits for groups of actions such as crafting.
 - After Rattle ends a season an original can still allow play from its old list. [Restart every original before resuming](HOSTING.md#mondays-and-the-end-of-a-season).
@@ -237,7 +256,7 @@ These are limits of the original too, or cost more than they are worth.
 - Even with healthy Redis a writer can die after deleting a token or changing a password and before sending the order to disconnect. Before answering, Rattle queues the local notice and tries both Redis publications in turn. If a write cannot start, the notice can wait in the sending queue for up to five seconds. A Redis failure still allows a successful reply. Repeating logout with the deleted token sends no new order.
 - An original can stop after a victory or the last failed raid attempt and before setting the tier wait or paying the victory bonus. A room in the activity log can still lack its experience and loot. See [what to check after a stop](HOSTING.md#after-a-stop-or-a-restore).
 - A pinned note is forgotten by every server that restarts, and a server that starts later does not learn of it. An original shows a note of another website only to those who are there when it is pinned.
-- If an original stops after it took a raid's deadline away, no clock moves the raid on. At round 0 an officer can still order Auto-Resolve on any website. Later a forced round on an original ends the room, but only if all enemies or the whole party are down already. This can pay a room twice: the original gives tokens, loot and guild experience before it opens the next room ([original][cleared]). If it stopped in between, the forced round gives them again. An officer can abandon the raid on any website. No test covers this.
+- If an original stops after it took a raid's deadline away, no clock moves the raid on. At round 0 an officer can still order Auto-Resolve on any website. Later a forced round on an original ends the room, but only if all enemies or the whole party are down already. This can pay a room twice: the original gives tokens, loot and guild experience before it opens the next room ([original][cleared]). If it stopped in between, the forced round gives them again. An officer can abandon the raid on any website. No test covers this. [PocketRealm's newer server](#pocketrealms-newer-server) goes on with such a raid at the next look at it if the room was cleared.
 - Two bosses can appear at once if an original starts one in the same moment as another server. Two originals can do that too.
 
 ## Setting up the Rattle server

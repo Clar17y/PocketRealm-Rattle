@@ -191,15 +191,18 @@ class Report(unittest.TestCase):
         self.assertIn("The server is a little larger than the application of the local game", text)
         self.assertTrue(1.02 < self.data["server_code_lines"] / self.data["app_code_lines"] < 1.15)
         for size in ("half", "one", "whole"):
-            self.assertGreater(self.data[f"people_server_{size}"], self.data[f"people_failed_{size}"],
-                               "the text says that the Rattle server bore more people on every size of machine")
+            original, typescript, server = (self.data[f"people_{who}_{size}"] for who in ("original", "typescript", "server"))
+            self.assertGreater(server, typescript, "the text says that the Rattle server bore more people on every size of machine")
+            self.assertGreaterEqual(typescript / original, 6 if size == "half" else 2, "the text says how many more people PocketRealm's newest server bears")
         self.assertEqual(self.data["people_only_refused"], ["half", "one"], "the text says where every failed request was a refusal")
         self.assertGreater(self.data["alpine_ms"], self.data["ubuntu_ms"], "the text says that the original is slower on Alpine")
-        self.assertGreater(self.data["hurry_ms_server"], self.data["hurry_ms_original"], "the text says where the Rattle server is slower")
+        self.assertGreater(self.data["hurry_ms_server"], self.data["hurry_ms_typescript"], "the text says where the Rattle server is slower")
+        self.assertEqual([self.data[f"hurry_failed_{who}"] for who in ("typescript", "server")], [0, 0], "the text says that both answered every request")
+        self.assertGreater(self.data["explore_ms_server"], self.data["explore_ms_typescript"], "the text says where the Rattle server is slower")
 
     def test_a_crowd_above_which_nobody_measured_is_called_or_more(self):
         for page in PAGES:
-            for name, open_end in re.findall(r"<!--=people_((?:original|server)_\w+)-->( or more)?", page.read_text(encoding="utf-8")):
+            for name, open_end in re.findall(r"<!--=people_((?:original|before|typescript|server)_\w+)-->( or more)?", page.read_text(encoding="utf-8")):
                 self.assertEqual(bool(open_end), name in self.data["people_open_end"], f"{page.name}: {name}")
 
     def test_links_lead_somewhere(self):

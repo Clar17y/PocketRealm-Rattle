@@ -3,6 +3,8 @@
 `bench` compares the original at `49b2bb4e` with the Rattle server, called `candidate` here. The servers take
 turns on the same machine. Each starts with a fresh copy of the same data. Both follow the same plan.
 With `--people`, retries and missed clicks can change which requests reach each server.
+The Rattle server was its first release. [Another page](../../speed/README.md) compares newer versions of both.
+
 The comparison answers two questions.
 
 * [How many people can one server bear?](#how-many-people-a-server-can-bear) With `--people`

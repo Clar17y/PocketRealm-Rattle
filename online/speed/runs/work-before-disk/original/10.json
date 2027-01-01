@@ -1,0 +1,527 @@
+{
+  "run": "c0f27d13-548d-41f4-b0f5-79ab333e67f9",
+  "server": "original",
+  "players": 10,
+  "trials": [
+    {
+      "turn": 1,
+      "requests": 120,
+      "successes": 120,
+      "statuses": {
+        "200": 120
+      },
+      "elapsedMs": 210.483,
+      "requestsPerSec": 570.12,
+      "successesPerSec": 570.12,
+      "meanMs": 16.526,
+      "p50Ms": 8.318,
+      "p90Ms": 59.299,
+      "p95Ms": 68.859,
+      "p99Ms": 74.11,
+      "maxMs": 75.701,
+      "byRoute": {
+        "GET /api/v1/player": {
+          "requests": 20,
+          "successes": 20,
+          "statuses": {
+            "200": 20
+          },
+          "meanMs": 6.175,
+          "p50Ms": 4.686,
+          "p90Ms": 9.847,
+          "p95Ms": 10.218,
+          "p99Ms": 10.808,
+          "maxMs": 10.808
+        },
+        "GET /api/v1/turns": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 4.009,
+          "p50Ms": 3.978,
+          "p90Ms": 4.568,
+          "p95Ms": 4.577,
+          "p99Ms": 4.577,
+          "maxMs": 4.577
+        },
+        "GET /api/v1/player/skills": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 6.504,
+          "p50Ms": 6.544,
+          "p90Ms": 7.034,
+          "p95Ms": 7.035,
+          "p99Ms": 7.035,
+          "maxMs": 7.035
+        },
+        "GET /api/v1/hp": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 7.727,
+          "p50Ms": 7.418,
+          "p90Ms": 8.445,
+          "p95Ms": 8.472,
+          "p99Ms": 8.472,
+          "maxMs": 8.472
+        },
+        "GET /api/v1/resources": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 3.903,
+          "p50Ms": 4.159,
+          "p90Ms": 4.358,
+          "p95Ms": 4.937,
+          "p99Ms": 4.937,
+          "maxMs": 4.937
+        },
+        "GET /api/v1/zones": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 18.542,
+          "p50Ms": 18.541,
+          "p90Ms": 20.515,
+          "p95Ms": 20.845,
+          "p99Ms": 20.845,
+          "maxMs": 20.845
+        },
+        "PATCH /api/v1/player/settings": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 7.043,
+          "p50Ms": 7.254,
+          "p90Ms": 7.9,
+          "p95Ms": 11.342,
+          "p99Ms": 11.342,
+          "maxMs": 11.342
+        },
+        "POST /api/v1/zones/travel": {
+          "requests": 20,
+          "successes": 20,
+          "statuses": {
+            "200": 20
+          },
+          "meanMs": 12.217,
+          "p50Ms": 11.281,
+          "p90Ms": 15.034,
+          "p95Ms": 15.546,
+          "p99Ms": 15.659,
+          "maxMs": 15.659
+        },
+        "POST /api/v1/exploration/start": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 43.803,
+          "p50Ms": 34.059,
+          "p90Ms": 61.889,
+          "p95Ms": 64.971,
+          "p99Ms": 64.971,
+          "maxMs": 64.971
+        },
+        "POST /api/v1/combat/start": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 70.001,
+          "p50Ms": 70.727,
+          "p90Ms": 74.11,
+          "p95Ms": 75.701,
+          "p99Ms": 75.701,
+          "maxMs": 75.701
+        }
+      },
+      "busiestThread": 0.325,
+      "use": {
+        "server": {
+          "cpuMs": 476.451,
+          "memoryMiB": 650.7
+        },
+        "redis": {
+          "cpuMs": 13.494,
+          "memoryMiB": 4
+        },
+        "postgresql": {
+          "cpuMs": 330.332,
+          "memoryMiB": 181.6
+        },
+        "client": {
+          "cpuMs": 96.03,
+          "memoryMiB": 174.4
+        }
+      }
+    },
+    {
+      "turn": 2,
+      "requests": 120,
+      "successes": 120,
+      "statuses": {
+        "200": 120
+      },
+      "elapsedMs": 205.529,
+      "requestsPerSec": 583.86,
+      "successesPerSec": 583.86,
+      "meanMs": 15.44,
+      "p50Ms": 8.14,
+      "p90Ms": 47.637,
+      "p95Ms": 66.645,
+      "p99Ms": 72.232,
+      "maxMs": 75.373,
+      "byRoute": {
+        "GET /api/v1/player": {
+          "requests": 20,
+          "successes": 20,
+          "statuses": {
+            "200": 20
+          },
+          "meanMs": 5.658,
+          "p50Ms": 4.371,
+          "p90Ms": 9.149,
+          "p95Ms": 9.692,
+          "p99Ms": 9.814,
+          "maxMs": 9.814
+        },
+        "GET /api/v1/turns": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 4.071,
+          "p50Ms": 4.312,
+          "p90Ms": 4.671,
+          "p95Ms": 4.833,
+          "p99Ms": 4.833,
+          "maxMs": 4.833
+        },
+        "GET /api/v1/player/skills": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 6.401,
+          "p50Ms": 6.352,
+          "p90Ms": 6.835,
+          "p95Ms": 7.312,
+          "p99Ms": 7.312,
+          "maxMs": 7.312
+        },
+        "GET /api/v1/hp": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 7.992,
+          "p50Ms": 7.855,
+          "p90Ms": 8.759,
+          "p95Ms": 8.794,
+          "p99Ms": 8.794,
+          "maxMs": 8.794
+        },
+        "GET /api/v1/resources": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 4.159,
+          "p50Ms": 3.84,
+          "p90Ms": 5.079,
+          "p95Ms": 5.207,
+          "p99Ms": 5.207,
+          "maxMs": 5.207
+        },
+        "GET /api/v1/zones": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 13.665,
+          "p50Ms": 13.394,
+          "p90Ms": 15.152,
+          "p95Ms": 15.234,
+          "p99Ms": 15.234,
+          "maxMs": 15.234
+        },
+        "PATCH /api/v1/player/settings": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 6.279,
+          "p50Ms": 5.875,
+          "p90Ms": 7.46,
+          "p95Ms": 7.555,
+          "p99Ms": 7.555,
+          "maxMs": 7.555
+        },
+        "POST /api/v1/zones/travel": {
+          "requests": 20,
+          "successes": 20,
+          "statuses": {
+            "200": 20
+          },
+          "meanMs": 11.887,
+          "p50Ms": 11.498,
+          "p90Ms": 14.307,
+          "p95Ms": 14.359,
+          "p99Ms": 15.966,
+          "maxMs": 15.966
+        },
+        "POST /api/v1/exploration/start": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 40.996,
+          "p50Ms": 31.191,
+          "p90Ms": 51.914,
+          "p95Ms": 71.861,
+          "p99Ms": 71.861,
+          "maxMs": 71.861
+        },
+        "POST /api/v1/combat/start": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 66.631,
+          "p50Ms": 66.645,
+          "p90Ms": 72.232,
+          "p95Ms": 75.373,
+          "p99Ms": 75.373,
+          "maxMs": 75.373
+        }
+      },
+      "busiestThread": 0.312,
+      "use": {
+        "server": {
+          "cpuMs": 457.122,
+          "memoryMiB": 648.6
+        },
+        "redis": {
+          "cpuMs": 13.684,
+          "memoryMiB": 4
+        },
+        "postgresql": {
+          "cpuMs": 323.93,
+          "memoryMiB": 184.4
+        },
+        "client": {
+          "cpuMs": 91.166,
+          "memoryMiB": 183
+        }
+      }
+    },
+    {
+      "turn": 3,
+      "requests": 120,
+      "successes": 120,
+      "statuses": {
+        "200": 120
+      },
+      "elapsedMs": 217.46,
+      "requestsPerSec": 551.83,
+      "successesPerSec": 551.83,
+      "meanMs": 15.954,
+      "p50Ms": 8.153,
+      "p90Ms": 55.805,
+      "p95Ms": 65.131,
+      "p99Ms": 71.646,
+      "maxMs": 85.356,
+      "byRoute": {
+        "GET /api/v1/player": {
+          "requests": 20,
+          "successes": 20,
+          "statuses": {
+            "200": 20
+          },
+          "meanMs": 5.632,
+          "p50Ms": 6.012,
+          "p90Ms": 9.214,
+          "p95Ms": 9.34,
+          "p99Ms": 9.41,
+          "maxMs": 9.41
+        },
+        "GET /api/v1/turns": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 3.75,
+          "p50Ms": 4.191,
+          "p90Ms": 4.516,
+          "p95Ms": 4.627,
+          "p99Ms": 4.627,
+          "maxMs": 4.627
+        },
+        "GET /api/v1/player/skills": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 5.962,
+          "p50Ms": 5.959,
+          "p90Ms": 6.338,
+          "p95Ms": 6.643,
+          "p99Ms": 6.643,
+          "maxMs": 6.643
+        },
+        "GET /api/v1/hp": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 8.173,
+          "p50Ms": 7.92,
+          "p90Ms": 8.418,
+          "p95Ms": 9.866,
+          "p99Ms": 9.866,
+          "maxMs": 9.866
+        },
+        "GET /api/v1/resources": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 3.717,
+          "p50Ms": 3.687,
+          "p90Ms": 4.093,
+          "p95Ms": 4.638,
+          "p99Ms": 4.638,
+          "maxMs": 4.638
+        },
+        "GET /api/v1/zones": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 12.444,
+          "p50Ms": 12.572,
+          "p90Ms": 13.976,
+          "p95Ms": 14.151,
+          "p99Ms": 14.151,
+          "maxMs": 14.151
+        },
+        "PATCH /api/v1/player/settings": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 5.805,
+          "p50Ms": 5.955,
+          "p90Ms": 6.135,
+          "p95Ms": 8.308,
+          "p99Ms": 8.308,
+          "maxMs": 8.308
+        },
+        "POST /api/v1/zones/travel": {
+          "requests": 20,
+          "successes": 20,
+          "statuses": {
+            "200": 20
+          },
+          "meanMs": 12.958,
+          "p50Ms": 11.927,
+          "p90Ms": 16.199,
+          "p95Ms": 16.586,
+          "p99Ms": 20.727,
+          "maxMs": 20.727
+        },
+        "POST /api/v1/exploration/start": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 50.955,
+          "p50Ms": 52.011,
+          "p90Ms": 65.131,
+          "p95Ms": 85.356,
+          "p99Ms": 85.356,
+          "maxMs": 85.356
+        },
+        "POST /api/v1/combat/start": {
+          "requests": 10,
+          "successes": 10,
+          "statuses": {
+            "200": 10
+          },
+          "meanMs": 63.457,
+          "p50Ms": 64.633,
+          "p90Ms": 70.797,
+          "p95Ms": 71.646,
+          "p99Ms": 71.646,
+          "maxMs": 71.646
+        }
+      },
+      "busiestThread": 0.293,
+      "use": {
+        "server": {
+          "cpuMs": 547.501,
+          "memoryMiB": 657.4
+        },
+        "redis": {
+          "cpuMs": 14.437,
+          "memoryMiB": 3.9
+        },
+        "postgresql": {
+          "cpuMs": 347.618,
+          "memoryMiB": 176.9
+        },
+        "client": {
+          "cpuMs": 79.102,
+          "memoryMiB": 182.3
+        }
+      }
+    }
+  ],
+  "combined": {
+    "requests": 360,
+    "successes": 360,
+    "statuses": {
+      "200": 360
+    },
+    "elapsedMs": 633.472,
+    "requestsPerSec": 568.3,
+    "successesPerSec": 568.3,
+    "meanMs": 15.973,
+    "p50Ms": 8.17,
+    "p90Ms": 54.537,
+    "p95Ms": 66.314,
+    "p99Ms": 74.11,
+    "maxMs": 85.356
+  }
+}

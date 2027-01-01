@@ -1,0 +1,298 @@
+{
+  "run": "32e886ed-4e28-4aa4-8006-e11bdee97012",
+  "server": "original",
+  "people": 1000,
+  "trials": [
+    {
+      "turn": 1,
+      "threads": 2,
+      "busiestThread": 0.082,
+      "requests": 16586,
+      "successes": 7617,
+      "statuses": {
+        "200": 7617,
+        "TimeoutError": 6074,
+        "unsent": 2462,
+        "TypeError:ECONNRESET": 246,
+        "400:ALREADY_IN_ZONE": 99,
+        "TypeError:UND_ERR_CONNECT_TIMEOUT": 52,
+        "403:WRONG_ZONE": 31,
+        "500:INTERNAL_ERROR": 5
+      },
+      "meanMs": null,
+      "p50Ms": 10001.529,
+      "p90Ms": null,
+      "p95Ms": null,
+      "p99Ms": null,
+      "maxMs": null,
+      "late": 8897,
+      "requestsPerSec": 276.43,
+      "successesPerSec": 120.03,
+      "clientDelayP99Ms": 2.6,
+      "byRoute": {
+        "GET /api/v1/player/skills": {
+          "requests": 980,
+          "successes": 494,
+          "statuses": {
+            "200": 494,
+            "TimeoutError": 291,
+            "unsent": 181,
+            "TypeError:ECONNRESET": 14
+          },
+          "meanMs": null,
+          "p50Ms": 10001.865,
+          "p90Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "maxMs": null
+        },
+        "GET /api/v1/hp": {
+          "requests": 2066,
+          "successes": 1017,
+          "statuses": {
+            "200": 1017,
+            "TimeoutError": 778,
+            "unsent": 232,
+            "TypeError:ECONNRESET": 34,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 5
+          },
+          "meanMs": null,
+          "p50Ms": 10000.456,
+          "p90Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "maxMs": null
+        },
+        "GET /api/v1/turns": {
+          "requests": 1901,
+          "successes": 1080,
+          "statuses": {
+            "200": 1080,
+            "TimeoutError": 629,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 7,
+            "unsent": 159,
+            "TypeError:ECONNRESET": 26
+          },
+          "meanMs": null,
+          "p50Ms": 8488.786,
+          "p90Ms": 30347.698,
+          "p95Ms": null,
+          "p99Ms": null,
+          "maxMs": null
+        },
+        "GET /api/v1/resources": {
+          "requests": 2002,
+          "successes": 928,
+          "statuses": {
+            "200": 928,
+            "TimeoutError": 831,
+            "unsent": 205,
+            "TypeError:ECONNRESET": 31,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 7
+          },
+          "meanMs": null,
+          "p50Ms": 10000.835,
+          "p90Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "maxMs": null
+        },
+        "GET /api/v1/achievements/unclaimed-count": {
+          "requests": 1000,
+          "successes": 436,
+          "statuses": {
+            "200": 436,
+            "TimeoutError": 537,
+            "TypeError:ECONNRESET": 22,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 5
+          },
+          "meanMs": 6012.689,
+          "p50Ms": 10000.632,
+          "p90Ms": 10002.307,
+          "p95Ms": 10002.63,
+          "p99Ms": 10003.284,
+          "maxMs": 10006.578
+        },
+        "GET /api/v1/pvp/notifications/count": {
+          "requests": 198,
+          "successes": 79,
+          "statuses": {
+            "200": 79,
+            "TimeoutError": 116,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 1,
+            "TypeError:ECONNRESET": 2
+          },
+          "meanMs": 6331.048,
+          "p50Ms": 10001.159,
+          "p90Ms": 10002.608,
+          "p95Ms": 10002.822,
+          "p99Ms": 10003.357,
+          "maxMs": 10003.567
+        },
+        "GET /api/v1/friends/requests/incoming": {
+          "requests": 198,
+          "successes": 68,
+          "statuses": {
+            "200": 68,
+            "TimeoutError": 127,
+            "TypeError:ECONNRESET": 3
+          },
+          "meanMs": 6867.527,
+          "p50Ms": 10001.591,
+          "p90Ms": 10002.857,
+          "p95Ms": 10003.017,
+          "p99Ms": 10003.588,
+          "maxMs": 10003.639
+        },
+        "GET /api/v1/friends/mail/unread-count": {
+          "requests": 198,
+          "successes": 67,
+          "statuses": {
+            "200": 67,
+            "TimeoutError": 128,
+            "TypeError:ECONNRESET": 3
+          },
+          "meanMs": 7050.252,
+          "p50Ms": 10001.801,
+          "p90Ms": 10003.1,
+          "p95Ms": 10003.442,
+          "p99Ms": 10003.953,
+          "maxMs": 10004.152
+        },
+        "GET /api/v1/zones": {
+          "requests": 1016,
+          "successes": 430,
+          "statuses": {
+            "200": 430,
+            "TimeoutError": 348,
+            "unsent": 218,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 4,
+            "TypeError:ECONNRESET": 16
+          },
+          "meanMs": null,
+          "p50Ms": 13895.189,
+          "p90Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "maxMs": null
+        },
+        "PATCH /api/v1/player/settings": {
+          "requests": 940,
+          "successes": 419,
+          "statuses": {
+            "200": 419,
+            "unsent": 219,
+            "TimeoutError": 288,
+            "TypeError:ECONNRESET": 11,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 3
+          },
+          "meanMs": null,
+          "p50Ms": 13390.857,
+          "p90Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "maxMs": null
+        },
+        "POST /api/v1/zones/travel": {
+          "requests": 1982,
+          "successes": 715,
+          "statuses": {
+            "200": 715,
+            "TimeoutError": 690,
+            "unsent": 441,
+            "400:ALREADY_IN_ZONE": 99,
+            "TypeError:ECONNRESET": 31,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 6
+          },
+          "meanMs": null,
+          "p50Ms": 14828.02,
+          "p90Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "maxMs": null
+        },
+        "POST /api/v1/exploration/start": {
+          "requests": 984,
+          "successes": 388,
+          "statuses": {
+            "200": 388,
+            "TimeoutError": 307,
+            "unsent": 258,
+            "TypeError:ECONNRESET": 16,
+            "403:WRONG_ZONE": 11,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 4
+          },
+          "meanMs": null,
+          "p50Ms": 16660.04,
+          "p90Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "maxMs": null
+        },
+        "POST /api/v1/combat/start": {
+          "requests": 1567,
+          "successes": 522,
+          "statuses": {
+            "200": 522,
+            "unsent": 224,
+            "TimeoutError": 758,
+            "TypeError:ECONNRESET": 29,
+            "403:WRONG_ZONE": 20,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 9,
+            "500:INTERNAL_ERROR": 5
+          },
+          "meanMs": null,
+          "p50Ms": 18509.669,
+          "p90Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "maxMs": null
+        },
+        "GET /api/v1/player": {
+          "requests": 1554,
+          "successes": 974,
+          "statuses": {
+            "200": 974,
+            "unsent": 325,
+            "TimeoutError": 246,
+            "TypeError:ECONNRESET": 8,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 1
+          },
+          "meanMs": null,
+          "p50Ms": 12335.587,
+          "p90Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "maxMs": null
+        }
+      },
+      "sockets": {
+        "connected": 1000,
+        "disconnected": 0,
+        "events": {
+          "chat:presence": 1000,
+          "chat:message": 2000
+        }
+      },
+      "use": {
+        "server": {
+          "cpuMs": 29930.584,
+          "memoryMiB": 196.9
+        },
+        "redis": {
+          "cpuMs": 770.001,
+          "memoryMiB": 4.3
+        },
+        "postgresql": {
+          "cpuMs": 16947.408,
+          "memoryMiB": 121.9
+        },
+        "client": {
+          "cpuMs": 12544.583,
+          "memoryMiB": 523.6
+        }
+      },
+      "useMs": 59999.477
+    }
+  ]
+}
