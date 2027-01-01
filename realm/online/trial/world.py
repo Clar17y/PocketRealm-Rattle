@@ -334,7 +334,7 @@ def lost():
         for packet in count(1):
             sql(f"UPDATE players SET tutorial_step=6 WHERE id='{A}'")
             before = receipts()
-            proxy.plan = packet
+            proxy.plan = A, packet
             status, data, _ = one.ask("POST", "/api/v1/exploration/start", A, {"zoneId": ZONE, "turns": 100})
             assert status == 200, (packet, status, data.get("error", {}).get("code"))
             assert (receipts() - before, turns(A)) == (1, 5000 - 100 * packet), packet

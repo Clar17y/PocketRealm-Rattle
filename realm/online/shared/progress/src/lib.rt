@@ -467,7 +467,7 @@ mod tests {
     #[test]
     fn steps_of_one_trip_count_like_single_ones() {
         let start = || vec![quest("weekly_kills", None, 9, 2), quest("kill_prefix", Some("swift"), 2, 0),
-            quest("explore_turns", None, 400, 0), quest("kill_mobs", None, 3, 1)];
+            quest("explore_turns", None, 400, 0), quest("kill_mobs", None, 3, 1), quest("travel_zones", None, 2, 2)];
         let mut trip = Quests { list: Some(start()) };
         let mut list = start();
         let mut completed = 0;
@@ -482,11 +482,11 @@ mod tests {
             completed += ours.iter().filter(|update| update.get("completed") == Some(&Json::from(true))).count();
             list = read_again(single);
         }
-        assert_eq!(completed, 3);
+        assert_eq!(completed, 4);
         // The state of the table stays known until the only write, and the last change stands at the end.
         let known: Vec<_> = trip.list.as_ref().unwrap().iter().map(|q| (q.id.as_str(), q.saved, q.current, q.completed)).collect();
-        assert_eq!(known, [("kill_mobs", 1, 3, true), ("kill_prefix", 0, 2, true), ("explore_turns", 0, 250, false),
-            ("weekly_kills", 2, 9, true)]);
+        assert_eq!(known, [("kill_mobs", 1, 3, true), ("travel_zones", 2, 2, true), ("kill_prefix", 0, 2, true),
+            ("explore_turns", 0, 250, false), ("weekly_kills", 2, 9, true)]);
         assert_eq!(read_again(trip).len(), list.len());
     }
 

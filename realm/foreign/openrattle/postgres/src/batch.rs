@@ -24,7 +24,7 @@ use std::time::Instant;
 
 const FITS: usize = 32 * 1024;
 
-/// More than a short answer takes, with everything that the server says around it.
+/// More than a short answer takes, with what the server says around it. Each value and each closed name adds to that.
 const SHORT: usize = 128;
 
 /// The end of every packet of `frontend`.
@@ -99,7 +99,9 @@ impl Connection {
                 Plan::Prepare { name, close } => (frontend::prepare(close, name, sql, values)?, Exchange::named(limits, close.len())),
                 Plan::Reuse { name, close } => (frontend::reuse(close, name, values)?, Exchange::kept(limits, close.len())),
             };
-            if !sent.is_empty() && filled + if long { packet.len() } else { SHORT } > FITS {
+            let brief = SHORT + 4 * values.len() + 5 * closes(&plan);
+            let takes = |long: bool| if long { packet.len() } else { brief };
+            if !sent.is_empty() && filled + takes(long) > FITS {
                 self.part(&mut bytes, &mut sent, &mut answers, deadline)?;
                 if answers.failed.is_some() {
                     return Ok(answers);
@@ -108,7 +110,7 @@ impl Connection {
                 parsed.clear();
                 (filled, long) = (0, false);
             }
-            filled += if long { packet.len() } else { SHORT };
+            filled += takes(long);
             long |= !short;
             if let Plan::Prepare { name, .. } = &plan {
                 parsed.push((sql, name.clone()));

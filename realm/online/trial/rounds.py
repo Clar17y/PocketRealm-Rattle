@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from check import (Proxy, Session, example, held, ids, port, put, receipts, recording, run_tests, server, soon,
                    sql, standstill, token, turns, until, waits, warm_visit)
 import rows
@@ -1118,6 +1118,42 @@ def signup_undone(program):
     print("  a signup behind a rolled back one paid once and got the next round")
 
 
+def signup_kicked(program):
+    """A signup plays the round of two other members, and the guild gets its points through one of them. An officer removes
+    this one while the signup waits for the guild."""
+    path = signup_path()
+    sql("UPDATE boss_encounters SET current_hp=max_hp,round_number=1,next_round_at=TIMESTAMP '2099-01-01'")
+    fighters = [who for who, in sql("SELECT player_id FROM boss_participants WHERE round_number=1 ORDER BY player_id COLLATE \"C\" LIMIT 2")]
+    with (server(program, WORKERS=4) as s, ThreadPoolExecutor(1) as pool,
+          closing(Session()) as clock, closing(Session()) as officer):
+        who = next(one for one in login(s) if one not in fighters)
+        everyone = ids([who, *fighters])
+        sql(f"""UPDATE players SET current_zone_id=(SELECT current_zone_id FROM players WHERE id='{fighters[0]}') WHERE id='{who}';
+            DELETE FROM guild_members WHERE player_id IN ({everyone});
+            INSERT INTO guilds(id,name,tag,leader_id) VALUES('kicked','Kicked','KICK','{who}');
+            INSERT INTO guild_members(guild_id,player_id,role) SELECT 'kicked',id,'member' FROM players WHERE id IN ({everyone})""")
+        for one in (who, *fighters):
+            put(one, 1000, last="TIMESTAMP '2099-01-01'")
+        warm_visit(s, who, *fighters, fixed=False)
+        for one in fighters:
+            status, body, _ = s.ask("POST", path, one, {})
+            assert status == 200 and body["participant"]["roundNumber"] == 2, (status, body)
+        # The round becomes due while the signup waits for the boss, so the server's own clock can't play it first.
+        clock.ask("BEGIN; UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01';")
+        order = s.arrive(pool, "POST", path, who, {})
+        waits()
+        pid, = officer.ask("SELECT pg_backend_pid();")
+        officer.ask("BEGIN; SELECT id FROM guilds WHERE id='kicked' FOR NO KEY UPDATE;")
+        clock.ask("COMMIT;")
+        soon(f"SELECT count(*) FROM pg_stat_activity WHERE {int(pid)}=ANY(pg_blocking_pids(pid))", [["1"]])
+        officer.ask(f"DELETE FROM guild_members WHERE player_id='{fighters[0]}'; COMMIT;")
+        status, body, _ = order.result()
+        assert status == 200 and body["participant"]["roundNumber"] == 3, (status, body)
+    points = sql("SELECT xp FROM guilds WHERE id='kicked'")
+    assert points == [["10"]], ("points", points)
+    print("  a fighter was removed while a signup waited for the guild, and another fighter earned the guild its points")
+
+
 def signup_lost(program):
     """Nobody hears how the COMMIT of a signup ended. The second click pays only if the first one has no place."""
     path = signup_path()
@@ -1460,7 +1496,7 @@ TESTS = {
     "reset_locks": reset_locks,
     "twice": twice, "behind_clock": lambda p: behind(p, True), "behind_page": lambda p: behind(p, False),
     "during": during, "beside": beside, "signup_twice": signup_twice, "signup_undone": signup_undone,
-    "signup_lost": signup_lost,
+    "signup_lost": signup_lost, "signup_kicked": signup_kicked,
     "undone_auto": lambda p: undone(p, "auto-resolve"), "undone_force": lambda p: undone(p, "force-round"),
     "waiting_auto": lambda p: waiting_order(p, "auto-resolve", "playing"),
     "waiting_force": lambda p: waiting_order(p, "force-round", "playing"),

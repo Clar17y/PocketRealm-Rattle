@@ -496,6 +496,8 @@ class Records(unittest.TestCase):
             "stop": "RemoteDisconnected('Remote end closed connection without response')",
             "visit": "AssertionError([['f']])",
             "kept_names": "AssertionError(['panicked at trials/src/main.rt:93:17:', 'assertion `left == right` failed: 1 15'])",
+            "one_part": "AssertionError(['panicked at base/trials/src/main.rt:70:42:', 'called `Result::unwrap()` on an `Err` value: Timeout'])",
+            "gone_fighter": "AssertionError(('points', [['0']]))",
             "later_answers": "AssertionError(['panicked at trials/src/main.rt:93:17:', 'assertion `left == right` failed: 0 9'])",
             "kept_answer": "AssertionError(('packet', 'assertion `left == right` failed\\n  left: 0\\n right: 5\\n'))",
             "first_question": "AssertionError(['run packet 11 7 2', 'first 0', 'error Broken unsent WITH hit AS (UPDATE'])",

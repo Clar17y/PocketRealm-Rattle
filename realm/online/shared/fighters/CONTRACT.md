@@ -15,6 +15,7 @@ A database or data error aborts settlement. The caller commits messages only wit
   Equipment rolls all bonuses even for overflow.
   Existing stacks accept drops with a full bag. Create stacks before individual items. A stack can be both
   created and updated. The bag lists it only as new in the reply. Store overflow once before awarding XP.
+  If a bag holds two stacks of one template, the drops of an action all go to one of them, and nobody says to which.
 - `shares` splits XP among melee, ranged and magic. The weight is twice the damage plus the resource cost.
   At zero XP grant once to the fallback or sole contributor, never to several contributors.
   Apply the daily window to each grant. Then update the optional bestiary and `kill_count` quests.

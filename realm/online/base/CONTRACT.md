@@ -35,13 +35,16 @@ everything that waits goes out as one packet, with one `Sync` at its end.
    table, here or on its way. A DELETE, a lock, a start or end of a transaction or savepoint and every statement of another
    kind drop all of them. So the text of a question has to name every table that it reads. It must not reach one through a
    function or a view of our own, and there is none. The only triggers of the schema raise the revision of the content.
+   The rule sees only what this action does. If a decision needs the newest state of a row that others can change, lock the
+   row before the question about it, because a statement in between can wait for them.
 4. **COMMIT.** It travels with the changes before it. Without its answer nobody knows whether any of them is saved.
 5. **Nothing is sent twice.** A packet without an answer ends the connection.
 6. **Limits.** We take no answer before we have written everything, and the server reads nothing while it waits for us to take one.
    So at most 32 KiB may follow the first statement that can have a long answer. Changes without RETURNING have short ones, so
-   up to 256 long changes still are one packet. More goes out in parts with one wait each, and no part follows a failure. All parts
-   together have the time of one statement. So two slow ones can fail together although each alone would be in time. New texts
-   in one packet can take the number of prepared statements over `kept`, by less than their number.
+   many long changes still are one packet, for example 195 with ten values each. More goes out in parts with one wait each, and
+   no part follows a failure. All parts together have the time of one statement. So two slow ones can fail together although each
+   alone would be in time. New texts in one packet can take the number of prepared statements over `kept`, by less than their
+   number.
 
 With `AGAIN` every answer that came ahead is asked once more when somebody takes it, and a difference is refused with the code
 `ahead`. Only the order of rows may differ if the question doesn't name one. Only the comparison program and the trials switch it on.

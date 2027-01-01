@@ -61,13 +61,15 @@ In all other modes `Tx::tell` and `Tx::one` are sent at once, and `Tx::soon` doe
 
 - `Tx::tell` is for a change of which nobody needs the answer. A statement that the database can refuse for a reason the
   rules expect needs `ask`, because the refusal of a `tell` comes out of a later call.
+  Nothing may wait when it is asked, or the refusal could be that of an earlier change. `aside` sees to that.
 - `Tx::one` is for an UPDATE or DELETE that has to hit exactly one row. Otherwise somebody has changed what the action has read,
   and it starts again from its beginning, like after every `replan`.
 - `Tx::soon` runs a step that comes later up to its first question without an answer. This question travels with the next
   packet, and the step stops there. It may compute and draw before it, but do nothing else: its draws are put back, and a
   change, a callback, an optional step or a lock ends it. Its failures do not count, because the real call says them again.
 - `Act::ahead` does this for the first questions of `run`. They travel behind the statement that locks the players, so they see
-  what the previous holder has saved. `Tx::now` is 0 there, because the time is taken after the lock.
+  what the previous holder has saved. What others may change without this lock, such as a guild's bonus or a world event,
+  counts as it was at that moment. `Tx::now` is 0 there, because the time is taken after the lock.
 
 The beginning of each transaction waits for its first question. A refused action throws away what waits, also a statement that
 would have failed. What waits goes out with the savepoint of an optional step, and what the step says goes out before its end.

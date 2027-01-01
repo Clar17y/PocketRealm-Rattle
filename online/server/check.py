@@ -208,6 +208,7 @@ def render(base, records):
     plan = base["plan"]
     cases = trial_cases()
     runs = trials()
+    trip = stated()["explore"]
     values = {"FILES": base["client"]["files"], "COMMIT": base["client"]["commit"],
               "BROWSER_STEPS": sum(c["steps"] for c in chapters), "BALANCES": sum(c["checks"] for c in chapters),
               "UNKNOWN_ROUTE": website["unknown"][0], "DENIED": website["unknown"][1], "CLOSE": website["close"],
@@ -225,6 +226,8 @@ def render(base, records):
               "SHARED_FAULTS": sum(len(plan[k]) for k in ("link.py", "shared_world.py", "beside.py")),
               "REPAIR_FAULTS": len(plan["repairs.py"]), "NUMBER_FAULTS": len(plan["shared_numbers.py"]),
               "COST_FAULTS": len(plan["shared_costs.py"]), "TRIP_FAULTS": len(plan["trips.py"]),
+              "PACKET_FAULTS": sum(case in ("packets", "packed", "view") for case in plan["check.py"].values()),
+              "TRIP_STATEMENTS": trip[0], "TRIP_WAITS": trip[1],
               "SET_FAULTS": len(plan["raid_sets.py"]), "SET_PROOFS": sum(name.startswith("shared/sets") for name in plan["proof"]),
               "NUMBER_PROOFS": sum(name.startswith("shared/numbers") for name in plan["proof"]),
               "CONTROLS": ", ".join(f"{len(plan[k])} by `{k}`" for k in sorted(plan) if k.endswith(".py")),

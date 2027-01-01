@@ -257,7 +257,7 @@ class World:
             target = r.choice((1, 2, 5, 20, 1000, 3000))
             state = r.choice(("active", "active", "active", "completed", "claimed"))
             self.add("player_quests", id=self.id(), player_id=who, quest_key=key, cadence="weekly" if "weekly" in key else "daily",
-                     target_value=target, current_value=target if state != "active" else r.choice((0, max(0, target - 1), target // 2)),
+                     target_value=target, current_value=target if state != "active" else r.choice((0, max(0, target - 1), target // 2, target)),
                      reward_amount=5, status=state, filter_value=r.choice(PREFIXES) if key == "kill_prefix" else None, assigned_at=NOW,
                      expires_at=r.choice(("2026-06-18T12:00:00", "2026-06-18T12:00:00", "2026-06-17T11:00:00")),
                      completed_at=None if state == "active" else NOW, claimed_at=NOW if state == "claimed" else None)
@@ -357,7 +357,8 @@ class Listener:
         assert self.read().startswith("40")
         # Nobody may speak for longer than it took to connect.
         self.stream.settimeout(None)
-        threading.Thread(target=self.listen, daemon=True).start()
+        self.ear = threading.Thread(target=self.listen, daemon=True)
+        self.ear.start()
 
     def send(self, text):
         data = text.encode()
@@ -386,6 +387,7 @@ class Listener:
             pass
 
     def close(self):
+        assert self.ear.is_alive(), ("the live connection ended early", self.said[-1:])
         try:
             self.stream.shutdown(socket.SHUT_RDWR)
         except OSError:
@@ -394,11 +396,12 @@ class Listener:
 
 
 def stored(names):
-    """Every row with its table, in the order in which the table keeps them."""
+    """Every row with its table, in the order in which the table keeps them, and the number of saved actions."""
     text = ["SET extra_float_digits=3;"]
     text += [f"SELECT '{name}', row_to_json(r)::text FROM {name} r ORDER BY r.ctid;"
              for name in [f'public."{name}"' for name in names] + [
                  "rattle.cooldowns", "rattle.room_fights", "rattle.expedition_fights", "rattle.pending_loot"]]
+    text.append("SELECT 'rattle.receipts', count(*) FROM rattle.receipts;")
     return [tuple(line.decode().split("|", 1)) for line in query("\n".join(text))]
 
 
@@ -503,7 +506,7 @@ class Ids:
         return self.differ(old, new, path)
 
     def differ(self, old, new, path=""):
-        if type(old) is not type(new) and not (isinstance(old, (int, float)) and isinstance(new, (int, float))):
+        if type(old) is not type(new) and {type(old), type(new)} != {int, float}:
             return [(path, old, new)]
         if isinstance(old, dict):
             # The order of the fields is a part of an answer.
@@ -625,7 +628,7 @@ def count(tally, before, seen, after):
 
 
 def play_all(program, numbers, rival=None, **size):
-    """Play these worlds, print what happened there and how often, and return what differs."""
+    """Play these worlds and print what happened there. Return what differs, and how often everything happened."""
     names, program = tables(), standstill(program)
     tally, moved, found, bad = Counter(), Counter(), [], 0
     with shared_numbers.table():
@@ -650,26 +653,34 @@ def play_all(program, numbers, rival=None, **size):
     if moved:
         print("other order of rows in " + ", ".join(f"{name} ({n})" for name, n in sorted(moved.items())))
     total = sum(n for name, n in tally.items() if name.startswith("/"))
-    print(f"{len(numbers)} worlds, {total} actions, {bad} worlds differ")
-    return found
+    print(f"{len(numbers)} worlds, {total} requests to act, {bad} worlds differ")
+    return found, tally
 
 
-def same(found):
-    """Name the tables that differ, or if all rows are the same the fields of the answers."""
+def same(found, tally, **least):
+    """Name the tables that differ, or if all rows are the same the fields of the answers. Then look whether enough happened."""
     rows = {re.sub(r'.*\.|"', "", kind) for kind, _ in found if kind.startswith("row ")}
     fields = {kind.split()[-1] for kind, _ in found}
     assert not rows, "other rows in " + ", ".join(sorted(rows))
     assert not fields, "other answers in " + ", ".join(sorted(fields))
+    broken = [name for name in tally if re.match(r"/\S+ 5\d\d\b", name)]
+    assert not broken, broken
+    happened = Counter({name.split()[-1]: n for name, n in tally.items() if name.startswith("  ")})
+    happened.update(trips=tally["/exploration/start 200"], journeys=tally["/zones/travel 200"])
+    rare = {name: happened[name] for name, n in least.items() if happened[name] < n}
+    assert not rare, ("too little happened", rare)
 
 
 def fights(program):
     """A few heroes whose trips have many fights and caches."""
-    same(play_all(program, [1], heroes=6, steps=40))
+    # World 14 shows every mistake that faults.py makes in a trip, and world 11 most of them.
+    same(*play_all(program, [11, 14], heroes=6, steps=40))
 
 
 def worlds(program):
     """Everything that a trip can meet."""
-    same(play_all(program, range(1, 4)))
+    same(*play_all(program, range(1, 4)), trips=40, journeys=20, victory=100, defeat=10, hidden_cache=100, encounter_site=5,
+         achievement_unlocked=50)
 
 
 TESTS = [fights, worlds]
@@ -678,5 +689,6 @@ TESTS = [fights, worlds]
 if __name__ == "__main__":
     if sys.argv[2:3] and sys.argv[2].isdigit():
         program, number, first, *rival = sys.argv[1:]
-        raise SystemExit(bool(play_all(program, range(int(first), int(first) + int(number)), *rival)))
+        found, _ = play_all(program, range(int(first), int(first) + int(number)), *rival)
+        raise SystemExit(bool(found))
     run_tests(TESTS)

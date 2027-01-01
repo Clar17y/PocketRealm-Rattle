@@ -30,6 +30,7 @@ CASES = {
         "visit": ("traces", r"AssertionError\(\[\['f'\]\]\)"),
         # A name that the record has closed, and answers behind a failure.
         "kept_names": ("packets", r"AssertionError\(\[.*'assertion `left == right` failed: [13] \d+'\]\)"),
+        "one_part": ("packets", r"AssertionError\(\['panicked at .*', 'called `Result::unwrap\(\)` on an `Err` value: Timeout'\]\)"),
         "later_answers": ("packets", r"AssertionError\(\[.*'assertion `left == right` failed: 0 \d+'\]\)"),
         "kept_answer": ("packed", r"AssertionError\(\('packet', .*left: 0.*right: 5.*\)\)"),
         "first_question": ("packed", r"AssertionError\(\['run packet .*'error Broken unsent WITH hit AS .*'\]\)"),
@@ -92,6 +93,7 @@ CASES = {
         "optional": ("refused_event", r"AssertionError\('silent'\)"),
         "deadline": ("broken_run", r"AssertionError\(\('broken run', 200, .*'status': 'in_progress'.*\)\)"),
         "status": ("expedition_status", r"AssertionError\(\('saved status', 200, .*'status': ''.*\)\)"),
+        "gone_fighter": ("signup_kicked", r"AssertionError\(\('points', \[\['0'\]\]\)\)"),
         "signup": ("refused_renewal", r"AssertionError\(\(500, .*'INTERNAL_ERROR'.*\)\)"),
         "undone": ("undone_auto", r"AssertionError\(\(409, \{.*'CONCURRENT_MODIFICATION'.*\}\)\)"),
     },
@@ -309,6 +311,8 @@ def change(path, text):
     if path == "shared/fighters/src/lib.rt":
         start = "    let hand = main_hand(tx, player)?;\n    let attack_skill"
         return replace(text, start, f'    let equipment = if {switch("second_look")} {{ onlinegear::stats(tx, player)? }} else {{ equipment }};\n{start}')
+    if path == "shared/settle/src/lib.rt":
+        return either(text, "gone_fighter", "seats(&books) != seats(&free)", "books.len() != free.len()")
     if path == "shared/fighters/src/hunt.rt":
         text = either(text, "old_places", "self.free = Some(free)", "self.free = Some(room)")
         text = either(text, "second_stack", "stacks.insert(item.template_id.clone(), id.clone())", "None")
@@ -502,6 +506,7 @@ def change(path, text):
         return replace(text, lock, f'{switch("any_draw")} || {lock}')
     if path == "../foreign/openrattle/postgres/src/batch.rs":
         text = replace(text, "parsed.clear();", "if !(" + switch("kept_names") + ") { parsed.clear(); }")
+        text = either(text, "one_part", "filled + takes(long) > FITS", "false")
         last = "if answers.failed.is_some()"
         return replace(text, last, f'{last} && !({switch("later_answers")})')
     if path == "base/src/line.rt":

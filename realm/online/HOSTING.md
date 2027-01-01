@@ -170,6 +170,7 @@ A worker normally refuses a job eight seconds after admission if it is still wai
 15 seconds from admission. The worker reserves 5.5 seconds for each database call,
 including COMMIT, so the last call must start within about **9.5 seconds**. The calls run one after the other.
 One call can carry [several statements](works/CONTRACT.md#packets-of-an-action), and the worker waits once for all of them.
+Together they have the 5.5 seconds of one call, so on a slow database two changes of three seconds each can fail.
 These [measurements](trial/STATEMENTS.md) include transaction control. The estimates count only
 network time for the whole request at a steady 20 ms per wait.
 

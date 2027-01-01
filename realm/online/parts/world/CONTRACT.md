@@ -25,7 +25,8 @@ The actor and the guards come from the authenticated route. The eight admin rout
   A draw chooses among the zone's families in the order in which `zone_mob_families` stores them. The original names no
   order there, and PostgreSQL gives it this one. The trial `families` shows it for encounter sites. An event
   about a family and the administrator's list of a zone follow the same order without a trial of their own. The cut
-  gems of a cache stand in the stored order of their recipes.
+  gems of a cache stand in the stored order of their recipes. Each of these recipes has to give something that stacks, or a
+  trip that finds a cache fails as a whole.
   Roll cache equipment rarity with the character's Luck attribute. Mining still uses equipment luck for gems.
   The [bonuses of that rarity](../../REPAIRS.md#gear-from-hidden-caches-has-its-bonuses) follow. The original forgets them.
 - Ambushes retain fractional stamina and mana, HP and the remaining potions. Stop on defeat and refund the unused

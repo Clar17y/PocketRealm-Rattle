@@ -116,7 +116,7 @@ fn main() {
             most = most.max(held);
         }
         // The database waits for us to take its answers while the rest of a full part is still on its way.
-        let wide: Vec<Said> = (0..30).map(|i| ("SELECT repeat('x',400000),length($1::text)".to_string(), vec![Some("y".repeat(3_000 + i))])).collect();
+        let wide: Vec<Said> = (0..30).map(|i| ("SELECT repeat('x',400000),length($1::text)".to_string(), vec![Some("y".repeat(if i % 2 == 0 { 3_000 + i } else { 500_000 }))])).collect();
         assert_eq!(singly(&mut one, &wide), together(&mut all, &wide));
         // More changes, and longer ones, than fit into the buffers, and a question behind them.
         let note = |i: usize, length| ("INSERT INTO pairs(id,note) VALUES($1::int,$2)".to_string(), vec![Some((100 + i).to_string()), Some("z".repeat(length))]);

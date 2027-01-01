@@ -58,10 +58,12 @@ this increment. A missing guild or overflow fails the whole transaction. Bosses 
 - Experience counts once per guild and call, with the largest amount that one of its players owes. This is the round
   against a boss, where each guild gets its points once. Taxes and contracts count for every player in the given order.
 - An XP award writes one guild log entry if the guild gains one or more levels. Otherwise it writes none.
-- `Fault::Replan` starts the action over if the guilds behind the lock are not those found before it. For positive tax it
-  also does so if the player is not in the guild whose rate was taken, or in none.
+- `Fault::Replan` starts the action over if one of these players joined or left a guild while the lock waited. For positive
+  tax it also does so if the player is not in the guild whose rate was taken, or in none.
 - Only who is a member behind the lock counts. If the acting player loses the guild while the lock waits, the next attempt
   owes it nothing. A disbanded guild gets nothing. See `removed` in [the trial](../../trial/settle.py).
+  If this player owed the points of a round against a boss, the next attempt finds another fighter of the guild for them.
+  See `signup_kicked` in [the trial of the rounds](../../trial/rounds.py).
 - Missing required numbers, negative levels or XP and failed arithmetic checks give `Fault::BadRow`.
   SQL errors such as overflow in a member's totals give `Fault::Db`.
 

@@ -241,7 +241,7 @@ Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/tr
 ### Explorations in one go
 
 An exploration asks for nearly everything that it needs with its first two packets, is worked out in memory and saves each
-changed row once. [The one that we count](../../realm/online/trial/STATEMENTS.md) sends 71 statements in four packets.
+changed row once. [The one that we count](../../realm/online/trial/STATEMENTS.md) sends @@TRIP_STATEMENTS@@ statements in @@TRIP_WAITS@@ packets.
 Before, it sent 90 and waited after almost every one. [These rules](../../realm/online/works/CONTRACT.md#packets-of-an-action)
 say which statements may travel together and how long an answer may be remembered. Other actions wait less often than before,
 but still for most of their statements.
@@ -255,13 +255,20 @@ No clause covers this layer, nor the sums that a trip keeps in memory. Trials do
 - [Random heroes](../../realm/online/trial/trips.py) of all levels explore, travel, fight and do what else touches the same
   rows, and each of them does it twice. The first time the server saves every fight and every cache of a trip before the next one
   begins, and asks for each remembered answer once more. The second time it works as always. Every answer, every live message and
-  every stored row must be the same. Another order of a list or of rows is no failure, but the trial prints where it saw one.
+  every row of the game's @@TABLES@@ tables must be the same, and so must the fights, cooldowns and loot in the server's own tables
+  and the number of saved actions. Messages about who is online come by the clock and are left out. Another order of a list, of
+  rows or of messages is no failure, but the trial prints where it saw one.
 - [`lost`](../../realm/online/trial/world.py) cuts the connection with each packet of a trip in turn. Its turns, its fight,
   its log and its receipt must be saved once.
 
-Ten of the runtime faults below change the packets, and @@TRIP_FAULTS@@ change what a trip keeps in memory. Before this release
-the same random heroes also compared this server with the released one before it: 99 worlds with 12,645 actions ended the same.
-That comparison used an earlier build of these rules, and its logs are unpublished.
+Of the runtime faults below @@PACKET_FAULTS@@ change the packets, and @@TRIP_FAULTS@@ change what a trip keeps in memory. Before
+this release the same random heroes also compared this server with the released one before it: 99 worlds with 12,645 requests to
+act, some of them refused, ended the same. That comparison used an earlier build of these rules, and its logs are unpublished.
+
+One rule is new with this. If somebody is removed from a guild while an action of this player waits for the guild, the action
+starts again, as if the removal had come first. The release before could still count the points and the contracts of the removed
+member. Two trials show what the guild gets, `removed` in [`settle.py`](../../realm/online/trial/settle.py) and `signup_kicked` in
+[`rounds.py`](../../realm/online/trial/rounds.py).
 
 ### Trials and faults
 

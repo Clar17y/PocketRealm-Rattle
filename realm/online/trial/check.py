@@ -138,7 +138,7 @@ class Proxy:
     """Stands between the server and the database and cuts one connection at its COMMIT, or all of them.
 
     After `saved` and `unsaved` the other connections stay, and nobody gets a new one to ask how it ended.
-    A number cuts the connection of the next action with the packet of this number. The database still gets it."""
+    `(PLAYER, N)` cuts the connection of this player's next action with its packet N. The database still gets it."""
 
     def __init__(self):
         self.to = urlsplit(DATABASE)
@@ -166,18 +166,21 @@ class Proxy:
             threading.Thread(target=self.down, args=(far, near), daemon=True).start()
 
     def up(self, near, far) -> None:
-        packet = 0
+        packet, first = 0, b""
         while data := self.read(near):
             plan = None
-            packet = 1 if b"BEGIN ISOLATION LEVEL READ COMMITTED" in data else packet and packet + 1
+            packet += 1
+            if b"BEGIN ISOLATION LEVEL READ COMMITTED" in data:
+                # This packet also names the players that the action locks.
+                packet, first = 1, data
             if b"ON CONFLICT(action) DO NOTHING RETURNING" in data:
                 self.probes += 1
             if b"COMMIT\0" in data:
                 with self.lock:
                     if self.plan in ("before", "after", "late", "gone", "saved", "unsaved"):
                         plan, self.plan = self.plan, "closed" if self.plan in ("gone", "saved", "unsaved") else None
-            if packet and packet == self.plan:
-                plan, self.plan = packet, None
+            if isinstance(self.plan, tuple) and packet == self.plan[1] and self.plan[0].encode() in first:
+                plan, self.plan = self.plan, None
             if not plan:
                 self.write(far, data)
                 continue
