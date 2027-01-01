@@ -95,7 +95,7 @@ def outside(who=A):
     return sql(f"SELECT current_hp,is_recovering,current_zone_id FROM players WHERE id='{who}'")[0]
 
 
-def log(s, outcome="cleared"):
+def log(s, outcome="victory"):
     """The newest entry of the history, in the list and in full."""
     entry = s.ask("GET", f"{LOGS}?source=dungeon_floor&outcome={outcome}", A)[1]["logs"][0]
     return entry, s.ask("GET", f"{LOGS}/{entry['logId']}", A)[1]["combat"]
