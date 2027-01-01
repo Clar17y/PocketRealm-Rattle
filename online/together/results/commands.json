@@ -1,0 +1,73 @@
+{
+ "programs": {
+  "before": "23df655e263cfe2ab060ee30cbf45b8b3c7cb09bc4caa61421fc26af101e135a",
+  "now": "a55c57afe8663e879205dfa4a33b3b802acb6bfd6b6538650c3ef74369869139"
+ },
+ "later": "e2cd7987a4bf57dd9d96787b65567ccd16eddcd4",
+ "runs": [
+  {
+   "servers": "rattle-rattle",
+   "program": "before",
+   "openPages": 1,
+   "minutes": 11,
+   "sent": {
+    "PUBSUB CHANNELS": 44,
+    "PUBLISH socket.io-request": 44,
+    "PUBLISH socket.io-response": 44
+   }
+  },
+  {
+   "servers": "later-rattle",
+   "program": "before",
+   "openPages": 1,
+   "minutes": 11,
+   "sent": {
+    "PUBSUB CHANNELS": 22,
+    "PUBLISH socket.io-request": 22,
+    "PUBLISH socket.io-response": 22
+   }
+  },
+  {
+   "servers": "rattle-rattle",
+   "program": "now",
+   "openPages": 1,
+   "minutes": 11,
+   "sent": {
+    "PUBSUB CHANNELS": 44,
+    "PING": 36,
+    "PUBLISH socket.io-request": 4,
+    "PUBLISH socket.io-response": 4
+   }
+  },
+  {
+   "servers": "later-rattle",
+   "program": "now",
+   "openPages": 1,
+   "minutes": 11,
+   "sent": {
+    "PUBSUB CHANNELS": 22,
+    "PING": 20,
+    "PUBLISH socket.io-request": 2,
+    "PUBLISH socket.io-response": 2
+   }
+  },
+  {
+   "servers": "rattle-rattle",
+   "program": "now",
+   "openPages": 0,
+   "minutes": 6,
+   "sent": {
+    "PING": 24
+   }
+  },
+  {
+   "servers": "later-rattle",
+   "program": "now",
+   "openPages": 0,
+   "minutes": 6,
+   "sent": {
+    "PING": 12
+   }
+  }
+ ]
+}

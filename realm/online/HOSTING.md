@@ -660,6 +660,10 @@ at once, the sender, the thread that polls other servers and a separate listener
 administration. With players on both websites send a guild message each way and check that both hear it.
 The database can be ready even when the listener has no slot.
 
+Some services charge for each command or allow only so many. Two Rattle servers without any action of a player send about
+eight a minute together while somebody is online, and four while nobody is. Every action adds its own. An older Rattle
+server asks the others more often, so update all of them. [How we counted](../../online/together/README.md#how-many-commands-redis-gets)
+
 A server **without** `SHARED_WORLD=1` ignores `REDIS_URL` and knows nothing of the others. Never run one beside them.
 Give a test copy of the world an empty Redis of its own, or `SHARED_WORLD=0`. Otherwise it speaks to the players of the real one.
 

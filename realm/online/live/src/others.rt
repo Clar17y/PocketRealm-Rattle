@@ -19,7 +19,8 @@ const WAIT: u64 = 800;
 /// Between two looks at who is there.
 const LOOK: u64 = 30_000;
 /// An original with very many people gives an answer that ends the connection. Then the same question waits so long.
-/// It also does if somebody listens and never answers.
+/// It also does if somebody listens and never answers. After a count without a doubt, the same servers are asked again
+/// at the first look after this time.
 const REST: u64 = 300_000;
 /// After so many counts in a row in which an answer was missing, those that came have to be enough.
 const TRIES: u32 = 3;
@@ -38,7 +39,8 @@ pub enum Heard {
     Request(Request),
     /// This server's own question. Now it has reached everybody.
     Echo(String),
-    People(String, Vec<Person>),
+    /// The answer to this question, and whose it is. An original or an older server doesn't say its name.
+    People(String, Vec<Person>, Option<String>),
 }
 
 /// What a server with this name listens to: a pattern, and whole names. Nothing fits two of them.
@@ -63,8 +65,8 @@ pub fn heard(name: &str, channel: &str, body: &[u8]) -> Option<Heard> {
         }));
     }
     if channel.starts_with(linkwire::ANSWERS) {
-        let (id, people) = linkwire::read_people(body)?;
-        return if id.starts_with(name) { Some(Heard::People(id, people)) } else { None };
+        let (id, people, from) = linkwire::read_people(body)?;
+        return if id.starts_with(name) { Some(Heard::People(id, people, from)) } else { None };
     }
     if !channel.starts_with(linkwire::MESSAGES) { return None; }
     let message = linkwire::read_message(body)?;
@@ -87,19 +89,6 @@ pub enum Work {
     /// For the log: a room was full, or its messages have waited too long.
     Full,
     Late,
-}
-
-/// The channel and the body for a server that has asked. False if people are missing, because it would be too long.
-pub fn answer(hub: &Hub, request: Request) -> Option<(String, Vec<u8>, bool)> {
-    let Request { from, id, rooms, except, wish } = request;
-    let to = To::new(rooms, except);
-    let (body, whole) = match wish {
-        Wish::Connections => (linkwire::connections(&id, hub.people(&to).into_iter().map(|person| person.id.clone()).collect()), true),
-        Wish::Rooms => (linkwire::all_rooms(&id, hub.rooms()), true),
-        Wish::People => linkwire::people(&id, hub.people(&to)),
-        _ => return None,
-    };
-    Some((linkwire::answers(&from), body, whole))
 }
 
 /// How many people are signed in, and in which zones they are.
@@ -200,11 +189,14 @@ impl Room {
 #[derive(Drop)]
 struct Question {
     room: String,
+    /// Who was there to answer, if it is a count of everybody.
+    servers: Vec<String>,
     since: u64,
     /// Everybody who listens answers once. This server listens too, and hears itself.
     listeners: Option<usize>,
     echo: bool,
-    answers: Vec<Vec<Person>>,
+    /// Whose it is, and who is there. The name is empty if it comes from an original or an older server.
+    answers: Vec<(String, Vec<Person>)>,
 }
 
 impl Question {
@@ -218,9 +210,19 @@ impl Question {
     fn is_heard(&self) -> bool { self.echo && self.listeners.is_some_and(|all| all > 0) }
 
     fn is_complete(&self) -> bool { self.is_heard() && self.listeners.is_some_and(|all| self.came() >= all) }
+
+    /// Everybody on the list has answered and nobody else. A single one without a name must be the server that is left.
+    fn is_sure(&self) -> bool {
+        let nameless = self.answers.iter().filter(|(name, _)| name.is_empty()).count();
+        nameless <= 1 && self.came() == self.servers.len()
+            && self.answers.iter().all(|(name, _)| name.is_empty() || is_listed(&self.servers, name))
+    }
 }
 
-/// The people of another server. Answers don't say who gives them, so at first a part has no name.
+/// The list names the channels for answers, one for each server.
+fn is_listed(servers: &[String], name: &str) -> bool { servers.contains(&linkwire::answers(name)) }
+
+/// The people of another server. The part of an original or an older server has no name before it tells its numbers.
 #[derive(Drop)]
 struct Part { name: String, numbers: Numbers, since: u64 }
 
@@ -231,8 +233,14 @@ pub struct Others {
     rooms: BTreeMap<String, Room>,
     questions: BTreeMap<String, Question>,
     parts: Vec<Part>,
+    /// The channels for answers of the servers that were asked for these parts, in the order of their names.
+    servers: Vec<String>,
+    /// From then on the next look asks them again, even if they are the same.
+    again: u64,
     /// Even an idle server counts once after joining.
     counted: bool,
+    /// What this server said last may be lost. It says its numbers again after the next count.
+    back: bool,
     /// When to look again who is there. None before this server listens.
     look: Option<u64>,
     /// A new connection counts nobody before this time, because the last count may have ended the one before.
@@ -260,8 +268,9 @@ fn checked(to: &To) -> Option<String> {
 impl Others {
     pub fn new(name: Option<String>) -> Self {
         Self {
-            name, serial: 0, rooms: BTreeMap::new(), questions: BTreeMap::new(), parts: Vec::new(), counted: false, look: None,
-            rest: None, missed: 0, due: false, changed: false, seen: Vec::new(), told: Numbers::default(), work: Vec::new(),
+            name, serial: 0, rooms: BTreeMap::new(), questions: BTreeMap::new(), parts: Vec::new(), servers: Vec::new(), again: 0,
+            counted: false, back: false, look: None, rest: None, missed: 0, due: false, changed: false, seen: Vec::new(),
+            told: Numbers::default(), work: Vec::new(),
         }
     }
 
@@ -340,6 +349,19 @@ impl Others {
 
     // ---- In
 
+    /// The channel and the body for a server that has asked. False if people are missing, because it would be too long.
+    pub fn answer(&self, hub: &Hub, request: Request) -> Option<(String, Vec<u8>, bool)> {
+        let Request { from, id, rooms, except, wish } = request;
+        let to = To::new(rooms, except);
+        let (body, whole) = match wish {
+            Wish::Connections => (linkwire::connections(&id, hub.people(&to).into_iter().map(|person| person.id.clone()).collect()), true),
+            Wish::Rooms => (linkwire::all_rooms(&id, hub.rooms()), true),
+            Wish::People => linkwire::people(&id, self.name.as_deref(), hub.people(&to)),
+            _ => return None,
+        };
+        Some((linkwire::answers(&from), body, whole))
+    }
+
     pub fn heard(&mut self, now: u64, heard: Heard) {
         match heard {
             Heard::Event(message) => {
@@ -366,9 +388,9 @@ impl Others {
             Heard::Echo(id) => {
                 if let Some(question) = self.questions.get_mut(&id) { question.echo = true; }
             }
-            Heard::People(id, people) => {
+            Heard::People(id, people, from) => {
                 if let Some(question) = self.questions.get_mut(&id) {
-                    if question.answers.len() < SERVERS { question.answers.push(people); }
+                    if question.answers.len() < SERVERS { question.answers.push((from.unwrap_or_default(), people)); }
                 }
             }
         }
@@ -381,14 +403,14 @@ impl Others {
         self.rooms.values().any(|room| room.waiting.iter().any(|it| it.own))
     }
 
-    fn question(&mut self, now: u64, room: &str) {
+    fn question(&mut self, now: u64, room: &str, servers: Vec<String>) {
         let Some(from) = self.name.clone() else { return };
         self.serial = self.serial.wrapping_add(1);
         let id = format!("{from}-{}", self.serial);
         let body = linkwire::request(Request {
             from, id: id.clone(), rooms: vec![room.to_string()], except: Vec::new(), wish: Wish::People,
         });
-        let question = Question { room: room.to_string(), since: now, listeners: None, echo: false, answers: Vec::new() };
+        let question = Question { room: room.to_string(), servers, since: now, listeners: None, echo: false, answers: Vec::new() };
         self.questions.insert(id.clone(), question);
         self.work.push(Work::Ask { id, channel: linkwire::REQUESTS.to_string(), body, until: now.saturating_add(WAIT) });
     }
@@ -469,7 +491,7 @@ impl Others {
             let is_ours = room.waiting.iter().any(|it| it.own);
             if is_ours && self.name.is_some() { questions.push(name.clone()); } else { reads.push(name.clone()); }
         }
-        for name in questions { self.question(now, &name); }
+        for name in questions { self.question(now, &name, Vec::new()); }
         for name in reads { self.read(now, hub, name, Vec::new()); }
         self.rooms.retain(|_, room| !room.waiting.is_empty());
     }
@@ -495,18 +517,23 @@ impl Others {
         }
     }
 
-    // The first time it is most likely the part without a name that is nearest.
+    fn was_asked(&self, name: &str) -> bool { is_listed(&self.servers, name) }
+
+    // The first time it is most likely the part without a name that is nearest. Whoever was not asked has none.
     fn learn(&mut self, now: u64, name: String, numbers: Numbers) -> bool {
         self.changed = true;
+        let was_asked = self.was_asked(&name);
         let new = Part { name, numbers, since: now };
         let known = self.parts.iter().position(|part| part.name == new.name);
-        let nearest = || self.parts.iter().enumerate().filter(|(_, part)| part.name.is_empty())
+        let nearest = || self.parts.iter().enumerate().filter(|(_, part)| was_asked && part.name.is_empty())
             .min_by_key(|(_, part)| part.numbers.distance(&new.numbers)).map(|(i, _)| i);
         if let Some(part) = known.or_else(nearest).and_then(|i| self.parts.get_mut(i)) {
             let changed = part.numbers.distance(&new.numbers) > 0;
             *part = new;
             return changed;
         }
+        // It can be gone before the next look, and then the same servers are there as before.
+        self.again = now;
         if self.parts.len() >= SERVERS { return false; }
         let changed = new.numbers.world > 0 || !new.numbers.zones.is_empty();
         self.parts.push(new);
@@ -516,6 +543,7 @@ impl Others {
     /// The connection that listens is there again. What was said before is lost.
     pub fn joined(&mut self, now: u64) {
         self.counted = false;
+        self.back = true;
         self.look = Some(self.rest.map_or(now, |at| now.max(at)));
     }
 
@@ -531,21 +559,23 @@ impl Others {
     /// The channels for answers to a single server. Everybody who is there has one. None if Redis has no answer.
     pub fn listening(&mut self, now: u64, channels: Option<Vec<String>>) {
         if channels.is_none() && !self.counted { self.look = Some(now.saturating_add(2_000)); }
-        let (Some(name), Some(servers)) = (&self.name, channels) else { return };
+        let (Some(name), Some(mut servers)) = (&self.name, channels) else { return };
         // Without this server among them it doesn't hear the others at the moment, and `joined` comes later.
-        if !servers.contains(&linkwire::answers(name)) { return; }
-        // A publish can be lost and a whole server can come and go between two identical lists.
+        if !is_listed(&servers, name) { return; }
         if self.counted && servers.len() == 1 && self.parts.is_empty() { return; }
+        servers.sort_unstable();
+        // Each server says when its numbers change. Another count finds what was lost on the way.
+        if self.counted && servers == self.servers && now < self.again { return; }
         self.rest = Some(now.saturating_add(REST));
-        self.question(now, WORLD);
+        self.question(now, WORLD, servers);
     }
 
-    // All parts are counted again, even if nobody seems to have come or gone.
     fn recount(&mut self, question: Question) {
         if question.is_complete() {
             self.counted = true;
             self.missed = 0;
             self.rest = Some(question.since.saturating_add(LOOK));
+            self.again = question.since.saturating_add(if question.is_sure() { REST } else { 0 });
         } else {
             self.counted = false;
             if question.is_heard() { self.missed = self.missed.saturating_add(1); }
@@ -557,14 +587,15 @@ impl Others {
                 return;
             }
         }
+        let Question { servers, since: asked, answers, .. } = question;
+        self.servers = servers;
         let before = std::mem::take(&mut self.parts);
-        for people in &question.answers {
-            self.parts.push(Part { name: String::new(), numbers: Numbers::of(people), since: question.since });
-        }
-        // Whoever said nothing meanwhile and has not changed keeps its name. Newer reports get the nearest of the rest below.
+        for (name, people) in answers { self.parts.push(Part { name, numbers: Numbers::of(&people), since: asked }); }
+        // Whoever answered without a name keeps its old one, if it said nothing meanwhile and has not changed. Newer reports
+        // get the nearest of the rest below.
         if self.counted {
             for old in &before {
-                if old.name.is_empty() || old.since >= question.since { continue; }
+                if old.since >= asked || !self.was_asked(&old.name) || self.parts.iter().any(|p| p.name == old.name) { continue; }
                 if let Some(part) = self.parts.iter_mut().find(|p| p.name.is_empty()
                     && p.numbers.world == old.numbers.world && p.numbers.distance(&old.numbers) == 0) {
                     part.name = old.name.clone();
@@ -573,9 +604,10 @@ impl Others {
         }
         // Whoever has told its numbers in the meantime knows them better.
         for Part { name, numbers, since } in before {
-            if since >= question.since && !name.is_empty() { self.learn(since, name, numbers); }
+            if since >= asked && !name.is_empty() { self.learn(since, name, numbers); }
         }
         self.changed = true;
+        self.due |= std::mem::take(&mut self.back);
         if self.seen.len() < SERVERS { self.seen.push(self.told.clone()); }
     }
 
@@ -617,7 +649,7 @@ impl Others {
                 self.recount(question);
             } else {
                 let Question { room, answers, .. } = question;
-                self.read(now, hub, room, answers.into_iter().flatten().collect());
+                self.read(now, hub, room, answers.into_iter().flat_map(|(_, people)| people).collect());
             }
         }
         self.ask(now, hub);

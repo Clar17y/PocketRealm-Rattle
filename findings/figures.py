@@ -193,8 +193,8 @@ def without_tests(text: str) -> tuple[str, int]:
 
 def crate(folder: Path) -> dict:
     """Size and clause counts of one Rattle package."""
-    sources = sorted((folder / "src").glob("*.rt"))
-    code = [p for p in sources if not p.name.endswith("tests.rt")]
+    sources = sorted((folder / "src").rglob("*.rt"))
+    code = [p for p in sources if not p.name.endswith("tests.rt") and p.parent.name != "tests"]
     parts = [without_tests(p.read_text(encoding="utf-8")) for p in code]
     text = [part for part, _ in parts]
     return {

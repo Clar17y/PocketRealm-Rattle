@@ -74,22 +74,37 @@ With a name it follows [SHARED.md](../SHARED.md):
 
 An empty list of rooms means everybody. Whatever comes to one here is not sent at all.
 
-Which servers are there: every server listens on a channel of its own for answers, and Redis lists them. `Others` looks after
-each new connection, and every 30 seconds while somebody is online anywhere. Even with the same list, it asks everybody for
-their people (number 5 for `chat:world`) and counts them again, unless it is alone and has no other counts left.
-This corrects a missed change. An unchanged total needs no new broadcast. A server that has just started knows the people of an original
+Which servers are there: every server listens on a channel of its own for answers, and Redis lists them. `Others` reads this list after
+each new connection, and every 30 seconds while somebody is online anywhere. Every server reports its own numbers when somebody comes,
+goes or travels. So `Others` asks everybody for their people (number 5 for `chat:world`) and counts them again only
+
+- after a new connection. Then it also reports its own numbers once more, because the last report may be lost.
+- if the list is not the one of the last complete count. Every process has a new random name, so a restart changes the list too.
+- if that count left a doubt: a server on the list has not answered, another one has, or two answers have no name.
+- if numbers came from a server that was not asked in it. It can be gone before the next look.
+- at the first look that is five minutes after the last complete count.
+
+A server that is alone and has no other counts left asks nobody. Reports leave through other connections than the one
+that listens, so a report can get lost while that one holds. Then a number can be wrong for five and a half minutes, and longer if an
+answer is missing at the next count. The same can happen after two changes of a room that are no report:
+a server takes somebody out of a room before a message, or a player with two windows travels in one and writes in the other, which moves
+the second window to the new zone. The original reports neither.
+An unchanged total needs no new broadcast. A server that has just started knows the people of an original
 that is quiet, and one that was killed is forgotten. If an answer is missing or Redis is too slow, the old numbers stay and the
 next look asks again. Without old numbers the answers that came count until then. If an answer is missing in three counts in a row, those
 that came have to be enough, because somebody may listen and never answer. Then the next count comes only after five minutes, until one
 is complete again. A count in which this server did not hear itself, or Redis named no listeners, says nothing and is not one of the three.
-These answers have no name in them. After a complete count, each known server that said nothing meanwhile keeps its
-name on one answer with the same world and zone counts. A server that reported during the count takes the nearest of the rest.
-The first time that a server tells its
-numbers, they replace the nearest part without a name. With several quiet originals this can be wrong until each has told once. It can
-also be wrong if the first count of a new server is partial: a server whose answer was missing can then take the place of another one
-until the next count that is complete, usually 30 seconds later.
-An answer that is too long for the link ends the connection that listens. So if an answer was still missing when this connection broke,
-the same count waits until five minutes after the last one. After a complete count a new connection counts again as soon as 30 seconds
+Our answers say whose they are (`uid`). An original's don't, and neither do those of our servers before this rule.
+A single answer without a name belongs to the server that is left, and takes its name with its next report. Of two, as during
+a deploy of the original, nobody knows which is which. So every look counts again until one is gone. Meanwhile a known server
+that was asked and said nothing during the count keeps its name on an answer with the same world and zone counts. The report of
+any other one that was asked replaces the nearest part without a name, which can be the wrong one until the next look. Whoever was
+not asked gets a new part. The first count of a new server can be partial. Then a server whose answer was missing can take the
+place of another one until the next count that is complete, usually 30 seconds later. The same can happen after three
+incomplete counts. Then it lasts until the other one tells its numbers again or the next count is complete, five minutes later at the earliest.
+An answer that is too long for the link ends the connection that listens. So if this connection breaks while a count is under way,
+the next one waits until five minutes after it. A dead connection shows only after up to 35 seconds of silence. If a count begins in that time,
+a report that got lost in it can leave a number wrong for about six and a half minutes. After a complete count a new connection counts again as soon as 30 seconds
 have passed since then. If Redis gives no list after reconnection, we ask for the list again in two seconds.
 
 Limits: 256 messages in one room, for 30 seconds while the database gives no answer. After a failure 250 ms until the next try.

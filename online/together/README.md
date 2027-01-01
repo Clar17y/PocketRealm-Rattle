@@ -52,8 +52,8 @@ The original does its weekly job only in the first two minutes of a real Monday.
 in its own process and not in one of the two servers, also for two Rattle servers.
 Some checks depend on the pair, so the numbers of checks can differ.
 
-The later version answers a room that is played at once a few milliseconds before it lets the hero go. If the next action of
-`costs` comes sooner, that site refuses it with `ENCOUNTER_SITE_LOCKED` and the scenario ends early. Play it again in this case.
+The later version answers a room that is played at once a few milliseconds before it lets the hero go, and refuses every action
+until then with `ENCOUNTER_SITE_LOCKED`. So `costs` waits for this moment.
 
 ## Results
 
@@ -106,6 +106,24 @@ Checks that failed:
 
 `words` pins its note on site `a` and looks for it on site `b`. So this weakness of the original shows only when an original or its later version is site `b`.
 Two of the checks that two originals pass look only at the answers of a Rattle server, so they cannot fail there.
+
+## How many commands Redis gets
+
+Many hosts of Redis charge for each command or allow only so many. So we counted what two servers send while nobody plays.
+A connection with `MONITOR` beside them saw every command. Where a page was open, the count began 50 seconds after it had opened.
+Each row is one run. "Before" is the last version that asked for everybody every 30 seconds, and "now" follows
+[the newer rule](../../realm/online/live/CONTRACT.md). [`commands.json`](results/commands.json) has the SHA-256 of both programs.
+
+| Servers | Rattle program | Open pages | Minutes | Looks at the list of servers | Questions | Answers | `PING` | Together |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Two Rattle servers | before | one | 11 | 44 | 44 | 44 | 0 | 132 |
+| Later TypeScript server and Rattle server | before | one | 11 | 22 | 22 | 22 | 0 | 66 |
+| Two Rattle servers | now | one | 11 | 44 | 4 | 4 | 36 | 88 |
+| Later TypeScript server and Rattle server | now | one | 11 | 22 | 2 | 2 | 20 | 46 |
+| Two Rattle servers | now | none | 6 | 0 | 0 | 0 | 24 | 24 |
+| Later TypeScript server and Rattle server | now | none | 6 | 0 | 0 | 0 | 12 | 12 |
+
+Every action of a player adds its own commands. They are not counted here.
 
 ## What two originals do not manage
 

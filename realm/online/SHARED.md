@@ -98,6 +98,18 @@ can read the roster before the signup commits. The player can pay for the seat a
 
 `MONDAY` is the first day of the week in UTC as `YYYY-MM-DD`.
 
+Rattle also locks rows in the database, in this order: the season, the boss, the raid or the round of the wheel, then the
+players with their turn banks, then their guilds. What belongs to one player, such as a monster camp or the row in
+`accounts`, comes after this player. A world event comes after its boss and after the players. Only if an exploration ends
+the event of a boss does the boss come last, but such an event normally has no end.
+Rows of one kind are sorted by the bytes of their ids (`COLLATE "C"`). Most of these locks are `FOR NO KEY UPDATE`,
+which leaves the checks of foreign keys alone. A bet takes the round of the wheel with `FOR SHARE` and the draw takes it
+with `FOR UPDATE`, so that no bet comes in while the round is drawn. An advisory lock for a whole job, such as the weekly
+crowns, comes before any row. The draw has its lock in Redis instead. A new guild takes `pg_advisory_xact_lock(71001, 1)`
+after the row of its founder. A server that changes several of these rows in one transaction should take them in the same
+order. Otherwise two servers can wait for each other until PostgreSQL ends one of the transactions with `40P01`. Rattle
+plays its action again then, the original answers with an error.
+
 ## The wheel
 
 The round on the table is the one that Redis names, not the newest row.
@@ -144,7 +156,7 @@ before it sends a message to a place or a guild, and gives up after 5 seconds.
 | 1 | Which rooms exist? | Answer `{"requestId":ID,"rooms":[ROOMS]}` |
 | 2, 3 | Join or leave rooms | Do it for the named connections |
 | 4 | End connections | Close them |
-| 5 | Tell me about the connections in these rooms | Answer with `id`, `handshake`, `rooms` and `data.playerId` of each. The handshake holds no token |
+| 5 | Tell me about the connections in these rooms | Answer with `id`, `handshake`, `rooms` and `data.playerId` of each. The handshake holds no token. Say your `NAME` as `uid`, although the original leaves it out |
 | others | | No answer. The original does not send them |
 
 - **Large answers.** An answer of the Rattle server to number 5 names 10,000 connections and has 7 MiB at most. People beyond that find messages of places and guilds from other websites only in the history, and are missing in the online number after a new count.
@@ -153,7 +165,7 @@ before it sends a message to a place or a guild, and gives up after 5 seconds.
 - **Ended sessions.** Send `session:revoked` to the room of the player or the account, then number 4 for the same room ([original][revoke]).
 - **Pinned notes** arrive as `chat:pinned`. If its `id` is `null`, the note has gone. Rattle keeps the note for people who come later. Simultaneous posts can arrive in different orders and leave different pins on two websites until replaced. Make pin changes one at a time on one website.
 - **Online numbers.** The original reports only its own connections. Rattle adds the contributions of other servers and sends the sum, with its own counts in `ownWorldOnline` and `ownZoneOnline`. It treats a message without those fields as the contribution of an original. A player's departure can leave a count out of date until the next update or recount.
-- **Recounts.** While people are online Rattle normally checks every 30 seconds, even if the same servers are listening. A complete count keeps server names for matching world and zone counts. After a break Rattle retries an unanswered request for the server list in two seconds. After three incomplete counts it uses the replies it has and waits five minutes before trying again.
+- **Recounts.** While people are online Rattle reads the list of listening servers every 30 seconds. It asks them for their people after a new connection, if other servers are there than at the last complete count, if the answers did not fit that list then (one missing, or one from somebody else), if a report comes from one that was not asked, and at the first look after five minutes. As long as two servers answer without a `uid`, it asks at every look, because nobody can say which is which. So a lost report can leave a number wrong for up to five and a half minutes, or six and a half if the connection that listens was dead and a count began before the server noticed. It takes longer if an answer is missing then. No server reports two kinds of changes of a place, so the number of people there can be wrong for as long ([which ones](live/CONTRACT.md)). After a new connection Rattle also reports its own numbers once more. After a break Rattle retries an unanswered request for the server list in two seconds. After three incomplete counts it uses the replies it has and waits five minutes before trying again.
 
 ## What others keep in Redis
 
@@ -265,7 +277,7 @@ Some rules are tested only in part:
 - Both servers of a play use the clock of one computer. Only a trial with one server and a small Redis plays a clock that is behind.
 - The wait of 15 minutes before the weekly crowns has only a unit test.
 - Notices for Discord are tested only on a server that is alone. No test of two servers looks at `dedup_key`.
-- No play had more than two servers, or servers on different computers.
+- No play in the laboratory had more than two servers, or servers on different computers.
 - No play starts a fight on a Rattle server while an original holds one at another site.
 
 An earlier version also replayed the ordinary recorded suites once with `SHARED_WORLD=1`. The result is not published. Eight steps went

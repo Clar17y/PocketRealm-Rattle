@@ -190,12 +190,17 @@ pub fn connections(id: &str, ids: Vec<String>) -> Vec<u8> { bytes(&object! { "re
 pub fn all_rooms(id: &str, rooms: Vec<String>) -> Vec<u8> { bytes(&object! { "requestId": id, "rooms": rooms }) }
 
 /// The handshake of the original holds the headers and the token of the player. Ours has only its shape.
+/// Ours also says who answers, which an original neither tells nor reads.
 /// False if there are more people than a server reads. Then the last ones are missing.
-pub fn people(id: &str, mut people: Vec<Person>) -> (Vec<u8>, bool) {
+pub fn people(id: &str, from: Option<&str>, mut people: Vec<Person>) -> (Vec<u8>, bool) {
     let mut whole = people.len() <= CROWD;
     people.truncate(CROWD);
     let mut out = br#"{"requestId":"#.to_vec();
     push_value(&mut out, &Json::from(id));
+    if let Some(name) = from {
+        out.extend_from_slice(br#","uid":"#);
+        push_value(&mut out, &Json::from(name));
+    }
     out.extend_from_slice(br#","sockets":["#);
     let mut first = true;
     for person in people {
@@ -221,13 +226,13 @@ fn read_person(value: &Json) -> Option<Person> {
     Some(Person { id: name(value.get("id"))?, player, rooms: texts(value.get("rooms")?)? })
 }
 
-/// The name of the question and who is there.
-pub fn read_people(body: &[u8]) -> Option<(String, Vec<Person>)> {
+/// The name of the question, who is there, and the server that says it if it is none of the original.
+pub fn read_people(body: &[u8]) -> Option<(String, Vec<Person>, Option<String>)> {
     let value = read_json(body, LONGEST_ANSWER)?;
     let Json::List(sockets) = value.get("sockets")? else { return None };
     if sockets.len() > CROWD { return None; }
     let people = sockets.iter().map(read_person).collect::<Option<Vec<Person>>>()?;
-    Some((name(value.get("requestId"))?, people))
+    Some((name(value.get("requestId"))?, people, name(value.get("uid"))))
 }
 
 /// The room and the message from a program without connections.

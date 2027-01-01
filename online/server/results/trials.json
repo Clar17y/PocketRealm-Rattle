@@ -1,14 +1,14 @@
 {
-  "checksum": "74ea600c07f7061c256039005c84ee04f1fa0c6e42f86fee4595296443321186",
+  "checksum": "63e975c120069c21495b260d6e03f841f0802053414f6da27fdcf2e03d2bb9e6",
   "failed": [],
   "image": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
-  "input": "d1168503007f2a12539b9b2e6c80a45052b047906943b5f970e5818c3d557b4c",
-  "log": "cb4261bd4cc2d7b87087428a7628a154914c3a07d8c83b5167618fe75a108271",
+  "input": "464ee6a988f3f9c3230da8d6d0ed9a40c2bd6601a1293df7be245408df1b17d3",
+  "log": "e8fbcc97bad1f1c82f1df12bbdf0d0238dd13abf10efd660bba41e72ba3b131b",
   "programs": {
     "botstandstill": "a781df8fb0be64171f7c87ab729c8b451e10dcf85957c44951f322d012989ad9",
     "discordbot": "d93361cb1017c4f238e2af067e1baf9ca1f34d42d5caaca497cf1b37fe598d32",
-    "online": "23df655e263cfe2ab060ee30cbf45b8b3c7cb09bc4caa61421fc26af101e135a",
-    "standstill": "6753ef7e0c91afaa722bfbf0179d32bcd1824af0d53c7a03a563a1675c9a846e"
+    "online": "a55c57afe8663e879205dfa4a33b3b802acb6bfd6b6538650c3ef74369869139",
+    "standstill": "954684385265aa9144094812127bcc0dbb44591958bfb4eafaa582ccb6769d58"
   },
   "result": {
     "backlog": {
@@ -21,7 +21,7 @@
         {
           "left": 0,
           "merged": 50,
-          "seconds": 0.6571059880079702
+          "seconds": 0.5882766949944198
         }
       ],
       "sites": 10000
@@ -401,21 +401,21 @@
       ]
     },
     "core": {
-      "asked": 1029,
+      "asked": 1223,
       "cut_ms": {
-        "after": 24,
-        "before": 58,
-        "late": 1512
+        "after": 15,
+        "before": 39,
+        "late": 1511
       },
-      "deadlock_ms": 1034,
+      "deadlock_ms": 1033,
       "ended": 22,
-      "killed_ms": 1605,
+      "killed_ms": 1566,
       "other_actions": 50,
       "read_ms": 1,
-      "ready_ms": 83,
-      "receipt_ms": 2288,
-      "saved": 1029,
-      "slowest_ms": 17,
+      "ready_ms": 82,
+      "receipt_ms": 2286,
+      "saved": 1223,
+      "slowest_ms": 20,
       "unknown_seconds": 15
     },
     "delayed_merge": {
@@ -423,53 +423,53 @@
         "1 characters remaining"
       ],
       "merged": 0,
-      "seconds": 7.0291319959796965
+      "seconds": 7.027090750052594
     },
     "discord_refusals": 106,
     "load": [
       {
         "clients": 10,
         "kind": "read",
-        "load": 1.86181640625,
-        "max": 1.58,
-        "p50": 0.52,
-        "p95": 0.77,
-        "p99": 0.87,
-        "perSecond": 18314,
-        "requests": 36629,
+        "load": 0.37939453125,
+        "max": 1.49,
+        "p50": 0.47,
+        "p95": 0.72,
+        "p99": 0.8,
+        "perSecond": 19910,
+        "requests": 39821,
         "seconds": 2.0,
         "statuses": {
-          "429": 36629
+          "429": 39821
         },
         "workers": 8
       },
       {
         "clients": 10,
         "kind": "write",
-        "load": 2.37646484375,
-        "max": 11.59,
-        "p50": 2.44,
-        "p95": 3.13,
-        "p99": 3.78,
-        "perSecond": 3983,
-        "requests": 7966,
+        "load": 0.50927734375,
+        "max": 10.58,
+        "p50": 2.29,
+        "p95": 2.76,
+        "p99": 3.11,
+        "perSecond": 4290,
+        "requests": 8581,
         "seconds": 2.0,
         "statuses": {
-          "200": 7966
+          "200": 8581
         },
         "workers": 8
       }
     ],
     "merge": [
       {
-        "left": 343,
-        "merged": 657,
+        "left": 313,
+        "merged": 687,
         "seconds": 6.01
       },
       {
         "left": 0,
-        "merged": 343,
-        "seconds": 3.0
+        "merged": 313,
+        "seconds": 2.61
       }
     ],
     "recovery": {
@@ -501,7 +501,7 @@
       ]
     },
     "roulette": {
-      "seconds": 0.45083444099873304,
+      "seconds": 0.3889418289763853,
       "statements": 26,
       "winners": 3000
     },
@@ -583,13 +583,13 @@
     ],
     "scale": [
       {
-        "alone_ms": 3.1776329269632697,
-        "busy_ms": 4.267808981239796,
+        "alone_ms": 3.547176020219922,
+        "busy_ms": 2.9565750155597925,
         "characters": 1000,
         "mode": "pages",
         "summary_ms": [
-          29.8,
-          22.7
+          21.5,
+          34.2
         ],
         "weekly_seconds": []
       },
@@ -597,7 +597,7 @@
         "characters": 5000,
         "mode": "pages",
         "summary_ms": [
-          93.0
+          79.6
         ],
         "weekly_seconds": []
       },
@@ -605,7 +605,7 @@
         "characters": 20000,
         "mode": "pages",
         "summary_ms": [
-          327.4
+          303.3
         ],
         "weekly_seconds": []
       },
@@ -613,23 +613,23 @@
         "characters": 20000,
         "mode": "weekly",
         "summary_ms": [
-          294.6
+          267.9
         ],
         "weekly_seconds": [
-          4.509,
-          5.375
+          3.842,
+          5.743
         ]
       },
       {
         "characters": 20000,
         "mode": "end",
         "remaining": [
-          10,
+          11,
           0
         ],
         "seconds": [
-          6.772471087984741,
-          2.3373309009475634
+          6.348564869025722,
+          2.3372589900391176
         ]
       }
     ],
@@ -785,17 +785,17 @@
         "abandoned": 20,
         "audits": 5,
         "kills": 2,
-        "maximum": 1.435,
+        "maximum": 1.403,
         "players": 40,
         "probes": 2,
-        "requests": 2900,
+        "requests": 3020,
         "seed": 51
       },
       {
         "abandoned": 100,
         "audits": 5,
         "kills": 2,
-        "maximum": 2.005,
+        "maximum": 2.054,
         "players": 200,
         "probes": 2,
         "requests": 9848,

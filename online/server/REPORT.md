@@ -54,8 +54,8 @@ The server replay checks those separately.
 
 For these inputs the run counts were `sources` 1, `prove` 1, `compare` 1, `trials` 1, `replay` 1, `bot` 1, `faults` 1.
 The folder label tells whether the build cache folder already existed. After preparation, the latest `prove`
-run, including the build, proofs, tests and program checks, took 1,141 seconds in a folder with results of earlier builds, so a clean build can take longer.
-Its programs `online` with 12,240,360 bytes and `standstill` with 12,133,520 bytes ran in the trials.
+run, including the build, proofs, tests and program checks, took 239 seconds in a folder with results of earlier builds, so a clean build can take longer.
+Its programs `online` with 12,244,680 bytes and `standstill` with 12,137,832 bytes ran in the trials.
 Replay used `standstill`. The fault checks also used modified copies of both server programs.
 The trials, replay, paired bot and fault checks used PostgreSQL image `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d`.
 The two Alpine [speed tests](../reference/measurements/README.md) ran only the original. The eight that tested Rattle used
@@ -248,14 +248,14 @@ monster families appear in order across 9 wild zones.
 The 52 [core checks](../../realm/online/trial/check.py) race requests for the same player,
 cut connections before, during and after commit and verify receipts and balances.
 
-While one player waited for a lock, another completed 50 actions. The slowest took about 17 ms.
+While one player waited for a lock, another completed 50 actions. The slowest took about 20 ms.
 The trial counts each request to end a connection as a success without checking the result.
-During 1,029 actions it reported that it ended 22 connections in five cuts. 1,029 of the actions
+During 1,223 actions it reported that it ended 22 connections in five cuts. 1,223 of the actions
 returned `200`, and the receipt count rose by the same number. 0 returned `503 BUSY`.
 Each player finished with 1,000 turns minus one per success, plus zero to 30 turns.
 When the database stayed unreachable, the server reported an unknown result after about 15 seconds.
 The mixed game runs recorded 4 receipt probes after lost replies.
-The totals include requests the clients abandoned. In those runs 40 players made 2900 requests (slowest 1.435 s), 200 players made 9848 requests (slowest 2.005 s).
+The totals include requests the clients abandoned. In those runs 40 players made 3020 requests (slowest 1.403 s), 200 players made 9848 requests (slowest 2.054 s).
 
 The logs must contain 14 specific [recovery results](steps.py) across registration,
 exploration, battle, guild settlement, mail and season transfers. The checks include a failed
@@ -272,10 +272,10 @@ Warm-up also counts against the request limit, so its timings cannot establish t
 The trial-only spend route is exempt. The trials do not establish capacity limits.
 Long lock waits, a costly character or a large ranking scan can still miss a deadline.
 
-Of 36629 timed reads, 36629 hit the request limit.
-All 7966 writes that began and ended in the timed phase returned 200. Their 95th percentile was 3.13 ms.
-In the [scale trial](../../realm/online/trial/awards_scale.py) the first public ranking summary took 29.8 ms at 1,000, 93.0 ms at 5,000, 327.4 ms at 20,000
-characters. With 20,000 permanent characters the slower of its two weekly jobs took 5.375 seconds. The
+Of 39821 timed reads, 39821 hit the request limit.
+All 8581 writes that began and ended in the timed phase returned 200. Their 95th percentile was 2.76 ms.
+In the [scale trial](../../realm/online/trial/awards_scale.py) the first public ranking summary took 21.5 ms at 1,000, 79.6 ms at 5,000, 303.3 ms at 20,000
+characters. With 20,000 permanent characters the slower of its two weekly jobs took 5.743 seconds. The
 [flood trial](../../realm/online/trial/awards_flood.py) compares a weekly job running alone with one running
 while one address keeps asking for rankings.
 Closing a separate season of the size of the scale trial took 2 requests.
@@ -283,10 +283,10 @@ The trial delayed ranking inserts during the first request and restarted the ser
 Merging a season of 1,000 characters took 2 requests. The slowest took 6.01 seconds.
 The trial held a lock on one player during the first request.
 With 3,000 characters blocked by existing bets, the server transferred the remaining
-50 in 0.657 seconds of merge requests. With only blocked characters left, the next
+50 in 0.588 seconds of merge requests. With only blocked characters left, the next
 request waited for the expedition lock and ran 14 statements without transferring anyone.
 In a separate [roulette trial](../../realm/online/trial/office.py), paying 3,000 winners
-took 26 statements and 0.451 seconds. The trial checked balances, payouts and new achievements.
+took 26 statements and 0.389 seconds. The trial checked balances, payouts and new achievements.
 
 On `2e673563` the [earlier run](results/scale-sample.json) measured the public summary after a full weekly job.
 It took 64.8 ms at 1,000, 657.6 ms at 5,000, 2,423.5 ms at 20,000 characters. Each time covers one read. The new page trial seeds five baselines instead, so
@@ -673,7 +673,7 @@ Without the payment key, valid checkout and confirmation requests for an existin
 routes stay hidden. If `DISCORD_LINK_CODE_SECRET` is also absent, a signed-in claim with a well-formed code returns
 `DISCORD_LINK_CODE_INVALID`. The original reports a missing secret. Without `RESEND_API_KEY`, `forgot-password`
 and `resend-verification` report that email is unavailable. A reset link still works until used, replaced or expired.
-The [sender trial](../../realm/online/mail/CONTRACT.md) uses a local stand-in. No real mail service was called.
+The [sender trial](../../realm/online/mail/CONTRACT.md) uses a local stand-in and calls no real mail service.
 
 ## Third-party code
 
