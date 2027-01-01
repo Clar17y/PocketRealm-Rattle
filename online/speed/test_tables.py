@@ -134,7 +134,8 @@ class Claims(unittest.TestCase):
         self.assertLess(roomy, tables.bears("one", "PocketRealm")[0])
         self.assertEqual(close, tables.common("half"))
         counted = (tables.HERE.parents[1] / "realm/online/trial/STATEMENTS.md").read_text(encoding="utf-8")
-        self.assertEqual(re.search(r"^\| explore \| (\d+) ", counted, re.M)[1], re.search(r"\[(\d+) commands\]", text)[1])
+        sent, waits = re.search(r"^\| explore \| (\d+) \| (\d+) ", counted, re.M).groups()
+        self.assertEqual(re.search(r"It sends \[(\d+)\]\S+ and waits (\w+) times", text).groups(), (sent, {"4": "four"}[waits]))
 
 
 class Laboratory(unittest.TestCase):

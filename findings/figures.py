@@ -154,6 +154,7 @@ CITED = {
     "boss_round_fighters": ("realm/online/HOSTING.md", r"Boss round, (\d+) fighters \|[^\n]*\n\| Boss round, 64 fighters \|"),
     "boss_round_waits": ("realm/online/HOSTING.md", r"Boss round, 40 fighters \| (\d+) \|"),
     "explore_statements": ("realm/online/trial/STATEMENTS.md", r"\| explore \| (\d+) \|"),
+    "explore_waits": ("realm/online/trial/STATEMENTS.md", r"\| explore \| \d+ \| (\d+) \|"),
     "small_machine_mb": ("realm/online/HOSTING.md", r"\| Half a processor, (\d+) MB"),
     "larger_machine_gb": ("realm/online/HOSTING.md", r"\| One processor, (\d+) GB"),
     "waiting_limit": ("online/reference/measurements/README.md", r"workers are busy and (\d+) requests are already waiting"),
