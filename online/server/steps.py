@@ -163,6 +163,13 @@ def sources():
             "metadata": {name: digest(folder / name) for name in sorted(own)}}
 
 
+def known_steps(groups, suite, steps):
+    """A difference can only be named at a step that was recorded."""
+    for item in groups:
+        if item["suite"] == suite and item["step"] not in steps:
+            raise ValueError(f"unknown step {suite}/{item['step']}")
+
+
 def catalogue(groups):
     result = {}
     for path in sorted(ARCHIVES.glob("*.json.gz")):
@@ -188,9 +195,7 @@ def catalogue(groups):
         result[suite] = {"steps": len(steps), "requests": len(answered), "sha256": digest(path)}
         if deferred:
             result[suite]["deferred"] = deferred
-        for item in groups:
-            if item["suite"] == suite and item["step"] not in steps:
-                raise ValueError(f"unknown step {suite}/{item['step']}")
+        known_steps(groups, suite, steps)
     cases = {path.stem for path in (REFERENCE / "cases").glob("*.mjs")}
     # SERVER_REFERENCE can name a lab from before the outside services were recorded.
     required = {"outside", "draining", "degraded", "guards", "ranks"}
@@ -198,17 +203,20 @@ def catalogue(groups):
     missing = required - result.keys()
     if missing or cases != result.keys():
         raise ValueError(f"check reference suites {sorted(missing | (cases ^ result.keys()))}")
-    if {g["suite"] for g in groups} - result.keys():
+    if (others := {g["suite"] for g in groups} - result.keys()) and others - later_catalogue(groups).keys():
         raise ValueError("named suite missing from recordings")
     return result
 
 
-def later_catalogue():
-    """What a later version of the original has recorded. Nobody names a difference for it, so every step has to be equal."""
+def later_catalogue(groups):
+    """What a later version of the original has recorded. Its named differences are rules that are newer still."""
     result = {}
     for path in sorted(LATER.glob("*.json.gz")):
+        suite = path.name.removesuffix(".json.gz")
         with gzip.open(path) as stream:
-            result[path.name.removesuffix(".json.gz")] = {"steps": len(json.load(stream)["steps"]), "sha256": digest(path)}
+            steps = [s["name"] for s in json.load(stream)["steps"]]
+        known_steps(groups, suite, steps)
+        result[suite] = {"steps": len(steps), "sha256": digest(path)}
     if (not result or result.keys() != {path.stem for path in LATER.glob("*.mjs")}
             or any(not name.startswith("later-") or not suite["steps"] for name, suite in result.items())):
         raise ValueError("check the recordings of the later version")

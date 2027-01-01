@@ -96,6 +96,14 @@ and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
 - In `contended-spar` the original lost its bank update and returned 409. The board waits,
   initializes the skills and spends 200 turns. The subsequent `fight` starts with those
   skills and 200 fewer turns.
+- The recordings have no `defenderGear`, so every answer of a challenge or a spar differs in this field.
+  In `later-costs` of the later version nothing else differs.
+- In `friends` the original answers three spars of real friends with 404. Here the first ends with `IS_RECOVERING`, the second
+  with `INSUFFICIENT_TURNS`, and the third is a fight. Its letter is then in the mailbox of the friend and counts as unread.
+- In `found-fights` the IDs of two players are also those of two befriended accounts that belong to others. The original lets these
+  players spar. Here they get 404.
+- In `walk-crowd-5` and `walk-crowd-9` four of the spars that the original refuses become fights. Later steps show their letters
+  and 200 fewer turns. `walk-fights-1` gives each player an account with the same ID, so the original finds the friends there too.
 - In `challenge-revenge-b-vs-a` a saved victory returns 200. The original returned 500.
   A saved human victory in `push-matches` also returns 200 where the original returned 500.
   Both have the [credit and the notices](../../REPAIRS.md#beating-another-player-counts) of every other fight.

@@ -379,7 +379,7 @@ def capture(step, path, before):
         result = named.decode(text)
     elif step == "replay":
         groups = expected()
-        result = replay(text.splitlines(), groups, catalogue(groups) | later_catalogue())
+        result = replay(text.splitlines(), groups, catalogue(groups) | later_catalogue(groups))
     else:
         result = {"trials": trial_results, "compare": comparison, "bot": bot_results, "faults": faults}[step](text)
     return seal({"input": before, "log": digest(path), **ran, "result": result})
@@ -472,6 +472,8 @@ def route_count(routes):
 def baseline():
     groups = expected()
     suites = catalogue(groups)
+    # The report counts the differences with the original, apart from those with a later version.
+    listed = [g for g in groups if g["suite"] in suites]
     storm = (REALM / "online/trial/STORM.md").read_text(encoding="utf8")
     prior = re.findall(r"^\| (40|200) \| (51|201|202) \| ([0-9,]+) \| ([0-9.]+) \|$", storm, re.M)
     if len(prior) != 3:
@@ -492,8 +494,8 @@ def baseline():
     return {"scale": read(RESULTS / "scale-sample.json"), "sample": sample, "world": int(world), "season": int(season), "capacity": int(capacity),
             "website": digest(RESULTS / "website-sample.json"), "bootstrap": bootstrap_expected(),
             "observations": digest(RESULTS / "observations.json"), "storm_history": list(map(list, prior)),
-            "client": sources(), "suites": suites, "later": later_catalogue(), "bot": bot_catalogue(), "tickets": ticket_steps(), "routes": route_count(routes),
-            "differences": digest(named.DEFAULT), "fields": len(named.names(groups)), "changed": sum(bool(g["fields"]) for g in groups),
+            "client": sources(), "suites": suites, "later": later_catalogue(groups), "bot": bot_catalogue(), "tickets": ticket_steps(), "routes": route_count(routes),
+            "differences": digest(named.DEFAULT), "fields": len(named.names(listed)), "changed": sum(bool(g["fields"]) for g in listed),
             "plan": controls.plan(), "template": digest(HERE / "REPORT.in.md")}
 
 
@@ -554,7 +556,8 @@ def main(command, *args):
         for file, words in COMPARE.items():
             print(file, *words)
     elif command == "suites":
-        suites = catalogue(expected()) | later_catalogue()
+        groups = expected()
+        suites = catalogue(groups) | later_catalogue(groups)
         # A fresh process also prevents private rows and live admission counters leaking between suites.
         print(*suites, sep="\n")
     elif command == "capture":

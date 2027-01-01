@@ -265,6 +265,8 @@ def render(base, records):
                       BUSY=core["asked"] - core["saved"],
                       EQUAL=sum(data["replay"][name]["steps"] - data["replay"][name]["changed"] for name in base["suites"]),
                       LATER_STEPS=sum(data["replay"][name]["steps"] for name in base["later"]),
+                      LATER_EQUAL=sum(data["replay"][name]["steps"] - data["replay"][name]["changed"] for name in base["later"]),
+                      LATER_NAMED=sum(data["replay"][name]["changed"] for name in base["later"]),
                       STORM=", ".join(f"{s['players']} players made {s['requests']} requests (slowest {s['maximum']} s)"
                                      for s in trial["storm"]),
                       WEEKLY=max(trial["scale"][-2]["weekly_seconds"]), MERGE=max(p["seconds"] for p in trial["merge"]),

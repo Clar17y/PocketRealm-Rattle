@@ -156,8 +156,9 @@ class Records(unittest.TestCase):
 
     def test_the_table_keeps_a_remark_on_its_own_step(self):
         locked = [row.split(" | ") for row in check.table(expected()).splitlines() if "The original ran out of retries." in row]
-        self.assertEqual(len(locked), 3)
+        self.assertEqual(len(locked), 4)
         alone = {steps: reason for _, steps, reason in locked if "," not in steps}
+        self.assertIn("names what the defender wears.", alone["`pvp-challenge-a-vs-b-retry-2`"])
         self.assertIn("in reversed deletion order in this run.", alone["`crafting-forge-upgrade-no-turns-retry-3`"])
         self.assertIn("names the monster without its role.", alone["`travel-wild-travel`"])
 
@@ -284,7 +285,7 @@ class Records(unittest.TestCase):
         self.replay_fixture()
         head = [f"image {IMAGE}", *(f"{value}  {name}" for name, value in PROGRAMS.items())]
         with TemporaryDirectory() as temp, patch.multiple(record, inputs=lambda: "now", expected=lambda: self.groups,
-                                                          catalogue=lambda _: self.suites, later_catalogue=dict):
+                                                          catalogue=lambda _: self.suites, later_catalogue=lambda _: {}):
             log = Path(temp) / "replay-1.log"
 
             def capture(lines):
@@ -449,6 +450,10 @@ class Records(unittest.TestCase):
             "unarmed": "AssertionError(('ranged', 'damageByScalingStat', {}, {}))",
             "unpaid_win": "AssertionError([['0'], ['1']])",
             "idle_quests": "AssertionError(('quests', 2, {193: [3, 0], 194: [90, 1]}, {193: [3, 0], 194: [180, 2]}))",
+            "player_friend": "AssertionError(('recovering', (404, 'NOT_FOUND', 'Friendship not found')))",
+            "bare_gear": "AssertionError(('a broken item', ('Trial144', {})))",
+            "stored_order": "AssertionError(('the list', [0, 1, 2]))",
+            "own_target": "AssertionError(('the jump', 'encounter-mob-1'))",
             "unheard_loser": "AssertionError('no word to the beaten player')",
             "tick": "AssertionError(('first tick skill', []))",
             "reward": "AssertionError('ambush XP')",
@@ -996,12 +1001,15 @@ class Records(unittest.TestCase):
                     check.validate(entries, self.base, "test")
         equal = sum(replay[name]["steps"] - replay[name]["changed"] for name in self.base["suites"])
         self.assertIn(f"In the replay {equal} steps match completely.", report)
-        # No difference with a later version has a name.
+        # A later version lacks only the gear of the opponent, in three duels.
         later = self.base["later"]
-        self.assertEqual(sorted(later), ["later-costs", "later-raid-sets"])
-        self.assertIn(f"all\n{sum(case['steps'] for case in later.values())} steps match completely", report)
+        self.assertEqual({name: replay[name]["changed"] for name in later}, {"later-costs": 3, "later-raid-sets": 0})
+        steps_of_later = sum(case["steps"] for case in later.values())
+        self.assertIn(f"{steps_of_later} steps {steps_of_later - 3} match completely", report)
+        self.assertIn("The other 3 are duels", report)
         for name in later:
-            with self.subTest(name=name), patch.dict(replay, {name: dict(replay[name], fields=1, changed=1)}):
+            more = {key: replay[name][key] + 1 for key in ("fields", "changed")}
+            with self.subTest(name=name), patch.dict(replay, {name: replay[name] | more}):
                 seal("replay")
                 with self.assertRaisesRegex(ValueError, "extra difference"):
                     check.validate(entries, self.base, "test")
