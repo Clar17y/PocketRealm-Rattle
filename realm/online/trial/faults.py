@@ -594,8 +594,8 @@ def change(path, text):
     if path == "parts/battle/src/dungeon/fight.rt":
         text = either(text, "foreign_fight", "Ok(None)", "Err(Fault::BadRow)")
         text = either(text, "quiet_monsters", 'siteplay::first(uint(monster, "rank")?, MaybeNan::new(tx.rng.unit()))', "0")
-        plays = "fight.room.play(tx, &own, Some({}), target)?"
-        text = either(text, "stubborn_plan", plays.format("&onlineplans::simple()"), plays.format("&wits(&fight.template)"))
+        own = "(vec![rotations::plain(rotations::lookup(id))], {})"
+        text = either(text, "stubborn_plan", own.format("onlineplans::simple()"), own.format("wits(&fight.template)"))
         packs = "fight.pack(tx, player)?;"
         text = replace(text, packs + "\n        Ok(Some", f'if !({switch("drunk_twice")}) {{ {packs} }}\n        Ok(Some')
         text = ahead(text, "cheap_start", 'let turns = pay(act, tx, fight.cost()?)?;\n    run.state', "fight.cost()?", "1")

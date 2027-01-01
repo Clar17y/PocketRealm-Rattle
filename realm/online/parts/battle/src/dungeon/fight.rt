@@ -154,16 +154,13 @@ pub(super) fn round(act: &Battle, tx: &mut Tx<'_>, action: Option<&str>, target:
 {
     let run = run::require(act, tx, &["fighting"])?;
     let mut fight = begun(act, tx, &run)?;
-    let own = match action {
+    let (plan, wits) = match action {
         Some(id) if fight.actions.get(id).is_none() => return refuse(400, "UNKNOWN_ACTION", "You do not know this move"),
-        Some(id) => Some(vec![rotations::plain(rotations::lookup(id))]),
-        None => None,
+        Some(id) => (vec![rotations::plain(rotations::lookup(id))], onlineplans::simple()),
+        None => (fight.template.plan()?, wits(&fight.template)),
     };
     if let Some(course) = &mut fight.room.course { course.by_hand |= action.is_some() || target.is_some(); }
-    let round = match own {
-        Some(own) => fight.room.play(tx, &own, Some(&onlineplans::simple()), target)?,
-        None => fight.room.play(tx, &fight.template.plan()?, Some(&wits(&fight.template)), target)?,
-    };
+    let round = fight.room.play(tx, &plan, Some(&wits), target)?;
     settle(act, tx, run, fight, vec![round], None, season, dues)
 }
 
