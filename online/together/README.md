@@ -20,6 +20,7 @@ python -B -m online.together.lab --game GAME --server PROGRAM --later COMMIT lat
 
 The first server is site `a` on port 4000, the second one is site `b` on port 4001. Without names all scenarios are played that the two know.
 `later` is the TypeScript server of the commit after `--later`. The laboratory builds its image from the image of the original, without a network.
+A later version with other packages than the original's gets them from the registry, as the original did.
 Each check prints one JSON line with `good` and what was seen. The program ends with 1 if a check fails.
 `--logs FOLDER` keeps what both servers have written.
 
@@ -66,6 +67,10 @@ the requested and completed scenes, the number of checks, the exit status and wh
 were running at the final inspection. A failed check still appears in the table. An interrupted scene
 or a missing final record prevents publication.
 
+In the plays of `companions` with a Rattle server, the image of the later TypeScript server had been put together without a network.
+So it had older packages than its lock file names: zod 3.25.76 with its built-in version 4 instead of zod 4.6.7, Express 4.22.1 instead
+of 4.22.3 and socket.io 4.8.3 instead of 4.8.4. Two later servers played it with the right packages.
+
 <!-- plays -->
 | Scenario | Two originals | Original, then Rattle server | Rattle server, then original | Two Rattle servers | Two later TypeScript servers | Later TypeScript server, then Rattle server | Rattle server, then later TypeScript server |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -83,6 +88,7 @@ or a missing final record prevents publication.
 | `costs` | not played | not played | not played | 8 of 8 | 8 of 8 | 8 of 8 | 8 of 8 |
 | `numbers` | not played | not played | not played | 20 of 20 | 20 of 20 | 20 of 20 | 20 of 20 |
 | `sets` | not played | not played | not played | 8 of 8 | 8 of 8 | 8 of 8 | 8 of 8 |
+| `companions` | not played | not played | not played | 20 of 20 | 20 of 20 | 20 of 20 | 20 of 20 |
 
 Checks that failed:
 
