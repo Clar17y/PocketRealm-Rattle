@@ -40,12 +40,17 @@ pub fn book(unlocked: &[String]) -> Work<talents::Book> {
 /// The sums of the start, in the form that the fights take (`../hand`). The original keeps them for a whole trip, so a piece
 /// that breaks on the way still counts until its end.
 pub fn gear(p: &Prepared) -> (u32, [u32; 12]) {
-    equipped(p.scaling.required_skill.as_deref(), &p.equipment)
+    equipped(p.scaling.required_skill.as_deref(), &p.equipment, &p.progression, &p.rules)
 }
 
-/// A friendly duel needs no live pools or allocation writes to use the same gear.
-pub fn equipped(skill: Option<&str>, e: &onlinegear::Stats) -> (u32, [u32; 12]) {
+/// A friendly duel needs no live pools or allocation writes to use the same gear. What the attributes add to health and
+/// to the chance of a critical hit is in the sums.
+pub fn equipped(skill: Option<&str>, e: &onlinegear::Stats, p: &onlinegrowth::Progression, rules: &onlinegrowth::Rules)
+    -> (u32, [u32; 12])
+{
     let weapon = match skill { Some("melee") => 0, Some("ranged") => 1, Some("magic") => 2, _ => 3 };
-    let sums = [e.attack, e.ranged_power, e.magic_power, e.accuracy, e.armor, e.magic_defence, e.health, e.dodge];
-    onlinehand::packed(weapon, sums.map(|n| n as u32), [MaybeNan::new(e.crit_chance), MaybeNan::new(e.crit_damage)])
+    let sums = [e.attack, e.ranged_power, e.magic_power, e.accuracy, e.armor, e.magic_defence,
+        f64::from(rules.maximum(p.character_level.max(0) as u32, p.attributes.vitality, e.health as u32)), e.dodge];
+    let chance = rules.critical(e.crit_chance, p.attributes.luck, e.luck);
+    onlinehand::packed(weapon, sums.map(|n| n as u32), [MaybeNan::new(chance), MaybeNan::new(e.crit_damage)])
 }

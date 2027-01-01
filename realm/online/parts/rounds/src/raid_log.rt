@@ -63,13 +63,15 @@ fn attack(l: &Line, theme: u32, room: u32, party: &[(String, String)]) -> Work<J
 
 fn target(l: &Line, party: &[(String, String)]) -> Work<Json> {
     let (id, name) = player(party, l.whom)?;
-    let blocked = l.mark == raid::BLOCKED;
-    let dodged = l.mark == raid::DODGED;
+    let mark = l.mark % raid::GLANCED;
+    let (blocked, dodged) = (mark == raid::BLOCKED, mark == raid::DODGED);
     let Json::Object(mut fields) = (object! {
-        "playerId": id, "username": name, "damageTaken": l.amount, "blocked": blocked,
-        "dodged": dodged, "knockedOut": l.mark == raid::FELLED
+        "playerId": id, "username": name, "damageTaken": l.amount, "blocked": blocked, "dodged": dodged
     }) else { return Err(Fault::BadRow) };
-    if !blocked && !raid::deed(l.what).ok_or(Fault::BadRow)?.sure {
+    if l.mark >= raid::GLANCED { fields.push(("glanced".into(), Json::Flag(true))); }
+    fields.push(("knockedOut".into(), Json::Flag(mark == raid::FELLED)));
+    // A move that always hits has a word only where a dodge can soften it.
+    if !blocked && (l.word > 0 || !raid::deed(l.what).ok_or(Fault::BadRow)?.sure) {
         fields.push(("hitChance".into(), Json::Number(chance(l))));
         fields.push(("hitRollValue".into(), Json::Number(roll(l))));
     }
@@ -219,6 +221,37 @@ fn a_second_hit_and_a_splash_have_lines_of_their_own() {
     assert_eq!(healing, [("Heal Ally", "birch", "Birch"), ("Heal Ally (splash)", "amber", "Amber")].map(|(label, id, name)| {
         format!(r#"{{"playerId":"amber","username":"Amber","actionLabel":"{label}","amountHealed":7,"targetPlayerId":"{id}","targetUsername":"{name}"}}"#)
     }));
+}
+
+#[test]
+fn a_glancing_blow_says_so() {
+    let line = |kind, what, amount, word, mark| {
+        Line { kind, who: 2, what, whom: 0, amount, rolled: if amount > 0 { 9 } else { 0 }, word, score: 20, avoid: 3, mark }
+    };
+    // Impale always hits, a plain attack does not.
+    let (sure, word) = (3, 1 << 31);
+    let log = vec![line(raid::MOVE, sure, 0, 0, 0), line(raid::STRUCK, sure, 7, word, raid::GLANCED),
+        line(raid::STRUCK, sure, 7, word, raid::GLANCED + raid::FELLED), line(raid::STRUCK, sure, 7, word, 0),
+        line(raid::STRUCK, sure, 7, 0, 0), line(raid::STRUCK, sure, 0, 0, raid::BLOCKED),
+        line(raid::MOVE, 0, 0, 0, 0), line(raid::STRUCK, 0, 0, word, raid::DODGED), line(raid::OUTCOME, 1, 2, 0, 0)];
+    let told = logs(&raid::Report { rounds: 1, seed: 0, log }, 0, 0, 1, &[("amber".into(), "Amber".into())], &[]).unwrap();
+    let Some(Json::List(moves)) = told[0].get("phases").and_then(|p| p.get("mobActions")) else { panic!() };
+    let mut found = Vec::new();
+    for m in moves {
+        let Some(Json::List(targets)) = m.get("targets") else { panic!() };
+        for target in targets { found.push(onlineparts::encode(target)); }
+    }
+    let chance = onlineparts::encode(&Json::Number(chance(&line(raid::STRUCK, 0, 0, word, 0))));
+    let (rolled, scores) = (format!(r#""hitChance":{chance},"hitRollValue":0.5,"#), r#""mobHitScore":20,"playerAvoidScore":3"#);
+    let who = r#""playerId":"amber","username":"Amber","damageTaken""#;
+    assert_eq!(found, [
+        format!(r#"{{{who}:7,"blocked":false,"dodged":false,"glanced":true,"knockedOut":false,{rolled}{scores},"damageRoll":9}}"#),
+        format!(r#"{{{who}:7,"blocked":false,"dodged":false,"glanced":true,"knockedOut":true,{rolled}{scores},"damageRoll":9}}"#),
+        format!(r#"{{{who}:7,"blocked":false,"dodged":false,"knockedOut":false,{rolled}{scores},"damageRoll":9}}"#),
+        format!(r#"{{{who}:7,"blocked":false,"dodged":false,"knockedOut":false,{scores},"damageRoll":9}}"#),
+        format!(r#"{{{who}:0,"blocked":true,"dodged":false,"knockedOut":false,{scores}}}"#),
+        format!(r#"{{{who}:0,"blocked":false,"dodged":true,"knockedOut":false,{rolled}{scores}}}"#),
+    ]);
 }
 
 #[test]

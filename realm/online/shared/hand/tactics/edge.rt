@@ -1,0 +1,39 @@
+
+/// A hit can land once more on a monster that still stands. The second one has its own damage and its own chance of a
+/// critical hit against the same armour. It needs no roll, costs nothing and leaves no effect.
+fn twice(
+    state: &mut State, step: &mut Step, limits: Limits, actor: Stats, target: Stats, rule: Rule,
+    mob: Cast, skill: u32, first: u32, detail: Option<Check>,
+) -> Result<u32, &'static str> {
+    if first == 0 || state.enemy == 0 || !(fp(0) < limits.double) { return Ok(0); }
+    let (lands, word) = onlinestats::again(limits.double, state.seed);
+    state.seed = word;
+    state.used = state.used.saturating_add(1);
+    if !lands { return Ok(0); }
+    let interaction = actions::interact(1, flag(rule.magic), 0, 0, flag(mob.channel), fp(0));
+    let defence = if rule.magic { target.magic_defence } else { target.defence };
+    let armour = if rule.magic { defence } else { pierce(defence, rule.pierce) };
+    let damage_word = next(word);
+    let crit_word = next(damage_word);
+    let amount = scale(roll(actor.low, actor.high, damage_word), rule.power, interaction.multiplier);
+    let luck = draw(crit_word);
+    let full = damage::mitigate_scaled_with_bonuses(amount, armour, luck, actor.crit_chance, actor.crit_damage);
+    let hit = if mob.defend { wilds::guarded(full) } else { full };
+    state.seed = crit_word;
+    state.used = state.used.saturating_add(2);
+    state.enemy = state.enemy.saturating_sub(hit);
+    let total = state.damage.get_mut(skill as usize).ok_or("invalid combat skill")?;
+    *total = total.saturating_add(hit);
+    state.player_hits = state.player_hits.saturating_add(1);
+    let before = step.healed;
+    let leech = hit.saturating_mul(rule.leech) / 100;
+    if leech > 0 { heal(state, step, limits.hp, leech, 0); }
+    let mut check = None;
+    if let Some(c) = detail {
+        let critical = damage::compute_critical(actor.crit_chance, luck) == 1;
+        check = Some(c.landed(amount, critical, actor.crit_damage, rule.magic, defence, armour));
+    }
+    state.note(Kind::Again, false, check, hit, step.healed.saturating_sub(before), "");
+    if state.enemy == 0 { state.note(Kind::Fall, false, None, 0, 0, ""); }
+    Ok(hit)
+}

@@ -1,7 +1,7 @@
 //! Regression inputs and results from bossfall, expedition and conquest. Starters wear the Wayfinder Buckler.
-use crate::{combat, raid_log, raid_party};
+use crate::{boss_resolve, combat, raid_log, raid_party};
 use core::num::MaybeNan;
-use onlinegrowth::Stats;
+use onlinegrowth::{Rules, Stats};
 
 fn gear() -> onlinegear::Stats {
     onlinegear::Stats { accuracy: 7.0, health: 4.0, ..Default::default() }
@@ -15,7 +15,7 @@ fn wolf_fighter(hp: u32) -> bossfight::Member {
     let stats = starter();
     let form = styles::Form { ranged: 20, magic: 20, broken: 0 };
     let mut fighter = bossfight::fighter(&stats, 20, 0, &[0; 12], form, combat::slots(&[])).unwrap();
-    fighter.stats = combat::stats(104, "melee", 20, &stats, &gear());
+    fighter.stats = combat::stats(104, "melee", 20, &stats, &gear(), &Rules::default());
     let now = bossfight::Carried {
         hp, stamina: MaybeNan::new(139.0), mana: MaybeNan::new(110.0), threat: 0, turn: 1,
     };
@@ -30,7 +30,8 @@ fn wolf_defeat_and_party_wipe() {
     ] {
         let boss = bossfight::Boss { mob: bossfight::ALPHA_WOLF, hp, cap: 300, round };
         let party = [wolf_fighter(member_hp), wolf_fighter(member_hp)];
-        let result = bossfight::resolve(&boss, &party, seed).unwrap();
+        let fury = boss_resolve::fury(boss.mob, &Rules::default()).unwrap();
+        let result = bossfight::resolve(&boss, fury, &party, seed).unwrap();
         assert_eq!(result.hp, remaining);
         assert_eq!(result.turns.len(), 2);
         for (t, expected) in result.turns.iter().zip(damage) {
@@ -43,7 +44,7 @@ fn raider(a: &Stats, hp: u32, stamina: f64, turn: u32) -> raidfight::Member {
     let form = styles::Form { ranged: 20, magic: 20, broken: 0 };
     let zero = MaybeNan::new(0.0);
     let mut fighter = raidfight::fighter(a, 20, 0, &[0; 12], form, zero, zero).unwrap();
-    fighter.stats = combat::stats(hp, "melee", 20, a, &gear());
+    fighter.stats = combat::stats(hp, "melee", 20, a, &gear(), &Rules::default());
     raidfight::Member {
         fighter, slots: combat::slots(&[]), stock: [0; 17], target: raidfight::NOBODY, ally: raidfight::NOBODY,
         hp, stamina: MaybeNan::new(stamina), mana: MaybeNan::new(110.0),
@@ -51,7 +52,7 @@ fn raider(a: &Stats, hp: u32, stamina: f64, turn: u32) -> raidfight::Member {
     }
 }
 
-fn area(theme: u32) -> raidfight::Room { raid_party::area(&json::Json::Null, theme, &[]).unwrap() }
+fn area(theme: u32) -> raidfight::Room { raid_party::area(&json::Json::Null, theme, &[], 1.0).unwrap() }
 
 fn foe(theme: u32, id: u32) -> raidfight::Foe { raidfight::foe(id, raidfight::enemy(theme, id).unwrap()) }
 

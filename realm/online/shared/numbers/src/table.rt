@@ -7,8 +7,9 @@ use onlinebase::Rows;
 use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 
 /// The ambushes of a road, the levels for the raids of tier 1 to 3, the points that gear asks for, the percentages of
-/// the raid sets, the finds of an exploration, the costs in the order of `Cost`, and the K-factor of the Arena.
-const KEYS: [&str; 24] = [
+/// the raid sets, the finds of an exploration, the costs in the order of `Cost`, the K-factor of the Arena, and what
+/// attributes give in the order of `onlinestats::Rules`.
+const KEYS: [&str; 38] = [
     "EXPLORATION_CONSTANTS.TRAVEL_AMBUSH_CHANCE_PER_TURN",
     "EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.1",
     "EXPEDITION_CONSTANTS.LEVEL_REQUIREMENT_BY_TIER.2",
@@ -33,6 +34,25 @@ const KEYS: [&str; 24] = [
     "PVP_CONSTANTS.CHALLENGE_TURN_COST",
     "PVP_CONSTANTS.REVENGE_TURN_COST",
     "PVP_CONSTANTS.K_FACTOR",
+    "HP_CONSTANTS.HP_PER_VITALITY",
+    "HP_CONSTANTS.HP_PER_LEVEL",
+    "HP_CONSTANTS.REST_HEAL_SHARE",
+    "CHARACTER_CONSTANTS.CRIT_CHANCE_PER_LUCK",
+    "CHARACTER_CONSTANTS.PROFESSION_LUCK_PER_LUCK",
+    "COMBAT_CONSTANTS.GLANCING_BLOW_DAMAGE",
+    "WORLD_EVENT_CONSTANTS.BOSS_ATTACKS_CAN_MISS",
+    "WORLD_EVENT_CONSTANTS.BOSS_DAMAGE_MULTIPLIER",
+    "CHARACTER_CONSTANTS.STAMINA_AND_MANA_PER_SPIRIT",
+    "CHARACTER_CONSTANTS.REGEN_PER_SPIRIT",
+    "CHARACTER_CONSTANTS.DOUBLE_HIT_CHANCE_PER_SPEED",
+    "CHARACTER_CONSTANTS.INITIATIVE_PER_SPEED",
+    "CHARACTER_CONSTANTS.FIND_BONUS_PER_PERCEPTION",
+    "CHARACTER_CONSTANTS.MAX_FIND_BONUS",
+];
+/// The highest value of each of the last 14 keys, and whether it has to be whole. The lowest is 0.
+const STATS: [(f64, bool); 14] = [
+    (20.0, true), (20.0, true), (1.0, false), (0.05, false), (1.0, false), (1.0, false), (1.0, true), (10.0, false),
+    (20.0, true), (2.0, false), (0.05, false), (2.0, false), (1.0, false), (1.0, false),
 ];
 pub const THERE: &str = "SELECT 1 WHERE to_regclass('public.game_numbers') IS NOT NULL";
 pub const ROWS: &str = "SELECT key,value FROM public.game_numbers";
@@ -55,6 +75,7 @@ pub struct Numbers {
     finds: [f64; 4],
     costs: [u32; 8],
     k: u32,
+    stats: [f64; 14],
 }
 
 impl Default for Numbers {
@@ -63,7 +84,7 @@ impl Default for Numbers {
         Self {
             chance: 0.04, bar: 171_798_692, levels: [1, 2, 3].map(raids::least_level), armor: 0.0, weapon: 0.0,
             percents: [10, 10, 15, 15, 30], finds: [0.005, 0.0015, 0.0005, 0.0002],
-            costs: [50, 30, 200, 300, 200, 100, 500, 250], k: 32,
+            costs: [50, 30, 200, 300, 200, 100, 500, 250], k: 32, stats: onlinestats::ORIGINAL,
         }
     }
 }
@@ -89,6 +110,12 @@ impl Numbers {
                 whole(value, 1, most).map(|turns| self.costs[at - 15] = turns).is_some()
             }
             Some(23) => whole(value, 0, 100).map(|k| self.k = k).is_some(),
+            Some(at @ 24..=37) => {
+                let (most, steps) = STATS[at - 24];
+                let allowed = (0.0..=most).contains(&value) && (!steps || value.fract() == 0.0);
+                if allowed { self.stats[at - 24] = value; }
+                allowed
+            }
             _ => false,
         }
     }
@@ -101,11 +128,16 @@ impl Numbers {
     /// The percentages of the raid sets, in the order of the page.
     pub fn percents(&self) -> [u32; 5] { self.percents }
 
-    /// The chances of one turn for an ambush, an encounter site, a resource node and a hidden cache.
-    pub fn finds(&self, spawn: f64, prospector: bool, champion: bool) -> [f64; 4] {
+    /// What the attributes of a player give.
+    pub fn rules(&self) -> onlinestats::Rules { onlinestats::Rules::of(self.stats) }
+
+    /// The chances of one turn for an ambush, an encounter site, a resource node and a hidden cache. `perception` are
+    /// the points of the player.
+    pub fn finds(&self, spawn: f64, prospector: bool, champion: bool, perception: u32) -> [f64; 4] {
         let [ambush, site, node, cache] = self.finds;
         let (rarer, richer) = if prospector { (1.0 / 3.0, 3.0) } else { (1.0, 1.0) };
-        [ambush * spawn, site * spawn * rarer, node * richer, cache * if champion { 1.1 } else { 1.0 }]
+        let finding = self.rules().finding(perception);
+        [ambush * spawn, site * spawn * rarer * finding, node * richer * finding, cache * if champion { 1.1 } else { 1.0 } * finding]
     }
 
     /// The turns that this action costs.
@@ -116,7 +148,8 @@ impl Numbers {
 
     pub(crate) fn shown(&self) -> Json {
         let values = [self.chance].into_iter().chain(self.levels.map(f64::from)).chain([self.armor, self.weapon])
-            .chain(self.percents.map(f64::from)).chain(self.finds).chain(self.costs.map(f64::from)).chain([f64::from(self.k)]);
+            .chain(self.percents.map(f64::from)).chain(self.finds).chain(self.costs.map(f64::from)).chain([f64::from(self.k)])
+            .chain(self.stats);
         Json::Object(KEYS.iter().zip(values).map(|(key, value)| (key.to_string(), Json::Number(value))).collect())
     }
 }

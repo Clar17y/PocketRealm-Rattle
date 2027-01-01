@@ -1,0 +1,51 @@
+
+/// One move of an enemy against a member who defends: the line of the log, the health that is left and how many effects stay.
+fn suffer(id: u32, round: u32, dodge: u32, hp: u32, glancing: super::F, seed: u32) -> (super::Line, u32, usize) {
+    let own = Enemy { low: 40, high: 60, ..enemy(0, id).unwrap() };
+    let mut party = [member(hp)];
+    party[0].fighter.stats.dodge = dodge;
+    party[0].slots = vec![rotations::plain(DEFEND)];
+    let room = Room { theme: 0, hazard: false, calls: calls(0), glancing };
+    let report = advance(&room, round, &mut vec![super::foe(id, own)], &mut party, seed).unwrap();
+    let struck: Vec<_> = report.log.iter().filter(|l| l.kind == super::STRUCK).collect();
+    assert_eq!(struck.len(), 1);
+    (*struck[0], party[0].hp, party[0].active.len())
+}
+
+#[test]
+fn a_dodge_softens_a_move_that_always_hits() {
+    let stats = member(125).fighter.stats;
+    // Attack, Poison Spray, Root and Impale.
+    for (id, round, what) in [(2, 1, 0), (2, 2, 1), (2, 4, 2), (3, 2, 3)] {
+        let (deed, accuracy) = (super::deed(what).unwrap(), enemy(0, id).unwrap().accuracy);
+        let armour = if deed.magic { stats.magic_defence } else { stats.defence };
+        let stays = super::data::mark(what).is_some_and(|e| e.duration > 1);
+        let mut dodges = [0; 2];
+        for seed in (0..200).map(|trial| trial * 21_000_000) {
+            for (dodge, count) in [0, 60].into_iter().zip(&mut dodges) {
+                let word = next(seed);
+                let dodged = !(super::draw(word) < chance(accuracy, dodge));
+                *count += u32::from(dodged);
+                let (line, hp, effects) = suffer(id, round, dodge, 1000, fp(1) / fp(2), seed);
+                assert_eq!((line.what, line.word, line.score, line.avoid), (what, word, accuracy, dodge));
+                if dodged && !deed.sure {
+                    assert_eq!((line.mark, line.amount, line.rolled, hp, effects), (super::DODGED, 0, 0, 1000, 0));
+                    continue;
+                }
+                let (rolled, full) = super::blow((40, 60, deed.power, false, armour, false, true), next(word));
+                let amount = if dodged { onlinestats::glancing(full, fp(1) / fp(2)) } else { full };
+                assert_eq!((line.mark, line.rolled, line.amount), (if dodged { super::GLANCED } else { 0 }, rolled, amount), "{what}");
+                assert!(hp <= 1000 - amount && effects == usize::from(stays));
+                let (last, hp, effects) = suffer(id, round, dodge, 1, fp(1) / fp(2), seed);
+                assert_eq!((last.mark, last.amount, hp, effects), (line.mark + super::FELLED, amount, 0, 0));
+                // In the original nobody draws a word for a move that always hits.
+                if deed.sure {
+                    let (old, _, _) = suffer(id, round, dodge, 1000, fp(1), seed);
+                    let (rolled, full) = super::blow((40, 60, deed.power, false, armour, false, true), word);
+                    assert_eq!((old.word, old.mark, old.rolled, old.amount), (0, 0, rolled, full));
+                }
+            }
+        }
+        assert!(dodges[0] + 40 < dodges[1] && dodges[1] < 200, "{what} {dodges:?}");
+    }
+}

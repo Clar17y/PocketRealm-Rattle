@@ -218,9 +218,10 @@ impl Rounds {
         if !wiped && !cleared {
             if !auto && e.next_round_at.is_none() { return Ok(crate::empty()); }
             let first = u32::try_from(e.round_number).map_err(|_| Fault::BadRow)?.saturating_add(1);
-            let mut load = raid_party::load(tx, e, &party, &foes, first == 1)?;
+            let numbers = onlinenumbers::read(tx)?;
+            let mut load = raid_party::load(tx, e, &party, &foes, first == 1, &numbers)?;
             let callable = raid_party::callable(tx, &e.guild_id, theme, &foes)?;
-            let area = raid_party::area(room, theme, &callable)?;
+            let area = raid_party::area(room, theme, &callable, numbers.rules().glancing)?;
             let report = if auto {
                 raidfight::sweep(&area, &mut foes, &mut load.fighters, tx.rng.x)
             } else {

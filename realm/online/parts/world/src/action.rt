@@ -27,11 +27,12 @@ impl World {
             "lastRegenAt": onlineturns::iso(tx.now), "timeToCapMs": s.wait })
     }
 
-    pub(super) fn combat_updates(&self, tx: &mut Tx<'_>, kills: u32, grants: Option<&onlinebag::Granted>) -> Work<Json> {
+    pub(super) fn combat_updates(&self, tx: &mut Tx<'_>, kills: u32, grants: Option<&onlinebag::Granted>,
+        numbers: &onlinenumbers::Numbers) -> Work<Json> {
         use onlinebag::Field;
         let mut fields = vec![Field::Hp, Field::Resources];
         if kills > 0 { fields.extend([Field::Skills, Field::CharacterProgression]); }
-        let mut data = onlinebag::updates(tx, &self.player, &fields)?;
+        let mut data = onlinebag::updates_at(tx, &self.player, &fields, numbers)?;
         if let Some(ids) = grants {
             onlinebag::merge_loot(tx, &self.player, ids, &mut data)?;
             // The item/template join can return a different order from the grants.

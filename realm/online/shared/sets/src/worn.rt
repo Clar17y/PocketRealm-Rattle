@@ -7,7 +7,7 @@ pub struct Bonuses {
     pub health: u32,
     /// Added to the chance of a critical hit.
     pub critical: u32,
-    /// The chance that a hit lands twice.
+    /// Added to the chance that a hit lands twice.
     pub double: u32,
     /// More mana back in each round.
     pub mana: u32,

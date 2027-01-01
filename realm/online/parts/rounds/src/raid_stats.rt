@@ -29,7 +29,7 @@ fn pack(f: &Fighter) -> Json {
         "high": p.high, "speed": p.speed, "magical": p.magical, "critChance": f64::from_bits(p.crit_chance.to_bits()),
         "critDamage": f64::from_bits(p.crit_damage.to_bits()), "stamina": f.stamina, "mana": f.mana,
         "energy": f64::from_bits(f.energy.to_bits()), "magic": f64::from_bits(f.magic.to_bits()),
-        "taunts": f.taunts, "double": f.double, "splash": f.splash
+        "taunts": f.taunts, "twice": f64::from_bits(f.double.to_bits()), "splash": f.splash
     }
 }
 
@@ -47,7 +47,7 @@ fn unpack(raw: &str, attempt: Option<&Json>) -> Option<Fighter> {
             crit_chance: real("critChance")?, crit_damage: real("critDamage")?,
         },
         stamina: field("stamina")?, mana: field("mana")?, energy: real("energy")?, magic: real("magic")?,
-        taunts: *data.get("taunts")? == Json::Flag(true), double: field("double")?, splash: field("splash")?,
+        taunts: *data.get("taunts")? == Json::Flag(true), double: real("twice")?, splash: field("splash")?,
     })
 }
 
@@ -83,12 +83,13 @@ pub fn fighter(tx: &mut Tx<'_>, id: &str, e: &Run, first: bool, numbers: &Number
             }
         }
     }
-    let mut whole = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?;
+    let mut whole = onlinepools::hp(tx, id, numbers)?.ok_or(Fault::BadRow)?;
     let (sets, hp) = worn(tx, id, numbers, whole.max)?;
     whole.max = hp;
-    let mut p = onlinefighters::prepare(tx, id, None, &whole)?;
+    let mut p = onlinefighters::prepare(tx, id, None, &whole, numbers)?;
     p.equipment.crit_chance += f64::from(sets.critical) / 100.0;
-    let mut stats = combat::stats(hp, &p.attack_skill, p.attack_level.clamp(1,100) as u32, &p.progression.attributes, &p.equipment);
+    let mut stats = combat::stats(hp, &p.attack_skill, p.attack_level.clamp(1,100) as u32, &p.progression.attributes, &p.equipment,
+        &p.rules);
     let mut modifiers = object! {
         "damageMin": stats.low, "damageMax": stats.high, "defence": stats.defence, "magicDefence": stats.magic_defence
     };
@@ -101,9 +102,9 @@ pub fn fighter(tx: &mut Tx<'_>, id: &str, e: &Run, first: bool, numbers: &Number
     let mana = p.resources.mana.regen_per_round;
     let f = Fighter {
         stats, stamina: p.resources.stamina.max, mana: p.resources.mana.max, energy: MaybeNan::new(p.resources.stamina.regen_per_round),
-        // Every server calculates in this order, so all of them get the same fraction.
+        // Every server calculates in this order, so all of them get the same fractions.
         magic: MaybeNan::new(mana + mana * f64::from(sets.mana) / 100.0),
-        taunts: sets.taunts, double: sets.double, splash: sets.splash,
+        taunts: sets.taunts, double: MaybeNan::new(f64::from(sets.double) / 100.0) + p.edge().double, splash: sets.splash,
     };
     if first {
         // No original has played a round of this attempt, so what one keeps is from an earlier attempt. The key can
@@ -125,9 +126,9 @@ fn a_room_keeps_what_its_first_round_read() {
     let row = |sets: &str| format!(
         r#"{{"skill":2,"cap":132,"attack":20,"accuracy":21,"defence":30,"magicDefence":31,"dodge":4,"evasion":5,"low":6,"high":17,"speed":8,"magical":1,"critChance":0.15,"critDamage":1.5,"stamina":120,"mana":90,"energy":11.4,"magic":5.9225{sets}}}"#
     );
-    for sets in [r#","taunts":false,"double":0,"splash":0"#, r#","taunts":true,"double":15,"splash":30"#] {
+    for sets in [r#","taunts":false,"twice":0,"splash":0"#, r#","taunts":true,"twice":0.15,"splash":30"#] {
         assert_eq!(onlineparts::encode(&pack(&unpack(&row(sets), None).unwrap())), row(sets));
     }
-    // This one is from an older program, so the room reads everything anew.
-    assert!(unpack(&row(""), None).is_none());
+    // These are from older programs, so the room reads everything anew. The last one kept its chance in percent.
+    for sets in ["", r#","taunts":true,"double":15,"splash":30"#] { assert!(unpack(&row(sets), None).is_none()); }
 }

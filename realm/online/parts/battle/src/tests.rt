@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn an_interrupted_action_is_paid() {
-    let stats = onlinegrowth::normalize(&object! {}).unwrap();
+    let (stats, _) = onlinegrowth::normalize(&object! {}).unwrap();
     let fought = |hp, seed, action| tactics::hunt_detail(&stats, hp, 100, 50, 1, 0, &[0; 12], styles::PLAIN, roster::mob(1).unwrap(), 0,
         0, 0, seed, &[rotations::plain(action)], &talents::EMPTY, &[0; 17], tactics::alone(), true).unwrap();
     let fallen = |action| (0..200).map(|seed| fought(1, seed, action))
@@ -28,7 +28,7 @@ fn resume_room_without_rerolling() {
         "attributes": vec![5u32, 0, 0, 0, 0, 0], "skills": vec![20u32, 1, 1, 0], "mask": 0u32,
         "worn": vec![0u32; 12], "stock": vec![0u32; 14], "marks": Json::List(Vec::new()),
         "room": 1u32, "party": vec![object! { "mob": 1u32, "rank": 1u32, "modifier": 0u32, "cap": cap, "xp": xp }],
-        "guildDamage": 0.25, "guildDefence": 0.1,
+        "guildDamage": 0.25, "guildDefence": 0.1, "edge": object! { "pool": 5u32, "regen": 0.3, "double": 1.0, "glancing": 0.5 },
         "hp": 100u32, "stamina": 100u32, "mana": 50u32
     };
     let mut room = session::Room::open(base, 456, true).unwrap();

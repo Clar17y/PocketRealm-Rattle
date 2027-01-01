@@ -1,7 +1,7 @@
 # Three bonuses of the raid sets belong into the fight itself, see "Bonuses of a raid set" in NUMBERS.md. Their rules are
-# in sets.rt. These lines only call them.
-/^pub struct Fighter {$/,/^}$/s/^    pub magic: MaybeNan<f64>,$/&\n    \/\/\/ Counter works like Taunt.\n    pub taunts: bool,\n    \/\/\/ The chance that a hit lands twice, in percent.\n    pub double: u32,\n    \/\/\/ The part of a heal that a second member gets, in percent.\n    pub splash: u32,/
-s/^        stats, stamina: energy[.]maximum, .* magic: magic[.]combat,$/& taunts: false, double: 0, splash: 0,/
+# in sets.rt. These lines only call them. The chance of a second hit also has the part that Speed gives.
+/^pub struct Fighter {$/,/^}$/s/^    pub magic: MaybeNan<f64>,$/&\n    \/\/\/ Counter works like Taunt.\n    pub taunts: bool,\n    \/\/\/ The chance that a hit lands twice.\n    pub double: MaybeNan<f64>,\n    \/\/\/ The part of a heal that a second member gets, in percent.\n    pub splash: u32,/
+s/^        stats, stamina: energy[.]maximum, .* magic: magic[.]combat,$/& taunts: false, double: fp(0), splash: 0,/
 s/^    if turn[.]action == TAUNT {$/    if turn.action == TAUNT || (turn.action == COUNTER \&\& m.fighter.taunts) {/
 s/^        let (rolled, hit, mark, last) = strike(($/        let attack = (/
 s/^        ), report[.]seed);$/        );\n        let (rolled, hit, mark, last) = strike(attack, report.seed);/

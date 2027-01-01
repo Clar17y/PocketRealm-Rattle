@@ -1,11 +1,16 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
-# The fights between heroes of //realm/pvp, built once more for the sums that this server takes for the worn gear. It also
-# opens the two steps of the rating to the K-factor of the shared numbers. The proofs name the crate, so it keeps its name.
-# No program can contain both.
+# The fights between heroes of //realm/pvp, built once more for the sums that this server takes for the worn gear and for
+# what Speed and Spirit give. It also opens the two steps of the rating to the K-factor of the shared numbers. The proofs
+# name the crate, so it keeps its name. No program can contain both.
 genrule(
     name = "sources",
-    srcs = ["//realm/pvp:pvp_files"],
+    srcs = [
+        "edge.rt",
+        "edge.sed",
+        "edge_tests.rt",
+        "//realm/pvp:pvp_files",
+    ],
     outs = [
         "proofs/Invariants.antt",
         "proofs/Lib.antt",
@@ -17,15 +22,22 @@ genrule(
     ],
     cmd = """
         for file in $(OUTS); do
-            sed 's/styles::\\(rewarded\\|chosen\\)(/onlinehand::\\1(/;s/outfit::\\(awarded\\|rewarded_maximum\\)(/onlinehand::\\1(/;s/^fn \\(score\\|expected\\)(/pub fn \\1(/' \\
+            sed -f $(location edge.sed) -e 's/styles::\\(rewarded\\|chosen\\)(/onlinehand::\\1(/;s/outfit::\\(awarded\\|rewarded_maximum\\)(/onlinehand::\\1(/;s/^fn \\(score\\|expected\\)(/pub fn \\1(/' \\
                 "realm/pvp/$${file#$(RULEDIR)/}" > "$$file"
         done
+        cat $(location edge.rt) >> $(location src/fight.rt)
+        cat $(location edge_tests.rt) >> $(location src/fight_tests.rt)
         grep -q 'onlinehand::rewarded(' $(location src/fight.rt)
         grep -q 'onlinehand::chosen(' $(location src/fight.rt)
         grep -q 'onlinehand::awarded(' $(location src/fight.rt)
         grep -q 'onlinehand::rewarded_maximum(' $(location src/fight.rt)
         grep -q '^pub fn score(outcome: u32)' $(location src/lib.rt)
         grep -q '^pub fn expected(own: u32, other: u32)' $(location src/lib.rt)
+        grep -Fq ', fighter, gifted};' $(location src/lib.rt)
+        for call in '    double: F,' 'double: fp(0),' '    Again,' 'use super::{Attack, ' ' fp, land, ' 'let attack = (' 'strike(attack, state.seed)' \\
+            'twice(state, f, own.rule.leech, attack, e);'; do
+            grep -Fq "$$call" $(location src/fight.rt)
+        done
     """,
 )
 
@@ -51,6 +63,7 @@ rattle_library(
         "//power:power",
         "//realm/attributes:attributes",
         "//realm/online/shared/hand:onlinehand",
+        "//realm/online/shared/stats:onlinestats",
         "//realm/outfit:outfit",
         "//realm/rotations:rotations",
         "//realm/styles:styles",

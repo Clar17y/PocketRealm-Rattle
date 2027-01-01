@@ -9,7 +9,7 @@ fn a_counter_with_four_pieces_of_vanguard_works_like_a_taunt() {
         party[1].slots = vec![rotations::plain(COUNTER)];
         party[1].fighter.taunts = taunts;
         let mut foes = vec![foe(0, 0).unwrap()];
-        let report = advance(&Room { theme: 0, hazard: false, calls: calls(0) }, 1, &mut foes, &mut party, 9).unwrap();
+        let report = advance(&Room { theme: 0, hazard: false, calls: calls(0), glancing: fp(1) }, 1, &mut foes, &mut party, 9).unwrap();
         let targets: Vec<_> = report.log.iter().filter(|l| l.kind == super::STRUCK).map(|l| l.whom).collect();
         assert_eq!(targets, [u32::from(taunts)]);
         assert_eq!((party[0].threat, party[1].threat), (0, if taunts { 1000 } else { 0 }));
@@ -27,16 +27,16 @@ fn a_second_hit_is_drawn_like_the_first() {
     for trial in 0..200 {
         let (mut foe, mut now) = (rock(), report(trial));
         let seed = now.seed;
-        assert_eq!(twice(3, 9, 0, attack, &mut foe, &mut now), 0);
+        assert_eq!(twice(3, 9, fp(0), attack, &mut foe, &mut now), 0);
         assert_eq!((now.seed, foe.hp, now.log.len()), (seed, 100_000, 0));
         let (rolled, hit, mark, last) = land(attack, next(seed));
-        assert_eq!(twice(3, 9, 100, attack, &mut foe, &mut now), hit);
+        assert_eq!(twice(3, 9, fp(1), attack, &mut foe, &mut now), hit);
         assert_eq!((now.seed, foe.hp, now.log.len()), (last, 100_000 - hit, 1));
         let l = now.log[0];
         assert_eq!((l.kind, l.who, l.what, l.whom, l.amount, l.rolled, l.mark), (ATTACK, 3, 9, 0, hit, rolled, SECOND + mark));
         assert_eq!((l.word, l.score, l.avoid), (0, 0, 0));
         foe.hp = 0;
-        assert_eq!(twice(3, 9, 100, attack, &mut foe, &mut now), 0);
+        assert_eq!(twice(3, 9, fp(1), attack, &mut foe, &mut now), 0);
         assert_eq!((now.seed, now.log.len()), (last, 1));
     }
 }
@@ -49,7 +49,7 @@ fn a_second_hit_counts_but_leaves_no_effect() {
         for trial in 0..30 {
             let mut hero = member(125);
             hero.fighter.stats.accuracy = 30;
-            hero.fighter.double = 100;
+            hero.fighter.double = fp(1);
             let (mut foes, mut now) = (vec![rock()], report(action * 37 + trial));
             assault(0, action, &mut hero, &mut foes, &mut now).unwrap();
             let hits: Vec<u32> = now.log.iter().map(|l| l.amount).filter(|&amount| amount > 0).collect();

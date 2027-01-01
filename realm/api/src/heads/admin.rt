@@ -91,7 +91,7 @@ pub fn zone_filter(call: &Call) -> Checked {
 pub fn post_player_attributes(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let attribute_points = body.at("attributePoints").given().map(|it| it.whole().least(0).get());
-    let attributes = body.at("attributes").given().map(|it| it.record(super::ATTRIBUTES, |it| it.whole().least(0).get()));
+    let attributes = body.at("attributes").given().map(|it| it.record(super::ATTRIBUTES, super::LATER, |it| it.whole().least(0).get()));
     body.end()?;
     Ok(Input::Attributes { attribute_points, attributes })
 }
@@ -133,7 +133,7 @@ pub fn post_seasons(call: &Call) -> Checked {
     let starts_at = body.at("startsAt").text().date_time().get();
     let ends_at = body.at("endsAt").text().date_time().get();
     let constant_overrides = body.at("constantOverrides").given()
-        .map(|it| it.record(&[], |it| it.record(&[], |v| v.decimal().get())));
+        .map(|it| it.record(&[], &[], |it| it.record(&[], &[], |v| v.decimal().get())));
     let features = body.at("features").given().map(|it| it.list(0, usize::MAX, |item| item.text().get()));
     body.end()?;
     Ok(Input::Season { name, starts_at, ends_at, constant_overrides, features })

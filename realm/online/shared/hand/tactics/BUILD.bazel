@@ -1,10 +1,13 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
-# The fights with monsters of //realm/tactics, built once more for the sums that this server takes for the worn gear
-# and for the potions that an older world keeps.
+# The fights with monsters of //realm/tactics, built once more for the sums that this server takes for the worn gear,
+# for the potions that an older world keeps and for what Speed and Spirit give.
 genrule(
     name = "sources",
     srcs = [
+        "edge.rt",
+        "edge.sed",
+        "edge_tests.rt",
         "//realm/online/shared/hand:bottles.sed",
         "//realm/tactics:tactics_files",
     ],
@@ -18,14 +21,23 @@ genrule(
     ],
     cmd = """
         for file in $(OUTS); do
-            sed -f $(location //realm/online/shared/hand:bottles.sed) \\
+            sed -f $(location //realm/online/shared/hand:bottles.sed) -f $(location edge.sed) \\
                 -e 's/styles::rewarded(/onlinehand::rewarded(/;s/outfit::awarded(/onlinehand::awarded(/' \\
                 "realm/tactics/$${file#$(RULEDIR)/}" > "$$file"
         done
+        cat $(location edge.rt) >> $(location src/lib.rt)
+        cat $(location edge_tests.rt) >> $(location src/tests.rt)
         grep -q 'onlinehand::rewarded(' $(location src/lib.rt)
         grep -q 'onlinehand::awarded(' $(location src/lib.rt)
         grep -Fq 'index == NO_POTION || index > 16 {' $(location src/lib.rt)
         grep -Fq '16 => (7, 60, 0)' $(location src/data.rt)
+        for call in 'pub edge: onlinestats::Edge,' 'edge: onlinestats::plain()' 'double: might.edge.double,' \\
+            'saturating_add(might.edge.speed);' 'strike(actor, target,' 'twice(state, step, limits, actor, target, rule'; do
+            grep -Fq "$$call" $(location src/lib.rt)
+        done
+        if grep -Eq '(energy|magic)[.]maximum[),]' $(location src/lib.rt); then exit 1; fi
+        grep -Fq 'Again,' $(location src/journal.rt)
+        grep -Fq 'MAX_EVENTS: usize = 901;' $(location src/journal.rt)
     """,
 )
 
@@ -48,6 +60,7 @@ rattle_library(
         "//realm/frontier:frontier",
         "//realm/guildworks:guildworks",
         "//realm/online/shared/hand:onlinehand",
+        "//realm/online/shared/stats:onlinestats",
         "//realm/outfit:outfit",
         "//realm/roster:roster",
         "//realm/rotations:rotations",

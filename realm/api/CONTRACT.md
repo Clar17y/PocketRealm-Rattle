@@ -24,6 +24,7 @@ object refinements. A failed limit still allows the remaining limits and refinem
 Complete one parse before starting the next. For example an invalid shop item ID takes precedence over all body errors.
 The support and Discord schemas reject unknown fields. Other schemas ignore them.
 Refusal::body writes message and code in that order and adds the request ID for middleware errors.
+Attributes that the original does not have pass both checks, and the part refuses them while the shared numbers don't offer them.
 Chat and an out-of-range admin event template answer directly. Boss sign-up maps schema errors to its own 500.
 Logout ignores invalid bodies. A successful check says nothing about permissions that depend on rows or game state.
 

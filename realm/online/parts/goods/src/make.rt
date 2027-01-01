@@ -276,7 +276,9 @@ impl Goods {
             ids.push(changes.stack(stack));
         } else {
             let champion = growth::premium(tx, p)?;
-            let luck = gear::stats(tx, p)?.luck + ((guild.crafting_crit + scroll).max(0.0) / 0.002).floor();
+            let own = growth::progression(tx, p)?.ok_or(Fault::BadRow)?.attributes.luck;
+            let luck = onlinenumbers::read(tx)?.rules().profession(gear::stats(tx, p)?.luck, own)
+                + ((guild.crafting_crit + scroll).max(0.0) / 0.002).floor();
             let pool = roll::Pool::read(&t)?;
             for _ in 0..qty {
                 let tier = pool.critical(tx, level.clamp(0, 100) as u32, need.clamp(0, 100) as u32, luck as u32, champion);

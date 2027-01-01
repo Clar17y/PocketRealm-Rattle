@@ -15,12 +15,53 @@ mod trees;
 pub use trees::{parents, tree, trees};
 
 pub use attributes::Stats;
+pub use onlinestats::{Extra, Rules};
 
 pub struct Progression {
     pub character_xp: i64,
     pub character_level: i32,
     pub attribute_points: i32,
     pub attributes: Stats,
+    /// The attributes that the original does not have.
+    pub extra: Extra,
+}
+
+impl Progression {
+    /// The points in the attribute with this name.
+    pub fn attribute(&self, name: &str) -> Option<u32> {
+        let (stats, extra) = (&self.attributes, &self.extra);
+        Some(match name {
+            "vitality" => stats.vitality, "strength" => stats.strength, "dexterity" => stats.dexterity,
+            "intelligence" => stats.intelligence, "luck" => stats.luck, "evasion" => stats.evasion,
+            "spirit" => extra.spirit, "speed" => extra.speed, "perception" => extra.perception,
+            _ => return None,
+        })
+    }
+
+    /// Give the attribute with this name so many points. An unknown name changes nothing.
+    pub fn set(&mut self, name: &str, points: u32) {
+        match name {
+            "vitality" => self.attributes.vitality = points,
+            "strength" => self.attributes.strength = points,
+            "dexterity" => self.attributes.dexterity = points,
+            "intelligence" => self.attributes.intelligence = points,
+            "luck" => self.attributes.luck = points,
+            "evasion" => self.attributes.evasion = points,
+            "spirit" => self.extra.spirit = points,
+            "speed" => self.extra.speed = points,
+            "perception" => self.extra.perception = points,
+            _ => {}
+        }
+    }
+
+    /// The attributes in an answer and in the database, in the original's order. Without points the later three only appear
+    /// if the shared numbers offer them.
+    pub fn shown(&self, rules: &Rules) -> Json { shown(&self.attributes, &self.extra, rules) }
+
+    /// Whether all points together, spent or not, are at most those of level 100 and the achievements.
+    pub fn funded(&self) -> bool {
+        u32::try_from(self.attribute_points).is_ok_and(|n| attributes::funded(&self.attributes, n.saturating_add(self.extra.sum()), true, 56))
+    }
 }
 
 pub struct Grant {
@@ -71,7 +112,7 @@ pub struct Charge { pub bonus: f64, pub uses: i32 }
 pub struct CombatBuffs { pub damage: Charge, pub defence: Charge, pub durability: Charge }
 
 /// attributesService.ts:16
-pub fn normalize(raw: &Json) -> Work<Stats> {
+pub fn normalize(raw: &Json) -> Work<(Stats, Extra)> {
     let value = |name: &str| -> Work<u32> {
         match raw.get(name) {
             Some(Json::Number(n)) if *n > u32::MAX as f64 => Err(Fault::BadRow),
@@ -79,10 +120,23 @@ pub fn normalize(raw: &Json) -> Work<Stats> {
             _ => Ok(0),
         }
     };
-    Ok(Stats {
+    Ok((Stats {
         vitality: value("vitality")?, strength: value("strength")?, dexterity: value("dexterity")?,
         intelligence: value("intelligence")?, luck: value("luck")?, evasion: value("evasion")?,
-    })
+    }, Extra { spirit: value("spirit")?, speed: value("speed")?, perception: value("perception")? }))
+}
+
+/// The same from the text of the column.
+pub fn stored(raw: &str) -> Work<(Stats, Extra)> { normalize(&json::read(raw.as_bytes()).ok_or(Fault::BadRow)?) }
+
+/// `Progression::shown` for attributes that were loaded without the rest.
+pub fn shown(s: &Stats, extra: &Extra, rules: &Rules) -> Json {
+    let mut fields = vec![("vitality", s.vitality), ("strength", s.strength), ("dexterity", s.dexterity),
+        ("intelligence", s.intelligence), ("luck", s.luck), ("evasion", s.evasion)];
+    for (name, points) in [("spirit", extra.spirit), ("speed", extra.speed), ("perception", extra.perception)] {
+        if points > 0 || rules.offers(name) { fields.push((name, points)); }
+    }
+    Json::Object(fields.into_iter().map(|(name, points)| (name.to_string(), Json::from(points))).collect())
 }
 
 /// attributesService.ts:34
@@ -90,12 +144,12 @@ pub fn progression(tx: &mut Tx<'_>, player: &str) -> Work<Option<Progression>> {
     let result = tx.ask("SELECT character_xp,character_level,attribute_points,attributes::text
         FROM players WHERE id=$1::text", &[&player])?;
     let Some(row) = result.get(0) else { return Ok(None) };
-    let raw = rowbase::text(row, 3)?.ok_or(Fault::BadRow)?;
+    let (attributes, extra) = stored(&rowbase::text(row, 3)?.ok_or(Fault::BadRow)?)?;
     Ok(Some(Progression {
         character_xp: rowbase::big(row, 0)?.ok_or(Fault::BadRow)?,
         character_level: rowbase::int(row, 1)?.ok_or(Fault::BadRow)?,
         attribute_points: rowbase::int(row, 2)?.ok_or(Fault::BadRow)?,
-        attributes: normalize(&json::read(raw.as_bytes()).ok_or(Fault::BadRow)?)?,
+        attributes, extra,
     }))
 }
 
@@ -350,7 +404,8 @@ mod tests {
     #[test]
     fn stored_rank_is_not_a_grant() {
         let mut s = PlayerSkill { skill_type: "melee".to_string(), level: 20, daily_xp_gained: 7000, ..Default::default() };
-        let p = Progression { character_xp: 0, character_level: 20, attribute_points: 5, attributes: normalize(&Json::Null).unwrap() };
+        let (attributes, extra) = normalize(&Json::Null).unwrap();
+        let p = Progression { character_xp: 0, character_level: 20, attribute_points: 5, attributes, extra };
         let (first, reset) = award(&s, &p, 80, 0.0, 43_200_000).unwrap();
         assert!(reset && first.new_level == 2 && first.character_level_after == 1);
         assert_eq!(first.attribute_points_after, 5);
@@ -362,6 +417,42 @@ mod tests {
         assert_eq!(second.skill_points_gained, 1);
         assert_eq!(second.new_daily_xp_gained, 152);
         assert!(award(&s, &p, 152, 0.25, 43_199_999).unwrap().0.at_daily_cap);
+    }
+
+    #[test]
+    fn the_later_attributes_appear_once_they_count() {
+        let written = |value: &Json| { let mut out = Vec::new(); json::push_value(&mut out, value); String::from_utf8(out).unwrap() };
+        let six = r#""vitality":5,"strength":0,"dexterity":7,"intelligence":0,"luck":0,"evasion":1"#;
+        let (original, mut offers) = (Rules::default(), Rules::default());
+        offers.pool_per_spirit = 5.0;
+        offers.find_per_perception = 0.03;
+        for (raw, rules, expected) in [
+            ("", original, ""), (r#","speed":0"#, original, ""), (r#","perception":2.9,"speed":-4"#, original, r#","perception":2"#),
+            ("", offers, r#","spirit":0,"perception":0"#), (r#","speed":3"#, offers, r#","spirit":0,"speed":3,"perception":0"#),
+        ] {
+            let (stats, extra) = stored(&format!("{{{six}{raw}}}")).unwrap();
+            assert_eq!(written(&shown(&stats, &extra, &rules)), format!("{{{six}{expected}}}"));
+        }
+    }
+
+    #[test]
+    fn all_nine_attributes_share_one_budget() {
+        let (attributes, extra) = stored(r#"{"vitality":50,"luck":50}"#).unwrap();
+        let mut p = Progression { character_xp: 0, character_level: 20, attribute_points: 25, attributes, extra };
+        for (name, points) in [("spirit", 20), ("speed", 10), ("perception", 4)] { p.set(name, points); }
+        assert_eq!(p.extra, Extra { spirit: 20, speed: 10, perception: 4 });
+        for name in ["vitality", "strength", "dexterity", "intelligence", "luck", "evasion", "spirit", "speed", "perception"] {
+            let before = p.attribute(name).unwrap();
+            p.attribute_points = 26;
+            assert!(p.funded());
+            p.set(name, before + 1);
+            assert!(!p.funded());
+            p.attribute_points = 25;
+            assert!(p.funded() && p.attribute(name) == Some(before + 1));
+            p.set(name, before);
+        }
+        p.attribute_points = -1;
+        assert!(!p.funded() && p.attribute("charisma").is_none());
     }
 }
 

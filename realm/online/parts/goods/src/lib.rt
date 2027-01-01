@@ -308,14 +308,14 @@ fn is_equipped(tx: &mut Tx<'_>, player: &str, item_id: &str) -> Work<bool> {
     Ok(rows.get(0).is_some())
 }
 
-fn assert_not_recovering(tx: &mut Tx<'_>, player: &str) -> Work<Result<pools::Hp, Refusal>> {
-    let Some(hp) = pools::hp(tx, player)? else {
+fn assert_not_recovering(tx: &mut Tx<'_>, player: &str) -> Work<Result<(), Refusal>> {
+    let Some(p) = pools::load(tx, player)? else {
         return Ok(Err(api::refusal(404, "NOT_FOUND", "Player not found")));
     };
-    if hp.recovering {
+    if p.is_recovering {
         return Ok(Err(api::refusal(400, "IS_RECOVERING", "Cannot perform action while recovering")));
     }
-    Ok(Ok(hp))
+    Ok(Ok(()))
 }
 
 fn assert_in_town(tx: &mut Tx<'_>, player: &str) -> Work<Result<(), Refusal>> {

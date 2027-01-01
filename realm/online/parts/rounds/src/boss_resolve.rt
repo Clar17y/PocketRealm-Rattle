@@ -130,11 +130,13 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
     let hp = encounters::rescaled(enc.current_hp.max(0) as u32, enc.max_hp.max(0) as u32, cap);
     let boss = bossfight::Boss { mob, hp: hp.min(cap), cap, round: u32::try_from(next_round).map_err(|_| Fault::BadRow)? };
     let ids = signups.iter().map(|s| s.player_id.clone()).collect();
+    let numbers = onlinenumbers::read(tx)?;
     let profiles = combat::profiles(tx, &ids)?;
     let fighters = signups.iter().map(|s| {
-        load_fighter(tx, s, profiles.get(&s.player_id).ok_or(Fault::BadRow)?)
+        load_fighter(tx, s, profiles.get(&s.player_id).ok_or(Fault::BadRow)?, &numbers)
     }).collect::<Work<Vec<_>>>()?;
-    let result = bossfight::resolve(&boss, &fighters, tx.rng.x).map_err(|_| Fault::BadRow)?;
+    let fury = fury(mob, &numbers.rules()).ok_or(Fault::BadRow)?;
+    let result = bossfight::resolve(&boss, fury, &fighters, tx.rng.x).map_err(|_| Fault::BadRow)?;
     tx.rng.x = result.seed;
     let boss_defeated = result.hp == 0;
     let alive = result.turns.iter().filter(|t| t.after.hp > 0).count();
@@ -182,7 +184,7 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
     for (signup, t) in signups.iter().zip(&result.turns) {
         renewals.extend(save_turn(tx, signup, t, &mob_id, !all_dead && !boss_defeated)?);
     }
-    renew(tx, renewals)?;
+    renew(tx, renewals, numbers.cost(onlinenumbers::Cost::Boss))?;
     awards.round(tx, ids)?;
     if all_dead {
         for (p, f) in signups.iter().zip(&fighters) {
@@ -331,7 +333,7 @@ fn save_turn(tx: &mut Tx<'_>, signup: &BossParticipant, t: &bossfight::Turn, mob
 }
 
 /// One savepoint serves all renewals. Only after a refusal does each of them get its own.
-fn renew(tx: &mut Tx<'_>, mut renewals: Vec<BossParticipant>) -> Work<()> {
+fn renew(tx: &mut Tx<'_>, mut renewals: Vec<BossParticipant>, cost: u32) -> Work<()> {
     fn one(tx: &mut Tx<'_>, next: &BossParticipant) -> Work<()> {
         match onlinepools::debit(tx, &next.player_id, next.turns_committed as u32) {
             Ok(Ok(_)) => next.create(tx, &["current_stamina", "current_mana", "threat", "template_round", "auto_sign_up"]).map(|_| ()),
@@ -341,21 +343,30 @@ fn renew(tx: &mut Tx<'_>, mut renewals: Vec<BossParticipant>) -> Work<()> {
         }
     }
     if renewals.is_empty() { return Ok(()); }
-    let cost = onlinenumbers::read(tx)?.cost(onlinenumbers::Cost::Boss);
     for next in &mut renewals { next.turns_committed = cost as i32; }
     if tx.aside(|tx| renewals.iter().try_for_each(|next| one(tx, next)))?.is_some() { return Ok(()); }
     for next in &renewals { tx.aside(|tx| one(tx, next))?; }
     Ok(())
 }
 
-fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant, profile: &combat::Profile) -> Work<bossfight::Member> {
+/// How a boss hits at these numbers.
+pub fn fury(mob: u32, rules: &onlinegrowth::Rules) -> Option<bossfight::Fury> {
+    let foe = roster::mob(mob)?;
+    Some(bossfight::Fury {
+        low: rules.bossed(foe.low), high: rules.bossed(foe.high), misses: rules.boss_misses, glancing: MaybeNan::new(rules.glancing),
+    })
+}
+
+fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant, profile: &combat::Profile, numbers: &onlinenumbers::Numbers)
+    -> Work<bossfight::Member>
+{
     let id = &p.player_id;
-    let hp = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?;
+    let hp = onlinepools::hp(tx, id, numbers)?.ok_or(Fault::BadRow)?;
     let skill = onlinefighters::main_hand(tx, id)?.unwrap_or_else(|| "melee".into());
     let (melee, ranged, magic) = (profile.melee, profile.ranged, profile.magic);
     let level = match skill.as_str() { "ranged" => ranged, "magic" => magic, _ => melee };
     let a = &profile.attributes;
-    // Only Evasion affects the carried pools. Damage and defence use the independent
+    // Only Evasion and Spirit affect the carried pools. Damage and defence use the independent
     // database stats below, which need not form a legal character-builder allocation.
     let pools = onlinegrowth::Stats {
         vitality: 0, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: a.evasion.min(160),
@@ -363,11 +374,13 @@ fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant, profile: &combat::Profile)
     let plan = combat::slots(&onlinefighters::active_template(tx, id)?);
     let form = styles::Form { ranged, magic, broken: 0 };
     let mut fighter = bossfight::fighter(&pools, melee, 0, &[0; 12], form, plan).map_err(|_| Fault::BadRow)?;
-    fighter.stats = combat::stats(hp.max, &skill, level, a, &hp.gear);
+    let rules = numbers.rules();
+    fighter.stats = combat::stats(hp.max, &skill, level, a, &hp.gear, &rules);
+    let held = |stored: i32| (stored.max(0) as u32).min(bossfight::MOST);
     let now = bossfight::Carried {
-        hp: (p.current_hp.max(0) as u32).min(900 + outfit::MAX_HEALTH), stamina: MaybeNan::new(f64::from(p.current_stamina.clamp(0, 1000))),
-        mana: MaybeNan::new(f64::from(p.current_mana.clamp(0, 1000))), threat: i64::from(p.threat).saturating_mul(2),
+        hp: held(p.current_hp), stamina: MaybeNan::new(f64::from(held(p.current_stamina))),
+        mana: MaybeNan::new(f64::from(held(p.current_mana))), threat: i64::from(p.threat).saturating_mul(2),
         turn: p.template_round.max(1) as u32,
     };
-    Ok(bossfight::Member { fighter, now })
+    Ok(bossfight::Member { fighter: fighter.gifted(rules.edge(pools.evasion, &profile.extra)), now })
 }

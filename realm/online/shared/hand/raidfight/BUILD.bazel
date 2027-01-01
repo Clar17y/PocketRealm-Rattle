@@ -1,10 +1,13 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 # The expedition fights of //realm/raidfight, built once more for the potions that an older world keeps, for raid
-# monsters whose numbers the database can change and for the bonuses of the raid sets.
+# monsters whose numbers the database can change, for the bonuses of the raid sets, and for what Speed and a dodged
+# special give.
 genrule(
     name = "sources",
     srcs = [
+        "edge.sed",
+        "edge_tests.rt",
         "rows.rt",
         "rows.sed",
         "sets.rt",
@@ -24,15 +27,18 @@ genrule(
     cmd = """
         for file in $(OUTS); do
             sed -f $(location //realm/online/shared/hand:bottles.sed) -f $(location rows.sed) -f $(location sets.sed) \\
+                -f $(location edge.sed) \\
                 -e 's/tactics::/onlinetactics::/g;s/Rattle[.]tactics[.]/Rattle.onlinetactics./' \\
                 "realm/raidfight/$${file#$(RULEDIR)/}" > "$$file"
         done
-        cat $(location rows.rt) $(location sets_tests.rt) >> $(location src/tests.rt)
+        cat $(location rows.rt) $(location sets_tests.rt) $(location edge_tests.rt) >> $(location src/tests.rt)
         cat $(location sets.rt) >> $(location src/lib.rt)
         grep -Fq 'pub stock: [u32; 17]' $(location src/lib.rt)
         grep -Fq 'pub own: Enemy,' $(location src/lib.rt)
         ! grep -Fq 'known(' $(location src/lib.rt)
-        for call in 'pub splash: u32,' 'COUNTER && m.fighter.taunts' 'twice(who, action' 'splash(who, target' 'm.hp <= 1_000_000 '; do
+        for call in 'pub splash: u32,' 'COUNTER && m.fighter.taunts' 'twice(who, action' 'splash(who, target' 'm.hp <= 1_000_000 ' \\
+            'pub double: MaybeNan<f64>,' 'pub glancing: MaybeNan<f64>,' 'blows(room.glancing, foe, ' 'if glanced && !deed.sure {' \\
+            'onlinestats::glancing(hit, glancing)' 'entry.mark.saturating_add(GLANCED);' 'pool <= fp(100_000)'; do
             grep -Fq "$$call" $(location src/lib.rt)
         done
         grep -Fq 'use Rattle.onlinetactics.specs' $(location specs/Lib.antt)
@@ -61,6 +67,7 @@ rattle_library(
         "//realm/attributes:attributes",
         "//realm/online/shared/hand/tactics:onlinetactics",
         "//realm/online/shared/sets:onlinesets",
+        "//realm/online/shared/stats:onlinestats",
         "//realm/outfit:outfit",
         "//realm/rotations:rotations",
         "//realm/styles:styles",

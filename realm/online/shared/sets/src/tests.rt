@@ -61,21 +61,3 @@ fn a_part_is_rounded_down() {
         }
     }
 }
-
-#[test]
-fn a_hit_lands_twice_below_its_chance() {
-    let mut seed = 27;
-    let mut twice = [0; 3];
-    for _ in 0..20_000 {
-        assert_eq!(again(0, seed), (false, seed));
-        let word = next(seed);
-        assert_eq!(again(100, seed), (true, word));
-        for (count, percent) in twice.iter_mut().zip([1, 15, 50]) {
-            let expected = f64::from(word) / 4_294_967_296.0 < f64::from(percent) / 100.0;
-            assert_eq!(again(percent, seed), (expected, word), "{percent}");
-            *count += u32::from(expected);
-        }
-        seed = word;
-    }
-    assert!((150..250).contains(&twice[0]) && (2850..3150).contains(&twice[1]) && (9800..10_200).contains(&twice[2]), "{twice:?}");
-}

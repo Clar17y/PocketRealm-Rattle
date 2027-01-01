@@ -184,7 +184,8 @@ impl World {
 
     fn start(&self, tx: &mut Tx<'_>, req: &Request, dues: &mut Dues) -> Work<Done> {
         let player = &self.player;
-        let Some(hp) = onlinepools::hp(tx, player)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
+        let numbers = onlinenumbers::read(tx)?;
+        let Some(hp) = onlinepools::hp(tx, player, &numbers)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
         if hp.recovering { return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering")); }
         if let Err(error) = onlinebag::assert_not_over_encumbered(tx, player)? {
             return Ok(refused(&error, &self.request));
@@ -210,7 +211,7 @@ impl World {
             let weight = f64::from(node.discovery_weight);
             nodes.push((node, weight));
         }
-        let prepared = onlinefighters::prepare(tx, player, None, &hp)?;
+        let prepared = onlinefighters::prepare(tx, player, None, &hp, &numbers)?;
         // Preparation can create skill allocations. The original keeps them even when a later check refuses.
         let reject = |mut answer: Done| { answer.save_refusal = true; answer };
         let buffs = onlinegrowth::combat_buffs(tx, player)?;
@@ -267,7 +268,8 @@ impl World {
         if area.tracking.is_some() { spawn *= 0.75; }
         let premium = onlinegrowth::premium(tx, player)?;
         let exit = if area.exits.is_empty() { 0.0 } else { area.zone.zone_exit_chance.unwrap_or_default() };
-        let finds = if guided { None } else { Some(onlinenumbers::read(tx)?.finds(spawn, target.is_some(), premium)) };
+        let perception = prepared.progression.extra.perception;
+        let finds = if guided { None } else { Some(numbers.finds(spawn, target.is_some(), premium, perception)) };
         let masks = tape(&mut tx.rng, turns, finds, exit, area.progress.percent)?;
         let mut found = Discoveries::default();
         let mut battle = ambush::Party::new(prepared, hp, Some(buffs));
@@ -358,7 +360,7 @@ impl World {
             let description = format!("You explored the {} for {turns} turns but found nothing of interest.", area.zone.name);
             found.events.push(object! { "turn": turns, "type": "hidden_cache", "description": description, "details": object! {} });
         }
-        let updates = self.combat_updates(tx, battle.kills, Some(&battle.granted))?;
+        let updates = self.combat_updates(tx, battle.kills, Some(&battle.granted), &numbers)?;
         let shown = before.saturating_add(add);
         let progress = object! { "turnsExplored": f64::from(shown), "percent": onlineground::percent(shown, goal),
             "turnsToExplore": goal.map(f64::from) };
@@ -408,7 +410,7 @@ mod tests {
             (0xaec3a85f, 500, false, vec![(103, 2), (210, 1), (434, 1)]),
         ] {
             let mut rng = Draw { x: seed, count: 0 };
-            let finds = onlinenumbers::Numbers::default().finds(1.0, prospect, false);
+            let finds = onlinenumbers::Numbers::default().finds(1.0, prospect, false, 0);
             let masks = tape(&mut rng, turns, Some(finds), 0.0001, 0.0).unwrap();
             let hits: Vec<_> = (1..=turns).zip(masks).filter(|pair| pair.1 != 0).collect();
             assert_eq!(hits, expected);

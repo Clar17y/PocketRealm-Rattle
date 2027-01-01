@@ -214,6 +214,13 @@ fn analytics_periods_and_nested_records()
         "attributePoints: Number must be greater than or equal to 0; attributes.bad: Invalid enum value. \
          Expected 'vitality' | 'strength' | 'dexterity' | 'intelligence' | 'luck' | 'evasion', received 'bad'; \
          attributes.bad: Expected number, received null; attributes.luck: Number must be greater than or equal to 0");
+    // The part decides about the names that came after the original.
+    for name in ["spirit", "speed", "perception"] {
+        let result = request(Post, "admin/player/attributes", "{}", &format!(r#"{{"attributes":{{"{name}":3}}}}"#));
+        assert!(matches!(result, Ok(Input::Attributes { attributes: Some(list), .. }) if list.len() == 1 && list[0].0 == name));
+        let result = request(Post, "player/attributes", "{}", &format!(r#"{{"attribute":"{name}"}}"#));
+        assert!(matches!(result, Ok(Input::Spend { attribute, points: 1.0 }) if attribute == name));
+    }
     invalid(Post, "admin/seasons", "{}", r#"{"name":"S","startsAt":"2024-02-29T00:00Z","endsAt":"2025-02-29T00:00Z",
         "constantOverrides":{"game":{"cap":false}},"features":[false]}"#,
         "endsAt: Invalid datetime; constantOverrides.game.cap: Expected number, received boolean; features.0: Expected string, received boolean");

@@ -32,12 +32,18 @@ impl Hero {
     pub(super) fn pools(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let player = &self.player;
         let (label, spent, details, mut reply, after, tax) = match self.action {
-            Action::Hp => return match pools::hp(tx, player)? {
-                Some(state) => Ok(json(200, &hp(state)?)), None => Ok(self.missing()),
-            },
-            Action::Resources => return match pools::resources(tx, player, None)? {
-                Some(state) => Ok(json(200, &resources(state)?)), None => Ok(self.missing()),
-            },
+            Action::Hp => {
+                let numbers = onlinenumbers::read(tx)?;
+                return match pools::hp(tx, player, &numbers)? {
+                    Some(state) => Ok(json(200, &hp(state)?)), None => Ok(self.missing()),
+                };
+            }
+            Action::Resources => {
+                let numbers = onlinenumbers::read(tx)?;
+                return match pools::resources(tx, player, None, &numbers)? {
+                    Some(state) => Ok(json(200, &resources(state)?)), None => Ok(self.missing()),
+                };
+            }
             Action::Estimate(kind, requested) => return self.estimate(tx, kind, requested),
             Action::Recover => {
                 let value = match pools::recover(tx, player)? {
@@ -80,15 +86,16 @@ impl Hero {
     }
 
     fn estimate(&self, tx: &mut Tx<'_>, kind: Kind, requested: f64) -> Work<Done> {
+        let numbers = onlinenumbers::read(tx)?;
         let (current, max, rate) = if kind == Kind::All {
-            let Some((h, rate, exit)) = pools::hp_for_rest(tx, &self.player)? else { return Ok(self.missing()) };
+            let Some((h, rate, exit)) = pools::hp_for_rest(tx, &self.player, &numbers)? else { return Ok(self.missing()) };
             if h.recovering {
                 return Ok(json(200, &object! { "isRecovering": true, "recoveryCost": h.recovery_cost.map(f64::from),
                     "recoveryExitHp": exit }));
             }
             (h.current, h.max, rate)
         } else {
-            let Some(r) = pools::resources(tx, &self.player, None)? else { return Ok(self.missing()) };
+            let Some(r) = pools::resources(tx, &self.player, None, &numbers)? else { return Ok(self.missing()) };
             let pool = if kind == Kind::Mana { r.mana } else { r.stamina };
             (pool.current, pool.max, pool.rest_heal_per_turn)
         };

@@ -2,6 +2,7 @@
 use crate::{combat, expedition, layout, raid_log};
 use core::num::MaybeNan;
 use json::Json;
+use onlinenumbers::Numbers;
 use onlineparts::encode;
 use onlineworks::{Fault, Tx, Work};
 use raidfight::{self as raid, Active, Enemy, Foe};
@@ -94,7 +95,8 @@ pub fn callable(tx: &mut Tx<'_>, guild: &str, theme: u32, foes: &[Foe]) -> Work<
     CALLED.iter().map(|&code| layout::enemy(&templates, String::new(), theme, code)).collect()
 }
 
-pub fn area(room: &Json, theme: u32, callable: &[Json]) -> Work<raid::Room> {
+/// `glancing` is what a dodge leaves of a blow that always hits.
+pub fn area(room: &Json, theme: u32, callable: &[Json], glancing: f64) -> Work<raid::Room> {
     let mut calls = Vec::new();
     for (i, &code) in CALLED.iter().enumerate() {
         calls.push(match callable.get(i) {
@@ -103,7 +105,7 @@ pub fn area(room: &Json, theme: u32, callable: &[Json]) -> Work<raid::Room> {
         });
     }
     let hazard = matches!(room.get("environmentalDotPercent"), Some(Json::Number(n)) if *n > 0.0);
-    Ok(raid::Room { theme, hazard, calls: calls.try_into().map_err(|_| Fault::BadRow)? })
+    Ok(raid::Room { theme, hazard, calls: calls.try_into().map_err(|_| Fault::BadRow)?, glancing: MaybeNan::new(glancing) })
 }
 
 pub fn update_room(room: &mut Json, theme: u32, foes: &[Foe], callable: &[Json]) -> Work<Vec<String>> {
@@ -138,22 +140,23 @@ pub fn update_room(room: &mut Json, theme: u32, foes: &[Foe], callable: &[Json])
     Ok(killed)
 }
 
+fn pool(stored: i32) -> MaybeNan<f64> { MaybeNan::new(f64::from(stored.clamp(0, 100_000))) }
+
 pub struct Load {
     pub names: Vec<(String, String)>,
     pub fighters: Vec<raid::Member>,
     pub bags: Vec<Vec<onlinefoes::Bottle>>,
 }
 
-pub fn load(tx: &mut Tx<'_>, e: &Run, party: &[Member], foes: &[Foe], first: bool) -> Work<Load> {
+pub fn load(tx: &mut Tx<'_>, e: &Run, party: &[Member], foes: &[Foe], first: bool, numbers: &Numbers) -> Work<Load> {
     let room = e.current_room as u32;
     let mut names = Vec::new();
     let mut fighters = Vec::new();
     let mut bags = Vec::new();
     let mut players = crate::usernames(tx, party.iter().map(|m| m.player_id.clone()).collect())?;
-    let numbers = onlinenumbers::read(tx)?;
     for m in party {
         names.push((m.player_id.clone(), players.remove(&m.player_id).ok_or(Fault::BadRow)?));
-        let (fighter, template, potions) = crate::raid_stats::fighter(tx, &m.player_id, e, first, &numbers)?;
+        let (fighter, template, potions) = crate::raid_stats::fighter(tx, &m.player_id, e, first, numbers)?;
         let hp = (m.current_hp.max(0) as u32).min(fighter.stats.cap);
         let target = foes.iter().find(|f| m.target_mob_id.as_ref() == Some(&raid_log::mob_id(room, f.id)))
             .map(|f| f.id).unwrap_or(raid::NOBODY);
@@ -165,7 +168,7 @@ pub fn load(tx: &mut Tx<'_>, e: &Run, party: &[Member], foes: &[Foe], first: boo
         bags.push(bag);
         fighters.push(raid::Member {
             fighter, slots: combat::slots(&template), stock, target, ally, hp,
-            stamina: MaybeNan::new(f64::from(m.current_stamina.clamp(0, 1000))), mana: MaybeNan::new(f64::from(m.current_mana.clamp(0, 1000))),
+            stamina: pool(m.current_stamina), mana: pool(m.current_mana),
             threat: if first { 0 } else { ((m.threat_value * 2.0) as i64).clamp(-4_294_967_296, 4_294_967_296) }, taunt: 0, turn: m.template_round.max(1) as u32,
             active: active(json::read(m.active_effects.as_bytes()).as_ref())?, dealt: 0, healed: 0,
         });

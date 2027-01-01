@@ -31,11 +31,12 @@ fn the_sums_of_every_piece_fight_like_its_number() {
             outfit::awarded(0, &worn).ok()
         }).unwrap();
         let weapon = match piece.skill { "melee" => 0, "ranged" => 1, "magic" => 2, _ => 3 };
+        let s = attributes::starter();
         let (mask, sums) = packed(weapon, [g.attack, g.ranged_power, g.magic_power, g.accuracy, g.armour, g.magic_defence,
-            g.health, g.dodge], [g.crit_chance, g.crit_damage]);
+            100 + 5 * s.vitality + g.health, g.dodge], [g.crit_chance, g.crit_damage]);
         for room in [false, true] {
             let [rule, ours] = [(0, &worn), (mask, &sums)].map(|(mask, worn)| {
-                let p = rewarded(&attributes::starter(), 50, 100, mask, worn, form, room).unwrap();
+                let p = rewarded(&s, 50, 100, mask, worn, form, room).unwrap();
                 ([p.skill, p.hp, p.cap, p.attack, p.accuracy, p.defence, p.magic_defence, p.dodge, p.evasion, p.low, p.high,
                     p.speed, p.magical], [p.crit_chance, p.crit_damage].map(|n| n.to_bits()))
             });
@@ -50,7 +51,7 @@ fn sums_above_every_piece_of_the_catalogue_fight_with_the_real_skill() {
     let form = Form { ranged: 40, magic: 50, broken: 0 };
     for (weapon, style) in [(0, 0), (1, 1), (2, 2)] {
         let (mask, worn) = packed(weapon, SUMS, [0.3, 0.2].map(MaybeNan::new));
-        let cap = 100 + 5 * s.vitality + 138;
+        let cap = 138;
         assert_eq!(rewarded_maximum(&s, mask, &worn), cap);
         for room in [false, true] {
             assert_eq!(chosen(10, form, mask, &worn, room), Ok(style));
@@ -84,5 +85,22 @@ fn numbers_of_the_catalogue_and_refusals_stay() {
     for (hp, melee) in [(0, 10), (cap + 1, 10), (50, 0), (50, 101)] {
         assert_eq!(rewarded(&s, hp, melee, mask, &worn, form, false).err(), Some("invalid combat stats"));
     }
-    assert!(awarded(20, &worn).is_err());
+    assert!(awarded(24, &worn).is_err());
+}
+
+/// An earlier version left Vitality to the fight.
+#[test]
+fn a_room_that_an_earlier_version_saved_keeps_its_health() {
+    let s = attributes::starter();
+    let form = Form { ranged: 40, magic: 50, broken: 0 };
+    for weapon in 0..=3 {
+        let (mask, worn) = packed(weapon, SUMS, [0.3, 0.2].map(MaybeNan::new));
+        let older = mask - 4;
+        assert_eq!(older, 16 + weapon);
+        assert_eq!(rewarded_maximum(&s, older, &worn), 100 + 5 * s.vitality + 138);
+        assert_eq!(chosen(10, form, older, &worn, false), chosen(10, form, mask, &worn, false));
+        let [then, now] = [older, mask].map(|mask| rewarded(&s, 130, 10, mask, &worn, form, false).unwrap());
+        assert_eq!((then.cap, now.cap), (263, 138));
+        assert_eq!((then.skill, then.attack, then.defence, then.dodge), (now.skill, now.attack, now.defence, now.dodge));
+    }
 }
