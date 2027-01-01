@@ -167,16 +167,23 @@ export default async function ({ db, users, call, refuse, now }) {
     await rest('b')
     return roadScene && [roadScene.key, roadScene.zone.name]
   }
-  // A scene happens in the wild zone where the journey ends, or else where it began. The player can decide it from anywhere.
-  const end = async (name, zoneId, seed, place) => {
+  // A scene happens in the wild zone where the journey ends, or else where it began.
+  const meets = async (name, zoneId, seed, place) => {
     const met = await travel(name, zoneId, seed)
-    assert.deepEqual(met?.[1], place, name)
-    await choose(name + '-go', met[0], 'go', undefined, 'b')
+    assert.equal(met?.[1], place, name)
+    return met[0]
   }
-  await end('into-the-wild', deep.id, '00005ce7e00c', 'Deep Forest')
+  const waits = async (name, key) => assert.equal((await current(name, 'b')).scene?.key, key, name)
+  await choose('into-the-wild-go', await meets('into-the-wild', deep.id, '00005ce7e00c', 'Deep Forest'), 'go', undefined, 'b')
   assert.equal(await travel('back-for-free', woods, '00005ce7e00d'), undefined)
+  // It waits until the player has left the place where the journey ended. The next journey can bring another one.
   await db.player.update({ where: { id: b.id }, data: { lastTravelledFromZoneId: null } })
-  await end('to-town', b.homeTownId, '00005ce7e00e', 'Forest Edge')
+  await waits('waits-in-town', await meets('to-town', b.homeTownId, '00005ce7e00e', 'Forest Edge'))
   await db.player.update({ where: { id: b.id }, data: { lastTravelledFromZoneId: null } })
-  await end('out-of-town', woods, '00005ce7e00f', 'Forest Edge')
+  await waits('only-the-next', await meets('out-of-town', woods, '00005ce7e00f', 'Forest Edge'))
+  const left = await meets('away-from-it', deep.id, '00005ce7e011', 'Deep Forest')
+  // The way back does not bring it back.
+  assert.equal(await travel('back-again', woods, '00005ce7e012'), undefined)
+  await waits('it-is-over', undefined)
+  await refuse(409, 'SCENE_IS_OVER', 'too-late', 'b', 'POST /road-scenes/choose', { sceneKey: left, option: 'go' })
 }

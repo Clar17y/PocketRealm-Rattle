@@ -10,10 +10,10 @@ So here those later versions are the yardstick. They played three cases, and oth
 | --- | --- | --- |
 | [later-costs](later-costs.mjs) | 42 | Everything that costs turns at other prices, two Arena fights with another K-factor, and four trips with other chances |
 | [later-raid-sets](later-raid-sets.mjs) | 53 | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 single rounds, the others with Auto-Resolve |
-| [later-scenes](later-scenes.mjs) | 67 | Explorations and journeys meet scenes, one option brings every kind of outcome, and two players fight and mine in the same zone, one of them under the effects of a scene |
+| [later-scenes](later-scenes.mjs) | 71 | Explorations and journeys meet scenes, one option brings every kind of outcome, and two players fight and mine in the same zone, one of them under the effects of a scene |
 
 The first two cases are by the commit [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4), the third one is by
-[`eb753a5a`](https://github.com/Clar17y/PocketRealm/commit/eb753a5a4035cdd530bd4f60e632390dacb15ddf).
+[`0266d7ee`](https://github.com/Clar17y/PocketRealm/commit/0266d7eeac597dc4926b7c831b6b3e185e3d66c8).
 [lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and with the tables that each
 version has more: one for the [shared numbers](../../../realm/online/numbers.sql) and three for the [scenes](../../../realm/online/road_scenes.sql).
 So it compares the same things: answers, live messages and all changed rows. Every case begins with these tables empty,
@@ -37,7 +37,7 @@ python -B -m unittest online.reference.later.test_lab
 
 The first command lets the later versions play their own recordings again. The second one compares another program with them.
 The third one records the cases anew. The image of a later version is built from the image of the original, without a network.
-Only if its packages are others, as in `eb753a5a`, it is built like the original, from the package registry.
+Only if its packages are others, as in `0266d7ee`, it is built like the original, from the package registry.
 The [complete check of our server](../../server/REPORT.md) plays these recordings too and accepts no difference.
 
 ## What the other prices and chances show
@@ -81,8 +81,8 @@ Both chances are 0.01 for each turn, so nearly every trip meets a scene.
 - A scene that no server understands never comes, and neither do those for other zones, for journeys only, or after another decision.
   A scene that waits is shown again and not replaced.
 - Nobody meets a scene after a defeat or in the middle of the tutorial.
-- Eight choices are refused and change nothing: another scene, an unknown one, an unknown option, too little skill, gold or turns, a hero who is
-  knocked out, and the same choice a second time.
+- Nine choices are refused and change nothing: another scene, an unknown one, an unknown option, too little skill, gold or turns, a hero who is
+  knocked out, the same choice a second time, and one in a scene that the player has left.
 - Every kind of outcome: gold, turns, damage that never kills, healing up to the full health, a hidden cache, a camp of a family that lives here, and
   one of a family that does not. Eight tosses of the same coin show all four outcomes of one option.
 - A member of a guild pays its tax on top of the price in turns. Loot that finds no room in the bag waits. A cache counts for the day's task.
@@ -90,5 +90,7 @@ Both chances are 0.01 for each turn, so nearly every trip meets a scene.
 - One player's zone has more monsters, stronger vermin and later poorer ore. The same fights, trips and the same work of another player there stay as they were.
   A second effect of the same scene takes the place of the first one.
 - A journey meets its scene in the wild zone where it ends, or else where it began. The way back for free meets none.
+- A scene waits as long as the player stays where the journey ended, also in a town. The next journey takes it away and can bring another
+  one. The way back does not bring it back.
 
 One case with one set of dice cannot show every limit. [scenes.py](../../../realm/online/trial/scenes.py) tries them.
