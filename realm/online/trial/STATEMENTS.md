@@ -10,6 +10,8 @@ one HP in the recorded danger zone. The rounds add seeded bots in ID order.
 The boss survives the first round. Chat measures a send through receipt of the live message.
 The database also has the [shared numbers](../numbers.sql). Two statements read them, for a fight, a room, a trip, gathering, a journey,
 putting gear on, a place at a boss and a round of a raid.
+And it has the tables of the [scenes on the road](../road_scenes.sql), without a scene in them. Because of them one more statement
+reads the player's own effects in the zone, for the start of the website, a fight, a room, a trip, gathering and a journey.
 
 The server connection requests PostgreSQL's statement log with parameter values disabled.
 Count executions, including transaction control, and check against completions. A rejected
@@ -26,25 +28,25 @@ to find the viewer's place and reads the viewer's crown counts separately.
 
 | Request | Statements | After lock | Rows read |
 |---|---:|---:|---:|
-| bootstrap | 32 | 0 | 619 |
-| explore | 90 | 88 | 227 |
-| won fight | 61 | 59 | 91 |
-| lost fight | 64 | 62 | 92 |
-| room | 48 | 46 | 78 |
-| clear site | 64 | 62 | 96 |
-| gather | 60 | 58 | 202 |
+| bootstrap | 33 | 0 | 620 |
+| explore | 91 | 89 | 230 |
+| won fight | 62 | 60 | 94 |
+| lost fight | 65 | 63 | 95 |
+| room | 49 | 47 | 81 |
+| clear site | 65 | 63 | 99 |
+| gather | 61 | 59 | 205 |
 | craft | 60 | 58 | 58 |
 | repair | 12 | 10 | 6 |
-| equip | 17 | 15 | 57 |
+| equip | 17 | 15 | 59 |
 | buy | 11 | 9 | 9 |
 | quest board | 4 | 0 | 5 |
-| travel | 76 | 74 | 189 |
+| travel | 77 | 75 | 192 |
 | guild | 5 | 0 | 3 |
 | contribute | 14 | 12 | 23 |
-| boss signup | 22 | 20 | 38 |
+| boss signup | 22 | 20 | 40 |
 | boss 5 | 52 | 46 | 47 |
 | boss 40 | 262 | 256 | 381 |
-| expedition 5 | 97 | 94 | 154 |
+| expedition 5 | 97 | 94 | 156 |
 | chat | 7 | 4 | 4 |
 | leaderboard | 6 | 0 | 5 |
 | bet | 15 | 13 | 10 |
