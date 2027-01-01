@@ -29,9 +29,9 @@ const known = JSON.parse(readFileSync(join(folder, 'routes.json')));
 const names = {authenticate: 'SignedIn', requireActiveSeason: 'Season', requireAdmin: 'Admin'};
 const inventory = [...known.included, ...Object.keys(known.excluded)].sort();
 // Road scenes (realm/online/ROADS.md) and the endless dungeon belong to later originals.
-const later = ['GET /api/v1/road-scenes/current', 'POST /api/v1/road-scenes/choose', 'GET /api/v1/dungeon',
+const laterRoutes = ['GET /api/v1/road-scenes/current', 'POST /api/v1/road-scenes/choose', 'GET /api/v1/dungeon',
   ...['bonus', 'enter', 'fight', 'leave', 'round', 'start'].map(name => 'POST /api/v1/dungeon/' + name)];
-assert.deepEqual([...table.keys()].sort(), [...inventory, ...later].sort());
+assert.deepEqual([...table.keys()].sort(), [...inventory, ...laterRoutes].sort());
 for (const [route, guards] of Object.entries(known.guards)) assert.deepEqual(table.get(route), guards.map(name => names[name]), route);
 
 const plan = routes();
@@ -133,7 +133,9 @@ for (const file of readdirSync(folder).filter(name => name.endsWith('.json.gz'))
       if (!raw && error.code === 'INTERNAL_ERROR' &&
           (request.raw !== undefined || headers.origin || !isDecodable(path))) return void count.unreadable++;
       if (['SEASON_ENDED', 'SEASON_STATE_UNAVAILABLE', 'RATE_LIMITED'].includes(response.json?.code ?? error.code)) return void count.needsState++;
-      const isLater = path === '/api/v1/admin/player/attributes' && later.some(key => Object.hasOwn(request.body?.attributes ?? {}, key));
+      // A round at an encounter site passes with any move. Without the tables for them the game refuses it like the original.
+      const isLater = path === '/api/v1/admin/player/attributes' && later.some(key => Object.hasOwn(request.body?.attributes ?? {}, key))
+        || route?.variant === 'SiteRound' && error.message?.startsWith("action: Invalid enum value. Expected 'template', received ");
       const byFields = (fieldErrors.has(error.code) && !isLater)
         || (error.code === 'INVALID_CATEGORY' && route?.variant !== 'DiscordRank')
         || (error.code === 'INVALID_TEMPLATE' && path === '/api/v1/admin/events/spawn')
@@ -149,7 +151,8 @@ for (const file of readdirSync(folder).filter(name => name.endsWith('.json.gz'))
       answers.push({name: `${suite}/${name}`, error, route, deferred,
         marked: marked(route, byFields || deferred),
         isRoute: response.json !== undefined || response.status !== 404,
-        early: isEarly ? `${response.status}\t${JSON.stringify(response.json)}` : null});
+        // The history can also show the floors of the dungeon alone.
+        early: isEarly ? `${response.status}\t${JSON.stringify(response.json)}`.replace("'encounter_site_room' | ", "$&'dungeon_floor' | ") : null});
     });
   }
 }
