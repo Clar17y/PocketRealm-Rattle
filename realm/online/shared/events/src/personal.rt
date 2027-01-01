@@ -2,13 +2,13 @@
 
 //! Effects that only one player notices, because of a choice in a road scene. They are rows of `player_zone_effects`, a
 //! shared table that the original of the pinned commit does not have. Without it nobody has such effects.
-use crate::{Event, all_active, named};
+use crate::{Event, active, all_active};
 use onlineworks::{Fault, Tx, Work};
 use rows::Record;
-use rows::world_events::{TABLE, WorldEvent};
+use rows::world_events::WorldEvent;
 
-/// Without the table, or without the right to read it, this is no.
-const HAS: &str = "COALESCE(has_table_privilege(to_regclass('public.player_zone_effects'),'SELECT'),false)";
+/// No row without the table, or without the right to read it.
+const THERE: &str = "SELECT 1 WHERE has_table_privilege(to_regclass('public.player_zone_effects'),'SELECT')";
 
 fn personal(zone: String, zone_name: String, source: &str, row: WorldEvent) -> Event {
     let kind = if row.effect_type.starts_with("yield") { "resource" } else { "mob" };
@@ -16,7 +16,9 @@ fn personal(zone: String, zone_name: String, source: &str, row: WorldEvent) -> E
         zone_id: Some(zone), status: "active".into(), created_by: "player_discovery".into(), ..row } }
 }
 
-fn read(tx: &mut Tx<'_>, player: &str, zone: Option<&str>) -> Work<Vec<Event>> {
+/// The player's own effects, in one zone or in all.
+fn own(tx: &mut Tx<'_>, player: &str, zone: Option<&str>) -> Work<Vec<Event>> {
+    if tx.ask(THERE, &[])?.is_empty() { return Ok(Vec::new()); }
     let now = tx.now;
     let rows = tx.ask("SELECT e.zone_id,z.name,e.source,e.title,e.description,e.effect_type,e.effect_value,e.target_family,
             e.target_resource,(extract(epoch FROM e.started_at)*1000)::bigint,(extract(epoch FROM e.expires_at)*1000)::bigint
@@ -37,24 +39,15 @@ fn read(tx: &mut Tx<'_>, player: &str, zone: Option<&str>) -> Work<Vec<Event>> {
 
 /// worldEventService.ts:106. What this player notices in a zone: its events, then the player's own effects.
 pub fn noticed(tx: &mut Tx<'_>, player: &str, zone: &str) -> Work<Vec<Event>> {
-    // The same statement looks for the other table, so without it there is no second one.
-    let select = format!("SELECT {},has FROM (SELECT {HAS}) AS effects(has)
-        LEFT JOIN public.world_events ON status='active' AND zone_id=$1::text ORDER BY world_events.started_at DESC", TABLE.projection);
-    let rows = tx.ask(&select, &[&zone])?;
-    let has = rows.get(0).map(|row| rowbase::flag(row, TABLE.columns.len())).transpose()?.flatten().unwrap_or(false);
-    let mut found = Vec::new();
-    for row in &rows {
-        if rowbase::text(row, 0)?.is_some() { found.push(WorldEvent::read(row)?); }
-    }
-    let mut events = named(tx, Some(zone), found)?;
-    if has { events.extend(read(tx, player, Some(zone))?); }
+    let mut events = active(tx, Some(zone))?;
+    events.extend(own(tx, player, Some(zone))?);
     Ok(events)
 }
 
 /// worldEventService.ts:291. All active events, then the player's own effects in every zone.
 pub fn all_noticed(tx: &mut Tx<'_>, player: &str) -> Work<Vec<Event>> {
     let mut events = all_active(tx)?;
-    if !tx.ask(&format!("SELECT 1 WHERE {HAS}"), &[])?.is_empty() { events.extend(read(tx, player, None)?); }
+    events.extend(own(tx, player, None)?);
     Ok(events)
 }
 
@@ -83,22 +76,22 @@ mod tests {
     use crate::{effects, to_json};
     use json::Json;
 
-    fn own(effect: &str, family: Option<&str>) -> Event {
-        personal("z".into(), "Woods".into(), "bandit", WorldEvent { title: "T".into(), effect_type: effect.into(), effect_value: 0.5,
+    fn effect(kind: &str, family: Option<&str>) -> Event {
+        personal("z".into(), "Woods".into(), "bandit", WorldEvent { title: "T".into(), effect_type: kind.into(), effect_value: 0.5,
             target_family: family.map(String::from), expires_at: Some(0), ..Default::default() })
     }
 
     #[test]
     fn a_personal_effect_counts_like_an_event_and_says_whose_it_is() {
-        let event = own("damage_up", Some("bandits"));
+        let event = effect("damage_up", Some("bandits"));
         let shown = to_json(&event).unwrap();
         for (key, value) in [("id", "z:bandit"), ("type", "mob"), ("scope", "zone"), ("zoneName", "Woods"), ("status", "active"),
             ("createdBy", "player_discovery")] { assert!(shown.get(key) == Some(&Json::from(value)), "{key}"); }
         assert!(shown.get("personal") == Some(&Json::Flag(true)));
         let common = Event { row: event.row.clone(), zone_name: None, personal: false };
         assert!(to_json(&common).unwrap().get("personal").is_none());
-        assert_eq!(own("yield_up", None).row.kind, "resource");
-        let hit = |family| effects(&[own("damage_up", Some("bandits"))], &[], Some(family), None).unwrap().multipliers.mob_damage;
+        assert_eq!(effect("yield_up", None).row.kind, "resource");
+        let hit = |family| effects(&[effect("damage_up", Some("bandits"))], &[], Some(family), None).unwrap().multipliers.mob_damage;
         assert_eq!([hit("bandits"), hit("wolves")], [1.5, 1.0]);
     }
 }

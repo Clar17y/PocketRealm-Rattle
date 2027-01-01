@@ -18,10 +18,8 @@ struct Fields<'a>(&'a [(String, Json)]);
 
 impl<'a> Fields<'a> {
     fn of(value: &'a Json, known: &[&str]) -> Option<Self> {
-        match value {
-            Json::Object(fields) if fields.iter().all(|(key, _)| known.contains(&key.as_str())) => Some(Self(fields)),
-            _ => None,
-        }
+        let Json::Object(fields) = value else { return None };
+        fields.iter().all(|(key, _)| known.contains(&key.as_str())).then_some(Self(fields))
     }
 
     /// None if the field is wrong. A missing one is `Some(None)`.
@@ -46,6 +44,8 @@ fn within(value: &Json, lowest: f64, highest: f64) -> Option<f64> {
     match value { Json::Number(n) if (lowest..=highest).contains(n) => Some(*n), _ => None }
 }
 
+fn positive(value: &Json, highest: f64) -> Option<f64> { within(value, 0.0, highest).filter(|n| *n > 0.0) }
+
 fn amount(value: &Json) -> Option<u32> { within(value, 1.0, 1e9).filter(|n| n.fract() == 0.0).map(|n| n as u32) }
 
 fn yes(value: &Json) -> Option<()> { (*value == Json::Flag(true)).then_some(()) }
@@ -62,8 +62,8 @@ impl Effect {
         let it = Fields::of(value, &["title", "type", "value", "family", "resource", "hours"])?;
         Some(Self {
             title: it.must("title", |v| short(v, 128))?, kind: it.must("type", word).filter(|kind| EFFECTS.contains(&kind.as_str()))?,
-            value: it.must("value", |v| within(v, f64::MIN_POSITIVE, 1.0))?, family: it.may("family", word)?,
-            resource: it.may("resource", word)?, hours: it.must("hours", |v| within(v, f64::MIN_POSITIVE, 1e6))?,
+            value: it.must("value", |v| positive(v, 1.0))?, family: it.may("family", word)?,
+            resource: it.may("resource", word)?, hours: it.must("hours", |v| positive(v, 1e6))?,
         })
     }
 }
@@ -143,19 +143,17 @@ struct Scene {
 
 const COLUMNS: &str = "s.key,s.title,s.text,s.place,s.zones::text,s.after_scene,s.after_option,s.options::text";
 
-/// The options without how their outcomes are told. That comes only after the choice.
-fn untold(options: &Json) -> Option<Json> {
-    let options = list(options, |option| match option {
-        Json::Object(fields) => Some(Json::Object(fields.iter().map(|(key, value)| {
-            let outcomes = if key == "outcomes" { list(value, |outcome| match outcome {
-                Json::Object(fields) => Some(Json::Object(fields.iter().filter(|(key, _)| key != "text").cloned().collect())),
-                _ => None,
-            }) } else { None };
-            (key.clone(), outcomes.map_or_else(|| value.clone(), Json::List))
-        }).collect())),
-        _ => None,
-    })?;
-    Some(Json::List(options))
+fn without(value: &Json, field: &str) -> Option<Json> {
+    let Json::Object(fields) = value else { return None };
+    Some(Json::Object(fields.iter().filter(|(key, _)| key != field).cloned().collect()))
+}
+
+/// An option without how its outcomes are told. That comes only after the choice.
+fn untold(option: &Json) -> Option<Json> {
+    let outcomes = list(option.get("outcomes")?, |outcome| without(outcome, "text"))?;
+    let mut shown = without(option, "outcomes")?;
+    put(&mut shown, "outcomes", Json::List(outcomes));
+    Some(shown)
 }
 
 impl Scene {
@@ -166,7 +164,7 @@ impl Scene {
         let choices = list(options, Choice::read)?;
         // It waits for a choice, so one option has to be open to everybody.
         if choices.len() < 2 || !choices.iter().any(Choice::is_free) { return None; }
-        Some(Self { key, title, text, place, zones: list(zones, word)?, after, choices, shown: untold(options)? })
+        Some(Self { key, title, text, place, zones: list(zones, word)?, after, choices, shown: Json::List(list(options, untold)?) })
     }
 
     /// None for a scene with something in it that this server doesn't know, because another server can be newer.

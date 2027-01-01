@@ -360,7 +360,7 @@ impl World {
         let shown = before.saturating_add(add);
         let progress = object! { "turnsExplored": f64::from(shown), "percent": onlineground::percent(shown, goal),
             "turnsToExplore": goal.map(f64::from) };
-        let mut body = object! { "logId": log.id, "zone": object! { "id": req.zone.as_str(), "name": area.zone.name,
+        let mut body = object! { "logId": log.id, "zone": object! { "id": req.zone.as_str(), "name": area.zone.name.as_str(),
                 "difficulty": f64::from(area.zone.difficulty) },
             "turns": balance, "aborted": aborted, "refundedTurns": refund, "events": found.events,
             "encounterSites": sites, "resourceDiscoveries": nodes, "hiddenCaches": caches, "zoneExitDiscovered": found.found_exit };

@@ -43,19 +43,15 @@ use rows::{Record, world_events::WorldEvent};
 pub fn active(tx: &mut Tx<'_>, zone: Option<&str>) -> Work<Vec<Event>> {
     let select = rows::world_events::TABLE.select()
         + " WHERE status='active' AND zone_id IS NOT DISTINCT FROM $1::text ORDER BY world_events.started_at DESC";
-    let events = tx.ask(&select, &[&zone])?.iter().map(WorldEvent::read).collect::<Work<Vec<_>>>()?;
-    named(tx, zone, events)
-}
-
-fn named(tx: &mut Tx<'_>, zone: Option<&str>, events: Vec<WorldEvent>) -> Work<Vec<Event>> {
+    let events = tx.ask(&select, &[&zone])?;
     let zone_name = match zone {
-        Some(id) if !events.is_empty() => {
+        Some(id) if events.len() > 0 => {
             let zones = tx.ask("SELECT name FROM zones WHERE id=$1::text", &[&id])?;
             zones.get(0).map(|row| rowbase::text(row, 0)).transpose()?.flatten()
         }
         _ => None,
     };
-    Ok(events.into_iter().map(|row| Event { row, zone_name: zone_name.clone(), personal: false }).collect())
+    events.iter().map(|row| Ok(Event { row: WorldEvent::read(row)?, zone_name: zone_name.clone(), personal: false })).collect()
 }
 
 fn applies(row: &WorldEvent, family: Option<&str>, resource: Option<&str>) -> bool {
