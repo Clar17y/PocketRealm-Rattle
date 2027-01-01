@@ -228,7 +228,7 @@ def render(base, records):
               "COST_FAULTS": len(plan["shared_costs.py"]), "SCENE_FAULTS": len(plan["scenes.py"]),
               "ATTRIBUTE_FAULTS": len(plan["attributes.py"]), "STAT_PROOFS": sum(name.startswith("shared/stats") for name in plan["proof"]),
               "COMPANION_FAULTS": len(plan["companions.py"]), "TRIP_FAULTS": len(plan["trips.py"]),
-              "ANNOUNCED_FAULTS": len(plan["announced.py"]), "DUNGEON_FAULTS": len(plan["dungeon.py"]),
+              "ANNOUNCED_FAULTS": len(plan["announced.py"]), "HAND_FAULTS": len(plan["by_hand.py"]), "DUNGEON_FAULTS": len(plan["dungeon.py"]),
               "PACKET_FAULTS": sum(case in ("packets", "packed", "view") for case in plan["check.py"].values()),
               "TRIP_STATEMENTS": trip[0], "TRIP_WAITS": trip[1],
               "SET_FAULTS": len(plan["raid_sets.py"]), "SET_PROOFS": sum(name.startswith("shared/sets") for name in plan["proof"]),

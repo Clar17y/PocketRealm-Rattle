@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { itemFixtures, stateFixtures } from '../fixtures.mjs'
+import { COMPANIONS, weaken } from './later-companions.mjs'
 
 const when = (type, threshold, actionId, aim, more) => ({ actionId, condition: { type, threshold, ...more }, aim })
 // Nobody has less than nothing, so the condition never chooses the second move. Only a refused potion lets it step in.
@@ -32,7 +33,7 @@ const HEROES = {
 export default async function ({ db, users, call, refuse, now }) {
   const { a, b, c, d } = users
   const { findTemplate, giveItem } = itemFixtures(db)
-  const { setTurns } = stateFixtures(db)
+  const { setGold, setTurns } = stateFixtures(db)
   const ok = (name, who, route, body, more) => call(name, who, route, body, { expected: '200', ...more })
   const rest = (who, more) => db.player.update({ where: { id: users[who].id }, data: { currentHp: 400, lastHpRegenAt: now, ...more } })
 
@@ -196,18 +197,49 @@ export default async function ({ db, users, call, refuse, now }) {
     return id
   }
   // Only the elites and the last monsters announce anything. So after the first room the fixture leads the party to them.
-  for (const [name, tag, currentRoom, members] of [['Lone Star', 'LONE', 2, ['a']], ['Hill Watch', 'HILL', 4, ['d', 'b', 'c']]]) {
+  // In the third room only the first member of the larger party has more than one health point, and is soon alone.
+  for (const [name, tag, members] of [['Lone Star', 'LONE', ['a']], ['Hill Watch', 'HILL', ['d', 'b', 'c']]]) {
     const id = await raid(name, tag, members)
     const path = 'POST /expedition/' + id
     for (let round = 1, cleared = 0; !cleared; round++)
       ({ currentRoom: cleared } = await ok(`${tag}-round-${round}`, members[0], path + '/force-round'))
-    const { roomDefinitions, roomStartSnapshot } = await db.guildExpedition.findUniqueOrThrow({ where: { id } })
-    await db.guildExpedition.update({ where: { id },
-      data: { currentRoom, roomStartSnapshot: { ...roomStartSnapshot, mobs: roomDefinitions[currentRoom].mobs } } })
-    await ok(tag + '-at-once', members[0], path + '/auto-resolve')
+    for (const [currentRoom, currentHp] of members.length > 1 ? [[2, 1], [4, 400]] : [[2, 400]]) {
+      const { roomDefinitions, roomStartSnapshot } = await db.guildExpedition.findUniqueOrThrow({ where: { id } })
+      await db.guildExpedition.update({ where: { id },
+        data: { currentRoom, roomStartSnapshot: { ...roomStartSnapshot, mobs: roomDefinitions[currentRoom].mobs } } })
+      await db.guildExpeditionMember.updateMany({ where: { expeditionId: id, playerId: { not: users[members[0]].id } },
+        data: { currentHp, isKnockedOut: false } })
+      await ok(`${tag}-room-${currentRoom + 1}`, members[0], path + '/auto-resolve')
+    }
     await ok(tag + '-raid', members[0], 'GET /expedition/' + id)
     await db.guildExpedition.updateMany({ where: { status: 'in_progress' }, data: { status: 'abandoned' } })
   }
+
+  // A raid with hired companions. Only the player's template reacts and aims, and an enemy chosen by hand goes before it.
+  // The same room once more, in which the companions soon fall.
+  await db.companion.createMany({ data: COMPANIONS })
+  await setGold(a, 60000)
+  await setTurns(a, 5000)
+  await rest('a')
+  const { themes } = await ok('raids', 'a', 'GET /raids')
+  let { raid: trip } = await call('hires', 'a', 'POST /raids', { themeId: themes[1].id, companionIds: ['torvin', 'ysolde', 'ragna'] }, { expected: '201' })
+  const lead = async (name, change) => {
+    const { rooms, party } = await db.companionRaid.findUniqueOrThrow({ where: { id: trip.id } })
+    await db.companionRaid.update({ where: { id: trip.id }, data: { currentRoom: 2, mobs: rooms[2].mobs,
+      party: party.map(member => member.playerId === a.id ? member : { ...member, ...change }) } })
+    trip = (await ok(name, 'a', 'GET /raids')).raid
+  }
+  const fight = async (name, mode, more) => {
+    const { id, attempt, currentRoom, roundNumber } = trip
+    trip = (await ok(name, 'a', 'POST /raids/fight', { mode, id, attempt, currentRoom, roundNumber, ...more })).raid
+  }
+  await lead('hired-elites')
+  for (const round of [1, 2, 3]) await fight('hired-round-' + round, 'round', round === 2 ? { targetMobId: trip.mobs.at(-1).id } : {})
+  await fight('hired-rest', 'room')
+  await weaken(db, trip.id, 2, 3)
+  await lead('hired-elites-again', { currentHp: 1 })
+  await fight('hired-alone', 'room')
+  await ok('hired-give-up', 'a', 'POST /raids/abandon', { id: trip.id })
 
   // A world boss says with each round what comes next.
   const boss = await db.mobTemplate.findFirstOrThrow({ where: { bossBaseHp: { not: null } }, orderBy: { level: 'asc' } })

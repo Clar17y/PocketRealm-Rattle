@@ -253,13 +253,18 @@ template can react to that, and each of its steps can choose whom to hit. This s
 [the same rules](../../realm/online/ANNOUNCED.md) as soon as it finds the two tables in which that version keeps these parts of a
 template. The replay runs without them, so there it fights as the original does.
 
+With the same tables a player can pick moves and targets round by round in a camp. One pick of their own costs the bonus that the
+chest pays for a room won by the template alone. Automatic play then goes on with an open fight, where the original begins it anew.
+
 In [the case](../reference/later/README.md#what-the-announced-attacks-show) that the later version recorded, four heroes fight in
-camps, on trips, in practice, in duels, in two raids and against a world boss. This server repeats every roll of them.
+camps, on trips, in practice, in duels, in three raids and against a world boss. This server repeats every roll of them.
 
 [Six trials](../../realm/online/trial/announced.py) let the tables come under a running server and take one right to them away after
 another. They save, change and refuse templates, and try a reaction at its threshold and one below. A counter has to cost a monster its
 next move, and the target that somebody chose by hand goes before the one of the template.
-8 of the runtime faults below belong to these trials. None of the new rules has a proof.
+[Seven more](../../realm/online/trial/by_hand.py) try what makes a fight one by hand and what its chest pays, the next move that the answer
+names, potions without a step for them, the rest that automatic play does, and moves that are refused. 8 of the runtime
+faults below belong to the first six trials and 14 to the others. None of the new rules has a proof.
 
 ### Attributes and the bonuses of gear
 
@@ -297,7 +302,7 @@ Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/tr
 ### Explorations in one go
 
 An exploration asks for nearly everything that it needs with its first two packets, is worked out in memory and saves each
-changed row once. [The one that we count](../../realm/online/trial/STATEMENTS.md) sends 72 statements in 4 packets.
+changed row once. [The one that we count](../../realm/online/trial/STATEMENTS.md) sends 70 statements in 4 packets.
 Before, it sent 90 and waited after almost every one. [These rules](../../realm/online/works/CONTRACT.md#packets-of-an-action)
 say which statements may travel together and how long an answer may be remembered. Other actions wait less often than before,
 but still for most of their statements.
@@ -336,7 +341,7 @@ guilds get their points in the same way.
 
 ### Trials and faults
 
-51 [trial scripts](steps.py) run in 80 fresh databases.
+52 [trial scripts](steps.py) run in 81 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
@@ -385,7 +390,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 143 edits to fail at the intended proof clause,
-97 harmless edits to build and 293 runtime faults to be seen (8 by `announced.py`, 22 by `attributes.py`, 23 by `beside.py`, 25 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 24 by `dungeon.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 15 by `repairs.py`, 9 by `rounds.py`, 15 by `scenes.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
+97 harmless edits to build and 307 runtime faults to be seen (8 by `announced.py`, 22 by `attributes.py`, 23 by `beside.py`, 14 by `by_hand.py`, 25 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 24 by `dungeon.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 15 by `repairs.py`, 9 by `rounds.py`, 15 by `scenes.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,

@@ -111,6 +111,27 @@ The original gives up with 409 `TURN_STATE_CHANGED` when somebody else changes t
 attempts to settle the last round. Here the bank is held, so the other one waits and the room is settled
 (recording `rooms`, `concurrent-round-3` and `concurrent-check`).
 
+## Moves by hand
+
+With both tables of the [announced attacks](../../ANNOUNCED.md#the-two-tables-are-the-switch) a room follows a later version of the
+original. In each round the player can pick a move or a target, or leave it to the template. Its page [Rounds by Hand][rounds] is the contract
+for every server: what makes a fight one by hand, what that costs, requests, answers and refusals. What it changes here:
+
+- A new room stores a `course`: whether the player has decided anything, the steps and reactions of the template in the last round, and
+  what was announced for the first one. Its stored rounds are those of automatic play. It goes by the rules of automatic play too,
+  so fallen enemies stay down after a defeat and the enemies win after 100 rounds.
+- A room without a `course` goes on as above to its end, whatever tables come. Nobody can pick a move there.
+- Automatic play takes our open fight out of the table and plays the rest. It answers with all rounds. The same statement looks, like
+  `start-room`, whether the player has left the site or cleared this room elsewhere. Then that fight is dropped and the next room begins.
+- A manual start stores all potions of the bag, and not only those that the plan drinks.
+- The reply names the next move of the template by the same code that then plays it. An action of the player becomes a plan of one step for
+  that round.
+
+`trial/by_hand.py` tries each of these, and the later original has recorded
+[three camps](../../../../online/reference/later/README.md#what-the-announced-attacks-show) with moves by hand.
+
+[rounds]: https://github.com/Clar17y/PocketRealm/blob/16803c940ce66e98469706b6fc670f4d9bcc2714/docs/reference/rounds-by-hand.md
+
 ## The endless dungeon
 
 `/api/v1/dungeon` follows the [rules of a later original](https://github.com/Clar17y/PocketRealm/blob/main/docs/reference/endless-dungeon.md).
@@ -118,8 +139,8 @@ attempts to settle the last round. Here the bank is held, so the other one waits
 All servers share the tables `dungeon_floors`, `dungeon_runs` and `dungeon_records`. The original makes them. Without that original
 run [dungeon.sql](../../trial/dungeon.sql) once. Nothing checks them at the start, so only the dungeon fails without them.
 
-A floor is a room in which the player can pick moves, with the same code as in a camp. So it always plays like one of a plan: a double
-knockout clears the floor, and after 100 rounds the monsters have won. The bonuses of the run change the hero before the fight, after the
+A floor is a room with a `course`, which runs through the same code as [moves by hand](#moves-by-hand) in a camp. So a double knockout
+clears the floor, and after 100 rounds the monsters have won. The bonuses of the run change the hero before the fight, after the
 bonuses of the guild, and the rounds know nothing about them. HP, stamina and mana of the run stay in the dungeon. Potions come
 from the backpack, which is read again at every request. As in a world raid, one with an amount that the rules don't know stays
 there. `nextAction` names what the round will play, also if a potion is no use or the plan reacts.

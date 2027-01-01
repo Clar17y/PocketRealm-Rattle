@@ -173,7 +173,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/mail/pure` | 2 | 1 | 178 | 7 | 1 | 17 |
 | `realm/online/mail` | 0 | 0 | 99 | 0 | 1 | 13 |
 | `realm/online/parts/awards` | 4 | 2 | 2,436 | 7 | 1 | 289 |
-| `realm/online/parts/battle` | 1 | 1 | 3,245 | 4 | 1 | 764 |
+| `realm/online/parts/battle` | 1 | 1 | 3,265 | 4 | 1 | 764 |
 | `realm/online/parts/discord/desk` | 3 | 1 | 57 | 0 | 1 | 24 |
 | `realm/online/parts/discord/member/pure` | 7 | 3 | 210 | 0 | 1 | 61 |
 | `realm/online/parts/discord/member` | 0 | 0 | 573 | 0 | 0 | 8 |
