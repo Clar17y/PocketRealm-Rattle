@@ -29,8 +29,8 @@ const known = JSON.parse(readFileSync(join(folder, 'routes.json')));
 const names = {authenticate: 'SignedIn', requireActiveSeason: 'Season', requireAdmin: 'Admin'};
 const inventory = [...known.included, ...Object.keys(known.excluded)].sort();
 // Road scenes belong to a later original (realm/online/ROADS.md).
-const later = ['GET /api/v1/road-scenes/current', 'POST /api/v1/road-scenes/choose'];
-assert.deepEqual([...table.keys()].sort(), [...inventory, ...later].sort());
+const laterRoutes = ['GET /api/v1/road-scenes/current', 'POST /api/v1/road-scenes/choose'];
+assert.deepEqual([...table.keys()].sort(), [...inventory, ...laterRoutes].sort());
 for (const [route, guards] of Object.entries(known.guards)) assert.deepEqual(table.get(route), guards.map(name => names[name]), route);
 
 const plan = routes();
@@ -132,7 +132,9 @@ for (const file of readdirSync(folder).filter(name => name.endsWith('.json.gz'))
       if (!raw && error.code === 'INTERNAL_ERROR' &&
           (request.raw !== undefined || headers.origin || !isDecodable(path))) return void count.unreadable++;
       if (['SEASON_ENDED', 'SEASON_STATE_UNAVAILABLE', 'RATE_LIMITED'].includes(response.json?.code ?? error.code)) return void count.needsState++;
-      const isLater = path === '/api/v1/admin/player/attributes' && later.some(key => Object.hasOwn(request.body?.attributes ?? {}, key));
+      // A round at an encounter site passes with any move. Without the tables for them the game refuses it like the original.
+      const isLater = path === '/api/v1/admin/player/attributes' && later.some(key => Object.hasOwn(request.body?.attributes ?? {}, key))
+        || route?.variant === 'SiteRound' && error.message?.startsWith("action: Invalid enum value. Expected 'template', received ");
       const byFields = (fieldErrors.has(error.code) && !isLater)
         || (error.code === 'INVALID_CATEGORY' && route?.variant !== 'DiscordRank')
         || (error.code === 'INVALID_TEMPLATE' && path === '/api/v1/admin/events/spawn')
