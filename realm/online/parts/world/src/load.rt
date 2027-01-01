@@ -37,7 +37,7 @@ pub(super) fn play(tx: &mut Tx<'_>, username: &str, hp: u32, prep: &fighters::Pr
     let levels = prep.scaling.levels;
     let form = styles::Form { ranged: levels.ranged as u32, magic: levels.magic as u32, broken: 0 };
     let (mask, worn) = fighters::gear(prep);
-    let plan = prep.template.iter().map(fighters::slot).collect::<Work<Vec<_>>>()?;
+    let plan = prep.template.plan()?;
     let book = fighters::book(&prep.unlocked_actions)?;
     let (quantities, bottles) = foes::stock(&prep.potions)?;
     let (battle, stamina, mana) = tactics::ambush_detail(&prep.progression.attributes, hp, stamina, mana,

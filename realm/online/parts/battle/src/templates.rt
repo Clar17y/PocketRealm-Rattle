@@ -4,10 +4,13 @@ use super::*;
 use fighters::Slot;
 use rows::combat_templates::{self, CombatTemplate};
 
+/// A slot and its aim.
+pub(super) type Step = (Slot, Option<String>);
+
 pub(super) enum Command {
     List,
     Active,
-    Save { id: Option<String>, name: Option<String>, slots: Option<Vec<Slot>> },
+    Save { id: Option<String>, name: Option<String>, slots: Option<Vec<Step>>, reactions: Option<Vec<api::input::Reaction>> },
     Activate(String),
     Delete(String),
 }
@@ -17,7 +20,7 @@ const UNFIT: i32 = -1;
 
 fn invalid() -> Refusal { api::refusal(400, "INVALID_INPUT", "Invalid template slot") }
 
-pub(super) fn convert(input: &[api::input::Slot]) -> Result<Vec<Slot>, Refusal> {
+pub(super) fn convert(input: &[api::input::Slot]) -> Result<Vec<Step>, Refusal> {
     let mut slots = Vec::new();
     for source in input {
         let order = source.sort_order as i32;
@@ -29,13 +32,12 @@ pub(super) fn convert(input: &[api::input::Slot]) -> Result<Vec<Slot>, Refusal> 
             slot.threshold = c.threshold.map(|v| v as i32);
             slot.effect_name = c.effect_name.clone();
         }
-        slots.push(slot);
+        slots.push((slot, source.aim.clone()));
     }
     Ok(slots)
 }
 
 fn check(slots: &[Slot], unlocked: &[String]) -> Option<Refusal> {
-    if slots.is_empty() { return Some(api::refusal(400, "EMPTY_TEMPLATE", "Template must have at least one action")); }
     for slot in slots {
         for id in std::iter::once(&slot.action_id).chain(&slot.then_action_id) {
             if rotations::lookup(id) >= rotations::COUNT {
@@ -49,13 +51,6 @@ fn check(slots: &[Slot], unlocked: &[String]) -> Option<Refusal> {
     slots.iter().any(|s| s.sort_order == UNFIT).then(invalid)
 }
 
-fn show(tx: &mut Tx<'_>, row: CombatTemplate) -> Work<Json> {
-    let slots = fighters::slots(tx, &row.id)?;
-    Ok(object! { "id": row.id, "playerId": row.player_id, "name": row.name, "isActive": row.is_active,
-        "slots": slots.iter().map(fighters::slot_json).collect::<Vec<_>>(),
-        "createdAt": onlineturns::iso(row.created_at.max(0) as u64), "updatedAt": onlineturns::iso(row.updated_at.max(0) as u64) })
-}
-
 fn find(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<Option<CombatTemplate>> {
     let sql = format!("{} WHERE player_id=$1::text AND id=$2::text", combat_templates::TABLE.select());
     let rows = tx.ask(&sql, &[&player, &id])?;
@@ -67,16 +62,13 @@ impl Battle {
         let player = self.player.as_str();
         match command {
             Command::Active => {
-                let slots = fighters::active_template(tx, player)?;
-                Ok(json(200, &object! { "slots": slots.iter().map(fighters::slot_json).collect::<Vec<_>>() }))
+                let mut answer = Json::Object(Vec::new());
+                fighters::active_template(tx, player)?.show(&mut answer);
+                Ok(json(200, &answer))
             }
-            Command::List => {
-                let sql = format!("{} WHERE player_id=$1::text ORDER BY combat_templates.created_at", combat_templates::TABLE.select());
-                let mut templates = Vec::new();
-                for row in &tx.ask(&sql, &[&player])? { templates.push(show(tx, CombatTemplate::read(row)?)?); }
-                Ok(json(200, &object! { "templates": templates }))
-            }
-            Command::Save { id, name, slots } => self.save_template(tx, id.as_deref(), name.as_deref(), slots.as_deref()),
+            Command::List => Ok(json(200, &object! { "templates": fighters::templates(tx, player, None)? })),
+            Command::Save { id, name, slots, reactions } =>
+                self.save_template(tx, id.as_deref(), name.as_deref(), slots.as_deref(), reactions.as_deref()),
             Command::Activate(id) | Command::Delete(id) => {
                 let Some(template) = find(tx, player, id)? else { return Ok(self.error(404, "NOT_FOUND", "Template not found")); };
                 if matches!(command, Command::Delete(_)) {
@@ -93,7 +85,9 @@ impl Battle {
         }
     }
 
-    fn save_template(&self, tx: &mut Tx<'_>, id: Option<&str>, name: Option<&str>, slots: Option<&[Slot]>) -> Work<Done> {
+    fn save_template(&self, tx: &mut Tx<'_>, id: Option<&str>, name: Option<&str>, slots: Option<&[Step]>,
+        reactions: Option<&[api::input::Reaction]>) -> Work<Done>
+    {
         let player = self.player.as_str();
         let points = onlinegrowth::skill_points(tx, player)?;
         let mut first = false;
@@ -107,9 +101,12 @@ impl Battle {
             }
             first = rows.is_empty();
         }
-        if let Some(error) = slots.and_then(|s| check(s, &points.unlocked_actions)) {
-            return Ok(saved(refused(&error, &self.request)));
+        let mut named = Vec::new();
+        for (slot, _) in slots.unwrap_or_default() { named.push(slot.clone()); }
+        for reaction in reactions.unwrap_or_default() {
+            named.push(Slot { action_id: reaction.action_id.clone(), ..Default::default() });
         }
+        if let Some(error) = check(&named, &points.unlocked_actions) { return Ok(saved(refused(&error, &self.request))); }
         let row = if let Some(key) = id {
             if let Some(name) = name {
                 let now = tx.now;
@@ -122,12 +119,27 @@ impl Battle {
             CombatTemplate { player_id: player.to_string(), name: name.ok_or(Fault::BadRow)?.to_string(),
                 is_active: first, ..Default::default() }.create(tx, &[combat_templates::IS_ACTIVE])?
         };
-        for slot in slots.unwrap_or_default() {
+        for (slot, aim) in slots.unwrap_or_default() {
             let mut copy = slot.clone();
             copy.template_id = row.id.clone();
-            copy.create(tx, &[])?;
+            let step = copy.create(tx, &[])?.id;
+            if aim.is_some() {
+                tx.ask("INSERT INTO combat_template_slot_aims(slot_id,aim) VALUES($1::text,$2::text::\"Aim\")", &[&step, aim])?;
+            }
         }
-        Ok(json(if id.is_none() { 201 } else { 200 }, &show(tx, row)?))
+        // Without their tables only an empty list can be saved.
+        if reactions.is_some() && fighters::has_parts(tx)? {
+            tx.ask("DELETE FROM combat_template_reactions WHERE template_id=$1::text", &[&row.id])?;
+        }
+        for (order, r) in (0i32..).zip(reactions.unwrap_or_default()) {
+            let (condition, threshold) = (&r.condition, r.condition.threshold.map(|v| v as i32));
+            tx.ask("INSERT INTO combat_template_reactions(id,template_id,sort_order,action_id,condition_type,resource,threshold,effect_name,aim)
+                VALUES(gen_random_uuid()::text,$1::text,$2::integer,$3::text,$4::text::\"ReactionConditionType\",$5::text::\"ResourceType\",
+                    $6::integer,$7::text,$8::text::\"Aim\")",
+                &[&row.id, &order, &r.action_id, &condition.kind, &condition.resource, &threshold, &condition.effect_name, &r.aim])?;
+        }
+        let shown = fighters::templates(tx, player, Some(&row.id))?;
+        Ok(json(if id.is_none() { 201 } else { 200 }, shown.first().ok_or(Fault::BadRow)?))
     }
 }
 

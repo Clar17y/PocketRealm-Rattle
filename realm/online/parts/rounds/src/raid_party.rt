@@ -164,7 +164,7 @@ pub fn load(tx: &mut Tx<'_>, e: &Run, party: &[Member], foes: &[Foe], first: boo
         let (stock, bag) = onlinefoes::stock(&known)?;
         bags.push(bag);
         fighters.push(raid::Member {
-            fighter, slots: combat::slots(&template), stock, target, ally, hp,
+            fighter, slots: combat::slots(&template.slots), stock, target, ally, hp,
             stamina: MaybeNan::new(f64::from(m.current_stamina.clamp(0, 1000))), mana: MaybeNan::new(f64::from(m.current_mana.clamp(0, 1000))),
             threat: if first { 0 } else { ((m.threat_value * 2.0) as i64).clamp(-4_294_967_296, 4_294_967_296) }, taunt: 0, turn: m.template_round.max(1) as u32,
             active: active(json::read(m.active_effects.as_bytes()).as_ref())?, dealt: 0, healed: 0,

@@ -360,7 +360,7 @@ fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant, profile: &combat::Profile)
     let pools = onlinegrowth::Stats {
         vitality: 0, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: a.evasion.min(160),
     };
-    let plan = combat::slots(&onlinefighters::active_template(tx, id)?);
+    let plan = combat::slots(&onlinefighters::active_template(tx, id)?.slots);
     let form = styles::Form { ranged, magic, broken: 0 };
     let mut fighter = bossfight::fighter(&pools, melee, 0, &[0; 12], form, plan).map_err(|_| Fault::BadRow)?;
     fighter.stats = combat::stats(hp.max, &skill, level, a, &hp.gear);

@@ -53,7 +53,7 @@ fn restore(v: &Json) -> Work<Vec<Active>> {
         let (name, stat) = (0..rotations::COUNT).filter_map(tactics::effect).map(|e| (e.name, e.stat))
             .chain((1..=7).filter_map(|k| siteplay::data::aftermath(k, false)).map(|e| (e.name, e.stat)))
             .chain([("Resist Potion", "defence"), ("Resist Potion (Magic)", "magicDefence"),
-                ("Elixir of Power", "attackPercent"), ("Potion Sickness", "potionSickness")])
+                ("Elixir of Power", "attackPercent"), ("Potion Sickness", "potionSickness"), ("Staggered", "staggered")])
             .find(|pair| *pair == key).ok_or(Fault::BadRow)?;
         result.push(Active { name, stat, gain: uint(a, "gain")?, loss: uint(a, "loss")?, left: uint(a, "left")?,
             damage: uint(a, "damage")?, physical: matches!(a.get("physical"), Some(Json::Flag(true))), skill: uint(a, "skill")? });
@@ -120,6 +120,8 @@ impl Room {
                 foe.hp = foe.cap;
                 foe.xp = uint(member, "xp")?;
             }
+            // An older one keeps its moves and announces nothing but the finishing blow of a mini-boss.
+            if member.get("start").is_some() { foe.start = Some(uint(member, "start")?); }
         }
         Ok(Self { base, fight, logs: Vec::new(), consumed: Vec::new() })
     }

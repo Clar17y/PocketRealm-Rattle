@@ -132,7 +132,7 @@ fn scout(tx: &mut Tx<'_>, actor: &str, name: &str, target: &str, level: u32, req
     let row = gear.get(0).ok_or(Fault::BadRow)?;
     let armor = rowbase::text(row, 0)?;
     let style = rowbase::text(row, 1)?;
-    let template = fighters::active_template(tx, target)?;
+    let template = fighters::active_template(tx, target)?.slots;
     let plan: Vec<_> = template.iter().map(|s| rotations::plain(rotations::lookup(&s.action_id))).collect();
     let [offensive, defensive, supportive] = pvp::breakdown(&plan);
     let resources = onlinepools::resources(tx, target, None)?.ok_or(Fault::BadRow)?;

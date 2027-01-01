@@ -1,0 +1,147 @@
+#![dialect(Rust)]
+
+use super::*;
+use planexamples::{field, items, list, numbers, rows, text, whole};
+
+/// The maximum of the three pools in all examples.
+const HP: u32 = 160;
+const STAMINA: u32 = 130;
+const MANA: u32 = 90;
+
+fn hero() -> Me {
+    Me { hp: HP, hp_cap: HP, stamina: fp(STAMINA), stamina_cap: STAMINA, mana: fp(MANA), mana_cap: MANA, marks: Vec::new(),
+        book: [u32::MAX; 4], potions: 0, bound: false }
+}
+
+/// Three enemies with 40, 12 and 90 health.
+fn sight(warnings: &[Warning]) -> Sight {
+    let foes = [(40, 15), (12, 15), (90, 27)].into_iter().zip(1..).map(|((hp, high), place)| Foe { place, hp, cap: 100, high }).collect();
+    Sight { foes, warnings: warnings.to_vec(), chosen: None }
+}
+
+fn blow(place: u32, magic: bool, damage: u32) -> Warning { Warning { place, magic, damage: Some(damage) } }
+
+fn when(action: u32, condition: u32, threshold: u32, aim: u32) -> Reaction {
+    Reaction { slot: Slot { condition, threshold, ..rotations::plain(action) }, aim }
+}
+
+fn split(steps: Vec<(Slot, u32)>, reactions: Vec<(Slot, u32)>) -> (Vec<Slot>, Wits) {
+    let (slots, aims) = steps.into_iter().unzip();
+    (slots, Wits { aims, reactions: reactions.into_iter().map(|(slot, aim)| Reaction { slot, aim }).collect() })
+}
+
+#[test]
+fn templates_choose_as_in_the_original() {
+    let choices = list("choices");
+    assert_eq!(choices.len(), 22);
+    for case in &choices {
+        let (slots, wits) = split(planexamples::template(case, "slots"), planexamples::template(case, "reactions"));
+        let mut foes = Vec::new();
+        for (foe, place) in items(case, "enemies").iter().zip(0..) {
+            let n = numbers(foe);
+            foes.push(Foe { place, hp: n[0], cap: n[1], high: n[2] });
+        }
+        let warnings = items(case, "announced").iter().map(|w| {
+            let w = rows(w);
+            blow(planexamples::number(&w[0]).unwrap() as u32, planexamples::word(&w[1]) == "magic", planexamples::number(&w[2]).unwrap() as u32)
+        }).collect();
+        let effects: Vec<_> = items(case, "effects").iter().map(planexamples::word).collect();
+        let sick = effects.contains(&"potionSickness");
+        let has_bottle = items(case, "potions").iter().any(|p| planexamples::word(p) == "health");
+        let me = Me { hp: whole(case, "hp").unwrap_or(HP), stamina: fp(whole(case, "stamina").unwrap_or(STAMINA)),
+            mana: fp(whole(case, "mana").unwrap_or(MANA)), potions: if has_bottle && !sick { 1 << 6 } else { 0 },
+            bound: effects.contains(&"pinned"), ..hero() };
+        let chosen = whole(case, "targetByHand");
+        let choice = decide(&slots, &wits, whole(case, "round").unwrap_or(1), &me, &Sight { foes, warnings, chosen });
+
+        let pick = tactics::pick(&rotations::plain(choice.action), &me.book, 0, me.bound, me.stamina, me.mana);
+        let played = rotations::action(pick.action).unwrap().id;
+        let is_tired = case.get("tooTired") == Some(&json::Json::Flag(true));
+        assert_eq!((played, pick.reason != 0), (text(case, "action"), is_tired), "{}", text(case, "action"));
+        if case.get("aim").is_some() { assert_eq!(text(case, "aim"), ["weakest", "strongest", "announcing"][choice.aim as usize]); }
+    }
+}
+
+#[test]
+fn warnings_tell_the_damage_of_the_original() {
+    let cases = list("expectedDamage");
+    assert_eq!(cases.len(), 5);
+    for case in &cases {
+        let whole = |name| whole(case, name).unwrap();
+        let power = (field(case, "multiplier").unwrap() * 100.0).round() as u32;
+        assert_eq!(expected(whole("damageMin"), whole("damageMax"), power, 100, whole("defence")), whole("expectedDamage"));
+    }
+}
+
+/// Whom the three aims hit.
+fn places(view: &Sight) -> [Option<u32>; 3] {
+    [WEAKEST, STRONGEST, ANNOUNCING].map(|aim| {
+        let place: Option<u32> = target(view, aim).map(|foe| foe.place);
+        place
+    })
+}
+
+#[test]
+fn the_first_of_equals_is_hit() {
+    let mut view = sight(&[blow(3, false, 1), blow(1, false, 1)]);
+    assert_eq!(places(&view), [Some(2), Some(3), Some(1)]);
+    for foe in &mut view.foes { (foe.hp, foe.high) = (7, 7); }
+    assert_eq!(places(&view), [Some(1); 3]);
+    view.chosen = Some(2);
+    assert_eq!(places(&view), [Some(2); 3]);
+    // Whoever was chosen has fallen, and only the dead one had announced something.
+    view.foes.remove(1);
+    view.warnings = vec![blow(2, false, 9)];
+    assert_eq!(places(&view), [Some(1); 3]);
+    view.foes.clear();
+    assert_eq!(places(&view), [None; 3]);
+}
+
+#[test]
+fn only_blows_against_this_hero_count() {
+    let aside = Warning { place: 1, magic: false, damage: None };
+    for (warnings, threshold, reacts) in [(vec![aside], 0, false), (vec![], 0, false), (vec![blow(1, false, 0)], 0, true),
+        (vec![aside, blow(2, false, 16)], 10, true), (vec![aside, blow(2, false, 15)], 10, false), (vec![blow(2, true, 160)], 10, false)]
+    {
+        let wits = Wits { aims: Vec::new(), reactions: vec![when(4, PHYSICAL_ANNOUNCED, threshold, WEAKEST)] };
+        let choice = decide(&[rotations::plain(1)], &wits, 1, &hero(), &sight(&warnings));
+        assert_eq!(choice.action, if reacts { 4 } else { 1 }, "{warnings:?} {threshold}");
+    }
+}
+
+#[test]
+fn a_reaction_can_ask_for_all_that_a_step_can() {
+    let mark = |name, buff, weakens, poisons| Mark { name, buff, weakens, poisons };
+    let me = Me { hp: 80, marks: vec![mark("Battle Cry", true, false, false), mark("Weakened", false, true, false)], ..hero() };
+    for (condition, effect, threshold, reacts) in [(1, "", 50, false), (1, "", 51, true), (2, "", 50, false), (2, "", 49, true),
+        (3, "Battle Cry", 0, true), (3, "Weakened", 0, false), (4, "Weakened", 0, true), (5, "Battle Cry", 0, false), (5, "Weakened", 0, true),
+        (6, "Bleed", 0, true), (7, "", 0, true), (8, "", 0, false)]
+    {
+        let mut reaction = when(2, condition, threshold, WEAKEST);
+        reaction.slot.effect = effect.to_string();
+        let wits = Wits { aims: Vec::new(), reactions: vec![reaction] };
+        assert_eq!(decide(&[], &wits, 1, &me, &sight(&[])).action, if reacts { 2 } else { 0 }, "{condition} {effect} {threshold}");
+    }
+}
+
+#[test]
+fn a_move_that_was_never_learned_is_no_reaction() {
+    let wits = Wits { aims: Vec::new(), reactions: vec![when(18, ENEMIES_AT_LEAST, 3, WEAKEST)] };
+    let play = |book| decide(&[rotations::plain(1)], &wits, 1, &Me { book, ..hero() }, &sight(&[])).action;
+    assert_eq!((play(talents::EMPTY), play([u32::MAX; 4])), (1, 18));
+}
+
+#[test]
+fn without_a_potion_the_plan_goes_on_as_if_it_had_none() {
+    let below = |then, normal| Slot { condition: 1, threshold: 50, then, ..rotations::plain(normal) };
+    let drink = Reaction { slot: Slot { condition: 1, threshold: 50, ..rotations::plain(6) }, aim: WEAKEST };
+    let wits = Wits { aims: vec![STRONGEST], reactions: vec![drink] };
+    let weary = || Me { hp: 20, ..hero() };
+    let play = |slot: Slot, me: Me| decide(&[slot], &wits, 1, &me, &sight(&[]));
+    // The step is a potion too, and its other move is the way out. Without one the refused potion stays.
+    assert_eq!(play(below(7, 2), weary()), Choice { action: 2, aim: STRONGEST });
+    assert_eq!(play(rotations::plain(8), weary()), Choice { action: 6, aim: WEAKEST });
+    // A step that costs too much leaves only the guard.
+    assert_eq!(play(rotations::plain(2), Me { stamina: fp(5), ..weary() }), Choice { action: DEFEND, aim: WEAKEST });
+    assert_eq!(play(rotations::plain(2), Me { potions: 1 << 6, ..weary() }), Choice { action: 6, aim: WEAKEST });
+}

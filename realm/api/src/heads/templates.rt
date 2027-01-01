@@ -1,39 +1,64 @@
 use super::Checked;
 use crate::{Call, Input};
 use crate::check::Fields;
-use crate::input::{Condition, Slot};
+use crate::input::{Condition, Reaction, Slot};
 
-fn read_condition(fields: &mut Fields) -> Condition {
-    let kind = fields.at("type").one_of(&[
-        "resource_below", "resource_above", "has_buff", "has_debuff", "no_buff", "no_debuff", "any_debuff", "any_magic_dot",
-    ]);
+const REACTIONS: usize = 5;
+
+// A step knows only the first eight conditions.
+const CONDITIONS: [&str; 12] = [
+    "resource_below", "resource_above", "has_buff", "has_debuff", "no_buff", "no_debuff", "any_debuff", "any_magic_dot",
+    "physical_announced", "magic_announced", "enemies_at_least", "target_hp_below",
+];
+
+fn read_condition(fields: &mut Fields, known: usize) -> Condition {
+    let kind = fields.at("type").one_of(CONDITIONS.get(..known).unwrap_or(&[]));
     let resource = fields.at("resource").given().map(|it| it.one_of(&["hp", "stamina", "mana"]));
     let threshold = fields.at("threshold").given().map(|it| it.whole().least(0).most(100).get());
     let effect_name = fields.at("effectName").given().map(|it| it.text().least(1).get());
     let needs_resource = matches!(kind.as_str(), "resource_below" | "resource_above");
     let needs_effect = matches!(kind.as_str(), "has_buff" | "has_debuff" | "no_buff" | "no_debuff");
+    let about_enemies = CONDITIONS.iter().skip(8).any(|known| *known == kind.as_str());
     let incomplete = needs_resource && (resource.is_none() || threshold.is_none());
     fields.refuse_if(incomplete, "", "resource and threshold are required for resource conditions");
     fields.refuse_if(needs_effect && effect_name.is_none(), "", "effectName is required for buff/debuff conditions");
+    fields.refuse_if(about_enemies && threshold.is_none(), "", "threshold is required for conditions about the enemies");
     Condition { kind, resource, threshold, effect_name }
+}
+
+fn read_aim(fields: &mut Fields) -> Option<String> {
+    fields.at("aim").given().map(|it| it.one_of(&["weakest", "strongest", "announcing"]))
 }
 
 fn read_slot(slot: &mut Fields) -> Slot {
     let sort_order = slot.at("sortOrder").whole().least(0).get();
     let action_id = slot.at("actionId").text().least(1).get();
-    let condition = slot.at("condition").given().and_then(|it| it.object(read_condition));
+    let condition = slot.at("condition").given().and_then(|it| it.object(|fields| read_condition(fields, 8)));
     let then_action_id = slot.at("thenActionId").given().map(|it| it.text().least(1).get());
+    let aim = read_aim(slot);
     let has_action = then_action_id.as_ref().is_some_and(|it| !it.is_empty());
     slot.refuse_if(condition.is_some() != has_action, "", "condition and thenActionId must both be present or both absent");
-    Slot { sort_order, action_id, condition, then_action_id }
+    Slot { sort_order, action_id, condition, then_action_id, aim }
+}
+
+fn read_reaction(fields: &mut Fields) -> Reaction {
+    let action_id = fields.at("actionId").text().least(1).get();
+    let condition = fields.at("condition").object(|fields| read_condition(fields, CONDITIONS.len())).unwrap_or_default();
+    let aim = read_aim(fields);
+    Reaction { action_id, condition, aim }
+}
+
+fn read_reactions(body: &mut Fields) -> Option<Vec<Reaction>> {
+    body.at("reactions").given().map(|it| it.objects(0, REACTIONS, read_reaction))
 }
 
 pub fn create_template(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let name = body.at("name").text().least(1).most(64).get();
     let slots = body.at("slots").objects(1, usize::MAX, read_slot);
+    let reactions = read_reactions(&mut body);
     body.end()?;
-    Ok(Input::CreateTemplate { name, slots })
+    Ok(Input::CreateTemplate { name, slots, reactions })
 }
 
 pub fn change_template(call: &Call) -> Checked {
@@ -42,6 +67,7 @@ pub fn change_template(call: &Call) -> Checked {
     let name = body.at("name").given().map(|it| it.text().least(1).most(64).get());
     let slots = body.at("slots").given()
         .map(|it| it.objects(1, usize::MAX, read_slot));
+    let reactions = read_reactions(&mut body);
     body.end()?;
-    Ok(Input::EditTemplate { id, name, slots })
+    Ok(Input::EditTemplate { id, name, slots, reactions })
 }
