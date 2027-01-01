@@ -408,7 +408,7 @@ fn a_round_takes_any_move_of_up_to_64_characters()
     panics_only_if { ⊤ }
 {
     let path = "combat/sites/49b2bb4e-0000-4000-8000-000000000002/round";
-    let round = |body: &str| request(Method::Post, path, "{}", body);
+    let round = |body: &str| panics_only_if { ⊤ } { request(Method::Post, path, "{}", body) };
     for action in ["template", "ward", &"x".repeat(64)] {
         let valid = round(&format!(r#"{{"action":"{action}","targetMobSlot":1}}"#));
         assert!(matches!(valid, Ok(Input::SiteRound { action: Some(given), target_mob_slot: Some(1.0), .. }) if given == action));
