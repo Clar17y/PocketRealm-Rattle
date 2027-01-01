@@ -52,9 +52,9 @@ fn step(row: &Row) -> Work<Slot> {
 pub fn active_template(tx: &mut Tx<'_>, player: &str) -> Work<Template> {
     let has_parts = has_parts(tx)?;
     let (aim, reactions) = if has_parts { (AIM, reactions("plan")) } else { ("NULL::text", "NULL".to_string()) };
-    let sql = format!("WITH active AS (SELECT id AS plan FROM combat_templates WHERE player_id=$1::text AND is_active LIMIT 1)
-        SELECT {},{aim},{reactions}::text FROM active LEFT JOIN combat_template_slots ON template_id=plan ORDER BY sort_order",
-        rows::combat_template_slots::TABLE.projection);
+    let sql = format!("SELECT {},{aim},{reactions}::text
+        FROM (SELECT id AS plan FROM combat_templates WHERE player_id=$1::text AND is_active LIMIT 1) active
+        LEFT JOIN combat_template_slots ON template_id=plan ORDER BY sort_order", rows::combat_template_slots::TABLE.projection);
     let found = tx.ask(&sql, &[&player])?;
     let Some(first) = found.get(0) else {
         let attack = Slot { id: "default".into(), action_id: "light_attack".into(), ..Default::default() };
