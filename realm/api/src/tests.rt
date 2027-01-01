@@ -337,6 +337,22 @@ fn reactions_know_more_conditions_than_steps()
 }
 
 #[test]
+fn a_round_takes_any_move_of_up_to_64_characters()
+    panics_only_if { ⊤ }
+{
+    let path = "combat/sites/49b2bb4e-0000-4000-8000-000000000002/round";
+    let round = |body: &str| request(Method::Post, path, "{}", body);
+    for action in ["template", "ward", &"x".repeat(64)] {
+        let valid = round(&format!(r#"{{"action":"{action}","targetMobSlot":1}}"#));
+        assert!(matches!(valid, Ok(Input::SiteRound { action: Some(given), target_mob_slot: Some(1.0), .. }) if given == action));
+    }
+    assert!(matches!(round("{}"), Ok(Input::SiteRound { action: None, target_mob_slot: None, .. })));
+    invalid(Method::Post, path, "{}", r#"{"action":""}"#, "action: String must contain at least 1 character(s)");
+    invalid(Method::Post, path, "{}", &format!(r#"{{"action":"{}"}}"#, "x".repeat(65)), "action: String must contain at most 64 character(s)");
+    invalid(Method::Post, path, "{}", r#"{"action":1}"#, "action: Expected string, received number");
+}
+
+#[test]
 fn support_urls_and_strict_attachments()
     panics_only_if { ⊤ }
 {

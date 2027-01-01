@@ -175,7 +175,8 @@ export function boundaries(route) {
     }
     if (field.choices) {
       for (const choice of field.choices) change('choice ' + choice, choice);
-      change('outside choices', 'not_a_choice', invalid);
+      // A later original takes any move in a round. Without its tables the game refuses it after this check.
+      change('outside choices', 'not_a_choice', variant === 'SiteRound' ? undefined : invalid);
     }
     if (field.uuid || field.url || field.datetime || field.email || field.regex) change('format', '!', invalid);
     if (field.digits) change('alphabet', 'A'.repeat(field.min), invalid);
