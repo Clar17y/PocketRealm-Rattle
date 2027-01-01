@@ -5,6 +5,7 @@ import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from itertools import count
 
 from check import Proxy, Session, player, put, receipts, server, sql, token, turns, waits, warm_visit
 
@@ -328,6 +329,22 @@ def lost():
             assert sql(f"SELECT count(*) FROM activity_logs WHERE id='{data['logId']}'") == [["1"]]
             assert turns(B) == 10000
             print(f"2500 turns, disconnect {plan} COMMIT, one debit, log and receipt")
+        # With a fight the trip also has something to load and to save.
+        tutorial(A)
+        for packet in count(1):
+            sql(f"UPDATE players SET tutorial_step=6 WHERE id='{A}'")
+            before = receipts()
+            proxy.plan = packet
+            status, data, _ = one.ask("POST", "/api/v1/exploration/start", A, {"zoneId": ZONE, "turns": 100})
+            assert status == 200, (packet, status, data.get("error", {}).get("code"))
+            assert (receipts() - before, turns(A)) == (1, 5000 - 100 * packet), packet
+            assert sql(f"""SELECT (SELECT kills FROM player_bestiary WHERE player_id='{A}'),
+                count(*) FILTER (WHERE activity_type='combat'),count(*) FILTER (WHERE activity_type='exploration')
+                FROM activity_logs WHERE player_id='{A}'""") == [[str(packet), str(packet), str(packet + 2)]], packet
+            if proxy.plan:
+                break
+        assert packet > 4, packet
+        print("100 turns with a fight, disconnect with each packet, one debit, kill, log and receipt")
 
 
 def locked():

@@ -182,6 +182,20 @@ CASES = {
         "twice_counted": ("shop", r"AssertionError\('bonuses beside those of the row'\)"),
         "unknown_gear": ("known", r"AssertionError\('15 unknown items'\)"),
     },
+    # What a trip keeps in memory, as if no fight before had changed it.
+    "trips.py": {
+        "old_places": ("fights", r"AssertionError\('other rows in .*\bitems\b.*'\)"),
+        "second_stack": ("fights", r"AssertionError\('other rows in .*\bitems\b.*'\)"),
+        "first_drop": ("fights", r"AssertionError\('other rows in .*\bitems\b.*'\)"),
+        "last_drop": ("fights", r"AssertionError\('other rows in .*\bitems\b.*'\)"),
+        "last_wear": ("fights", r"AssertionError\('other rows in .*\bitems\b.*'\)"),
+        "last_xp": ("fights", r"AssertionError\('other rows in .*\bplayer_skills\b.*'\)"),
+        "endless_scroll": ("fights", r"AssertionError\('other rows in .*\bplayer_skills\b.*'\)"),
+        "one_charge": ("fights", r"AssertionError\('other rows in .*\bplayer_buffs\b.*'\)"),
+        "last_kill": ("fights", r"AssertionError\('other rows in .*\bplayer_bestiary\b.*'\)"),
+        "last_step": ("fights", r"AssertionError\('other rows in .*\bplayer_quests\b.*'\)"),
+        "done_quest": ("fights", r"AssertionError\('other answers in .*\bquestProgress\b.*'\)"),
+    },
     "beside.py": {
         "unchecked_seat": ("unanswered", r"AssertionError\(\('unchecked seat', 200, 800\)\)"),
         "wait_expiry": ("expiry", r"AssertionError\('kill waits behind expiry'\)"),
@@ -294,6 +308,23 @@ def change(path, text):
     if path == "shared/fighters/src/lib.rt":
         start = "    let hand = main_hand(tx, player)?;\n    let attack_skill"
         return replace(text, start, f'    let equipment = if {switch("second_look")} {{ onlinegear::stats(tx, player)? }} else {{ equipment }};\n{start}')
+    if path == "shared/fighters/src/hunt.rt":
+        text = either(text, "old_places", "self.free = Some(free)", "self.free = Some(room)")
+        text = either(text, "second_stack", "stacks.insert(item.template_id.clone(), id.clone())", "None")
+        return either(text, "last_kill", "before.saturating_add(1)", "1")
+    if path == "shared/bag/src/lib.rt":
+        text = either(text, "first_drop", "item.quantity.checked_add(more)", "Some(item.quantity)")
+        return either(text, "last_drop", "sum.checked_add(more)", "Some(more)")
+    if path == "shared/gear/src/lib.rt":
+        return either(text, "last_wear", "self.current.unwrap_or(f64::from(max_dur))", "self.saved.0.unwrap_or(f64::from(max_dur))")
+    if path == "shared/growth/src/lib.rt":
+        known = "let (saved, before) = (known.saved, known.now);"
+        text = replace(text, known, f'{known}\n        let before = if {switch("last_xp")} {{ saved.clone() }} else {{ before }};')
+        text = either(text, "endless_scroll", "b.uses > 1", "true")
+        return either(text, "one_charge", "old.uses.saturating_sub(new.uses)", "old.uses.saturating_sub(new.uses).min(1)")
+    if path == "shared/progress/src/lib.rt":
+        text = either(text, "last_step", "quest.current.checked_add(delta)", "quest.saved.checked_add(delta)")
+        return replace(text, "quest.completed ||", f'(quest.completed && !({switch("done_quest")})) ||')
     if path == "shared/numbers/src/gear.rt":
         return either(text, "other_share", "if weapon { self.weapon } else { self.armor }", "if weapon { self.armor } else { self.weapon }")
     if path == "parts/goods/src/inventory.rt":
@@ -348,8 +379,8 @@ def change(path, text):
         text = either(text, "last_recipe", recipes, replace(recipes, "r.ctid", "r.ctid DESC"))
         text = either(text, "first_recipe", recipes, replace(recipes, "f.ctid,", ""))
         text = either(text, "bare_waiting", "self.overflow.push(item)", "self.overflow.push(Pending { bonus_stats: None, ..item })")
-        named = "self.granted.new_item_ids.push(onlinebag::keep(tx, self.player, &item)?)"
-        return either(text, "untold_spare", named, f"if family.is_some() {{ {named} }} else {{ onlinebag::keep(tx, self.player, &item)?; }}")
+        named = "self.granted.new_item_ids.push(self.haul.keep(self.player, &item)?)"
+        return either(text, "untold_spare", named, f"if family.is_some() {{ {named} }} else {{ self.haul.keep(self.player, &item)?; }}")
     if path == "parts/rounds/src/shop.rt":
         query = literal(text, "SELECT DISTINCT ON")
         text = replace(text, query, f'(if {switch("foreign_row")} {{ {replace(query, "season_id=$2::text", "$2::text IS NULL OR true")} }} '

@@ -137,7 +137,8 @@ class Session:
 class Proxy:
     """Stands between the server and the database and cuts one connection at its COMMIT, or all of them.
 
-    After `saved` and `unsaved` the other connections stay, and nobody gets a new one to ask how it ended."""
+    After `saved` and `unsaved` the other connections stay, and nobody gets a new one to ask how it ended.
+    A number cuts the connection of the next action with the packet of this number. The database still gets it."""
 
     def __init__(self):
         self.to = urlsplit(DATABASE)
@@ -165,14 +166,18 @@ class Proxy:
             threading.Thread(target=self.down, args=(far, near), daemon=True).start()
 
     def up(self, near, far) -> None:
+        packet = 0
         while data := self.read(near):
             plan = None
+            packet = 1 if b"BEGIN ISOLATION LEVEL READ COMMITTED" in data else packet and packet + 1
             if b"ON CONFLICT(action) DO NOTHING RETURNING" in data:
                 self.probes += 1
             if b"COMMIT\0" in data:
                 with self.lock:
                     if self.plan in ("before", "after", "late", "gone", "saved", "unsaved"):
                         plan, self.plan = self.plan, "closed" if self.plan in ("gone", "saved", "unsaved") else None
+            if packet and packet == self.plan:
+                plan, self.plan = packet, None
             if not plan:
                 self.write(far, data)
                 continue
@@ -284,6 +289,12 @@ class Server:
         if self.process.poll() is None:
             self.process.send_signal(signal.SIGTERM)
         return self.process.wait(40)
+
+
+def reset(conn):
+    """Close a connection so that its server can no longer answer. After an ordinary close it still could."""
+    conn.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    conn.close()
 
 
 @contextmanager
@@ -734,9 +745,8 @@ def last_orders(program):
         assert s.spend(who, 1)[0] == 503
         left, _ = s.send("POST", "/api/v1/turns/spend", who, {"amount": 1})
         assert s.ask("GET", "/health/live")[0] == 200
-        # Without the reset the server would still wait with the stop for this answer.
-        left.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-        left.close()
+        # The stop waits for answers to open connections, so this one has to be gone.
+        reset(left)
         s.process.send_signal(signal.SIGTERM)
         # The worker tries again after two seconds at most.
         time.sleep(3)
@@ -997,14 +1007,15 @@ def abandoned(program):
     put(who, 100, last="TIMESTAMP '2026-06-17 12:00'")
     with tempfile.TemporaryFile("w+") as log:
         with server(standstill(program), log=log) as s:
-            for i, reset in enumerate((False, True)):
+            for i, hard in enumerate((False, True)):
                 number = f"49b2bb4e-0000-4000-8000-00000000910{i}"
                 with held(f"players WHERE id='{who}'"):
                     conn, _ = s.send("POST", path + "?note=private-marker", who, {"amount": 5}, headers={"x-request-id": number})
                     waits()
-                    if reset:
-                        conn.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-                    conn.close()
+                    if hard:
+                        reset(conn)
+                    else:
+                        conn.close()
                     for _ in range(250):  # The action waits up to 3 seconds for the row.
                         if number in os.pread(log.fileno(), 65536, 0).decode():
                             break

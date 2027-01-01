@@ -291,7 +291,7 @@ def assignment(script, name):
 
 # These scripts name their cases in a list.
 LISTED = ("check.py", "people.py", "hall.py", "link.py", "shared_world.py", "shared_numbers.py", "shared_costs.py", "raid_sets.py", "repairs.py",
-          "beside.py")
+          "beside.py", "trips.py")
 
 
 def trial_cases():
@@ -350,7 +350,8 @@ RECOVERY = {
         f"ok registration with connection lost {cut} COMMIT, verification refused={refused}"
         for cut, refused in (("before", False), ("after", False), ("after", True))
     ],
-    "world.py lost": [f"2500 turns, disconnect {cut} COMMIT, one debit, log and receipt" for cut in CUTS[:2]],
+    "world.py lost": [*(f"2500 turns, disconnect {cut} COMMIT, one debit, log and receipt" for cut in CUTS[:2]),
+                      "100 turns with a fight, disconnect with each packet, one debit, kill, log and receipt"],
     "settle.py": [f"ok lost COMMIT ({cut}): one settlement, one receipt, one message" for cut in CUTS],
     "mail.py ./online": ["lost COMMIT, recovered receipt, deferred refusal, concurrent resend and replacement"],
     "office.py ./online repairs": [

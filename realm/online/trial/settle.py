@@ -273,8 +273,8 @@ def left():
 
 
 def removed():
-    """A member is removed, or the guild ends, while an action of this member waits for the guild. A taxed action starts over
-    and owes nothing. The points of an untaxed one stay, as if it had come first, but the badge is for those who are left."""
+    """A member is removed, or the guild ends, while an action of this member waits for the guild. The action starts over and
+    owes this guild nothing."""
     def fight(n, tax, gone):
         a, b = player(n), player(n + 1)
         key = guild(f"removed{n}", a, b, tax=tax, contracts=[("kill_count", 0, 1)])
@@ -286,19 +286,16 @@ def removed():
             other.ask(f"DELETE FROM {gone.format(b=b, key=key)}; COMMIT;")
             other.close()
             answer, = action.result()
-        return a, key, events(answer), contracts(key), log(key), unlocked(a, b)
+        return key, events(answer), contracts(key), log(key), unlocked(a, b)
 
     kicked, ended = "guild_members WHERE player_id='{b}'", "guilds WHERE id='{key}'"
-    _, key, *rest = fight(713, 10, kicked)
-    assert numbers(key) == [1, 0, 0, 0] and rest == [[], {"kill_count": (0, "active")}, [], []], (numbers(key), rest)
-    a, key, *rest = fight(715, 0, kicked)
-    assert numbers(key) == [1, 51, 125, 7], numbers(key)
-    assert rest == [[(a, "guild_contracts_1")], {"kill_count": (1, "completed")}, [done("kill_count", "Mob Slayer")],
-                    [[a, "guild_contracts_1"]]], rest
+    for n, tax in ((713, 10), (715, 0)):
+        key, *rest = fight(n, tax, kicked)
+        assert numbers(key) == [1, 0, 0, 0] and rest == [[], {"kill_count": (0, "active")}, [], []], (tax, numbers(key), rest)
     for n, tax in ((717, 10), (719, 0)):
-        _, _, *rest = fight(n, tax, ended)
+        _, *rest = fight(n, tax, ended)
         assert rest == [[], {}, [], []], (tax, rest)
-    print("ok a member removed at the same moment: no tax, nothing for a guild that ended, points only as if they came first")
+    print("ok a member removed at the same moment, or a guild that ends: nothing for the old guild")
 
 
 def party():

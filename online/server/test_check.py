@@ -505,6 +505,13 @@ class Records(unittest.TestCase):
             "late_failure": "AssertionError(('random', 'panicked'))",
             "kept_draws": "AssertionError(('random', 'panicked'))",
             "late_page": "AssertionError(['run kept-told 11 7 2', 'error Busy 55P03 SELECT pg_advisory_xact_lock(42::bigint)'])",
+            **dict.fromkeys(("old_places", "second_stack", "first_drop", "last_drop", "last_wear"),
+                            "AssertionError('other rows in activity_logs, items')"),
+            **dict.fromkeys(("last_xp", "endless_scroll"), "AssertionError('other rows in player_skills, players')"),
+            "one_charge": "AssertionError('other rows in player_buffs')",
+            "last_kill": "AssertionError('other rows in player_bestiary, player_bestiary_prefixes')",
+            "last_step": "AssertionError('other rows in player_quests')",
+            "done_quest": "AssertionError('other answers in questProgress')",
             "undone": "AssertionError((409, {'error': {'code': 'CONCURRENT_MODIFICATION'}}))",
             "second_round": "AssertionError('more than one round')",
             "any_draw": "AssertionError('drawn without the lock')",
@@ -795,9 +802,10 @@ class Records(unittest.TestCase):
         self.assertEqual(record.trial_results(good)["statements"], stated())
         # One of statements.py, one of near.py and the one of both.
         for label in ("explore", "expedition 64", "boss 40"):
-            total, held, rows = stated()[label]
-            row = f"| {label} | {total} | {held} | {rows} |"
-            for change in ("", f"| {label} | {total + 1} | {held} | {rows} |", row + "\n" + row):
+            total, waits, *others = stated()[label]
+            row, more, longer = ("| " + " | ".join(map(str, [label, *numbers, *others])) + " |"
+                                 for numbers in ((total, waits), (total + 1, waits), (total, waits + 1)))
+            for change in ("", more, longer, row + "\n" + row):
                 with self.subTest(row=row, change=change), self.assertRaises(ValueError):
                     record.trial_results(good.replace(row, change, 1))
 
@@ -1042,7 +1050,7 @@ class Records(unittest.TestCase):
                 seal("trials")
                 with self.assertRaisesRegex(ValueError, "core trial"):
                     check.validate(entries, self.base, "test")
-        with patch.dict(fake["trials"]["statements"], {"explore": [92, 90, 204]}):
+        with patch.dict(fake["trials"]["statements"], {"explore": [72, 5, 70, 247]}):
             seal("trials")
             with self.assertRaisesRegex(ValueError, "STATEMENTS.md"):
                 check.validate(entries, self.base, "test")
