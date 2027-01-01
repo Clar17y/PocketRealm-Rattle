@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-from check import DATABASE, Proxy, Session, ids, player, receipts, server, soon, sql, turns, waits, warm_visit
+from check import DATABASE, Proxy, Session, ids, player, receipts, server, sql, turns, waits, warm_visit
 import world
 
 NOW = 1_781_697_600_000
@@ -309,9 +309,8 @@ def moved():
     with ThreadPoolExecutor(1) as pool:
         action = pool.submit(trial, act(owes(who, xp=5)))
         waits()
-        pid, = there.ask("SELECT pg_backend_pid();")
         here.ask(f"UPDATE guild_members SET guild_id='{new}' WHERE player_id='{who}'; COMMIT;")
-        soon(f"SELECT count(*) FROM pg_stat_activity WHERE {int(pid)}=ANY(pg_blocking_pids(pid))", [["1"]])
+        there.blocks()
         there.ask("COMMIT;")
         answer, = action.result()
     here.close()

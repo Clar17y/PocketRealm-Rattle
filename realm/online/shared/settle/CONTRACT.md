@@ -67,7 +67,7 @@ this increment. A missing guild or overflow fails the whole transaction. Bosses 
   the next attempt finds another fighter of the guild for them. See `signup_kicked` in
   [the trial of the rounds](../../trial/rounds.py).
 - This matters most in a [shared world](../../SHARED.md). PocketRealm's server takes only the guild when a member leaves
-  or is removed. The Rattle server takes this player too, so there the removal waits for the player's action.
+  or is removed. The Rattle server locks the member's row too, so there the removal waits for an action of this member.
   Both take no member when a guild ends.
 - Missing required numbers, negative levels or XP and failed arithmetic checks give `Fault::BadRow`.
   SQL errors such as overflow in a member's totals give `Fault::Db`.

@@ -129,6 +129,11 @@ class Session:
             lines.append(line)
         return lines
 
+    def blocks(self) -> None:
+        """Until somebody waits for a lock of this session."""
+        pid, = self.ask("SELECT pg_backend_pid();")
+        soon(f"SELECT count(*) FROM pg_stat_activity WHERE {int(pid)}=ANY(pg_blocking_pids(pid))", [["1"]])
+
     def close(self) -> None:
         self.shell.stdin.close()
         self.shell.wait(10)

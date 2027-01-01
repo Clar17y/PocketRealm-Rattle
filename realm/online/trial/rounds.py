@@ -1131,7 +1131,6 @@ def signup_kicked(program):
         sql(f"""UPDATE players SET current_zone_id=(SELECT current_zone_id FROM players WHERE id='{fighters[0]}') WHERE id='{who}';
             DELETE FROM guild_members WHERE player_id IN ({everyone})""")
         warm_visit(s, who, *fighters, fixed=False)
-        pid, = other.ask("SELECT pg_backend_pid();")
         place = json.dumps({"id": "place", "player_id": who, "round_number": 3})
         for wait in (f"""INSERT INTO boss_participants SELECT (jsonb_populate_record(p,'{place}')).* FROM boss_participants p
                          WHERE round_number=1 LIMIT 1""", "SELECT 1 FROM guilds WHERE id='kicked' FOR NO KEY UPDATE"):
@@ -1149,7 +1148,7 @@ def signup_kicked(program):
             waits()
             other.ask(f"BEGIN; {wait};")
             clock.ask("COMMIT;")
-            soon(f"SELECT count(*) FROM pg_stat_activity WHERE {int(pid)}=ANY(pg_blocking_pids(pid))", [["1"]])
+            other.blocks()
             sql(f"DELETE FROM guild_members WHERE player_id='{fighters[0]}'")
             other.ask("ROLLBACK;")
             status, body, _ = order.result()
