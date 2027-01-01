@@ -28,7 +28,7 @@ FILES = {name: HERE.parent / f"balance/{name}.sql" for name in ("balanced", "ori
 NEWER = {"numbers", "sets", "costs", "balance"}
 PORTS = {"a": 4000, "b": 4001}
 KINDS = ("original", "later", "rattle")
-# A later version has the original's packages, so its image needs no network.
+# For a later version with the original's packages, so that its image needs no network.
 RECIPE = f"""FROM {lab.IMAGE}
 RUN rm -rf apps/api/dist apps/api/src packages/*/dist packages/*/src packages/database/prisma && find apps packages -name '*.tsbuildinfo' -delete
 ADD game.tar /game/
@@ -52,12 +52,13 @@ def later(docker, game, name):
     git = ["git", "-C", str(game)]
     commit = _run(*git, "rev-parse", "--verify", name + "^{commit}")
     since = [*git, "diff", "--name-only", "--diff-filter=d", schema.PINNED_COMMIT, commit, "--"]
-    if _run(*since, "package-lock.json"):
-        raise CommandError(f"{name} has other packages than the original")
     image = f"{lab.IMAGE.split(':')[0]}:{commit[:8]}"
-    source = subprocess.check_output([*git, "archive", "--format=tar", commit, *lab.ARCHIVE])
-    _run(*docker, "build", "--quiet", "--pull=false", "--network", "none", "-t", image, "-",
-         data=lab.tar({"Dockerfile": RECIPE.encode(), "game.tar": source}), timeout=900)
+    if _run(*since, "package-lock.json"):
+        lab.build(docker, game, commit, [("Dockerfile", image)])
+    else:
+        source = subprocess.check_output([*git, "archive", "--format=tar", commit, *lab.ARCHIVE])
+        _run(*docker, "build", "--quiet", "--pull=false", "--network", "none", "-t", image, "-",
+             data=lab.tar({"Dockerfile": RECIPE.encode(), "game.tar": source}), timeout=900)
     added = _run(*since, "packages/database/prisma/migrations").splitlines()
     return commit, image, "\n".join(_run(*git, "show", f"{commit}:{path}") for path in added).encode()
 
