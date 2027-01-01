@@ -414,7 +414,8 @@ def wolves():
         INSERT INTO zone_mob_families(zone_id,mob_family_id,min_size,max_size) VALUES ('{ZONE}','wolves','small','small');
         INSERT INTO world_events(id,type,zone_id,title,description,effect_type,effect_value,started_at,status,created_by)
         VALUES ('ran','mob','lair','Past','Past','hp_up',0,{NOW},'expired','system');
-        INSERT INTO item_templates(id,name,item_type,stackable,max_durability) VALUES ('fang','Wolf Fang','weapon',false,40);
+        INSERT INTO item_templates(id,name,item_type,slot,base_stats,stackable,max_durability)
+        VALUES ('fang','Wolf Fang','weapon','main_hand','{{"attack":10}}',false,40);
         INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,soulbound,mob_family_id,turn_cost,materials,xp_reward)
         VALUES ('tooth','weaponsmithing',1,'fang',true,'wolves',1,'[]',1);
     """)

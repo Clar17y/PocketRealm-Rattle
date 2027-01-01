@@ -158,7 +158,8 @@ CASES = {
     "repairs.py": {
         "plain_gear": ("caches", r"AssertionError\(\('(uncommon|rare|epic|legendary)', None, False\)\)"),
         "epic_rolls": ("caches", r"AssertionError\(\('common', \(\(.*\)\), False\)\)"),
-        "no_slot": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
+        "level_one": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
+        "twice_rolled": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
         "last_recipe": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
         "first_recipe": ("caches", r"AssertionError\('not from these dice( after the wait)?'\)"),
         "bare_waiting": ("caches", r"AssertionError\(\('(uncommon|rare|epic|legendary)', None, True\)\)"),
@@ -316,8 +317,8 @@ def change(path, text):
         return either(text, "first_level", "numbers.least_level(e.tier as u32)", f"{ORIGINAL}.least_level(e.tier as u32)")
     if path == "parts/people/src/duel.rt":
         for fault, deed in (("fixed_spar", "Spar"), ("fixed_scout", "Scout")):
-            text = either(text, fault, f"{READ}.cost(Cost::{deed})", f"{ORIGINAL}.cost(Cost::{deed})")
-        text = replace(text, f"let numbers = {READ};", f'let numbers = if {switch("fixed_challenge")} {{ {ORIGINAL} }} else {{ {READ} }};')
+            text = either(text, fault, f"numbers.cost(Cost::{deed})", f"{ORIGINAL}.cost(Cost::{deed})")
+        text = either(text, "fixed_challenge", "price(&numbers, revenge)", f"price(&{ORIGINAL}, revenge)")
         text = replace(text, "if revenge { Cost::Revenge }", f'if revenge && !({switch("same_price")}) {{ Cost::Revenge }}')
         text = either(text, "match_price", "price as i32", "500")
         text = either(text, "fixed_factor", "points(numbers, fight.outcome, x, y)", f"points(&{ORIGINAL}, fight.outcome, x, y)")
@@ -329,13 +330,13 @@ def change(path, text):
             text = replace(text, quest, f'if !({switch("idle_quests")} && {beaten}) {{ {quest} }}')
         notice = "onlinenews::notify_player(tx, target, onlinenews::Notice::Attack(bout.name))?;"
         return replace(text, notice, f'if !({switch("unheard_loser")} && {beaten}) {{ {notice} }}')
+    if path == "shared/bag/src/bonus.rt":
+        text = either(text, "level_one", "t.required_level", "1")
+        return replace(text, "if left.is_empty()", f'if left.is_empty() || {switch("twice_rolled")}')
     if path == "parts/world/src/cache.rt":
-        rolls = "kind == \"weapon\", slot.as_deref(), &string(row, 5)?, picks"
-        text = replace(text, rolls, replace(rolls, "picks", f'if {switch("plain_gear")} {{ 0 }} else if {switch("epic_rolls")} {{ 3 }} else {{ picks }}'))
-        text = either(text, "no_slot", "slot.as_deref()", "None")
-        recipes = literal(text, "SELECT t.id,t.name,t.item_type")
-        text = either(text, "last_recipe", recipes, replace(recipes, "r.ctid", "r.ctid DESC"))
-        text = either(text, "first_recipe", recipes, replace(recipes, "f.ctid,", ""))
+        text = replace(text, "&t, picks,", f'&t, if {switch("plain_gear")} {{ 0 }} else if {switch("epic_rolls")} {{ 3 }} else {{ picks }},')
+        text = replace(text, "tx.ask(&sql,", f'tx.ask(&(if {switch("last_recipe")} {{ sql.replace("r.ctid", "r.ctid DESC") }} '
+                                             f'else if {switch("first_recipe")} {{ sql.replace("f.ctid,", "") }} else {{ sql }}),')
         text = either(text, "bare_waiting", "self.overflow.push(item)", "self.overflow.push(Pending { bonus_stats: None, ..item })")
         named = "self.granted.new_item_ids.push(onlinebag::keep(tx, self.player, &item)?)"
         return either(text, "untold_spare", named, f"if family.is_some() {{ {named} }} else {{ onlinebag::keep(tx, self.player, &item)?; }}")
@@ -358,7 +359,7 @@ def change(path, text):
                                     f'else {{ {query} }})')
         return text
     if path == "parts/rounds/src/raid_party.rt":
-        text = either(text, "program_sets", READ, ORIGINAL)
+        text = either(text, "program_sets", "e, first, numbers", f"e, first, &{ORIGINAL}")
         # The number stays in the statement, which has a place for it.
         text = replace(text, "&(m.threat as f64 / 2.0),&most]", f'&(m.threat as f64 / 2.0),&if {switch("old_health")} {{ None }} else {{ Some(most) }}]')
         text = replace(text, "max_hp=$11::integer", "max_hp=COALESCE($11::integer,max_hp)")
@@ -386,7 +387,7 @@ def change(path, text):
         text = either(text, "fixed_list", READ, ORIGINAL)
         return either(text, "abandon_other", "release(tx, player, id)?", "lockout(tx, player, None)?")
     if path == "parts/battle/src/rooms.rt":
-        text = either(text, "fixed_room", READ, ORIGINAL)
+        text = either(text, "fixed_room", "numbers.cost(onlinenumbers::Cost::Fight)", f"{ORIGINAL}.cost(onlinenumbers::Cost::Fight)")
         text = either(text, "unlock_other", "sites::release(tx, player, id)?", "sites::lockout(tx, player, None)?")
         text = either(text, "switch_site", "!busy.is_empty()", "false")
         text = either(text, "old_room", "!manual && tx.shared()", "false")
