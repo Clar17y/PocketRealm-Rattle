@@ -1057,18 +1057,18 @@ fn a_sum_has_only_so_many_servers_and_zones()
     let hub = Hub::new(9, b"test".to_vec());
     let mut others = Others::new(Some("one".to_string()));
     let zones = |from: usize, to: usize| Json::Object((from..to).map(|i| (format!("z{i}"), Json::from(1u32))).collect());
-    let mut tell = |name: &str, count: u32, zones: Json| panics_only_if { ⊤ } {
+    let mut tell_zones = |name: &str, count: u32, zones: Json| panics_only_if { ⊤ } {
         let (channel, body) = linkwire::message(Message {
             from: name.to_string(), rooms: vec!["chat:world".to_string()], except: Vec::new(), event: "chat:presence".to_string(),
             values: vec![object! { "worldOnline": count, "zoneOnline": zones }],
         });
         others.heard(0, heard("one", &channel, &body).unwrap());
     };
-    tell("a", 5, zones(0, 600));
-    tell("b", 5, zones(600, 1_200));
+    tell_zones("a", 5, zones(0, 600));
+    tell_zones("b", 5, zones(600, 1_200));
     // One alone never has so many.
-    tell("c", 5, zones(0, 1_001));
-    for i in 0..100 { tell(&format!("s{i}"), 1, object! {}); }
+    tell_zones("c", 5, zones(0, 1_001));
+    for i in 0..100 { tell_zones(&format!("s{i}"), 1, object! {}); }
     let work = others.step(0, &hub);
     let [Work::Say(_, _), Work::Give(Input::Publish { values, .. })] = work.as_slice() else { panic!("the sum") };
     assert!(values[0].get("worldOnline") == Some(&Json::from(72u32)));

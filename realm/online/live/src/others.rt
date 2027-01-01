@@ -39,7 +39,7 @@ pub enum Heard {
     Request(Request),
     /// This server's own question. Now it has reached everybody.
     Echo(String),
-    /// The answer to this question, and whose it is. An original doesn't say its name.
+    /// The answer to this question, and whose it is. An original or an older server doesn't say its name.
     People(String, Vec<Person>, Option<String>),
 }
 
@@ -195,7 +195,7 @@ struct Question {
     /// Everybody who listens answers once. This server listens too, and hears itself.
     listeners: Option<usize>,
     echo: bool,
-    /// Whose it is, and who is there. An original's has no name.
+    /// Whose it is, and who is there. The name is empty if it comes from an original or an older server.
     answers: Vec<(String, Vec<Person>)>,
 }
 
@@ -214,12 +214,15 @@ impl Question {
     /// Everybody on the list has answered and nobody else. A single one without a name must be the server that is left.
     fn is_sure(&self) -> bool {
         let nameless = self.answers.iter().filter(|(name, _)| name.is_empty()).count();
-        let is_listed = |name: &str| name.is_empty() || self.servers.contains(&linkwire::answers(name));
-        nameless <= 1 && self.came() == self.servers.len() && self.answers.iter().all(|(name, _)| is_listed(name))
+        nameless <= 1 && self.came() == self.servers.len()
+            && self.answers.iter().all(|(name, _)| name.is_empty() || is_listed(&self.servers, name))
     }
 }
 
-/// The people of another server. An original's part has no name before it tells its numbers.
+/// The list names the channels for answers, one for each server.
+fn is_listed(servers: &[String], name: &str) -> bool { servers.contains(&linkwire::answers(name)) }
+
+/// The people of another server. The part of an original or an older server has no name before it tells its numbers.
 #[derive(Drop)]
 struct Part { name: String, numbers: Numbers, since: u64 }
 
@@ -514,7 +517,7 @@ impl Others {
         }
     }
 
-    fn was_asked(&self, name: &str) -> bool { self.servers.contains(&linkwire::answers(name)) }
+    fn was_asked(&self, name: &str) -> bool { is_listed(&self.servers, name) }
 
     // The first time it is most likely the part without a name that is nearest. Whoever was not asked has none.
     fn learn(&mut self, now: u64, name: String, numbers: Numbers) -> bool {
@@ -558,7 +561,7 @@ impl Others {
         if channels.is_none() && !self.counted { self.look = Some(now.saturating_add(2_000)); }
         let (Some(name), Some(mut servers)) = (&self.name, channels) else { return };
         // Without this server among them it doesn't hear the others at the moment, and `joined` comes later.
-        if !servers.contains(&linkwire::answers(name)) { return; }
+        if !is_listed(&servers, name) { return; }
         if self.counted && servers.len() == 1 && self.parts.is_empty() { return; }
         servers.sort_unstable();
         // Each server says when its numbers change. Another count finds what was lost on the way.
@@ -588,7 +591,8 @@ impl Others {
         self.servers = servers;
         let before = std::mem::take(&mut self.parts);
         for (name, people) in answers { self.parts.push(Part { name, numbers: Numbers::of(&people), since: asked }); }
-        // An original that said nothing meanwhile and has not changed keeps its name. Newer reports get the nearest of the rest below.
+        // Whoever answered without a name keeps its old one, if it said nothing meanwhile and has not changed. Newer reports
+        // get the nearest of the rest below.
         if self.counted {
             for old in &before {
                 if old.since >= asked || !self.was_asked(&old.name) || self.parts.iter().any(|p| p.name == old.name) { continue; }
