@@ -170,6 +170,30 @@ class StrictNames(unittest.TestCase):
                 for shown in (wrong, other):
                     self.assertEqual(len(named.check(log(shown, *saved), groups)), 4)
 
+    def test_equal_rows_keep_their_order_while_others_move(self):
+        """In their own step nothing tells two equal letters apart, but the inbox shows them in order."""
+        first, second = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+
+        def rows(letters, *turns):
+            return [(f"/rows/{slot}", {"table": table, "before": None, "after": after}) for slot, (table, after) in enumerate(
+                [*(("letters", {"id": letter}) for letter in letters), *(("banks", {"turns": n}) for n in turns)], 9)]
+
+        def log(inbox, *turns):
+            found = [("race", *row) for row in rows((first, second), *turns)] + [("inbox", "/responses/0/json/ids", inbox)]
+            return [f"guild 2 steps, {len(found)} differences in 2 cases", *(json.dumps(
+                {"suite": "guild", "case": step, "path": f"/{step}{path}", "expected": {"$absent": True}, "actual": actual})
+                for step, path, actual in found)]
+
+        places = [{"$generatedAt": f"/rows/{slot}"} for slot in (9, 10)]
+        groups = [dict(self.group, fields=[{"path": path, "expected": {"$absent": True}, "actual": named.compact(row), "insert": row["table"]}
+                                           for path, row in rows(places, 1, 2)]),
+                  dict(self.group, step="inbox", fields=[{"path": "/responses/0/json/ids", "expected": {"$absent": True}, "actual": named.compact(
+                      [{"$generatedAt": f"/race{place['$generatedAt']}"} for place in places])}])]
+        for turns in ((1, 2), (2, 1)):
+            with self.subTest(turns=turns):
+                self.assertEqual(named.check(log([first, second], *turns), groups), [])
+                self.assertEqual(len(named.check(log([second, first], *turns), groups)), 2)
+
     def test_one_order_of_a_race_can_match_the_recording(self):
         race = dict(self.group, race="grant and upgrade", fields=[], other=self.group["fields"])
         for fields, errors, turned in (((), 0, {}), ((self.row, self.answer), 0, {"guild": ["grant and upgrade"]}),

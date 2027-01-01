@@ -227,7 +227,8 @@ def match_rows(step, rows, expected, generated):
             return not remaining
         source = order[index]
         choices = slots[pools[source]]
-        for target in sorted(choices):
+        # By number, so that equal rows keep their order.
+        for target in sorted(choices, key=lambda place: int(place.rpartition("/")[2])):
             if source in inserts:
                 bound[inserts[source]] = target
             fields = [(row, target) for row in blocks[source]]
