@@ -15,9 +15,9 @@ Since 31 December 2026 the server also runs on Render, in [one world](#several-s
 original and with the server written in Blood. The database is at Neon, Redis at Upstash, the website on Vercel and the
 mail service is Resend. **We tested it there with one character only,** on all three servers in turn. On 1 January 2027
 we restored a nightly snapshot of Neon into a separate branch, and the three servers played on it from a PC. Many
-players, a restore over the database in use, a database role for the server alone, a letter to a real mailbox, payments,
-push and Discord are untried there. The logs are unpublished. The advice below also draws on the providers'
-documentation and the original's deployment guide. Check the current
+players, a restore with `pg_restore` or over the database in use, a database role for the server alone, a letter to a
+real mailbox, payments, push and Discord are untried there. The logs are unpublished. The advice below also draws on the
+providers' documentation and the original's deployment guide. Check the current
 [Render service settings](https://render.com/docs/web-services),
 [Neon connection options](https://neon.com/docs/connect/connection-pooling) and
 [Vercel monorepo settings](https://vercel.com/docs/monorepos) before deployment.
