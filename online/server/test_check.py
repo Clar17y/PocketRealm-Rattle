@@ -430,7 +430,7 @@ class Records(unittest.TestCase):
         log += ["refused " + " ".join(name.rsplit("/", 1)) for name in plan["proof"]]
         log += [f"{fault} detected by {case}" for script in controls.trial_faults().CASES for fault, case in plan[script].items()]
         log += ["second_reward detected by a used reward", "letter detected by deferred refusal"]
-        log += ["settlement clean", "settlement twice detected", "settlement reverse detected"]
+        log += ["settlement clean", "settlement twice detected", "settlement reverse detected", "settlement other_guild detected"]
         log += storm_log()
         log += [f"caught {key} 1" for key in plan["storm.py"]]
         self.assertEqual(record.faults("\n".join(log)), plan)
@@ -501,6 +501,25 @@ class Records(unittest.TestCase):
             "wake": "TimeoutExpired(['./bin/faulty'], 10)",
             "stop": "RemoteDisconnected('Remote end closed connection without response')",
             "visit": "AssertionError([['f']])",
+            "kept_names": "AssertionError(['panicked at trials/src/main.rt:93:17:', 'assertion `left == right` failed: 1 15'])",
+            "one_part": "AssertionError(['panicked at base/trials/src/main.rt:70:42:', 'called `Result::unwrap()` on an `Err` value: Timeout'])",
+            "gone_fighter": "AssertionError(('points', [['0'], ['0']]))",
+            "later_answers": "AssertionError(['panicked at trials/src/main.rt:93:17:', 'assertion `left == right` failed: 0 9'])",
+            "kept_answer": "AssertionError(('packet', 'assertion `left == right` failed\\n  left: 0\\n right: 5\\n'))",
+            "first_question": "AssertionError(['run packet 11 7 2', 'first 0', 'error Broken unsent WITH hit AS (UPDATE'])",
+            "missed_refusal": "AssertionError(['run packet-missed 11 7 2', 'first 0', 'error Broken 22012 WITH hit AS (UPDATE'])",
+            "kept_question": "AssertionError(('random', 'panicked'))",
+            "kept_lock": "AssertionError(('random', 'panicked'))",
+            "late_failure": "AssertionError(('random', 'panicked'))",
+            "kept_draws": "AssertionError(('random', 'panicked'))",
+            "late_page": "AssertionError(['run kept-told 11 7 2', 'error Busy 55P03 SELECT pg_advisory_xact_lock(42::bigint)'])",
+            **dict.fromkeys(("old_places", "second_stack", "first_drop", "last_drop", "last_wear"),
+                            "AssertionError('other rows in activity_logs, items')"),
+            **dict.fromkeys(("last_xp", "endless_scroll"), "AssertionError('other rows in player_skills, players')"),
+            "one_charge": "AssertionError('other rows in player_buffs')",
+            "last_kill": "AssertionError('other rows in player_bestiary, player_bestiary_prefixes')",
+            "last_step": "AssertionError('other rows in player_quests')",
+            "done_quest": "AssertionError('other answers in questProgress')",
             "undone": "AssertionError((409, {'error': {'code': 'CONCURRENT_MODIFICATION'}}))",
             "second_round": "AssertionError('more than one round')",
             "any_draw": "AssertionError('drawn without the lock')",
@@ -698,6 +717,10 @@ class Records(unittest.TestCase):
             settle.rise.side_effect = AssertionError("unrelated")
             with self.assertRaisesRegex(AssertionError, "unrelated"):
                 exercise.settlement("twice")
+            with self.assertRaisesRegex(ValueError, "missed"):
+                exercise.settlement("other_guild")
+            settle.moved.side_effect = AssertionError([1, 5, 0, 0])
+            exercise.settlement("other_guild")
 
     def test_build_evidence(self):
         with TemporaryDirectory() as temp:
@@ -821,9 +844,10 @@ class Records(unittest.TestCase):
         self.assertEqual(record.trial_results(good)["statements"], stated())
         # One of statements.py, one of near.py and the one of both.
         for label in ("explore", "expedition 64", "boss 40"):
-            total, held, rows = stated()[label]
-            row = f"| {label} | {total} | {held} | {rows} |"
-            for change in ("", f"| {label} | {total + 1} | {held} | {rows} |", row + "\n" + row):
+            total, waits, *others = stated()[label]
+            row, more, longer = ("| " + " | ".join(map(str, [label, *numbers, *others])) + " |"
+                                 for numbers in ((total, waits), (total + 1, waits), (total, waits + 1)))
+            for change in ("", more, longer, row + "\n" + row):
                 with self.subTest(row=row, change=change), self.assertRaises(ValueError):
                     record.trial_results(good.replace(row, change, 1))
 
@@ -1072,7 +1096,7 @@ class Records(unittest.TestCase):
                 seal("trials")
                 with self.assertRaisesRegex(ValueError, "core trial"):
                     check.validate(entries, self.base, "test")
-        with patch.dict(fake["trials"]["statements"], {"explore": [92, 90, 204]}):
+        with patch.dict(fake["trials"]["statements"], {"explore": [72, 5, 70, 247]}):
             seal("trials")
             with self.assertRaisesRegex(ValueError, "STATEMENTS.md"):
                 check.validate(entries, self.base, "test")

@@ -4,13 +4,7 @@ from pathlib import Path
 import office
 from check import recording, server, sql, token
 from rows import load, tables
-from statements import Meter, newer, prepare
-
-
-def report(label, meter):
-    assert meter.total == meter.completed > 0, (label, meter.total, meter.completed)
-    print(f"| {label} | {meter.total} | {meter.held} | {meter.rows} |", flush=True)
-    return meter.total
+from statements import Meter, newer, prepare, report
 
 
 def warm(app, who):

@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 ONLINE = ROOT / "realm/online"
+# The PostgreSQL client. A file of ours in it sends several statements together.
+CLIENT = "foreign/openrattle/postgres"
 # These faults of the account letters need a mail service, so exercise.py tries them, in this order.
 LETTERS = ("second_reward", "letter")
 TRIAL = ONLINE / "trial"
@@ -290,11 +292,13 @@ def outside_edits(helper):
 def trial_edits():
     helper = trial_faults()
     outside = outside_edits(helper)
-    paths = ("works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt",
+    paths = (f"../{CLIENT}/src/batch.rs", "base/src/line.rt", "base/src/lib.rt",
+             "works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt",
              "parts/entry/src/starter.rt", "parts/office/src/wheel.rt", "parts/rounds/src/raid_stats.rt", "limits/waits/src/lib.rt",
              "parts/rounds/src/boss_resolve.rt", "parts/battle/src/lib.rt", "parts/battle/src/sites.rt",
              "link/src/link.rt", "link/src/listen.rt", "shared/numbers/src/table.rt", "shared/numbers/src/gear.rt",
-             "shared/fighters/src/lib.rt", "app/src/check.rt", "parts/goods/src/inventory.rt", "parts/battle/src/clear.rt",
+             "shared/fighters/src/lib.rt", "shared/fighters/src/hunt.rt", "shared/bag/src/lib.rt", "shared/gear/src/lib.rt",
+             "shared/growth/src/lib.rt", "shared/progress/src/lib.rt", "app/src/check.rt", "parts/goods/src/inventory.rt", "parts/battle/src/clear.rt",
              "parts/people/src/friends.rt", "parts/world/src/travel.rt", "parts/world/src/cache.rt", "parts/rounds/src/shop.rt", "parts/rounds/src/admin.rt", "parts/rounds/src/layout.rt",
              "parts/rounds/src/raid_party.rt", "parts/battle/src/load.rt", "parts/battle/src/templates.rt", "parts/battle/src/dungeon/ranking.rt",
              "shared/fighters/src/template.rt", *helper.REPAIRS, *outside)
@@ -325,7 +329,7 @@ def plan():
     proofs = [f"{crate}/{key}" for crate, key, _, _ in mutations()]
     cases = {script: {fault: case for fault, (case, _) in faults.items()} for script, faults in trial_faults().CASES.items()}
     switches = re.findall(r'== Some\("(\w+)"\)', "\n".join(text for _, text in trial_edits()))
-    settlement = ["twice", "reverse"]
+    settlement = ["twice", "reverse", "other_guild"]
     if not {*LETTERS}.union(settlement, *cases.values()).issubset(switches):
         raise ValueError("missing runtime fault switch")
     cases["check.py"]["stale"] = "order"
@@ -395,20 +399,27 @@ def faulty(parent, output):
     # All callers must link the same changed works crate, including indirect dependencies.
     tree = parent / "runtime"
     shutil.copytree(ONLINE, tree)
+    client = tree.parent / CLIENT
+    shutil.copytree(ONLINE.parent / CLIENT, client)
     for rule in tree.rglob("BUILD.bazel"):
-        rule.write_text(rule.read_text().replace("//realm/online/", f"//{tree.relative_to(ROOT).as_posix()}/"))
+        text = rule.read_text()
+        for old, new in (("online/", f"{tree.relative_to(ROOT).as_posix()}/"), (CLIENT, client.relative_to(ROOT).as_posix())):
+            text = text.replace(f"//realm/{old}", f"//{new}")
+        rule.write_text(text)
     for name, changed in trial_edits():
         (tree / name).write_text(changed, encoding="utf8")
     settle = "shared/settle/trials"
-    subprocess.run([*BAZEL, label(tree / "app", "online"), label(tree / "app", "standstill"),
-                    label(tree / "link/trials", "link_trial"), label(tree / settle, "settle_trial")], cwd=ROOT, check=True)
+    parts = {"link/trials/link_trial": "link", "works/trials/exercise": "exercise", "base/trials/packets": "packets"}
+    subprocess.run([*BAZEL, label(tree / "app", "online"), label(tree / "app", "standstill"), label(tree / settle, "settle_trial"),
+                    *(label(tree / name.rpartition("/")[0], name.rpartition("/")[2]) for name in parts)], cwd=ROOT, check=True)
     built = ROOT / "bazel-bin" / tree.relative_to(ROOT)
     shutil.copy2(built / "app/online", output / "bin/faulty")
     shutil.copy2(built / "app/standstill", output / "bin/standstill")
-    # The healthy link_trial stays, because the ordinary trial of the connection runs after this build.
+    # The healthy ones stay, because their ordinary trials run after this build.
     # Bazel's files are read-only, so nobody can write over the one of an earlier run.
-    (output / "bin/faulty_link").unlink(missing_ok=True)
-    shutil.copy2(built / "link/trials/link_trial", output / "bin/faulty_link")
+    for program, name in parts.items():
+        (output / f"bin/faulty_{name}").unlink(missing_ok=True)
+        shutil.copy2(built / program, output / f"bin/faulty_{name}")
     dest = output / "settlement/bin"
     dest.mkdir(parents=True)
     shutil.copy2(built / settle / "settle_trial", dest)

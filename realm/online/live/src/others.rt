@@ -596,8 +596,7 @@ impl Others {
         if self.counted {
             for old in &before {
                 if old.since >= asked || !self.was_asked(&old.name) || self.parts.iter().any(|p| p.name == old.name) { continue; }
-                if let Some(part) = self.parts.iter_mut().find(|p| p.name.is_empty()
-                    && p.numbers.world == old.numbers.world && p.numbers.distance(&old.numbers) == 0) {
+                if let Some(part) = self.parts.iter_mut().find(|p| p.name.is_empty() && p.numbers.distance(&old.numbers) == 0) {
                     part.name = old.name.clone();
                 }
             }

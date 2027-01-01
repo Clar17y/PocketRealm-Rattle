@@ -24,7 +24,7 @@ It queues the letter only after commit.
 
 ## What the checks establish
 
-The build requires 63 passing test targets, each server and bot program byte-for-byte equal to its verdict,
+The build requires 64 passing test targets, each server and bot program byte-for-byte equal to its verdict,
 and no verdict axiom files. The [queue rules](../../realm/online/desk/src/lib.rt) specify which job
 may run and when a write may be retried. Other proofs cover selected calculations such as turn
 bounds, bag space and email limits. Proofs apply to those functions under their stated assumptions.
@@ -251,26 +251,66 @@ the rows. The third runs the start check. 14 of the runtime faults below belong 
 Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
 (`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)). Two belong to the spar between two accounts (`duel_partners` in `people.py`).
 
+### Explorations in one go
+
+An exploration asks for nearly everything that it needs with its first two packets, is worked out in memory and saves each
+changed row once. [The one that we count](../../realm/online/trial/STATEMENTS.md) sends 71 statements in 4 packets.
+Before, it sent 90 and waited after almost every one. [These rules](../../realm/online/works/CONTRACT.md#packets-of-an-action)
+say which statements may travel together and how long an answer may be remembered. Other actions wait less often than before,
+but still for most of their statements.
+
+No clause covers this layer, nor the sums that a trip keeps in memory. Trials do:
+
+- [`packets`](../../realm/online/trial/check.py) sends random lists of statements to PostgreSQL, some with failures and some
+  with long answers. Every list must say and store the same as its statements one by one.
+- `packed` in the same file plays random actions that name questions ahead and leave changes waiting. They must hear and store
+  the same as with a wait after each statement.
+- [Random heroes](../../realm/online/trial/trips.py) of all levels explore, travel, fight and do what else touches the same
+  rows, and each of them does it twice. The first time the server saves every fight and every cache of a trip before the next one
+  begins, and asks for each remembered answer once more. The second time it works as always. Every answer, every live message and
+  every row of the game's 87 tables must be the same, and so must the fights, cooldowns and loot in the server's own tables
+  and the number of saved actions. Messages about who is online come by the clock and are left out. Another order of a list, of
+  rows or of messages is no failure, but the trial prints where it saw one.
+- [`lost`](../../realm/online/trial/world.py) cuts the connection with each packet of a trip in turn. Its turns, its fight,
+  its log and its receipt must be saved once.
+- A boss seldom wakes during a trip. So `found` in the same file makes long trips until a boss and an ordinary event have each
+  woken between two fights of one trip. It compares their rows, the chat and the number of kills.
+
+Of the runtime faults below 11 change the packets, and 11 change what a trip keeps in memory. Before
+this release the same random heroes also compared this server with the released one before it: 102 worlds with 13,052 requests to
+act, some of them refused, ended the same. That comparison used an earlier build of the same rules with all its proofs, and its
+logs are unpublished.
+
+One rule is new with this, for a shared world. PocketRealm's server takes only the guild when a member leaves or is removed, so
+this can happen while an action of that member runs on the Rattle server. Then the old guild gets nothing for this member. The
+action starts again if it took the tax of that guild, if it chose the member as the fighter of that guild in a round against a
+boss, or if the guilds that it has locked are not the right ones any more. Bonuses of the guild that it has used already can stay.
+The release before could still count the points and contracts of the member for the old guild, or count the ten points of a
+round for nobody. Three trials play the other server with SQL: `removed` and `moved` in
+[`settle.py`](../../realm/online/trial/settle.py), and `signup_kicked` in [`rounds.py`](../../realm/online/trial/rounds.py).
+The last one runs on a server that is alone, where a signup can play the round. In a shared world the clock plays it, and the
+guilds get their points in the same way.
+
 ### Trials and faults
 
-47 [trial scripts](steps.py) run in 76 fresh databases.
+48 [trial scripts](steps.py) run in 77 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
 monster families appear in order across 9 wild zones.
-The 52 [core checks](../../realm/online/trial/check.py) race requests for the same player,
+The 54 [core checks](../../realm/online/trial/check.py) race requests for the same player,
 cut connections before, during and after commit and verify receipts and balances.
 
 Follows with the release.
 
-The logs must contain 14 specific [recovery results](steps.py) across registration,
+The logs must contain 15 specific [recovery results](steps.py) across registration,
 exploration, battle, guild settlement, mail and season transfers. The checks include a failed
 transfer rolling back while another stays committed, and lost replies to the transfer and its final audit.
 An optional step can fail on its own. The trials refuse a verification link, a kill announcement and
 one automatic signup. They check the surviving writes, including recovery after a lost commit reply.
 
-The [SQL trial](../../realm/online/trial/statements.py) counts the statements of 22 requests, and
-the [hosting trial](near.py) those of full rosters and season transfers. The release requires exactly the
+The [SQL trial](../../realm/online/trial/statements.py) counts the statements of 22 requests and the
+waits for them, and the [hosting trial](near.py) those of full rosters and season transfers. The release requires exactly the
 [published counts](../../realm/online/trial/STATEMENTS.md), on which the network times in the hosting instructions rest.
 
 Ten clients share one address in the [load trial](../../realm/online/trial/measure.py).
@@ -302,14 +342,14 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 142 edits to fail at the intended proof clause,
-95 harmless edits to build and 221 runtime faults to be seen (8 by `announced.py`, 23 by `beside.py`, 14 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 22 by `dungeon.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 8 by `rounds.py`, 2 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`).
+96 harmless edits to build and 245 runtime faults to be seen (8 by `announced.py`, 23 by `beside.py`, 25 by `check.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 22 by `dungeon.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 9 by `rounds.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
 the handling of broken expeditions, the rules for a shared world and the shared numbers.
-The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
-reward and a level change logged before the contract that earned it. The storm faults change
-stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
+The [settlement trial](../../realm/online/trial/settle.py) must detect a doubled treasury
+reward, a level change logged before the contract that earned it, and points for a guild without its lock. The storm
+faults change stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
 
 ### What each method found
 
@@ -703,6 +743,8 @@ The foreign libraries disable their own build-time proofs. Their correctness and
 | File under `realm/online` | Package | Use |
 |---|---|---|
 | [`base/src/lib.rt`](../../realm/online/base/src/lib.rt) | `postgres` | Database sessions, queries and certificate roots |
+| [`base/src/line.rt`](../../realm/online/base/src/line.rt) | `postgres` | Answers that came ahead |
+| [`base/trials/src/main.rt`](../../realm/online/base/trials/src/main.rt) | `postgres` | Trial of statements that travel together |
 | [`app/src/entry.rt`](../../realm/online/app/src/entry.rt) | `crypto` | Compare the supplied bot key by digest |
 | [`app/src/settings.rt`](../../realm/online/app/src/settings.rt) | `crypto` | Digest of the configured bot key |
 | [`app/src/payments.rt`](../../realm/online/app/src/payments.rt) | `crypto` | Random checkout idempotency keys |

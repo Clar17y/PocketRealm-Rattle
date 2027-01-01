@@ -1,0 +1,227 @@
+#![dialect(Rust)]
+
+//! The fights of one trip between their first question and their only write. Nobody else can change these rows meanwhile,
+//! because the action holds the player.
+use super::*;
+use crate::loot::{roll, stacks, tables};
+use onlinebag::{Haul, Pending};
+use onlinegear::{Loss, Piece, Strain};
+use onlinegrowth::Training;
+use onlineprogress::{Metadata, Quests};
+use rowbase::Rows;
+use std::collections::HashMap;
+
+/// The monsters that can appear: a single one, or all of a zone.
+pub enum Prey { Mob(String), Zone(String) }
+
+impl Prey {
+    /// What stands in an IN, and the value of its $1.
+    pub(crate) fn mobs(&self) -> (&'static str, String) {
+        match self {
+            Self::Mob(id) => ("$1::text", id.clone()),
+            Self::Zone(id) => ("SELECT id FROM mob_templates WHERE zone_id=$1::text", id.clone()),
+        }
+    }
+}
+
+pub struct Hunt {
+    prey: Prey,
+    /// What the fights need from the database. None as long as no fight has needed it.
+    tables: Option<Rows>,
+    stacks: Option<HashMap<String, String>>,
+    free: Option<u32>,
+    pieces: Option<Vec<Piece>>,
+    haul: Haul,
+    training: Training,
+    /// Monster, prefix or nothing, and the kills. The last change stands at the end.
+    seen: Vec<(String, String, i32)>,
+    /// The caller saves them, because more than fights can count for a quest.
+    pub quests: Quests,
+}
+
+fn tally(seen: &mut Vec<(String, String, i32)>, mob: &str, prefix: &str) {
+    let before = match seen.iter().position(|(known, name, _)| known == mob && name == prefix) {
+        Some(place) => seen.remove(place).2,
+        None => 0,
+    };
+    seen.push((mob.to_string(), prefix.to_string(), before.saturating_add(1)));
+}
+
+impl Hunt {
+    pub fn new(prey: Prey) -> Self {
+        Self { prey, tables: None, stacks: None, free: None, pieces: None, haul: Haul::default(), training: Training::default(),
+            seen: Vec::new(), quests: Quests::default() }
+    }
+
+    /// Names all questions of the fights, so that they travel together.
+    pub fn ahead(tx: &mut Tx<'_>, player: &str, prey: &Prey) {
+        tx.soon(|tx| tables(tx, prey));
+        tx.soon(|tx| stacks(tx, player, prey));
+        onlinebag::state_ahead(tx, player);
+        tx.soon(|tx| onlinegear::worn(tx, player));
+        Training::ahead(tx, player, &["melee", "ranged", "magic"]);
+        Quests::ahead(tx, player);
+        tx.soon(|tx| purse(tx, player));
+        tx.soon(|tx| shelter(tx, player));
+    }
+
+    /// The wear of one fight.
+    pub fn wear(&mut self, tx: &mut Tx<'_>, player: &str, landed: u32, received: u32, multiplier: f64) -> Work<Vec<Loss>> {
+        let strain = Strain::new(landed, received, multiplier)?;
+        if strain.is_none() { return Ok(Vec::new()); }
+        let pieces = match self.pieces.take() {
+            Some(pieces) => pieces,
+            None => onlinegear::worn(tx, player)?,
+        };
+        let mut losses = Vec::new();
+        let mut after = Vec::new();
+        for mut piece in pieces {
+            if let Some((loss, changed)) = piece.wear(strain)? {
+                if changed { self.haul.touch(&piece.id); }
+                losses.push(loss);
+            }
+            after.push(piece);
+        }
+        self.pieces = Some(after);
+        Ok(losses)
+    }
+
+    /// lootService.ts:36. Without `limited` the bag has room for everything.
+    pub(crate) fn loot(&mut self, tx: &mut Tx<'_>, player: &str, mob: &str, level: i32, multiplier: f64, limited: bool) -> Work<Loot> {
+        let known = match self.tables.take() {
+            Some(known) => known,
+            None => tables(tx, &self.prey)?,
+        };
+        let drops = roll(&mut tx.rng, &known, mob, level, multiplier)?;
+        self.tables = Some(known);
+        if drops.is_empty() { return Ok(Loot::default()); }
+        let free = if let Some(free) = self.free { free }
+            else if limited { onlinebag::state(tx, player)?.available_slots } else { u32::MAX };
+        let known = match self.stacks.take() {
+            Some(known) => known,
+            None => stacks(tx, player, &self.prey)?,
+        };
+        let mut loot = self.stow(player, drops, free, known)?;
+        if !loot.overflow.is_empty() { loot.pending_session = Some(onlinebag::store_pending(tx, player, &loot.overflow)?); }
+        Ok(loot)
+    }
+
+    /// Stacks grow at once, single items come after them.
+    fn stow(&mut self, player: &str, drops: Vec<(Pending, bool)>, room: u32, known: HashMap<String, String>) -> Work<Loot> {
+        let mut free = room;
+        let mut stacks = known;
+        let mut loot = Loot::default();
+        let mut singles = Vec::new();
+        for (item, joins) in drops {
+            let stack = if joins { stacks.get(&item.template_id).cloned() } else { None };
+            if let Some(id) = stack {
+                self.haul.grow(&id, item.quantity)?;
+                if !loot.granted.updated_item_ids.contains(&id) { loot.granted.updated_item_ids.push(id); }
+                loot.add(&item);
+                continue;
+            }
+            if free == 0 { loot.overflow.push(item); continue; }
+            free = free.saturating_sub(1);
+            if joins {
+                let id = self.haul.keep(player, &item)?;
+                stacks.insert(item.template_id.clone(), id.clone());
+                loot.granted.new_item_ids.push(id);
+                loot.add(&item);
+            } else { singles.push(item); }
+        }
+        for item in singles {
+            loot.granted.new_item_ids.push(self.haul.keep(player, &item)?);
+            loot.add(&item);
+        }
+        self.free = Some(free);
+        self.stacks = Some(stacks);
+        Ok(loot)
+    }
+
+    /// combatOrchestrationService.ts:238. Nothing is announced here since the guild is settled at the end.
+    pub fn win(&mut self, tx: &mut Tx<'_>, player: &str, v: &Victory) -> Work<Rewards> {
+        let Loot { drops, names, overflow, pending_session, granted } =
+            self.loot(tx, player, &v.mob_id, v.level, v.drop_multiplier, true)?;
+        let mut rewards = Rewards { loot: drops, names, overflow, pending_session, granted, xp: Vec::new(),
+            quest_progress: Vec::new(), dues: Default::default() };
+        for (skill, amount) in grants(v)? {
+            rewards.xp.push(self.training.grant(tx, player, skill, amount, v.guild_xp_boost)?);
+        }
+        let prefix = v.prefix.as_deref().filter(|s| !s.is_empty());
+        if v.include_bestiary {
+            tally(&mut self.seen, &v.mob_id, "");
+            if let Some(name) = prefix { tally(&mut self.seen, &v.mob_id, name); }
+        }
+        rewards.dues.kill();
+        let mut meta = Metadata::default();
+        rewards.quest_progress = self.quests.track(tx, player, "kill_count", 1, &meta)?;
+        if let Some(name) = prefix {
+            meta.prefix = Some(name.to_string());
+            rewards.quest_progress.extend(self.quests.track(tx, player, "kill_prefix", 1, &meta)?);
+        }
+        Ok(rewards)
+    }
+
+    /// Every changed row once, in the order of the last changes. Only the quests are left to the caller.
+    pub fn save(&self, tx: &mut Tx<'_>, player: &str) -> Work<()> {
+        for id in self.haul.order() {
+            if self.haul.write(tx, id)? { continue; }
+            let pieces = self.pieces.as_deref().ok_or(Fault::BadRow)?;
+            pieces.iter().find(|piece| piece.id == *id).ok_or(Fault::BadRow)?.save(tx)?;
+        }
+        self.training.save(tx, player)?;
+        for (mob, prefix, kills) in &self.seen { sighted(tx, player, mob, prefix, *kills)?; }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ore(quantity: i32) -> (Pending, bool) {
+        (Pending { template_id: "ore".to_string(), template_name: "Ore".to_string(), rarity: "common".to_string(), quantity,
+            bonus_stats: None, current_durability: None, max_durability: None }, true)
+    }
+
+    fn sword() -> (Pending, bool) {
+        (Pending { template_id: "sword".to_string(), template_name: "Sword".to_string(), rarity: "rare".to_string(), quantity: 1,
+            bonus_stats: None, current_durability: Some(10.0), max_durability: Some(10.0) }, false)
+    }
+
+    fn hunt() -> Hunt { Hunt::new(Prey::Zone("z".to_string())) }
+
+    #[test]
+    fn a_new_stack_takes_one_place_and_grows_afterwards() {
+        let mut hunt = hunt();
+        let first = hunt.stow("p", vec![sword(), ore(2), ore(3)], 2, HashMap::new()).unwrap();
+        assert_eq!(first.names, ["Ore", "Ore", "Sword"]);
+        assert_eq!((first.granted.new_item_ids.len(), first.granted.updated_item_ids.len(), first.overflow.len()), (2, 1, 0));
+        assert_eq!(first.granted.updated_item_ids.first(), first.granted.new_item_ids.first());
+        assert_eq!(hunt.free, Some(0));
+        let known = hunt.stacks.take().unwrap();
+        let second = hunt.stow("p", vec![ore(4), sword(), sword()], 0, known).unwrap();
+        assert_eq!((second.names.len(), second.overflow.len()), (1, 2));
+        assert_eq!(second.granted.updated_item_ids, first.granted.updated_item_ids);
+        // The sword was the last new item of the first fight, and the stack has changed since.
+        assert_eq!(hunt.haul.order(), [first.granted.new_item_ids[1].clone(), first.granted.new_item_ids[0].clone()]);
+    }
+
+    #[test]
+    fn a_full_bag_still_takes_what_joins_a_stack() {
+        let mut hunt = hunt();
+        let known = HashMap::from([("ore".to_string(), "mine".to_string())]);
+        let loot = hunt.stow("p", vec![ore(1), sword()], 0, known).unwrap();
+        assert_eq!(loot.granted.updated_item_ids, ["mine"]);
+        assert!(loot.granted.new_item_ids.is_empty());
+        assert_eq!((loot.drops.len(), loot.overflow.len()), (1, 1));
+    }
+
+    #[test]
+    fn kills_add_up_and_the_last_one_stands_at_the_end() {
+        let mut seen = Vec::new();
+        for (mob, prefix) in [("wolf", ""), ("wolf", "swift"), ("bear", ""), ("wolf", "")] { tally(&mut seen, mob, prefix); }
+        let expected = [("wolf", "swift", 1), ("bear", "", 1), ("wolf", "", 2)];
+        assert_eq!(seen, expected.map(|(mob, prefix, kills)| (mob.to_string(), prefix.to_string(), kills)));
+    }
+}

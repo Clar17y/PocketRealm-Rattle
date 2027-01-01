@@ -5,12 +5,10 @@ from urllib.parse import parse_qs
 import hashlib
 import hmac
 import json
-import socket
-import struct
 import sys
 import time
 
-from check import Proxy, contend, eventually, logs, player, run_tests, server, sql, token
+from check import Proxy, contend, eventually, logs, player, reset, run_tests, server, sql, token
 from outside import certified, service
 from rounds import refuse_insert
 
@@ -261,10 +259,9 @@ def farewell(path):
             client, _ = app.send('POST', '/api/v1/premium/confirm', who, dict(sessionId=reference))
             try:
                 eventually(lambda: box.received)
-                # A FIN alone still lets the buyer receive an answer. Reset the connection.
-                client.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
             finally:
-                client.close()
+                # The buyer can receive no answer.
+                reset(client)
             assert app.stop() == 0
         assert count(reference) == 1, 'lost grant during shutdown'
 

@@ -16,6 +16,8 @@ All operations use the caller's transaction. The caller holds the player for wri
 - A break is reported only on the transition from positive durability to zero. The warning is reported only
   when a still-working item crosses from above ten percent to at most ten percent. The two flags cannot coincide.
   Zone battles, ambushes and Arena challenges share seven ordered loss fields. Friendly spars omit wear.
+- `degrade` reads the worn pieces, wears them once and saves them. Several fights share the pieces of `worn` and call
+  `Piece::wear` for each fight and `Piece::save` once.
 
 `src/rules.rt` specifies the warning predicate. The database trial in `parts/goods/trials` checks slot initialization,
 real stat totals, wear, broken equipment and missing durability.
