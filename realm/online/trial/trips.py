@@ -665,8 +665,10 @@ def same(found, tally, **least):
     assert not fields, "other answers in " + ", ".join(sorted(fields))
     broken = [name for name in tally if re.match(r"/\S+ 5\d\d\b", name)]
     assert not broken, broken
-    happened = Counter({name.split()[-1]: n for name, n in tally.items() if name.startswith("  ")})
-    happened.update(trips=tally["/exploration/start 200"], journeys=tally["/zones/travel 200"])
+    happened = Counter(trips=tally["/exploration/start 200"], journeys=tally["/zones/travel 200"])
+    for name, n in tally.items():
+        if name.startswith("  "):
+            happened[name.split()[-1]] += n
     rare = {name: happened[name] for name, n in least.items() if happened[name] < n}
     assert not rare, ("too little happened", rare)
 

@@ -40,8 +40,13 @@ def crowds(size, name):
     return {key: report for series in SIZES[size] for key, report in runs(f"{series}-{version}")[0].get(server, {}).items()}
 
 
+def step(reports, number):
+    """What the runs report about this number of people or players."""
+    return [report for (n, _), report in sorted(reports.items()) if n == number]
+
+
 def trials(reports, people):
-    return [report["trials"][0] for (n, _), report in sorted(reports.items()) if n == people]
+    return [report["trials"][0] for report in step(reports, people)]
 
 
 def bears(size, name):
@@ -85,6 +90,10 @@ def needs(tried):
 NEEDS = ("Half of the answers", "95% of the answers", "CPU", "CPU of PostgreSQL", "Memory")
 
 
+def answered(tried):
+    return both(tried, lambda trial: f"{trial['successes'] / trial['requests']:.1%}")
+
+
 def limits():
     return timings.table(("The server gets", *SERVERS), [
         [machine(size), *(f"{best:,}{' or more' * (larger is None)}" for best, larger in (bears(size, name) for name in SERVERS))]
@@ -98,8 +107,7 @@ def above():
             _, people = bears(size, name)
             if people:
                 tried = trials(crowds(size, name), people)
-                rows.append([machine(size), name, f"{people:,}",
-                             both(tried, lambda trial: f"{trial['successes'] / trial['requests']:.1%}"), quick(tried)])
+                rows.append([machine(size), name, f"{people:,}", answered(tried), quick(tried)])
     return timings.table(("The server gets", "Server", "People", "Answered", NEEDS[1]), rows)
 
 
@@ -146,7 +154,7 @@ def hurried():
     found, rows = trips("work"), []
     for players in sorted({n for n, _ in found["candidate"]}):
         for name, server in TRIPS.items():
-            tried = [report for (n, _), report in sorted(found[server].items()) if n == players]
+            tried = step(found[server], players)
             done = [report["combined"] for report in tried]
             rows.append([f"{players:,}", name, both(done, lambda one: f"{one['successesPerSec']:,.0f}"),
                          both(done, lambda one: f"{one['p50Ms']:,.1f}") + " ms", both(done, lambda one: f"{one['p95Ms']:,.0f}") + " ms",
@@ -160,7 +168,7 @@ def paused():
     for people in sorted({n for n, _ in found["candidate"]}):
         for name in ("Rattle", "Rattle, in one go"):
             tried = trials(found[TRIPS[name]], people)
-            rows.append([f"{people:,}", name, both(tried, lambda trial: f"{trial['successes'] / trial['requests']:.1%}"), *needs(tried)])
+            rows.append([f"{people:,}", name, answered(tried), *needs(tried)])
     return timings.table(("People", "Server", "Answered", *NEEDS), rows)
 
 

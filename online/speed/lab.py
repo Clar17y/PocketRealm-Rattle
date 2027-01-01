@@ -42,8 +42,7 @@ def main(argv=None):
 
     def run_trials(service, node, clock, run, servers, surroundings, save):
         chosen = {name: server for name, server in servers.items() if name != "original" or not more.alone}
-        last = chosen.popitem()
-        return play(service, node, clock, run, {**chosen, **earlier, last[0]: last[1]}, surroundings, save)
+        return play(service, node, clock, run, {**chosen, **earlier}, surroundings, save)
 
     with mock.patch.multiple(lab, copy_code=copy_code, candidate=candidate, run_trials=run_trials), \
             mock.patch.object(lab.schema, "validation", lambda: checked() + b"\n" + NUMBERS.read_bytes()):
