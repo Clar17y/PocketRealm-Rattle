@@ -152,7 +152,7 @@ CITED = {
     "storm_busy_explorations": ("realm/online/trial/STORM.md", r"(\d+) exploration and \d+ roulette bet requests"),
     "storm_busy_bets": ("realm/online/trial/STORM.md", r"exploration and (\d+) roulette bet requests"),
     "boss_round_fighters": ("realm/online/HOSTING.md", r"Boss round, (\d+) fighters \|[^\n]*\n\| Boss round, 64 fighters \|"),
-    "boss_round_statements": ("realm/online/HOSTING.md", r"Boss round, 40 fighters \| (\d+) \|"),
+    "boss_round_waits": ("realm/online/HOSTING.md", r"Boss round, 40 fighters \| (\d+) \|"),
     "explore_statements": ("realm/online/trial/STATEMENTS.md", r"\| explore \| (\d+) \|"),
     "small_machine_mb": ("realm/online/HOSTING.md", r"\| Half a processor, (\d+) MB"),
     "larger_machine_gb": ("realm/online/HOSTING.md", r"\| One processor, (\d+) GB"),

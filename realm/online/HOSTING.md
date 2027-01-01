@@ -168,24 +168,25 @@ echo 'SELECT 1;' | pgbench -n -T 10 -f - 'postgresql://realm_game:GAME_PASS@db.e
 
 A worker normally refuses a job eight seconds after admission if it is still waiting. The usual work deadline is
 15 seconds from admission. The worker reserves 5.5 seconds for each database call,
-including COMMIT, so the last call must start within about **9.5 seconds**. Queries run in sequence.
+including COMMIT, so the last call must start within about **9.5 seconds**. The calls run one after the other.
+One call can carry [several statements](works/CONTRACT.md#packets-of-an-action), and the worker waits once for all of them.
 These [measurements](trial/STATEMENTS.md) include transaction control. The estimates count only
-network time for the whole request at a steady 20 ms per statement.
+network time for the whole request at a steady 20 ms per wait.
 
-| Request | Statements | Network time at 20 ms |
+| Request | Waits | Network time at 20 ms |
 |---|---:|---:|
-| Boss round, 40 fighters | 262 | 5.24 s |
-| Boss round, 64 fighters | 406 | 8.12 s |
-| Boss round, 40 fighters who all sign up again | 386 | 7.72 s |
-| Boss round, 64 fighters who all sign up again | 602 | 12.04 s |
-| Expedition, 64 members clearing room one | 1430 | 28.60 s |
+| Boss round, 40 fighters | 259 | 5.18 s |
+| Boss round, 64 fighters | 403 | 8.06 s |
+| Boss round, 40 fighters who all sign up again | 342 | 6.84 s |
+| Boss round, 64 fighters who all sign up again | 534 | 10.68 s |
+| Expedition, 64 members clearing room one | 1429 | 28.58 s |
 | Season merge, one character | 43 | 0.86 s |
 | Season merge, two characters | 64 | 1.28 s |
 | Season merge, three characters | 85 | 1.70 s |
 
 For that expedition, even **7 ms** per round trip exceeds the budget before COMMIT.
 At 2 ms its network time is about 2.86 seconds, leaving time for queueing, locks, SQL and combat.
-The largest boss round with automatic renewals exceeds the budget at 16 ms. On a local SQL refusal the worker
+The largest boss round with automatic renewals exceeds the budget at 18 ms. On a local SQL refusal the worker
 rolls back the batch and retries each renewal separately. A late refusal can add about 50% more statements.
 A conflict or timeout affects the whole attempt.
 Other fights can cost more. The measured merges added 21 statements per character with an existing

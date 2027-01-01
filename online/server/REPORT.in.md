@@ -238,6 +238,31 @@ the rows. The third runs the start check. @@REPAIR_FAULTS@@ of the runtime fault
 Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
 (`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)).
 
+### Explorations in one go
+
+An exploration asks for nearly everything that it needs with its first two packets, is worked out in memory and saves each
+changed row once. [The one that we count](../../realm/online/trial/STATEMENTS.md) sends 71 statements in four packets.
+Before, it sent 90 and waited after almost every one. [These rules](../../realm/online/works/CONTRACT.md#packets-of-an-action)
+say which statements may travel together and how long an answer may be remembered. Other actions wait less often than before,
+but still for most of their statements.
+
+No clause covers this layer, nor the sums that a trip keeps in memory. Trials do:
+
+- [`packets`](../../realm/online/trial/check.py) sends random lists of statements to PostgreSQL, some with failures and some
+  with long answers. Every list must say and store the same as its statements one by one.
+- `packed` in the same file plays random actions that name questions ahead and leave changes waiting. They must hear and store
+  the same as with a wait after each statement.
+- [Random heroes](../../realm/online/trial/trips.py) of all levels explore, travel, fight and do what else touches the same
+  rows, and each of them does it twice. The first time the server saves every fight and every cache of a trip before the next one
+  begins, and asks for each remembered answer once more. The second time it works as always. Every answer, every live message and
+  every stored row must be the same. Only a list that the original leaves without an order may come in another one.
+- [`lost`](../../realm/online/trial/world.py) cuts the connection with each packet of a trip in turn. Its turns, its fight,
+  its log and its receipt must be saved once.
+
+Ten of the runtime faults below change the packets, and @@TRIP_FAULTS@@ change what a trip keeps in memory. Before this release
+the same random heroes also compared this server with the released one before it: 99 worlds with 12,645 actions ended the same.
+That comparison used an earlier build of these rules, and its logs are unpublished.
+
 ### Trials and faults
 
 @@SCRIPTS@@ [trial scripts](steps.py) run in @@RUNS@@ fresh databases.
@@ -263,8 +288,8 @@ transfer rolling back while another stays committed, and lost replies to the tra
 An optional step can fail on its own. The trials refuse a verification link, a kill announcement and
 one automatic signup. They check the surviving writes, including recovery after a lost commit reply.
 
-The [SQL trial](../../realm/online/trial/statements.py) counts the statements of @@STATEMENTS@@ requests, and
-the [hosting trial](near.py) those of full rosters and season transfers. The release requires exactly the
+The [SQL trial](../../realm/online/trial/statements.py) counts the statements of @@STATEMENTS@@ requests and the
+waits for them, and the [hosting trial](near.py) those of full rosters and season transfers. The release requires exactly the
 [published counts](../../realm/online/trial/STATEMENTS.md), on which the network times in the hosting instructions rest.
 
 Ten clients share one address in the [load trial](../../realm/online/trial/measure.py).
