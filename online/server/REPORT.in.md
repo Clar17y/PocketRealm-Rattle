@@ -318,6 +318,7 @@ In the [scale trial](../../realm/online/trial/awards_scale.py) the first public 
 characters. With @@WORLD@@ permanent characters the slower of its two weekly jobs took @@WEEKLY@@ seconds. The
 [flood trial](../../realm/online/trial/awards_flood.py) compares a weekly job running alone with one running
 while one address keeps asking for rankings.
+Other programs were built on the same computer during this run, so its times are longer than those of the run before.
 Closing a separate season of the size of the scale trial took @@END@@ requests.
 The trial delayed ranking inserts during the first request and restarted the server between requests.
 Merging a season of @@SEASON@@ characters took @@PORTIONS@@ requests. The slowest took @@MERGE@@ seconds.

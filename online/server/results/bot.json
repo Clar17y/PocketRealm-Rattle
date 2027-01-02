@@ -1,0 +1,131 @@
+{
+  "checksum": "f331cde5d4166431ce3c26135018444f12e2690a251e8f52d98fee06d0a171b9",
+  "failed": [],
+  "image": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
+  "input": "a21e0a6709e9e1ad00d3bc79dcd00eee52f29d0ffefe8fc7295d4f22dc9fe341",
+  "log": "86d7d29f7955f065ae0de3dca385e97c623e10588d49a8b16ff07394bd0ad327",
+  "programs": {
+    "botstandstill": "a781df8fb0be64171f7c87ab729c8b451e10dcf85957c44951f322d012989ad9",
+    "discordbot": "d93361cb1017c4f238e2af067e1baf9ca1f34d42d5caaca497cf1b37fe598d32",
+    "online": "7f03579b517e48f815662aa769c0f427dd0a6a1513cb93804abd0643570adbfa",
+    "standstill": "0ca2c99de52cd08dd783f3f81d38031add8b12fff8a40011802fa39229d6715d"
+  },
+  "result": {
+    "announce": {
+      "steps": 16
+    },
+    "boundaries": {
+      "steps": 7
+    },
+    "disabled": {
+      "steps": 5
+    },
+    "duel": {
+      "steps": 41
+    },
+    "early": {
+      "steps": 4
+    },
+    "emojis": {
+      "steps": 49
+    },
+    "expiry": {
+      "steps": 5
+    },
+    "fatal": {
+      "steps": 2
+    },
+    "faults": {
+      "steps": 17
+    },
+    "gateway": {
+      "steps": 11
+    },
+    "jobs": {
+      "steps": 13
+    },
+    "link-report": {
+      "steps": 14
+    },
+    "lookup": {
+      "steps": 19
+    },
+    "malformed": {
+      "steps": 46
+    },
+    "malformed-duel": {
+      "steps": 10
+    },
+    "notify": {
+      "steps": 15
+    },
+    "pair-duel": {
+      "steps": 30
+    },
+    "pair-link": {
+      "steps": 27
+    },
+    "pair-notices": {
+      "steps": 30
+    },
+    "pair-search": {
+      "steps": 29
+    },
+    "pair-support": {
+      "steps": 18
+    },
+    "pair-trouble": {
+      "named": 4,
+      "steps": 13
+    },
+    "pair-xp": {
+      "steps": 19
+    },
+    "player": {
+      "steps": 29
+    },
+    "pure-cards": {
+      "calls": 131
+    },
+    "pure-commands": {
+      "calls": 241
+    },
+    "pure-config": {
+      "calls": 135
+    },
+    "pure-duel": {
+      "calls": 101
+    },
+    "pure-xp": {
+      "calls": 58
+    },
+    "setup": {
+      "steps": 23
+    },
+    "staff": {
+      "steps": 23
+    },
+    "start": {
+      "steps": 2
+    },
+    "stop": {
+      "steps": 4
+    },
+    "support": {
+      "steps": 14
+    },
+    "support-conflict": {
+      "steps": 4
+    },
+    "support-status": {
+      "steps": 16
+    },
+    "welcome": {
+      "steps": 12
+    },
+    "xp": {
+      "steps": 23
+    }
+  },
+  "runs": 1
+}
