@@ -21,12 +21,13 @@ struct Family { id: String, members: Vec<(String, String)> }
 
 impl Family {
     fn all(&self, role: &str) -> Vec<&str> {
-        self.members.iter().filter(|(_, own)| own == role).map(|(template, _)| template.as_str()).collect()
+        self.members.iter().filter(|(_, own)| own == role || (own == "boss" && role == "mini_boss"))
+            .map(|(template, _)| template.as_str()).collect()
     }
 }
 
-/// How high a role stands. The fight kernel counts like this, and so do the finds.
-pub(super) fn rank(role: &str) -> u32 { match role { "elite" => 1, "mini_boss" => 2, _ => 0 } }
+/// How high a role stands. The fight kernel counts like this, and so do the finds. `boss` is an older name of a mini-boss.
+pub(super) fn rank(role: &str) -> u32 { match role { "elite" => 1, "mini_boss" | "boss" => 2, _ => 0 } }
 
 fn pick<T: Copy>(list: &[T], draw: f64) -> Option<T> { list.get((draw * list.len() as f64) as usize).copied() }
 
@@ -122,7 +123,7 @@ pub(super) fn party(tx: &mut Tx<'_>, floor: &Floor, level: u32) -> Work<Vec<Json
         let rank = rank(&place.role);
         let (label, hp, xp) = match rank { 1 => ("Elite ", 160, 140), 2 => ("Mini-Boss ", 240, 200), _ => ("", 100, 100) };
         party.push(object! { "slot": place.slot, "mobId": format!("encounter-mob-{}", place.slot), "mob": mob.id,
-            "name": row.name.clone(), "role": place.role.clone(), "rank": rank, "prefix": place.prefix.clone(), "modifier": modifier,
+            "template": row.id.clone(), "name": row.name.clone(), "role": place.role.clone(), "rank": rank, "prefix": place.prefix.clone(), "modifier": modifier,
             "display": foes::display(&format!("{label}{}", row.name), place.prefix.as_deref()),
             "cap": wilds::promoted(v.hp, hp, 1), "xp": wilds::promoted(v.xp, xp, 1),
             "stats": vec![v.accuracy, v.defence, v.magic_defence, v.evasion, v.low, v.high, s.magic] });
@@ -136,8 +137,6 @@ pub(super) fn healthy(party: &[Json]) -> Work<Vec<Json>> {
         "name": load::variant(text(m, "name")?, uint(m, "modifier")?), "prefix": text(m, "prefix").ok(), "role": text(m, "role")?,
         "hp": uint(m, "cap")?, "maxHp": uint(m, "cap")? })).collect()
 }
-
-pub(super) fn ranks(party: &[Json]) -> Work<Vec<u32>> { party.iter().map(|m| uint(m, "rank")).collect() }
 
 pub(super) fn cost(party: &[Json], shared: &Numbers) -> u32 {
     shared.cost(onlinenumbers::Cost::Fight).saturating_mul(party.len() as u32)
@@ -167,7 +166,7 @@ mod tests {
     fn a_floor_has_one_family_a_leader_and_three_bonuses() {
         let families = [family("lonely", &[("king", "mini_boss")]),
             family("rats", &[("rat", "trash"), ("big", "trash"), ("chief", "elite")]),
-            family("wolves", &[("wolf", "trash"), ("alpha", "mini_boss")])];
+            family("wolves", &[("alpha", "boss"), ("wolf", "trash")])];
         let pair = |template: &str, role: &str| (template.to_string(), role.to_string());
         let (low, high) = (0.0, 0.999_999);
         let (family, mobs, offer) = rolled(1, &families, low);

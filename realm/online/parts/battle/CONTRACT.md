@@ -169,6 +169,10 @@ at the player's row.
 
 The history keeps every decided fight with the source `dungeon_floor`. An unknown source is refused with a list that names it too.
 
+The monsters of a cleared floor drop what their rows in `drop_tables` name, one monster after the other and its rows in the order of
+their IDs. So the same dice find the same on every server. These monsters belong to the permanent realm, and a player of a season gets
+the season's items of the same names. `boss` is an older name of the role `mini_boss`, and the live database still has it.
+
 What a run leaves behind goes through the same steps as a chest. Loot without room waits in `rattle.pending_loot`, saved
 together with the end of the run. A monster that the roster doesn't know fails here, as in the rooms. The player can still leave.
 In a world without any ordinary monster 503 `DUNGEON_EMPTY` saves nothing of the request, also of one that has won a fight.

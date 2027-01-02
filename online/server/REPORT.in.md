@@ -237,8 +237,9 @@ In [the first case](../reference/later/README.md#what-the-dungeon-shows) that th
 fights by hand and one is too weak. In [the second one](../reference/later/README.md#what-the-dungeon-shows-with-nine-attributes) two heroes
 have all nine attributes. This server repeats every roll, every find and every place in the ranking.
 
-[Eighteen trials](../../realm/online/trial/dungeon.py) make the tables and drop them again. They play floors by the plan, by hand and through two
-servers, leave, run away and lose, and compare the loot, the turns, the potions and the gear with what was there before. Of two
+[Nineteen trials](../../realm/online/trial/dungeon.py) make the tables and drop them again. They play floors by the plan, by hand and through two
+servers, leave, run away and lose, and compare the loot, the turns, the potions and the gear with what was there before. On five floors
+they count what each monster drops. Of two
 requests at the same moment one counts, and two players who reach a floor together find the same monsters. Whoever changes the plan in the
 middle of a fight is paid like somebody who chose a move. A fight by hand keeps what the attributes gave at its start. The places of the
 computer players are worked out a second time. @@DUNGEON_FAULTS@@ of the runtime faults below belong to these trials. The history can show the

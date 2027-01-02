@@ -18,4 +18,7 @@ recipe was unlocked. It uses the recipe choice followed by the two singleton dro
 Chest rolls update or create carried stacks directly. Return overflow separately for the caller to store.
 An overflowed nonstackable still contributes to reported loot, as in dropRollingService.
 
+`carried` reads the ordinary drops of several monsters at once, for the [dungeon](../../parts/battle/CONTRACT.md#the-endless-dungeon).
+Each draw consumes a weighted pick and a quantity, and nothing for a monster that carries nothing.
+
 The decay target has a Rattle specification. SQL, JSON conversion and transaction effects are tested boundaries.

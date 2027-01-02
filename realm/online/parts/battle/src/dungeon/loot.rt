@@ -29,19 +29,17 @@ pub(super) fn kept(run: &Run) -> Loot {
     run.loot.iter().map(|(id, n)| (id.clone(), numbers::kept((*n).max(0) as u32, &run.bonuses) as i32)).filter(|(_, n)| *n > 0).collect()
 }
 
-/// Rolls what a cleared floor gives. The finds come from the chests of the monsters in those zones that suit the player's level.
-pub(super) fn finds(tx: &mut Tx<'_>, run: &Run, ranks: &[u32], by_hand: bool, season: Option<&str>) -> Work<Loot> {
-    let count = numbers::finds(ranks, &run.bonuses, by_hand, tx.rng.unit());
-    let mut sources = Vec::new();
-    for row in &tx.ask("SELECT f.mob_family_id,f.zone_id FROM zone_mob_families f JOIN zones z ON z.id=f.zone_id
-        WHERE z.season_id IS NOT DISTINCT FROM $1::text AND z.difficulty=$2::integer ORDER BY f.zone_id,f.mob_family_id",
-        &[&season, &(numbers::difficulty(run.level) as i32)])? {
-        sources.push((rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, rowbase::text(row, 1)?.ok_or(Fault::BadRow)?));
-    }
+/// Rolls what the beaten monsters of a floor drop: the same as everywhere, but the deeper the more often. One monster after
+/// the other, so that the same dice find the same on every server.
+pub(super) fn finds(tx: &mut Tx<'_>, run: &Run, party: &[Json], by_hand: bool, season: Option<&str>) -> Work<Loot> {
+    let mobs = party.iter().map(|m| Ok((text(m, "template")?.to_string(), uint(m, "rank")?))).collect::<Work<Vec<_>>>()?;
+    let carried = onlineground::carried(tx, mobs.iter().map(|(mob, _)| mob.clone()).collect(), season)?;
     let mut loot = Vec::new();
-    for _ in 0..count {
-        let Some((family, zone)) = sources.get((tx.rng.unit() * sources.len() as f64) as usize) else { break };
-        if let Some(found) = onlineground::find(tx, family, zone, numbers::rarity(run.floor), season)? { add(&mut loot, &[found]); }
+    for (mob, rank) in &mobs {
+        let count = numbers::drops(*rank, run.floor, &run.bonuses, by_hand, tx.rng.unit());
+        for _ in 0..count {
+            if let Some(found) = carried.draw(&mut tx.rng, mob) { add(&mut loot, &[found]); }
+        }
     }
     Ok(loot)
 }

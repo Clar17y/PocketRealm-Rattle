@@ -42,8 +42,8 @@ def dungeon():
 
 
 def cellar():
-    """Two players with 1,000 turns and some old wounds, and a family of rats. Some fall at the first hit, some last for a few
-    rounds, and one kills everybody at once. Their chests hold four tails each."""
+    """Two players with 1,000 turns and some old wounds, and a family of rats. Some fall at the first hit and carry four tails, some
+    last for a few rounds and carry a tooth, and one kills everybody at once."""
     fresh_players()
     put_many((A, B), 1000, last=LATER)
     sql(f"""
@@ -54,9 +54,10 @@ def cellar():
                 ('deadly','Giant Rat','wood',100000,1000,0,0,5000,5000,100);
         INSERT INTO mob_family_members(mob_family_id,mob_template_id,role) VALUES ('rats','weak','trash'),('rats','tough','trash');
         INSERT INTO zone_mob_families(zone_id,mob_family_id,min_size,max_size) VALUES ('wood','rats','small','large');
-        INSERT INTO item_templates(id,name,item_type,stackable) VALUES ('tail','Rat Tail','resource',true),('blade','Blade','weapon',false);
-        INSERT INTO chest_drop_tables(id,mob_family_id,zone_id,chest_rarity,item_template_id,drop_chance,min_quantity,max_quantity)
-            SELECT kind,'rats','wood',kind,'tail',1,4,4 FROM unnest(ARRAY['common','uncommon','rare','epic','legendary']) kind;
+        INSERT INTO item_templates(id,name,item_type,stackable) VALUES ('tail','Rat Tail','resource',true),('tooth','Rat Tooth','resource',true),
+            ('blade','Blade','weapon',false);
+        INSERT INTO drop_tables(id,mob_template_id,item_template_id,drop_chance,min_quantity,max_quantity)
+            VALUES ('tails','weak','tail',1,4,4),('teeth','tough','tooth',1,1,1),('blades','tough','blade',0,1,1);
         INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at)
             SELECT 'hand-'||id,id,'melee',{NOW} FROM players WHERE id IN ({ids((A, B))});
         UPDATE players SET current_zone_id='wood',current_hp=40,attributes='{{"dexterity":150}}',last_hp_regen_at={NOW},
@@ -65,8 +66,9 @@ def cellar():
 
 
 def floor(number, *monsters):
-    """Decides what waits on a floor, instead of leaving it to the dice."""
-    mobs = [{"slot": i, "mobTemplateId": name, "role": "trash", "prefix": None} for i, name in enumerate(monsters)]
+    """Decides what waits on a floor, instead of leaving it to the dice. An elite or a mini-boss has that behind its name."""
+    mobs = [{"slot": i, "mobTemplateId": name, "role": role or "trash", "prefix": None}
+            for i, (name, _, role) in enumerate(monster.partition(" ") for monster in monsters)]
     sql(f"INSERT INTO dungeon_floors VALUES ('{WEEK}',{number},'rats','{json.dumps(mobs)}','{json.dumps(OFFER)}')")
 
 
@@ -132,9 +134,9 @@ def descends(program):
         assert ask(s, "enter") == (409, "DUNGEON_RUN_EXISTS")
 
         won = ok(s, "fight")
-        # Three times 0.4, and half as much again for the plan: one find, and a second one four out of five times.
+        # Each of the three mice once, and half as often again for the plan.
         found = won["found"]
-        assert found in (tails(4), tails(8)), found
+        assert found in [tails(4 * drops) for drops in range(3, 7)], found
         assert (won["outcome"], won["floor"], won["initialMobs"], won["byHand"], won["payout"]) == ("cleared", 1, mice, False, None), won
         assert [one["roundNumber"] for one in won["rounds"]] == list(range(1, len(won["rounds"]) + 1)), won["rounds"]
         assert [won["turns"][key] for key in ("previousTurns", "spent", "currentTurns")] == [1000, 150, 850] and turns(A) == 850, won["turns"]
@@ -164,6 +166,32 @@ def descends(program):
         assert [(loot["itemTemplateId"], loot["itemName"], loot["quantity"]) for loot in fight["rewards"]["loot"]] == [
             ("tail", "Rat Tail", found[0]["quantity"])], fight["rewards"]
         assert sql(f"SELECT turns_spent FROM activity_logs WHERE player_id='{A}'") == [["150"]]
+
+
+def spoils(program):
+    """Every monster drops what it carries. An elite does that twice and a mini-boss three times, five floors deeper as often again.
+    The plan alone gets half as much again, and a second Treasure Sense adds half of the first one."""
+    cellar()
+    sql(f"""UPDATE mob_templates SET hp=1; UPDATE players SET attributes='{{"dexterity":50,"vitality":100}}' WHERE id='{A}'""")
+    with dungeon(), server(standstill(program)) as s:
+        for number, monsters, bonuses, alone, drops in (
+            (1, ("tough", "weak elite"), [], False, [("tooth", 1), ("tail", 8)]),
+            (6, ("weak", "tough elite"), [], False, [("tail", 8), ("tooth", 4)]),
+            (11, ("tough mini_boss", "weak"), [], False, [("tooth", 9), ("tail", 12)]),
+            (16, ("weak elite",), ["treasure_sense"] * 2, False, [("tail", 44)]),
+            (21, ("weak elite",), [], True, [("tail", 60)]),
+        ):
+            floor(number, *monsters)
+            if number == 1:
+                ok(s, "enter")
+            sql(f"UPDATE dungeon_runs SET floor={number},state='ready',bonuses='{json.dumps(bonuses)}'")
+            if not alone:
+                ok(s, "start")
+                answer = ok(s, "round", {"action": "light_attack"})
+            if alone or answer["outcome"] == "ongoing":
+                answer = ok(s, "fight")
+            found = [(item["itemTemplateId"], item["quantity"]) for item in answer["found"]]
+            assert (answer["byHand"], found) == (not alone, drops), (number, found)
 
 
 def by_hand(program):
@@ -409,7 +437,7 @@ def defeats(program):
     cellar()
     with dungeon(), server(standstill(program)) as s:
         floor(1, "deadly")
-        for bonuses, kept in ("[]", 5), ('["safe_bag"]', 6):
+        for bonuses, kept in ("[]", 5), ('["safe_bag"]', 6), ('["safe_bag","safe_bag"]', 7):
             ok(s, "enter")
             give(9)
             sql(f"UPDATE dungeon_runs SET bonuses='{bonuses}'")
@@ -421,7 +449,7 @@ def defeats(program):
         assert (seen["run"], seen["ranking"], seen["ownRank"]) == (None, [], None), seen
         entry, fight = log(s, "defeat")
         assert (entry["outcome"], entry["xpGained"], fight["rewards"]) == ("defeated", 0, {"xp": 0, "loot": []}), (entry, fight)
-        assert turns(A) == 900 and sql("SELECT count(*) FROM player_stats WHERE total_deaths>0") == [["0"]]
+        assert turns(A) == 850 and sql("SELECT count(*) FROM player_stats WHERE total_deaths>0") == [["0"]]
 
 
 def twice(program):
@@ -473,8 +501,12 @@ def elsewhere(program):
 
 
 def floors(program):
-    """Whoever gets to a floor first rolls it for everybody, also if two come at the same moment to two servers."""
+    """Whoever gets to a floor first rolls it for everybody, also if two come at the same moment to two servers. A named leader of the
+    family leads it, also one by the older name of the role."""
     cellar()
+    sql("""INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+               VALUES ('king','Rat King','wood',20,1000,0,0,1,1,100);
+           INSERT INTO mob_family_members(mob_family_id,mob_template_id,role) VALUES ('rats','king','boss')""")
     program, plain, leaders = standstill(program), 0, {5: "elite", 10: "mini_boss", 500: "mini_boss", 9995: "elite"}
     with dungeon(), server(program) as s, server(program) as t, ThreadPoolExecutor(2) as pool:
         floor(3, "tough", "weak")
@@ -490,6 +522,8 @@ def floors(program):
             roles = [mob["role"] for mob in one["mobs"]]
             leader = leaders.get(number)
             assert len(roles) in ((2, 3) if leader else (2, 3, 4)) and roles == ["trash"] * (len(roles) - bool(leader)) + [leader] * bool(leader), roles
+            kings = [mob["role"] for mob in one["mobs"] if mob["name"].endswith("Rat King")]
+            assert kings == ["mini_boss"] * (leader == "mini_boss"), ("the leader", number, kings)
             percent = 80 + 8 * (number - 1) + (number - 1) ** 2 // 3
             for mob in one["mobs"]:
                 if mob["role"] == "trash" and not mob["prefix"]:
@@ -576,7 +610,7 @@ def ranking(program):
 
     def place(who):
         a, b, c, d, *_ = hashlib.md5(f"{who}:{WEEK}".encode()).digest()
-        return -(4 + (a % 9) * (b % 9) // 2), ((c * 256 + d) / 65536) ** 2, who
+        return -(4 + (a % 7) * (b % 7) // 2), ((c * 256 + d) / 65536) ** 2, who
 
     bots = [player(i) for i in range(101, 131)]
     with dungeon(), server(standstill(program)) as s:
@@ -598,16 +632,14 @@ def ranking(program):
 
 
 def seasons(program):
-    """A player of a season fights the same monsters, finds the items of the season and stands in its ranking. When it ends, they
-    can still look."""
+    """A player of a season fights the same monsters, finds the season's items of the same names and stands in its ranking. When it
+    ends, they can still look."""
     cellar()
     sql(f"""
         INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('winter','Winter','active','2026-06-01','2027-06-01');
         INSERT INTO zones(id,name,season_id,travel_cost,zone_type) VALUES ('snow','Forest Edge','winter',1,'wild');
         INSERT INTO zone_mob_families(zone_id,mob_family_id,min_size,max_size) VALUES ('snow','rats','small','large');
         INSERT INTO item_templates(id,name,season_id,item_type,stackable) VALUES ('white','Rat Tail','winter','resource',true);
-        INSERT INTO chest_drop_tables(id,mob_family_id,zone_id,chest_rarity,item_template_id,drop_chance,min_quantity,max_quantity)
-            VALUES ('cold','rats','snow','common','white',1,4,4);
         UPDATE players SET season_id='winter',current_zone_id='snow' WHERE id='{A}';
     """)
     with dungeon(), server(standstill(program)) as s:
@@ -615,7 +647,7 @@ def seasons(program):
         floor(1, "weak", "weak", "weak")
         for who, kind in (A, "white"), (B, "tail"):
             ok(s, "enter", who=who)
-            assert ok(s, "fight", who=who)["found"] in (tails(4, kind), tails(8, kind)), kind
+            assert ok(s, "fight", who=who)["found"] in [tails(4 * drops, kind) for drops in range(3, 7)], kind
             assert [row["playerId"] for row in ok(s, who=who)["ranking"]] == [who], who
         sql("UPDATE seasons SET status='ended'")
         assert ok(s)["run"]["state"] == "choosing"
@@ -634,7 +666,7 @@ def absent(program):
             assert ok(s, "enter")["run"]["state"] == "ready", "the tables came later"
 
 
-TESTS = descends, by_hand, announces, prices, strengths, potions, leaves, flees, full, defeats, twice, elsewhere, floors, refused, earns, ranking, seasons, absent
+TESTS = descends, spoils, by_hand, announces, prices, strengths, potions, leaves, flees, full, defeats, twice, elsewhere, floors, refused, earns, ranking, seasons, absent
 
 
 if __name__ == "__main__":

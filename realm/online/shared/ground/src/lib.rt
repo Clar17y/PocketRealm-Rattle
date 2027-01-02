@@ -56,7 +56,7 @@ use rows::{Record, zones::Zone, encounter_sites::EncounterSite};
 mod materials;
 mod rules;
 mod rewards;
-pub use rewards::{chest, find, give};
+pub use rewards::{Carried, carried, chest, give};
 
 /// zoneDiscoveryService.ts:26,37,237. NULL identifies the permanent realm.
 pub fn zone(tx: &mut Tx<'_>, key: ZoneKey<'_>) -> Work<Option<Zone>> {

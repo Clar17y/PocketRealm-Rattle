@@ -25,7 +25,7 @@ pub(super) const BONUSES: [Bonus; 12] = [
     Bonus { id: "keen_edge", kind: Kind::Might, effects: &[(Effect::Damage, 12)] },
     Bonus { id: "hawk_eye", kind: Kind::Might, effects: &[(Effect::CritChance, 10), (Effect::CritDamage, 20)] },
     Bonus { id: "giant_slayer", kind: Kind::Might, effects: &[(Effect::LeaderDamage, 35)] },
-    Bonus { id: "battle_rhythm", kind: Kind::Might, effects: &[(Effect::Regen, 40)] },
+    Bonus { id: "battle_rhythm", kind: Kind::Might, effects: &[(Effect::Regen, 20)] },
     Bonus { id: "stone_skin", kind: Kind::Guard, effects: &[(Effect::Defence, 20)] },
     Bonus { id: "stout_heart", kind: Kind::Guard, effects: &[(Effect::MaxHp, 8)] },
     Bonus { id: "light_step", kind: Kind::Guard, effects: &[(Effect::Avoid, 20)] },
@@ -45,19 +45,25 @@ pub(super) fn known(list: &[Json]) -> Bonuses {
     list.iter().filter_map(|id| if let Json::Text(id) = id { bonus(id) } else { None }).collect()
 }
 
-/// One effect of all bonuses together.
-pub(super) fn sum(bonuses: &[&Bonus], effect: Effect) -> u32 {
-    bonuses.iter().flat_map(|b| b.effects.iter()).filter(|(kind, _)| *kind == effect)
-        .fold(0u32, |all, (_, points)| all.saturating_add(*points))
+fn points(own: &Bonus, effect: Effect) -> f64 {
+    f64::from(own.effects.iter().find(|(kind, _)| *kind == effect).map_or(0u32, |(_, points)| *points))
+}
+
+/// One effect of all bonuses together. A bonus that is taken again adds half of what it added the time before.
+pub(super) fn sum(bonuses: &[&Bonus], effect: Effect) -> f64 {
+    let mut all = 0.0f64;
+    for (i, own) in bonuses.iter().enumerate() {
+        let share = bonuses.iter().take(i).filter(|earlier| earlier.id == own.id).fold(1.0f64, |share, _| share * 0.5);
+        all += points(own, effect) * share;
+    }
+    all
 }
 
 /// The largest number that a fight can hold stands for everything above it.
 fn whole(value: u64) -> u32 { u32::try_from(value).unwrap_or(u32::MAX) }
 
 /// Percent of a whole number, rounded to the nearest one.
-fn percent_of(value: u32, percent: u32) -> u32 {
-    whole(u64::from(value).saturating_mul(u64::from(percent)).saturating_add(50) / 100)
-}
+fn percent_of(value: u32, percent: f64) -> u32 { ((f64::from(value) * percent + 50.0) / 100.0).floor() as u32 }
 
 /// A value of an ordinary monster by its level, in hundredths.
 #[derive(Clone, Copy)]
@@ -98,9 +104,7 @@ pub(super) struct Values {
 /// Brings a monster of this level to the player's level and to the strength of the floor. Named elites and mini-bosses are
 /// stronger by themselves, which is taken out here, because their rank in the fight makes them stronger once more.
 pub(super) fn scale(mob: Values, level: u32, family_role: &str, player: u32, floor: u32) -> Values {
-    let (hp, damage, defence) = match family_role {
-        "elite" => (160, 130, 140), "mini_boss" => (200, 145, 160), _ => (100, 100, 100),
-    };
+    let (hp, damage, defence) = match floors::rank(family_role) { 1 => (160, 130, 140), 2 => (200, 145, 160), _ => (100, 100, 100) };
     let target = mob_level(player);
     let moved = |value: u32, curve: Curve, percent: u64, divisor: u64, least: u32| {
         let wanted = u64::from(value).saturating_mul(curve.at(target)).saturating_mul(percent);
@@ -123,79 +127,67 @@ pub(super) fn scale(mob: Values, level: u32, family_role: &str, player: u32, flo
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Vitals { pub hp: u32, pub stamina: u32, pub mana: u32 }
 
-pub(super) fn max_hp(own: u32, bonuses: &[&Bonus]) -> u32 {
-    percent_of(own, sum(bonuses, Effect::MaxHp).saturating_add(100))
-}
+pub(super) fn max_hp(own: u32, bonuses: &[&Bonus]) -> u32 { percent_of(own, 100.0 + sum(bonuses, Effect::MaxHp)) }
 
 /// The bonuses change the hero before the fight. The rounds themselves know nothing about them.
 pub(super) fn strengthen(hero: &mut siteplay::Hero, bonuses: &[&Bonus], player: u32, floor: u32) {
     let total = |effect| sum(bonuses, effect);
-    let raised = |points: u32| points.saturating_add(100);
-    let slayer = if leader(floor) == 0 { 0 } else { total(Effect::LeaderDamage) };
-    let damage = raised(total(Effect::Damage).saturating_add(slayer));
-    let defence = raised(total(Effect::Defence));
-    let accuracy = ACCURACY.at(mob_level(player));
+    let slayer = if leader(floor) == 0 { 0.0 } else { total(Effect::LeaderDamage) };
+    let damage = 100.0 + total(Effect::Damage) + slayer;
+    let defence = 100.0 + total(Effect::Defence);
+    let accuracy = f64::from(whole(ACCURACY.at(mob_level(player))));
     let h = &mut hero.stats;
     h.cap = max_hp(h.cap, bonuses);
     h.low = percent_of(h.low, damage);
     h.high = percent_of(h.high, damage);
     h.defence = percent_of(h.defence, defence);
     h.magic_defence = percent_of(h.magic_defence, defence);
-    h.dodge = h.dodge.saturating_add(whole(accuracy.saturating_mul(u64::from(total(Effect::Avoid))) / 10_000));
-    h.crit_chance = MaybeNan::new(real(h.crit_chance) + f64::from(total(Effect::CritChance)) / 100.0);
-    h.crit_damage = MaybeNan::new(real(h.crit_damage) + f64::from(total(Effect::CritDamage)) / 100.0);
-    let regen = f64::from(raised(total(Effect::Regen)));
+    h.dodge = h.dodge.saturating_add((accuracy * total(Effect::Avoid) / 10_000.0).floor() as u32);
+    h.crit_chance = MaybeNan::new(real(h.crit_chance) + total(Effect::CritChance) / 100.0);
+    h.crit_damage = MaybeNan::new(real(h.crit_damage) + total(Effect::CritDamage) / 100.0);
+    let regen = 100.0 + total(Effect::Regen);
     let (stamina, mana) = hero.rates();
     hero.pace(MaybeNan::new(real(stamina) * regen / 100.0), MaybeNan::new(real(mana) * regen / 100.0));
 }
 
-fn restore(now: u32, most: u32, percent: u32) -> u32 { now.saturating_add(percent_of(most, percent)).min(most) }
+fn restore(now: u32, most: u32, percent: f64) -> u32 { now.saturating_add(percent_of(most, percent)).min(most) }
 
 /// The rest after a floor.
 pub(super) fn rest(now: Vitals, most: Vitals, bonuses: &[&Bonus]) -> Vitals {
     Vitals {
-        hp: restore(now.hp, max_hp(most.hp, bonuses), sum(bonuses, Effect::RestHp).saturating_add(15)),
-        stamina: restore(now.stamina, most.stamina, 50),
-        mana: restore(now.mana, most.mana, 50),
+        hp: restore(now.hp, max_hp(most.hp, bonuses), 15.0 + sum(bonuses, Effect::RestHp)),
+        stamina: restore(now.stamina, most.stamina, 50.0),
+        mana: restore(now.mana, most.mana, 50.0),
     }
 }
 
-/// What a new bonus does at once. `bonuses` are those from before.
-pub(super) fn take(now: Vitals, most: Vitals, bonuses: &[&Bonus], chosen: &Bonus) -> Vitals {
-    let own = [chosen];
-    let before = max_hp(most.hp, bonuses);
-    let after = percent_of(most.hp, sum(bonuses, Effect::MaxHp).saturating_add(sum(&own, Effect::MaxHp)).saturating_add(100));
-    let refill = sum(&own, Effect::Refill);
+/// What a new bonus does at once, always in full. `bonuses` are those from before.
+pub(super) fn take(now: Vitals, most: Vitals, bonuses: &[&'static Bonus], chosen: &'static Bonus) -> Vitals {
+    let mut all = bonuses.to_vec();
+    all.push(chosen);
+    let (before, after) = (max_hp(most.hp, bonuses), max_hp(most.hp, &all));
+    let refill = points(chosen, Effect::Refill);
     Vitals {
-        hp: restore(now.hp.saturating_add(after.saturating_sub(before)), after, sum(&own, Effect::Heal)),
+        hp: restore(now.hp.saturating_add(after.saturating_sub(before)), after, points(chosen, Effect::Heal)),
         stamina: restore(now.stamina, most.stamina, refill),
         mana: restore(now.mana, most.mana, refill),
     }
 }
 
-/// The chest that the finds of a floor come from.
-pub(super) fn rarity(floor: u32) -> &'static str {
-    match floor { 0..=2 => "common", 3..=5 => "uncommon", 6..=10 => "rare", 11..=15 => "epic", _ => "legendary" }
-}
-
-/// The difficulty of the zones whose chests suit a player of this level.
-pub(super) fn difficulty(player: u32) -> u32 {
-    match player { 0..=4 => 1, 5..=9 => 2, 10..=17 => 3, 18..=27 => 4, _ => 5 }
-}
-
-/// How many finds a cleared floor pays. What is left of a whole one is the chance of another. A floor that the plan wins
-/// alone pays more, like a room.
-pub(super) fn finds(ranks: &[u32], bonuses: &[&Bonus], by_hand: bool, draw: f64) -> u32 {
-    let rolls = ranks.iter().fold(0.0, |all, rank| all + 0.4 + f64::from(*rank));
-    let expected = rolls * (1.0 + f64::from(sum(bonuses, Effect::Loot)) / 100.0) * if by_hand { 1.0 } else { 1.5 };
+/// How often a beaten monster drops something. On the first floor an ordinary one does once, an elite twice and a mini-boss
+/// three times, and five floors deeper as often again. What is left of a whole number is the chance of one more. A floor that
+/// the plan wins alone pays more, like a room.
+pub(super) fn drops(rank: u32, floor: u32, bonuses: &[&Bonus], by_hand: bool, draw: f64) -> u32 {
+    let usual = f64::from(rank.saturating_add(1)) * (1.0 + f64::from(floor.saturating_sub(1)) / 5.0);
+    let expected = usual * (1.0 + sum(bonuses, Effect::Loot) / 100.0) * if by_hand { 1.0 } else { 1.5 };
     let sure = expected.floor();
     (sure as u32).saturating_add(if draw < expected - sure { 1 } else { 0 })
 }
 
 /// What a player keeps of this many after a defeat. Halves are rounded up, so nobody loses a single item.
 pub(super) fn kept(quantity: u32, bonuses: &[&Bonus]) -> u32 {
-    let lost = 50u32.saturating_sub(sum(bonuses, Effect::SafeLoot));
-    percent_of(quantity, 100u32.saturating_sub(lost))
+    let lost = (50.0 - sum(bonuses, Effect::SafeLoot)).max(0.0);
+    percent_of(quantity, 100.0 - lost)
 }
 
 #[cfg(test)]
@@ -216,12 +208,10 @@ mod tests {
     }
 
     #[test]
-    fn strength_level_chests_and_zones() {
+    fn strength_of_floors_and_level_of_monsters() {
         let all = examples();
         pairs(&all, "strengthPercentByFloor", |floor| strength(floor).into());
         pairs(&all, "mobLevelByPlayerLevel", |level| mob_level(level).into());
-        pairs(&all, "chestRarityByFloor", |floor| rarity(floor).into());
-        pairs(&all, "zoneDifficultyByPlayerLevel", |level| difficulty(level).into());
     }
 
     fn values(v: &Json) -> Values {
@@ -234,7 +224,7 @@ mod tests {
     fn monsters_follow_the_player_and_the_floor() {
         let all = examples();
         let mobs = list(&all, "scaledMobs").unwrap();
-        assert_eq!(mobs.len(), 8);
+        assert_eq!(mobs.len(), 9);
         for example in mobs {
             let mob = example.get("mob").unwrap();
             let found = scale(values(mob), uint(mob, "level").unwrap(), text(example, "familyRole").unwrap(),
@@ -277,7 +267,7 @@ mod tests {
             hero
         };
         let fighters = list(&all, "fightersWithBonuses").unwrap();
-        assert_eq!(fighters.len(), 8);
+        assert_eq!(fighters.len(), 10);
         for example in fighters {
             let mut hero = hero();
             strengthen(&mut hero, &chosen(example), uint(example, "playerLevel").unwrap(), uint(example, "floor").unwrap());
@@ -306,7 +296,7 @@ mod tests {
         let now = ["hp", "stamina", "mana"];
         let most = vitals(all.get("maximums").unwrap(), ["maxHp", "maxStamina", "maxMana"]);
         let (rests, taken) = (list(&all, "rests").unwrap(), list(&all, "bonusesTaken").unwrap());
-        assert_eq!((rests.len(), taken.len()), (3, 5));
+        assert_eq!((rests.len(), taken.len()), (4, 6));
         for example in rests {
             let before = vitals(example.get("vitals").unwrap(), now);
             assert_eq!(rest(before, most, &chosen(example)), vitals(example.get("after").unwrap(), now));
@@ -319,16 +309,14 @@ mod tests {
     }
 
     #[test]
-    fn finds_and_what_a_defeat_leaves() {
+    fn drops_and_what_a_defeat_leaves() {
         let all = examples();
-        let (found, lost) = (list(&all, "finds").unwrap(), list(&all, "lootAfterDefeat").unwrap());
-        assert_eq!((found.len(), lost.len()), (5, 5));
+        let (found, lost) = (list(&all, "drops").unwrap(), list(&all, "lootAfterDefeat").unwrap());
+        assert_eq!((found.len(), lost.len()), (8, 6));
         for example in found {
-            let ranks: Vec<u32> = list(example, "roles").unwrap().iter().map(|role| match role {
-                Json::Text(role) => floors::rank(role), _ => panic!("role"),
-            }).collect();
+            let (rank, floor) = (floors::rank(text(example, "role").unwrap()), uint(example, "floor").unwrap());
             let by_hand = matches!(example.get("byHand"), Some(Json::Flag(true)));
-            let count = |draw| finds(&ranks, &chosen(example), by_hand, draw);
+            let count = |draw| drops(rank, floor, &chosen(example), by_hand, draw);
             assert_eq!([count(0.999_999), count(0.0)], ["fewest", "most"].map(|name| uint(example, name).unwrap()));
         }
         for example in lost {

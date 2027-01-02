@@ -15,7 +15,7 @@ pub(super) fn record(tx: &mut Tx<'_>, week: &str, player: &str, depth: u32) -> W
     Ok(())
 }
 
-// Computer players don't really go down. Their depth is 4 plus half the product of two dice from 0 to 8, and that and the
+// Computer players don't really go down. Their depth is 4 plus half the product of two dice from 0 to 6, and that and the
 // moment in the week when they get there follow from their ID and the week.
 const RANKING: &str = r#"WITH "entries" AS (
       SELECT r."player_id", r."depth", r."reached_at"
@@ -25,7 +25,7 @@ const RANKING: &str = r#"WITH "entries" AS (
       UNION ALL
       SELECT
         p."id",
-        4::int + (get_byte(h."hash", 0) % 9::int) * (get_byte(h."hash", 1) % 9::int) / 2,
+        4::int + (get_byte(h."hash", 0) % 7::int) * (get_byte(h."hash", 1) % 7::int) / 2,
         $1::text::date + interval '7 days' * (((get_byte(h."hash", 2) * 256 + get_byte(h."hash", 3)) / 65536.0) ^ 2)::float8
       FROM "players" p
       CROSS JOIN LATERAL (SELECT decode(md5(p."id" || ':' || $1::text), 'hex') AS "hash") h

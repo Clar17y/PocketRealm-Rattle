@@ -238,28 +238,33 @@ pub fn chest(tx: &mut Tx<'_>, player: &str, chest: &Chest) -> Work<Rewards> {
         overflow: grants.overflow, slots_consumed: grants.used, granted: grants.ids })
 }
 
-/// One item from the chest of this family and zone, and how many of it. Only items of this season count. A zone without
-/// a chest of its own has the family's common one. None if that is empty too.
-pub fn find(tx: &mut Tx<'_>, family: &str, zone: &str, rarity: &str, season: Option<&str>) -> Work<Option<(String, i32)>> {
-    for place in [Some(zone), None] {
-        let rows = tx.ask("SELECT t.id,t.name,t.item_type,t.stackable,t.max_durability,d.drop_chance::float8,
-                d.min_quantity,d.max_quantity
-            FROM chest_drop_tables d JOIN item_templates t ON t.id=d.item_template_id
-            WHERE d.mob_family_id=$1::text AND d.zone_id IS NOT DISTINCT FROM $2::text AND d.chest_rarity=$3::text
-            AND t.season_id IS NOT DISTINCT FROM $4::text", &[&family, &place, &rarity, &season])?;
-        let mut entries = Vec::new();
-        for row in &rows {
-            let mut drop = DropRow::template(row)?;
-            drop.weight = real(row, 5)?.ok_or(Fault::BadRow)?.max(0.0);
-            drop.low = int(row, 6)?.ok_or(Fault::BadRow)?;
-            drop.high = int(row, 7)?.ok_or(Fault::BadRow)?;
-            entries.push(drop);
-        }
-        if !entries.is_empty() {
-            return Ok(pick(&mut tx.rng, &entries.iter().collect::<Vec<_>>()).map(|(d, quantity)| (d.id.clone(), quantity)));
-        }
+/// What monsters can drop, for a player of one season.
+pub struct Carried(Vec<(String, DropRow)>);
+
+/// The drop tables of these monsters. They belong to the permanent realm, and the player gets the items of the same names
+/// from their own. The entries come in the order of their IDs, so that the same dice find the same on every server.
+pub fn carried(tx: &mut Tx<'_>, mobs: Vec<String>, season: Option<&str>) -> Work<Carried> {
+    let mut entries = Vec::new();
+    for row in &tx.ask("SELECT own.id,own.name,own.item_type,own.stackable,own.max_durability,d.drop_chance::float8,
+            d.min_quantity,d.max_quantity,d.mob_template_id
+        FROM drop_tables d JOIN item_templates t ON t.id=d.item_template_id
+        JOIN item_templates own ON own.name=t.name AND own.season_id IS NOT DISTINCT FROM $2::text
+        WHERE d.mob_template_id=ANY($1::text[]) ORDER BY d.id", &[&mobs, &season])? {
+        let mut drop = DropRow::template(row)?;
+        drop.weight = real(row, 5)?.ok_or(Fault::BadRow)?.max(0.0);
+        drop.low = int(row, 6)?.ok_or(Fault::BadRow)?;
+        drop.high = int(row, 7)?.ok_or(Fault::BadRow)?;
+        entries.push((string(row, 8)?, drop));
     }
-    Ok(None)
+    Ok(Carried(entries))
+}
+
+impl Carried {
+    /// One item that this monster drops, and how many of it. None if it carries nothing.
+    pub fn draw(&self, rng: &mut Draw, mob: &str) -> Option<(String, i32)> {
+        let own: Vec<&DropRow> = self.0.iter().filter(|(carrier, _)| carrier == mob).map(|(_, drop)| drop).collect();
+        pick(rng, &own).map(|(drop, quantity)| (drop.id.clone(), quantity))
+    }
 }
 
 /// Puts items that were found before into the backpack, as common ones. What has no room there comes back.

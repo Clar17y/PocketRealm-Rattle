@@ -191,8 +191,8 @@ fn settle(act: &Battle, tx: &mut Tx<'_>, mut run: Run, fight: Fight, rounds: Vec
     let party = list(base, "party")?;
     let mobs = floors::healthy(party)?;
     let (floor, cost) = (run.floor, fight.cost()?);
-    let (family, skill, ranks) = (text(base, "mobFamilyName")?, text(base, "attackSkill")?, floors::ranks(party)?);
-    let found = if cleared { loot::finds(tx, &run, &ranks, by_hand, season)? } else { Vec::new() };
+    let (family, skill) = (text(base, "mobFamilyName")?, text(base, "attackSkill")?);
+    let found = if cleared { loot::finds(tx, &run, party, by_hand, season)? } else { Vec::new() };
     let xp = if cleared { f.foes.iter().fold(0u32, |all, m| all.saturating_add(m.xp)) } else { 0 };
 
     // Only the end of a run pays out its loot. An empty potion bottle makes no room for it.

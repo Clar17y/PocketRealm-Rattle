@@ -204,6 +204,8 @@ CASES = {
     },
     "dungeon.py": {
         "any_bonus": ("descends", r"AssertionError\('a bonus that is not on offer'\)"),
+        "flat_loot": ("spoils", r"AssertionError\(\(6, \[\('tail', 4\), \('tooth', 2\)\]\)\)"),
+        "foreign_loot": ("spoils", r"AssertionError\(\(\d+, \[\('(tail|tooth)', \d+\)(, \('(tail|tooth)', \d+\))?\]\)\)"),
         "cheap_start": ("by_hand", r"AssertionError\(\{.*'spent': 1,.*\}\)"),
         "quiet_hand": ("by_hand", r"AssertionError\(\{'outcome': 'ongoing', .*'byHand': False, 'found': .*\}\)"),
         "quiet_monsters": ("announces", r"AssertionError\(\('announced before the first round', \{'telegraphs': \[\], .*\}\)\)"),
@@ -220,8 +222,10 @@ CASES = {
         "spared_gear": ("flees", r"AssertionError\(\(False, 50\.0, 50\.0\)\)"),
         "lost_rest": ("full", r"AssertionError\(\{'payout': \{.*'pendingLootSessionId': None\}, 'stateUpdates': \{\}\}\)"),
         "whole_defeat": ("defeats", r"AssertionError\(\{'loot': \[\{.*'quantity': 9\}\], 'pendingLootSessionId': None\}\)"),
+        "full_repeats": ("defeats", r"AssertionError\(\{'loot': \[\{.*'quantity': 8\}\], 'pendingLootSessionId': None\}\)"),
         "second_answer": ("twice", r"AssertionError\(\('round', \{.*\}, \(200, \{.*\}\)\)\)"),
         "foreign_fight": ("elsewhere", r"AssertionError\(\('', None, 500, 'INTERNAL_ERROR'\)\)"),
+        "lost_leader": ("floors", r"AssertionError\(\('the leader', 10, \[\]\)\)"),
         "own_floors": ("floors", r"AssertionError\(\((\{'floor': 2, .*\}), (?!\1)\{'floor': 2, .*\}\)\)"),
         "weary_hero": ("refused", r"AssertionError\(\('enter', \(409, 'DUNGEON_RUN_EXISTS'\)\)\)"),
         "unpaid_kills": ("earns", r"""AssertionError\("the guild's contract"\)"""),
@@ -432,11 +436,12 @@ REPAIRS = {
     "parts/battle/src/dungeon/run.rt": ("second_answer", "act.order.as_ref().is_some_and(|order| order.overlaps())", "false"),
 }
 
-# Each of these forgets one point, one number or one step of the rules for attributes and for the bonuses of gear.
+# Each of these forgets one point, one number or one step of the rules for attributes, for the bonuses of gear and for the dungeon.
 BARE = "&onlinenumbers::Numbers::default()"
 RULES = {
     "parts/hero/src/profile.rt": [("open_attributes", "!rules.offers(name)", "false")],
     "shared/growth/src/lib.rt": [("hidden_points", "points > 0 || rules.offers(name)", "rules.offers(name)")],
+    "shared/ground/src/rewards.rt": [("foreign_loot", "carrier == mob", "true")],
     "shared/pools/src/lib.rt": [
         ("fixed_health", "rules.maximum(level, vitality, gear)", "100 + 5 * vitality + gear"), ("old_rest", "rules.healing(maximum)", "None"),
         ("fixed_wells", "numbers.rules().edge(stats.evasion, &extra)", "onlinegrowth::Rules::default().edge(stats.evasion, &extra)"),
@@ -456,6 +461,9 @@ RULES = {
     "parts/battle/src/session.rt": [
         ("plain_room", "gifted(&base)?", "(onlinestats::plain(), MaybeNan::new(1.0))"), ("sure_room", "prep.rules.glancing", "1.0")],
     "parts/battle/src/dungeon/fight.rt": [("bare_hero", "session::gifts(&prep)", "Json::Null")],
+    "parts/battle/src/dungeon/floors.rt": [("lost_leader", '(own == "boss" && role == "mini_boss")', "false")],
+    "parts/battle/src/dungeon/loot.rt": [("flat_loot", "run.floor", "1")],
+    "parts/battle/src/dungeon/numbers.rt": [("full_repeats", "share * 0.5", "share")],
     "parts/battle/src/dungeon/run.rt": [
         ("fixed_run", "onlinepools::resources_from(tx, &p, None, shared)?", "onlinepools::resources_from(tx, &p, None, &Numbers::default())?")],
     "parts/people/src/duel.rt": [

@@ -972,7 +972,8 @@ says that it is closed there. It ignores the three new tables. So the order does
 
 1. Make the tables with PocketRealm's own migration, `add_endless_dungeon`. Without it use [dungeon.sql](trial/dungeon.sql).
 2. Repeat the `GRANT` commands of [Roles and tables](#roles-and-tables).
-3. Update the servers of the world, together or one after the other. All of them share the floors, the runs and the ranking.
+3. Update the servers of the world, together or one after the other. All of them share the floors, the runs and the ranking. A
+   TypeScript server needs PocketRealm's pull request 424. An older one pays other loot and counts a repeated bonus in full.
 4. Update the website. One from before PocketRealm's pull request 414 has no way into the dungeon.
 
 There is no switch. With this version and the tables the dungeon is open.
