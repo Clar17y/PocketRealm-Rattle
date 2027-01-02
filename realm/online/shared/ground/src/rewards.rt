@@ -78,11 +78,45 @@ fn pool(tx: &mut Tx<'_>, chest: &Chest, rarities: &[&str]) -> Work<Vec<DropRow>>
 
 fn signatures<'a>(pool: &'a [DropRow], rarities: &[&str]) -> Vec<&'a DropRow> {
     for &rarity in rarities {
-        let mut matches: Vec<_> = pool.iter().filter(|d| d.rarity == rarity && d.signature()).collect();
-        if matches.iter().any(|d| d.preferred()) { matches.retain(|d| d.preferred()); }
+        let matches: Vec<_> = pool.iter().filter(|d| d.rarity == rarity && d.signature()).collect();
         if !matches.is_empty() { return matches; }
     }
     Vec::new()
+}
+
+/// The beaten monsters, and for every material who of the family drops it in the zone of the site.
+struct Beaten<'a> {
+    mobs: &'a [String],
+    carriers: HashMap<String, Vec<String>>,
+}
+
+impl<'a> Beaten<'a> {
+    fn new(tx: &mut Tx<'_>, chest: &'a Chest) -> Work<Self> {
+        let zone = chest.zone_id.as_deref().filter(|id| !id.is_empty());
+        let mut carriers: HashMap<String, Vec<String>> = HashMap::new();
+        for row in &tx.ask("SELECT d.item_template_id,d.mob_template_id FROM mob_family_members f
+                JOIN mob_templates m ON m.id=f.mob_template_id JOIN drop_tables d ON d.mob_template_id=m.id
+                JOIN item_templates t ON t.id=d.item_template_id
+                WHERE f.mob_family_id=$1::text AND t.item_type='resource' AND ($2::text IS NULL OR m.zone_id=$2::text)",
+                &[&chest.family_id, &zone])? {
+            carriers.entry(string(row, 0)?).or_default().push(string(row, 1)?);
+        }
+        Ok(Self { mobs: &chest.beaten, carriers })
+    }
+
+    /// One of them, each with the same chance. The die counts as in pickWeighted.ts, where each has the weight one.
+    fn one(&self, rng: &mut Draw) -> Option<&'a String> {
+        if self.mobs.is_empty() { return None; }
+        self.mobs.get(((rng.unit() * self.mobs.len() as f64).ceil() as usize).saturating_sub(1))
+    }
+
+    /// The materials that this monster drops, and everything that nobody of its family drops in the zone, such as potions.
+    /// A monster without a material in the chest can leave anything.
+    fn leaves<'d>(&self, mob: &String, entries: &[&'d DropRow]) -> Vec<&'d DropRow> {
+        let own: Vec<&DropRow> = entries.iter().copied()
+            .filter(|d| match self.carriers.get(&d.id) { Some(mobs) => mobs.contains(mob), None => true }).collect();
+        if own.iter().any(|d| d.kind == "resource") { own } else { entries.to_vec() }
+    }
 }
 
 fn pick<'a>(rng: &mut Draw, pool: &[&'a DropRow]) -> Option<(&'a DropRow, i32)> {
@@ -129,11 +163,13 @@ impl<'a> Grants<'a> {
     }
 
     // dropRollingService.ts groups stack overflow within a phase only. Gear appears in loot even when it overflows.
-    fn roll(&mut self, tx: &mut Tx<'_>, entries: &[&DropRow], rolls: u32) -> Work<()> {
+    /// Every roll picks one of the beaten monsters, and then something that it can leave.
+    fn roll(&mut self, tx: &mut Tx<'_>, beaten: &Beaten<'_>, entries: &[&DropRow], rolls: u32, signature: bool) -> Work<()> {
         let start = self.overflow.len();
         for _ in 0..rolls {
-            let Some((d, quantity)) = pick(&mut tx.rng, entries) else { break };
-            self.give(tx, d, quantity, start)?;
+            let mut own = match beaten.one(&mut tx.rng) { Some(mob) => beaten.leaves(mob, entries), None => entries.to_vec() };
+            if signature && own.iter().any(|d| d.preferred()) { own.retain(|d| d.preferred()); }
+            if let Some((d, quantity)) = pick(&mut tx.rng, &own) { self.give(tx, d, quantity, start)?; }
         }
         Ok(())
     }
@@ -203,7 +239,8 @@ impl<'a> Grants<'a> {
         if !all.is_empty() {
             let index = (tx.rng.unit() * all.len() as f64) as usize;
             let item = DropRow::template(all.get(index).ok_or(Fault::BadRow)?)?;
-            self.roll(tx, &[&item], 1)?;
+            let start = self.overflow.len();
+            if let Some((d, quantity)) = pick(&mut tx.rng, &[&item]) { self.give(tx, d, quantity, start)?; }
         }
         Ok(None)
     }
@@ -226,10 +263,11 @@ pub fn chest(tx: &mut Tx<'_>, player: &str, chest: &Chest) -> Work<Rewards> {
     let mut random: Vec<_> = entries.iter().filter(|d| d.allowed()).collect();
     if random.iter().all(|d| d.kind == "consumable") { random.clear(); }
     let bonus: Vec<_> = random.iter().copied().filter(|d| d.kind == "resource").collect();
+    let beaten = Beaten::new(tx, chest)?;
     let mut grants = Grants::new(tx, player, chest.available_slots)?;
-    grants.roll(tx, &signature, budget.signature)?;
-    grants.roll(tx, &random, budget.base)?;
-    grants.roll(tx, &bonus, budget.extra)?;
+    if !signature.is_empty() { grants.roll(tx, &beaten, &signature, budget.signature, true)?; }
+    grants.roll(tx, &beaten, &random, budget.base, false)?;
+    if !bonus.is_empty() { grants.roll(tx, &beaten, &bonus, budget.extra, false)?; }
     let recipe_unlocked = grants.special(tx, &chest.family_id, &budget)?;
     let loot = grants.loot.into_iter().map(|(id, n)| {
         object! { "itemTemplateId": id, "quantity": f64::from(n), "rarity": "common" }

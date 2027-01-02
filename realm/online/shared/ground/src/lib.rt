@@ -39,6 +39,8 @@ pub struct Chest {
     pub available_slots: Option<u32>,
     pub elites: u32,
     pub mini_bosses: u32,
+    /// The template of every monster that was beaten, in the order of the site. Without one, a roll can give anything.
+    pub beaten: Vec<String>,
 }
 
 pub struct Rewards {

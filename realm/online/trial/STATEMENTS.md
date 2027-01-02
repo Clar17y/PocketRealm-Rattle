@@ -38,7 +38,7 @@ to find the viewer's place and reads the viewer's crown counts separately.
 | won fight | 56 | 39 | 54 | 116 |
 | lost fight | 64 | 47 | 62 | 120 |
 | room | 52 | 37 | 50 | 112 |
-| clear site | 65 | 50 | 63 | 129 |
+| clear site | 66 | 51 | 64 | 140 |
 | gather | 58 | 44 | 56 | 228 |
 | craft | 59 | 43 | 57 | 111 |
 | repair | 12 | 8 | 10 | 7 |

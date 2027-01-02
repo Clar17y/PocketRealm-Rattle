@@ -42,7 +42,7 @@ impl Act for Visit {
         if matches!(self.1, 1 | 2) {
             let reward = chest(tx, &self.0, &Chest { family_id: "wolves".into(), total_rooms: 1,
                 auto_resolved_bonus_rooms: 0, zone_id: Some("glade".into()), available_slots: Some(u32::from(self.1 == 1)),
-                elites: 0, mini_bosses: 0 })?;
+                elites: 0, mini_bosses: 0, beaten: Vec::new() })?;
             assert_eq!(reward.slots_consumed, u32::from(self.1 == 1));
             assert_eq!(reward.granted.new_item_ids.len(), usize::from(self.1 == 1));
             assert_eq!(reward.granted.updated_item_ids.len(), usize::from(self.1 == 2));
@@ -52,7 +52,7 @@ impl Act for Visit {
         let closed = self.1 == 0;
         let result = chest(tx, &self.0, &Chest { family_id: if closed { "wolves" } else { "bears" }.into(),
             total_rooms: 1, auto_resolved_bonus_rooms: 0, zone_id: Some("glade".into()),
-            available_slots: Some(if closed { 0 } else { 2 }), elites: 0, mini_bosses: 0 })?;
+            available_slots: Some(if closed { 0 } else { 2 }), elites: 0, mini_bosses: 0, beaten: Vec::new() })?;
         assert_eq!(result.chest_rarity, "common");
         assert_eq!(result.material_rolls, 1);
         assert_eq!(result.recipe_unlocked.is_some(), self.1 == 9);

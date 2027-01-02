@@ -66,7 +66,7 @@ Each tick of a player's lasting attack names the skill that earned its damage, e
 Enemy poison has no player skill.
 An enemy left without a target after a knockout still names its move according to its damage type.
 A manual double knockout counts as a clear even when the reply says `defeated`.
-Settlement checks decay again before charging. A clear with new kills awards their XP and advances or grants a chest.
+Settlement checks decay again before charging. A clear with new kills awards their XP and advances or grants a chest, which [the beaten monsters fill](../../shared/ground/CONTRACT.md#who-fills-a-chest).
 If all defeated slots have decayed, the player still pays but gets no XP, progress or chest.
 
 Overlapping automatic orders for one player and site pay at most once per server. The original can charge twice.

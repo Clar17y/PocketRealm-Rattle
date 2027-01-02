@@ -52,6 +52,8 @@ VERSIONS = (
     Version("a3775dd4b2682c8a6976311fc3e47e04290c4401", ("later-jewellery",),
             ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql"), (),
             ("skills", "equipment", "durabilityLost", "attacker", "defender")),
+    Version("0cd8244372168cc8aaf879bf1eb89fe1bc152ed2", ("later-chests",),
+            ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql"), (), ("skills",)),
 )
 
 

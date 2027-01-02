@@ -2,13 +2,14 @@
 
 The original at `49b2bb4e` sells three raid sets and promises bonuses for them, but no code gives any. Whoever wants to change
 what an action costs or how much a trip finds has to change its code. It knows six attributes, and the bonuses of its gear often
-don't fit the piece. Raids need a guild, no trip ever asks the player for a decision, most monsters strike without a warning, and no
-dungeon goes on after its last room.
+don't fit the piece. Raids need a guild, no trip ever asks the player for a decision, most monsters strike without a warning, no
+dungeon goes on after its last room, and no chest asks which monsters were beaten for it.
 Later versions of the TypeScript server changed all of that, by the same rules as our server: [the numbers and the sets](../../../realm/online/NUMBERS.md),
 [the bonuses of gear](../../../realm/online/GEAR.md),
 [the raids for one player](../../../realm/online/COMPANIONS.md), [the scenes](../../../realm/online/ROADS.md),
-[the announced attacks](../../../realm/online/ANNOUNCED.md) and [the dungeon](../../../realm/online/parts/battle/CONTRACT.md#the-endless-dungeon).
-So here those later versions are the yardstick. They played ten cases, and other servers can play them again with the same clock and the same dice.
+[the announced attacks](../../../realm/online/ANNOUNCED.md), [the dungeon](../../../realm/online/parts/battle/CONTRACT.md#the-endless-dungeon)
+and [the chests](../../../realm/online/shared/ground/CONTRACT.md#who-fills-a-chest).
+So here those later versions are the yardstick. They played eleven cases, and other servers can play them again with the same clock and the same dice.
 
 | Recording | Steps | Version | Play |
 | --- | --- | --- | --- |
@@ -22,6 +23,7 @@ So here those later versions are the yardstick. They played ten cases, and other
 | [later-dungeon](later-dungeon.mjs) | 106 | [`4740f56e`](https://github.com/Clar17y/PocketRealm/commit/4740f56ea5c46a5061a6af6985ed3eadaecbc150) | Three heroes in the endless dungeon: one goes down 25 floors with a plan, one fights by hand, and one is too weak |
 | [later-dungeon-attributes](later-dungeon-attributes.mjs) | 45 | The same | Two heroes in the dungeon by the numbers of the live game: a mage clears eight floors with a plan, and an archer three by hand |
 | [later-jewellery](later-jewellery.mjs) | 68 | [`a3775dd4`](https://github.com/Clar17y/PocketRealm/commit/a3775dd4b2682c8a6976311fc3e47e04290c4401) | Four heroes wear the four jewellery sets: health, fights, duels, a trip, mining, the workshop, the forge, a world boss and a raid |
+| [later-chests](later-chests.mjs) | 21 | [`0cd82443`](https://github.com/Clar17y/PocketRealm/commit/0cd8244372168cc8aaf879bf1eb89fe1bc152ed2) | Three heroes open 17 chests in camps of eight families. Who was beaten there differs from chest to chest |
 
 [lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and with the tables that each
 version has more: one for the [shared numbers](../../../realm/online/numbers.sql), two for the
@@ -31,8 +33,8 @@ So it compares the same things: answers, live messages and all changed rows. Eve
 numbers count, nobody can hire a companion and nobody meets a scene, until the case adds them.
 [environment.json](environment.json) names the commits and the images that made the recordings.
 
-`57454bf0` and the last four versions work an action out in memory and read the skills of a player before they change one. The original
-reads them afterwards. None of them asks the database for an order, so in the cases by those five versions their order does not count.
+`57454bf0` and the last five versions work an action out in memory and read the skills of a player before they change one. The original
+reads them afterwards. None of them asks the database for an order, so in the cases by those six versions their order does not count.
 Neither does the order of a player's gear in the three cases by `57454bf0` and `a3775dd4`. In the one by `a3775dd4` that includes the gear
 that wears off in a fight, because there the heroes wear more than one piece.
 
@@ -46,17 +48,21 @@ Then, from the root of this repository, with `GAME` as a repository that contain
 command also the later commits:
 
 ```
-python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced later-dungeon later-dungeon-attributes later-jewellery
-python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced later-dungeon later-dungeon-attributes later-jewellery
-python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced later-dungeon later-dungeon-attributes later-jewellery
+python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced later-dungeon later-dungeon-attributes later-jewellery later-chests
+python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced later-dungeon later-dungeon-attributes later-jewellery later-chests
+python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced later-dungeon later-dungeon-attributes later-jewellery later-chests
 python -B -m unittest online.reference.later.test_lab
 ```
 
 The first command lets the later versions play their own recordings again. The second one compares another program with them.
 The third one records the cases anew. The image of `e2cd7987` is built from the image of the original, without a network.
 The others have newer packages and get them from the registry, like the original's.
-The [complete check of our server](../../server/REPORT.md) plays these recordings too. It accepts one [named difference](../../server/differences.json)
-in each duel of `later-costs` and `later-attributes`: our server and still later versions also say [what the opponent wears](../../../realm/online/parts/people/CONTRACT.md#sparring-and-arena).
+The [complete check of our server](../../server/REPORT.md) plays these recordings too. It accepts two kinds of [named differences](../../server/differences.json):
+
+- In each duel of `later-costs` and `later-attributes` our server and still later versions also say
+  [what the opponent wears](../../../realm/online/parts/people/CONTRACT.md#sparring-and-arena).
+- `later-costs`, `later-attributes`, `later-scenes` and `later-announced` are older than the [rule for chests](../../../realm/online/shared/ground/CONTRACT.md#who-fills-a-chest).
+  So some of their camps end with another chest, and the bag then holds other amounts.
 
 ## What the other prices and chances show
 
@@ -233,3 +239,20 @@ All eight numbers have a value, and no two of them are equal. Without them 33 of
 
 Three of the pieces are as new as the sets, so the case adds them to the original's world.
 The trial [attributes.py](../../../realm/online/trial/attributes.py) tries two and three pieces of each set, a broken one and pieces of several sets.
+
+## What the chests show
+
+If every monster could leave everything, 11 of the 17 chests would hold something else.
+
+- Three beetles were beaten in a nest in Cave Entrance, and two rats had left it. Its chest holds chitin and a potion, and nothing of a rat.
+  In the next nest two beetles and two spiders were beaten, and the chest has silk too.
+- Coyotes leave no hide of a warg, and two knights no silk of their captain. Who beats the warg or the captain gets it.
+- An ooze has nothing of its own in the chest. So it can leave anything.
+- No goblin in Crystal Caverns has a crude gemstone, and no treant a maple log. Recipes need both, so they can come from each of them.
+- A camp that everybody has left, and a chest without any rows.
+- A recipe, four finished pieces in place of one, and a bag with room for one more thing.
+- Two camps after fights: three rooms that the template wins alone, and two of which a hero fights the last one by hand.
+
+The original's world has no rows for the vermin of Cave Entrance, so the case adds those of PocketRealm.
+One case with one set of dice cannot show every chest. [chests.py](../../../realm/online/trial/chests.py) opens some with so many rolls that
+luck cannot hide a mistake.
