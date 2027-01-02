@@ -17,7 +17,7 @@ from faults import fresh_players
 import raid_sets
 import rounds
 from shared_costs import FINDS, KINDS, LATER, TURNS, foretold, woods
-from shared_numbers import CHANCE, COSTS, JEWELS, SCROLL, WORTH, arm, change, member, mobs, phases, refusal, table
+from shared_numbers import CHANCE, COSTS, JEWELS, SCROLL, WORTH, arm, change, launch, member, mobs, phases, refusal, table
 from world import A, B, ZONE, meadow, trip, tutorial
 
 HEALTH, GROWTH, REST, CRITICAL, CRAFT, GLANCING, MISSES, FURY, WELLS, FLOW, DOUBLE, INITIATIVE, FINDING, MOST = WORTH
@@ -337,7 +337,9 @@ def blows(program):
     wild, beast, _ = wolf
     forest, town = (sql(f"SELECT id FROM zones WHERE name='{name}'")[0][0] for name in ("Deep Forest", "Thornwall"))
     friends, duel = str(uuid4()), str(uuid4())
-    sql(f"""INSERT INTO friendships(id,sender_id,receiver_id,status,accepted_at) VALUES ('{friends}','{hero}','{rival}','accepted',now());
+    # This clock stands still, so the wait after a training fight of an earlier run would never end.
+    sql(f"""DELETE FROM rattle.cooldowns WHERE subject LIKE 'training:%';
+            INSERT INTO friendships(id,sender_id,receiver_id,status,accepted_at) VALUES ('{friends}','{hero}','{rival}','accepted',now());
             INSERT INTO player_zone_discoveries(id,player_id,zone_id) VALUES ('seen','{hero}','{forest}') ON CONFLICT DO NOTHING;
             INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at)
                 SELECT who,'{beast}',1,{NOW} FROM unnest(ARRAY['{hero}','{rival}']) who ON CONFLICT DO NOTHING""")
@@ -464,10 +466,14 @@ def raids(program):
 
         def enter():
             """Into a raid whose first room has Fungal Spores. They spray everybody, and that always hits."""
-            while True:
-                path = raid_sets.enter(s, leader, other)
-                if any(mob["name"] == "Fungal Spore" for mob in mobs(0)):
-                    return path
+            path = launch(s, leader)
+            # About one raid in six has them. The door lets 120 requests a minute through, so nobody signs up for the others.
+            while all(mob["name"] != "Fungal Spore" for mob in mobs(0)):
+                path = launch(s, leader)
+            for who in (leader, other):
+                status, body, _ = s.ask("POST", path + "/signup", who, {})
+                assert status == 200, (status, body)
+            return path
 
         enter()
         (most, stamina, mana), = pools(f"p.id='{leader}'")
