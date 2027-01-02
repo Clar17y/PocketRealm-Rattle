@@ -214,11 +214,12 @@ In [the first case](../reference/later/README.md#what-the-dungeon-shows) that th
 fights by hand and one is too weak. In [the second one](../reference/later/README.md#what-the-dungeon-shows-with-nine-attributes) two heroes
 have all nine attributes. This server repeats every roll, every find and every place in the ranking.
 
-[Eighteen trials](../../realm/online/trial/dungeon.py) make the tables and drop them again. They play floors by the plan, by hand and through two
-servers, leave, run away and lose, and compare the loot, the turns, the potions and the gear with what was there before. Of two
+[Nineteen trials](../../realm/online/trial/dungeon.py) make the tables and drop them again. They play floors by the plan, by hand and through two
+servers, leave, run away and lose, and compare the loot, the turns, the potions and the gear with what was there before. On five floors
+they count what each monster drops. Of two
 requests at the same moment one counts, and two players who reach a floor together find the same monsters. Whoever changes the plan in the
 middle of a fight is paid like somebody who chose a move. A fight by hand keeps what the attributes gave at its start. The places of the
-computer players are worked out a second time. 24 of the runtime faults below belong to these trials. The history can show the
+computer players are worked out a second time. 28 of the runtime faults below belong to these trials. The history can show the
 dungeon's fights alone, so the message that lists its filters is longer than in the recording, which is a named difference.
 
 ### Bonuses of the raid sets
@@ -394,7 +395,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 143 edits to fail at the intended proof clause,
-97 harmless edits to build and 316 runtime faults to be seen (8 by `announced.py`, 30 by `attributes.py`, 23 by `beside.py`, 14 by `by_hand.py`, 25 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 24 by `dungeon.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 16 by `repairs.py`, 9 by `rounds.py`, 15 by `scenes.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
+97 harmless edits to build and 320 runtime faults to be seen (8 by `announced.py`, 30 by `attributes.py`, 23 by `beside.py`, 14 by `by_hand.py`, 25 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 28 by `dungeon.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 16 by `repairs.py`, 9 by `rounds.py`, 15 by `scenes.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,

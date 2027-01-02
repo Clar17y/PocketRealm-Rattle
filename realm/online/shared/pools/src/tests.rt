@@ -15,6 +15,17 @@ fn fields(p: &resources::Pool) -> (u32, u32, [u64; 3], u32, u32, u32) {
     (p.level, p.maximum, [p.passive, p.combat, p.per_turn].map(|rate| rate.to_bits()), p.current, p.recovery_cost, p.exit_hp)
 }
 
+/// The original's own pool and rest. A loop proves nothing about its numbers, so these two look at the limits again.
+fn original_pool(kind: u32, level: u32, gear: u32, stored: u32, age: u64, down: bool) -> Option<resources::Pool> {
+    if kind > 2 || level > 160 || gear > 65_535 || stored > 1_000_000 { return None; }
+    Some(resources::read_at_level(kind, level, gear, stored, onlinegrowth::elapsed(age), if down { 1 } else { 0 }))
+}
+fn original_rest(kind: u32, level: u32, max: u32, current: u32, turns: u32) -> Option<resources::Rest> {
+    if kind > 2 || level > 160 || (kind > 0 && level > 100)
+        || max == 0 || max > 1_000_000 || current > max || turns > 95_042 { return None; }
+    Some(resources::rest_at_level(kind, level, max, current, turns))
+}
+
 #[test]
 fn independent_caps_and_clocks() {
     assert_eq!(hp(0, 4, 1000, 0, false).unwrap().current, 104);
@@ -37,7 +48,7 @@ fn the_originals_numbers_give_the_originals_pools() {
         for (gear, stored, age) in [(0, 0, 0), (4, 1, 999), (25, 99, 1_000), (137, 250, 61_234), (65_535, 70_000, 86_400_000), (7, 40, u64::MAX)] {
             for down in [false, true] {
                 let cap = 100 + 5 * level + gear;
-                let expected = resources::read_at_level(0, level, gear, stored.min(cap), onlinegrowth::elapsed(age), u32::from(down));
+                let expected = original_pool(0, level, gear, stored.min(cap), age, down).unwrap();
                 assert_eq!(fields(&hp(level, gear, stored, age, down).unwrap()), fields(&expected), "{level} {gear}");
             }
         }
@@ -45,7 +56,7 @@ fn the_originals_numbers_give_the_originals_pools() {
             for (stored, age) in [(0, 0), (12, 1_999), (399, 77_777), (1_000, 5), (3, u64::MAX)] {
                 let (s, m) = rules::energy(level, level, level, level, 0, MaybeNan::new(0.0), stored, stored, age, age).unwrap();
                 for (kind, pool) in [(1, s), (2, m)] {
-                    let expected = resources::read_at_level(kind, level, 0, stored.min(pool.maximum), onlinegrowth::elapsed(age), 0);
+                    let expected = original_pool(kind, level, 0, stored.min(pool.maximum), age, false).unwrap();
                     assert_eq!(fields(&pool), fields(&expected), "{level} {kind}");
                 }
             }
@@ -57,11 +68,11 @@ fn the_originals_numbers_give_the_originals_pools() {
 fn the_originals_numbers_give_the_originals_rest() {
     for kind in 0..=2u32 {
         for level in 1..=100u32 {
-            let empty = resources::read_at_level(kind, level, 0, 0, 0, 0);
+            let empty = original_pool(kind, level, 0, 0, 0, false).unwrap();
             for current in [0, 1, empty.maximum / 3, empty.maximum - 1, empty.maximum] {
                 for turns in [0, 1, 2, 7, 40, 95_042] {
                     let now = rules::heal(empty.per_turn, empty.maximum, current, turns, kind > 0).unwrap();
-                    let then = resources::rest_at_level(kind, level, empty.maximum, current, turns);
+                    let then = original_rest(kind, level, empty.maximum, current, turns).unwrap();
                     assert_eq!((now.used, real(now.credit).to_bits(), real(now.restored).to_bits()),
                         (then.used, real(then.credit).to_bits(), real(then.restored).to_bits()), "{kind} {level} {current} {turns}");
                 }
