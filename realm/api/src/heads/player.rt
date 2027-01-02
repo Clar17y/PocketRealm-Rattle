@@ -8,7 +8,7 @@ const RARITIES: &[&str] = &[
 
 pub fn spend_attribute_points(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
-    let attribute = body.at("attribute").attribute(super::ATTRIBUTES);
+    let attribute = body.at("attribute").attribute(super::ATTRIBUTES, super::LATER);
     let points = body.at("points").given().map(|it| it.whole().positive().get()).unwrap_or(1.0);
     body.end()?;
     Ok(Input::Spend { attribute, points })

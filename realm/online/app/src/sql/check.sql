@@ -13,13 +13,13 @@ FROM players p CROSS JOIN LATERAL (VALUES
 UNION ALL
 SELECT p.id, 'players.' || a.key FROM players p CROSS JOIN LATERAL
     jsonb_each(CASE WHEN jsonb_typeof(attributes)='object' THEN attributes ELSE '{}'::jsonb END) a
-WHERE a.key IN ('vitality','strength','dexterity','intelligence','luck','evasion')
+WHERE a.key IN ('vitality','strength','dexterity','intelligence','luck','evasion','spirit','speed','perception')
   AND CASE WHEN jsonb_typeof(a.value)='number'
            THEN a.value::numeric NOT BETWEEN 0 AND 160 OR trunc(a.value::numeric)<>a.value::numeric ELSE true END
 UNION ALL
 SELECT p.id, 'players.attribute budget' FROM players p CROSS JOIN LATERAL
     jsonb_each(CASE WHEN jsonb_typeof(attributes)='object' THEN attributes ELSE '{}'::jsonb END) a
-WHERE a.key IN ('vitality','strength','dexterity','intelligence','luck','evasion') AND jsonb_typeof(a.value)='number'
+WHERE a.key IN ('vitality','strength','dexterity','intelligence','luck','evasion','spirit','speed','perception') AND jsonb_typeof(a.value)='number'
 GROUP BY p.id HAVING sum(a.value::numeric)+p.attribute_points > 160
 UNION ALL
 SELECT player_id, 'turn_banks.current_turns' FROM turn_banks WHERE current_turns NOT BETWEEN 0 AND 100000

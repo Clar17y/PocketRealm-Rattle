@@ -339,7 +339,8 @@ pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up
         return Ok(fail(400, "WRONG_ZONE", "You must be in the boss zone to sign up"));
     }
 
-    let Some(hp_state) = onlinepools::hp(tx, player_id)? else {
+    let numbers = onlinenumbers::read(tx)?;
+    let Some(hp_state) = onlinepools::hp(tx, player_id, &numbers)? else {
         return Ok(fail(404, "NOT_FOUND", "Player not found"));
     };
     if hp_state.recovering {
@@ -377,8 +378,8 @@ pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up
             return Ok(fail(409, "ROUND_STARTED", "This round is being fought right now. Try again in a moment."));
         }
 
-        let (max_stamina, max_mana) = crate::expedition::pools(tx, player_id)?;
-        let cost = onlinenumbers::read(tx)?.cost(Cost::Boss);
+        let (max_stamina, max_mana) = crate::expedition::pools(tx, player_id, &numbers)?;
+        let cost = numbers.cost(Cost::Boss);
         if let Err(err) = onlinepools::debit(tx, player_id, cost)? {
             return Ok(refused(&err, request_id));
         }

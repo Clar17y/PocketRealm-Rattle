@@ -332,6 +332,11 @@ def preflight():
         sql("""UPDATE player_equipment SET item_id=NULL WHERE item_id IN ('gloves','blade');
                UPDATE item_templates SET base_stats='{"magicPower":1001}' WHERE id='gloves';""")
         only("item_templates.base_stats")
+        sql("UPDATE item_templates SET base_stats='{}' WHERE id='gloves';")
+        # A later migration of the original moves pieces to other levels.
+        for level, *wrong in ((14,), (100,), (0, "item_templates.name/level/slot"), (101, "item_templates.name/level/slot")):
+            sql(f"UPDATE item_templates SET required_level={level} WHERE id='blade';")
+            only(*wrong)
         sql("DELETE FROM items WHERE id IN ('gloves','blade'); DELETE FROM item_templates WHERE id IN ('gloves','blade');")
         # A world keeps the amounts of its seed. The fights know those of both seeds, and an effect that nobody can drink is none.
         sql("INSERT INTO item_templates(id,name,item_type,required_level,stackable) VALUES('bottle','Stamina Potion','consumable',1,true);")
@@ -347,9 +352,12 @@ def preflight():
             sql(f"UPDATE item_templates SET consumable_effect='{effect}' WHERE id='bottle';")
             only(*wrong)
         sql("DELETE FROM item_templates WHERE id='bottle';")
-        # Unspent points count too, because nobody can spend them any more.
-        sql("""UPDATE players SET attributes='{"vitality":100}',attribute_points=61;""")
-        only("players.attribute budget")
+        # Unspent points count too, because nobody can spend them any more. So do those of the later original's attributes.
+        for attributes, points, *wrong in (('{"vitality":100}', 61, "players.attribute budget"), ('{"vitality":100,"spirit":30,"speed":30}', 0),
+                                           ('{"vitality":100,"spirit":61}', 0, "players.attribute budget"),
+                                           ('{"speed":2.5}', 0, "players.speed"), ('{"perception":-1}', 0, "players.perception")):
+            sql(f"UPDATE players SET attributes='{attributes}',attribute_points={points};")
+            only(*wrong)
         # The operator command must never inherit the disposable server's transport exception.
         unsafe = command("check", DATABASE_URL=PLAIN, PORT="0")
         sql("""UPDATE players SET attributes='{"vitality":160}',attribute_points=0;

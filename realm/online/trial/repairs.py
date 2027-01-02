@@ -14,11 +14,14 @@ from world import A, NOW, ZONE, trip, wolves
 
 # What the caches hide, in the order in which a draw finds it: its family, the kinds of bonuses for the slot, and what the item has without them.
 GEAR = {
-    "belt": ("wolves", ("armor", "magicDefence", "health", "luck", "inventorySlots"), {"armor": 20, "health": 50}),
-    "sword": ("wolves", ("attack", "critChance", "critDamage", "accuracy", "luck"), {"attack": 30}),
-    "boots": ("bears", ("dodge", "armor", "magicDefence", "luck"), {"dodge": 20, "armor": 10}),
+    "belt": ("wolves", ("armor", "magicDefence", "health", "inventorySlots"), {"armor": 20, "health": 50}),
+    "sword": ("wolves", ("attack", "critChance", "critDamage", "accuracy"), {"attack": 30}),
+    "boots": ("bears", ("armor", "magicDefence", "health", "dodge"), {"dodge": 20, "armor": 10}),
 }
-CRITICAL = {"critChance": (0.03, 0.05), "critDamage": (0.10, 0.20)}
+# The sizes of GEAR.md: two kinds have their own range, attack follows the item's own, and the others follow its level.
+CRITICAL = {"critChance": (0.02, 0.04), "critDamage": (0.15, 0.25)}
+LEVEL = 40
+SHARES = {"armor": 0.2, "magicDefence": 0.28, "health": 0.15, "accuracy": 0.1, "dodge": 0.05, "inventorySlots": 0.07}
 # The share of each rarity in 101 caches. Its place is its number of rolls.
 RARITIES = {"common": 50, "uncommon": 30, "rare": 15, "epic": 5, "legendary": 1}
 SHOP = "/api/v1/expedition/shop"
@@ -39,11 +42,11 @@ def den():
         DELETE FROM zone_mob_families;
         INSERT INTO zone_mob_families(zone_id,mob_family_id,min_size,max_size) VALUES ('{ZONE}','bears','small','small'),('{ZONE}','wolves','small','small');
         DELETE FROM crafting_recipes; DELETE FROM item_templates WHERE id='fang';
-        INSERT INTO item_templates(id,name,item_type,slot,max_durability,base_stats) VALUES
-            ('stone','Stone','resource',NULL,1,'{{}}'),
-            ('boots','Bear Boots','armor','boots',40,'{json.dumps(GEAR["boots"][2])}'),
-            ('belt','Wolf Belt','armor','belt',40,'{json.dumps(GEAR["belt"][2])}'),
-            ('sword','Wolf Sword','weapon','main_hand',40,'{json.dumps(GEAR["sword"][2])}');
+        INSERT INTO item_templates(id,name,item_type,slot,max_durability,base_stats,required_level) VALUES
+            ('stone','Stone','resource',NULL,1,'{{}}',1),
+            ('boots','Bear Boots','armor','boots',40,'{json.dumps(GEAR["boots"][2])}',{LEVEL}),
+            ('belt','Wolf Belt','armor','belt',40,'{json.dumps(GEAR["belt"][2])}',{LEVEL}),
+            ('sword','Wolf Sword','weapon','main_hand',40,'{json.dumps(GEAR["sword"][2])}',{LEVEL});
         INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,soulbound,mob_family_id,turn_cost,materials,xp_reward)
             SELECT 'hidden '||item,'weaponsmithing',1,item,true,family,1,'[]',1
                 FROM (VALUES ('boots','bears'),('belt','wolves'),('sword','wolves')) AS hidden(item,family);
@@ -59,16 +62,18 @@ def rarity_of(draw):
 
 
 def rolled(name, draws):
-    """The bonuses of these rolls. Each takes two draws, the kind and the size."""
+    """The bonuses of these rolls. Each takes two draws, the kind and the size. No kind comes twice."""
     _, kinds, base = GEAR[name]
-    found = Counter()
-    for draw, size in zip(draws[::2], draws[1::2]):
-        kind = kinds[floor(draw * len(kinds))]
+    found = {}
+    for draw, place in zip(draws[::2], draws[1::2]):
+        left = [kind for kind in kinds if kind not in found]
+        kind = left[floor(draw * len(left))]
+        low, high = CRITICAL.get(kind, (0.05, 0.1) if kind == "attack" else (0.7, 1.3))
+        size = low + place * (high - low)
         if kind in CRITICAL:
-            low, high = CRITICAL[kind]
-            found[kind] += floor((low + size * (high - low)) * 100 + 0.5) / 100
+            found[kind] = floor(size * 100 + 0.5) / 100
         else:
-            found[kind] += max(1, floor(base.get(kind, 0) * (0.1 + size * 0.2) + 0.5))
+            found[kind] = max(1, floor((base[kind] if kind == "attack" else LEVEL * SHARES[kind]) * size + 0.5))
     return bonus(found or None)
 
 
@@ -231,18 +236,36 @@ def shop(program):
     print("Both heroes bought", len(pieces), "items for", price, "tokens")
 
 
+# The pieces that came with the jewellery sets: their places and who makes them.
+NEWER = {"Ancient Staff": ("main_hand", "weaponsmithing"), "Mithril Bulwark": ("off_hand", "armorsmithing"), "Naga Scale Buckler": ("off_hand", "leatherworking"),
+         "Fae Orb": ("off_hand", "tailoring"), "Cursed Grimoire": ("off_hand", "tailoring"), "Spectral Grimoire": ("off_hand", "tailoring"),
+         "Golem Band": ("ring", "jewelcrafting"), "Windsong Necklace": ("neck", "jewelcrafting"), "Clover Pendant": ("neck", "jewelcrafting")}
+
+
 def known(program):
-    """`online check` knows the fifteen items by name and slot."""
+    """`online check` knows the fifteen items by name and slot, a crown by the name that the later original gives it, and the pieces
+    that came with the jewellery sets, also in their recipes."""
     def strange():
-        return [line.split('"')[1] for line in database_check(program)[1] if line.startswith("item_templates.")]
+        return [line.split('"')[1] for line in database_check(program)[1] if line.startswith(("item_templates.", "crafting_recipes.skill"))]
 
     rows.load(rows.tables())
     assert strange() == [], strange()
     sql(Path("raid_shop.sql").read_text())
     unknown = strange()
     assert not unknown, f"{len(unknown)} unknown items"
+    assert sql("""UPDATE item_templates SET name='Goblin Hoarder''s Crown',required_level=15 WHERE id='achievement_goblins_helm' RETURNING 1""") == [["1"]]
+    assert strange() == [], strange()
     sql("UPDATE item_templates SET slot='head' WHERE name='Vanguard Cuirass'")
     assert strange() == ["expedition_vanguard_chest"], strange()
+    sql("UPDATE item_templates SET slot='chest' WHERE name='Vanguard Cuirass'")
+    for name, (slot, craft) in NEWER.items():
+        sql(f"""INSERT INTO item_templates(id,name,item_type,slot,required_level) VALUES ('new {name}','{name}','armor','{slot}',20);
+                INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,turn_cost,materials,xp_reward)
+                    VALUES ('making {name}','{craft}',20,'new {name}',1,'[]',1)""")
+    unknown = strange()
+    assert not unknown, f"{len(unknown)} unknown pieces"
+    sql("UPDATE item_templates SET slot='belt' WHERE id LIKE 'new %'; UPDATE crafting_recipes SET skill_type='refining' WHERE id LIKE 'making %'")
+    assert sorted(strange()) == sorted(f"{kind} {name}" for kind in ("new", "making") for name in NEWER), strange()
 
 
 TESTS = caches, shop, known

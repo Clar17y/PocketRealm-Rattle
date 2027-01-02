@@ -18,7 +18,9 @@ fn totals(f: &Fight, weapon_skill: &str, cost: bool) -> Json {
             let skill = if action.scaling == "weapon" { weapon_skill } else { action.scaling };
             let index = match skill { "melee" => 0, "ranged" => 1, "magic" => 2, _ => continue };
             if let Some(name) = wound { wounds.push((name, index)); }
-            (index, if cost { action.stamina.saturating_add(action.mana) } else { e.damage })
+            // The line of a second hit has no cost of its own.
+            let price = if e.kind == Kind::Again { 0 } else { action.stamina.saturating_add(action.mana) };
+            (index, if cost { price } else { e.damage })
         };
         if let Some(sum) = sums.get_mut(index) { *sum = sum.saturating_add(n); }
     }

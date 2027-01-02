@@ -22,7 +22,7 @@ Yes, in our tests. One program and one PostgreSQL database take the place of the
 
 ## What is proved, and what is only tested?
 
-The server has 67<!--=server_crates--> packages with 48,184<!--=server_code_lines--> lines of Rattle and 118<!--=server_clauses--> [clauses](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) of its own, which are statements that the compiler checks. For the rules of the game it uses 51<!--=server_rule_crates--> of the local game's 75<!--=game_crates--> rule packages. They hold 1,947<!--=server_rule_clauses--> clauses.
+The server has 68<!--=server_crates--> packages with 48,713<!--=server_code_lines--> lines of Rattle and 119<!--=server_clauses--> [clauses](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) of its own, which are statements that the compiler checks. For the rules of the game it uses 51<!--=server_rule_crates--> of the local game's 75<!--=game_crates--> rule packages. They hold 1,947<!--=server_rule_clauses--> clauses.
 
 | Part | What stands behind it |
 |---|---|
@@ -32,12 +32,12 @@ The server has 67<!--=server_crates--> packages with 48,184<!--=server_code_line
 | Which waiting action starts next | [Proved](../realm/online/desk/src/lib.rt): the first one that shares no key with a running or an older waiting action. |
 | What happens after a failure | [Proved](../realm/online/desk/src/lib.rt), as long as the database answers truly: a player hears "saved" only if it is saved, and an action starts again only if nothing of it is. |
 | Single calculations, such as the time that gives turns, the room in a bag and the limits of a letter | Proved, one function at a time. |
-| Reading requests, guild pages, world events and more | No clause. 35<!--=server_bare_crates--> packages with 14,906<!--=server_bare_lines--> lines have none. |
+| Reading requests, guild pages, world events and more | No clause. 35<!--=server_bare_crates--> packages with 14,934<!--=server_bare_lines--> lines have none. |
 | Database commands, locks, threads, live delivery, the clock | Outside every clause. Tried with a real PostgreSQL. |
 | The clients for PostgreSQL, Redis and encrypted connections | Written by others: [77<!--=foreign_files--> files](../realm/foreign/openrattle/README.md) with 33,933<!--=foreign_lines--> lines. Their own proofs are switched off in our build. Two independent automated reviews reported no backdoor, and no person read every line. |
 | Agreement with the original | Compared on recordings and with random players, never proved. |
 
-Of the server's own lines 43,022<!--=server_unproved_lines--> are in the [easier dialect](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) that the application of the local game uses too. There the compiler checks the stated conditions of every rule that is called. Beyond that it proves only what a few functions state about themselves: their clauses and, where they are marked as total, that they always return and never stop the program, short of running out of memory.
+Of the server's own lines 43,355<!--=server_unproved_lines--> are in the [easier dialect](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) that the application of the local game uses too. There the compiler checks the stated conditions of every rule that is called. Beyond that it proves only what a few functions state about themselves: their clauses and, where they are marked as total, that they always return and never stop the program, short of running out of memory.
 
 In the last full check 62<!--=server_test_targets--> test programs passed, and both server programs were byte for byte the ones that the proof tool had accepted, without an unproved assumption.
 
@@ -144,10 +144,11 @@ The comparison sends the recorded requests to our server and compares answers, c
 - **Some requests get another answer.** Practice [needs a hero with health](../realm/online/parts/battle/CONTRACT.md#plans-and-practice). An unknown address for administrators [answers `404` to everybody](../realm/online/app/CONTRACT.md). An absurdly high page number gives an empty page, in the original an error.
 - **A broken entry in Redis stops nothing**, because a server that is alone uses no Redis.
 
-- **Five gaps are closed.** Gear from hidden caches has the bonuses of its rarity, the raid shop sells its fifteen items, a win over another player in the Arena counts for quests and the guild, the raid bestiary counts kills, and friends can spar. A later version of the original [does the same](../realm/online/REPAIRS.md).
+- **Four gaps are closed.** Gear from hidden caches has the bonuses of its rarity, the raid shop sells its fifteen items, a win over another player in the Arena counts for quests and the guild, and friends can spar. A later version of the original [does the same](../realm/online/REPAIRS.md).
 - **The three sets of the raid shop give what the shop promises.** In the original no code does. The bonuses count in guild raids only, and a later version of the original gives [the same ones](../realm/online/NUMBERS.md#bonuses-of-a-raid-set). In a raid the maximum health now follows the gear of each room, so nobody keeps the health of armour that they took off after signing up.
 - **The website learns more about a fight.** A challenge and a spar [name what the opponent wears](../realm/online/parts/people/CONTRACT.md#sparring-and-arena). When a blow misses in an encounter site, the log tells each enemy that it jumps to [from others with the same name](../realm/online/parts/battle/CONTRACT.md#integration-and-limits), and the list of sites has the enemies of a room in the order of the fight. A later version of the original answers in the same way.
-- **Monsters can announce their strong attack, and templates can react.** A later version of the original does this, and the server fights [by the same rules](../realm/online/ANNOUNCED.md) as soon as its database has the two tables for them. Then a player can also [pick moves and targets](../realm/online/parts/battle/CONTRACT.md#moves-by-hand) round by round in an encounter site. Without these tables the server fights as the version that we ported, and the comparison above runs without them. That later version [recorded a game](../online/reference/later/README.md#what-the-announced-attacks-show) for us.
+- **Monsters can announce their strong attack, and templates can react.** A later version of the original does this, and the server fights [by the same rules](../realm/online/ANNOUNCED.md) as soon as its database has the two tables for them. Without these tables it fights as the version that we ported, and the comparison above runs without them. That later version [recorded a game](../online/reference/later/README.md#what-the-announced-attacks-show) for us.
+- **Gear gets bonuses that it can use.** In the original a mage's gloves can get attack, and most bonuses on a stat that the piece itself doesn't have are a single point, whatever its level. This server rolls [other ones](../realm/online/GEAR.md), as a later version of the original does. So the list names every step in which a piece gets a bonus.
 - **The emails about accounts look like the website.** PocketRealm [redesigned them](https://github.com/Clar17y/PocketRealm/pull/396) after the version that we ported, and this server [sends the same ones](../realm/online/mail/CONTRACT.md#what-the-letters-say).
 
 **Left to chance on both.** Where a list has no order, or two rows carry the same time, [the database decides](../realm/online/app/CONTRACT.md). This holds for a bag, for the members of a guild and for [the fighters of a boss round](../realm/online/parts/rounds/CONTRACT.md#boundaries-and-known-differences), and so also for who gets which loot.
@@ -171,11 +172,13 @@ An original beside a Rattle server keeps [its own weaknesses](../online/together
 
 ## Can the balance change while people play?
 
-In part. What each action costs in turns, how much a trip finds, the chance of an ambush on a road, how far a fight in the Arena moves the ratings, the levels for raids, the attribute points that gear asks for and the bonuses of the raid sets are now rows of a table in the database. Whoever changes a row there changes the game within ten seconds, on every website that shares the database, without a new program and without a restart. [One page](../realm/online/NUMBERS.md) has the rules for every server that reads the table. The original at `49b2bb4e` does not know it, but the TypeScript server has a later version that does.
+In part. What each action costs in turns, how much a trip finds, the chance of an ambush on a road, how far a fight in the Arena moves the ratings, the levels for raids, the attribute points that gear asks for, what a point of each attribute gives and the bonuses of the raid sets are now rows of a table in the database. Whoever changes a row there changes the game within ten seconds, on every website that shares the database, without a new program and without a restart. [One page](../realm/online/NUMBERS.md) has the rules for every server that reads the table. The original at `49b2bb4e` does not know it, but the TypeScript server has a later version that does.
 
 Each number has a lowest and a highest value. The database refuses anything else, and a server plays with the original's number if it finds something else. [What is proved about roads, levels, points and prices](../realm/online/shared/numbers/CONTRACT.md) holds for all allowed values. Something that has already begun keeps its number, for example a room that somebody fights by hand.
 
 The points are a new rule. In the original everybody can wear every armour of their level, so a mage can put all points into intelligence and still wear plate. With the new numbers above zero plate asks for strength, leather for dexterity and cloth for intelligence, and weapons do the same. They begin at zero, so nothing changes until somebody raises them.
+
+What a point of an attribute gives follows the original until somebody changes one of [fourteen numbers](../realm/online/NUMBERS.md#what-attributes-give). Then Luck can make hits critical, a dodge can soften attacks that always hit, and players can put points into three new attributes: Spirit, Speed and Perception. PocketRealm's own server plays by other values of these numbers since New Year's Day.
 
 Monsters, items, loot, recipes, places and roads were rows from the start. Only the strength of the monsters in raids was part of the original's program, and its rows had no effect. Both servers now take it from the rows, which hold the same numbers. The original also kept copies of all rows for up to a day, so a change needed patience or a restart. A counter in the new table tells the servers when to forget them.
 
@@ -201,7 +204,7 @@ The table shows the largest crowd for which almost every request was answered, a
 - For 600<!--=crowd_people--> people on half a processor, half of the answers came from the Rattle server within 3.3<!--=crowd_ms_server--> ms and from PocketRealm's newest server within 6.1<!--=crowd_ms_typescript--> ms. The Rattle server needed 18<!--=crowd_cpu_server-->% of one processor and 15<!--=crowd_mib_server--> MiB for them, the other with its Redis 43<!--=crowd_cpu_typescript-->% and 178<!--=crowd_mib_typescript--> MiB.
 - PostgreSQL, Redis and the simulated people always had the whole computer. The Rattle server got [more connections](../realm/online/HOSTING.md#how-big-a-machine) than it takes without a setting. We measured its version for the laboratory, built from [these sources](https://github.com/Clar17y/PocketRealm-Rattle/commit/f3fdef57b2cd807f0ca058267e6ec182b2dea493). It runs no periodic jobs, while PocketRealm's server ran its own. Nobody has measured [what these jobs cost](../online/reference/measurements/README.md#what-still-differs).
 - Online the Rattle server shares its players and a Redis with the other websites. [Set up like that](../online/speed/README.md#as-it-is-online) it bore the same crowd on half a processor.
-- The distance to the database matters. A boss round with 40<!--=boss_round_fighters--> fighters waits [259<!--=boss_round_waits--> times](../realm/online/HOSTING.md#database-distance) for the database, and more often if everybody signs up again by themselves.
+- The distance to the database matters. A boss round with 40<!--=boss_round_fighters--> fighters waits [261<!--=boss_round_waits--> times](../realm/online/HOSTING.md#database-distance) for the database, and more often if everybody signs up again by themselves.
 - Large rankings take time. In the [last full check](../online/server/REPORT.md#trials-and-faults) the first summary took 21.5<!--=ranking_ms_small--> ms with 1,000<!--=ranking_characters_small--> characters and 303.3<!--=ranking_ms_large--> ms with 20,000<!--=ranking_characters_large-->. The weekly evaluation of 20,000<!--=ranking_week_characters--> characters took up to 5.743<!--=ranking_week_s--> seconds. The server [keeps a finished ranking](../realm/online/parts/awards/CONTRACT.md#kept-rankings) for a while, so that not every visitor causes this work.
 
 ### Where the Rattle server is slower
@@ -214,12 +217,12 @@ Explorations asked the database for more on the Rattle server that we measured. 
 
 | Written for the server | Lines |
 |---|---:|
-| The server itself, without tests | 48,184<!--=server_code_lines--> |
-| Its tests in Rattle | 9,490<!--=server_test_lines--> |
-| Its rules, and proofs that were written out | 267<!--=server_spec_lines--> and 349<!--=server_proof_lines--> |
-| Trials, comparison and release check in Python | 27,721<!--=server_driver_lines--> |
-| Programs for the trials in Rattle, no part of the server | 2,284<!--=server_trial_lines--> |
-| [Libraries](../online/base/REPORT.md) for it, most of them released before | 5,439<!--=online_code_lines-->, with 902<!--=online_spec_lines--> of rules and 1,749<!--=online_proof_lines--> of proofs |
+| The server itself, without tests | 48,713<!--=server_code_lines--> |
+| Its tests in Rattle | 10,005<!--=server_test_lines--> |
+| Its rules, and proofs that were written out | 273<!--=server_spec_lines--> and 350<!--=server_proof_lines--> |
+| Trials, comparison and release check in Python | 28,509<!--=server_driver_lines--> |
+| Programs for the trials in Rattle, no part of the server | 2,286<!--=server_trial_lines--> |
+| [Libraries](../online/base/REPORT.md) for it, most of them released before | 5,441<!--=online_code_lines-->, with 902<!--=online_spec_lines--> of rules and 1,749<!--=online_proof_lines--> of proofs |
 | Taken over from others: the clients for PostgreSQL and Redis with their encryption | 33,933<!--=foreign_lines--> |
 
 The server is larger than the application of the local game with its 41,116<!--=app_code_lines--> lines, although it has no pages.

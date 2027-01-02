@@ -4,9 +4,12 @@
 //! Source locations below are relative to apps/api/src/services.
 
 mod rules;
+mod sets;
 
 use json::Json;
+use onlinenumbers::Numbers;
 use onlineworks::{Fault, Tx, Work};
+use rowbase::Rows;
 
 #[derive(Clone, Copy, Default)]
 pub struct Stats {
@@ -50,19 +53,30 @@ fn round2(n: f64) -> f64 {
     (n * 100.0).round() / 100.0
 }
 
-/// equipmentService.ts:62 Skip broken pieces. Sum numeric base and bonus stats in slot order.
-pub fn stats(tx: &mut Tx<'_>, player: &str) -> Work<Stats> {
-    let rows = tx.ask("SELECT t.base_stats::text, i.bonus_stats::text
+/// Everything worn that is not broken, in slot order.
+fn whole(tx: &mut Tx<'_>, player: &str) -> Work<Rows> {
+    tx.ask("SELECT t.base_stats::text, i.bonus_stats::text, t.name
         FROM player_equipment e JOIN items i ON i.id=e.item_id JOIN item_templates t ON t.id=i.template_id
-        WHERE e.player_id=$1::text AND COALESCE(i.current_durability,t.max_durability,1)>0 ORDER BY e.ctid", &[&player])?;
+        WHERE e.player_id=$1::text AND COALESCE(i.current_durability,t.max_durability,1)>0 ORDER BY e.ctid", &[&player])
+}
+
+/// Names the question of `stats`.
+pub fn ahead(tx: &mut Tx<'_>, player: &str) { tx.soon(|tx| whole(tx, player)); }
+
+/// equipmentService.ts:62 Sum numeric base and bonus stats, and add the bonus of a jewellery set.
+pub fn stats(tx: &mut Tx<'_>, player: &str, numbers: &Numbers) -> Work<Stats> {
+    let rows = whole(tx, player)?;
     let mut stats = Stats::default();
+    let mut pieces = [0u32; 4];
     for row in &rows {
+        if let Some(set) = rowbase::text(row, 2)?.and_then(|name| sets::set(&name)) { pieces[set] += 1; }
         for index in 0..2 {
             if let Some(raw) = rowbase::text(row, index)? {
                 stats.add(&json::read(raw.as_bytes()).ok_or(Fault::BadRow)?)?;
             }
         }
     }
+    stats.complete([0, 1, 2, 3].map(|set| numbers.jewellery(set, pieces[set])));
     Ok(stats)
 }
 
@@ -241,6 +255,30 @@ mod tests {
         assert_eq!(stats.attack, 5.0);
         assert_eq!(stats.health, 2.0);
         assert_eq!(stats.crit_chance, 0.05);
+    }
+
+    /// The names of jewellerySets.ts.
+    #[test]
+    fn a_set_knows_its_pieces() {
+        for (place, names) in [
+            (0, vec!["Warlord's Signet", "Death Knight's Ring", "Wolf Fang Necklace", "Coven Amulet", "Storm Crystal Charm", "Spectral Lantern"]),
+            (1, vec!["Golem Band", "Primordial Shard Necklace", "Crystal Core Charm"]),
+            (2, vec!["Sprite Dust Ring", "Naga Queen's Ring", "Windsong Necklace", "Fae Crown", "Windcaller's Charm"]),
+            (3, vec!["Bandit's Lucky Ring", "Pixie Dust Ring", "Clover Pendant", "Goblin Trinket Charm"]),
+        ] {
+            for name in names { assert_eq!(sets::set(name), Some(place), "{name}"); }
+        }
+        for name in ["", "Golem", "golem band", "Golem Band ", "Ancient Staff"] { assert_eq!(sets::set(name), None, "{name}"); }
+    }
+
+    #[test]
+    fn a_set_adds_to_its_own_stats() {
+        let mut stats = Stats { attack: 4.0, luck: 1.0, armor: 7.0, ..Default::default() };
+        stats.complete([6.0, 0.0, 0.0, 0.0]);
+        assert_eq!((stats.attack, stats.ranged_power, stats.magic_power), (10.0, 6.0, 6.0));
+        stats.complete([0.0, 20.0, 4.0, 8.0]);
+        assert_eq!((stats.health, stats.dodge, stats.luck), (20.0, 4.0, 9.0));
+        assert_eq!((stats.attack, stats.ranged_power, stats.armor, stats.accuracy), (10.0, 6.0, 7.0, 0.0));
     }
 
     fn piece(weapon: bool, current: Option<f64>, max: Option<i32>) -> Piece {

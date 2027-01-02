@@ -5,6 +5,7 @@ rattle_binary(
     deps = [
         "//realm/online/base:onlinebase",
         "//realm/online/shared/growth:onlinegrowth",
+        "//realm/online/shared/numbers:onlinenumbers",
         "//realm/online/shared/pools:onlinepools",
         "//realm/online/works:onlineworks",
         "//realm/storage/client:storageclient",

@@ -123,6 +123,7 @@ For [malformed replies](../../realm/online/bot/CONTRACT.md#malformed-game-replie
 [named error messages](bot-differences.json) in place of unusable link codes or an unanswered request.
 In `support-status` step 7, repeating the current status keeps the public card intact.
 The game update, thread notice and private confirmation still have to match.
+In `pair-notices` the server also names what the defender of a challenge wears, as a later version of the original does.
 In `pair-trouble` two registrations fail and the bot keeps both cards. The first one reaches the game and only its
 reply is lost. The second one never arrives. Two further polls must leave the second card alone, and the final
 inspection must see both.
@@ -151,7 +152,7 @@ our output must equal what the original's own service gives for the same tickets
 
 The build produced `discordbot` with @@DISCORDBOT@@ bytes and `botstandstill` with @@BOTSTANDSTILL@@ bytes.
 The bot met the expectations for @@BOT_STEPS@@ standalone steps, @@BOT_CALLS@@ pure calls and @@PAIR_STEPS@@ paired steps.
-The paired comparison used named changes in @@PAIR_NAMED@@ steps of `pair-trouble`.
+The paired comparison used named changes in @@PAIR_NAMED@@ steps of `pair-notices` and `pair-trouble`.
 The export of support tickets matched in all @@TICKET_STEPS@@ steps.
 
 ### Several servers in one world
@@ -184,17 +185,19 @@ name the rest. Rattle looks back one day for unpaid roulette rounds with bets.
 
 ### Shared numbers
 
-The chance of an ambush on a road, the levels for raids, the attribute points that gear asks for, what actions cost, how much a
+The chance of an ambush on a road, the levels for raids, the attribute points that gear asks for, what a point of each attribute
+gives, what actions cost, how much a
 trip finds and how far a fight moves the ratings of the Arena are [rows of a table](../../realm/online/NUMBERS.md) that every
 server of the database reads. Somebody can change them while the game runs. The strength of a raid monster comes from its row
 too, as for all other monsters. The original at `49b2bb4e` has these numbers in its code, asks for no points and knows no such
 table. So the replay runs without it, and this server then uses the original's numbers. The table begins with them too.
 
-Later versions of the TypeScript server read the same table. They recorded [five cases](../reference/later/README.md): one with
-other prices, another K-factor and other chances, one with a whole raid, one with [raids for one player](#raids-for-one-player),
-one with [scenes on the road](#scenes-on-the-road) and one with [announced attacks](#announced-attacks). This server plays them again.
+Later versions of the TypeScript server read the same table. They recorded [eight cases](../reference/later/README.md): one with
+other prices, another K-factor and other chances, one with a whole raid, two with [nine attributes and the bonuses of gear](#attributes-and-the-bonuses-of-gear),
+one with [raids for one player](#raids-for-one-player), one with [scenes on the road](#scenes-on-the-road), one with
+[announced attacks](#announced-attacks) and one with the [jewellery sets](../../realm/online/NUMBERS.md#jewellery-sets). This server plays them again.
 Of their @@LATER_STEPS@@ steps @@LATER_EQUAL@@ match completely: every answer, message and changed row.
-The other @@LATER_NAMED@@ are duels of the first case. There this server also
+The other @@LATER_NAMED@@ are duels of the first and the third case. There this server also
 [names the opponent's gear](../../realm/online/parts/people/CONTRACT.md#sparring-and-arena), as the version of the last case does.
 
 [Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
@@ -267,6 +270,24 @@ next move, and the target that somebody chose by hand goes before the one of the
 [Seven more](../../realm/online/trial/by_hand.py) try what makes a fight one by hand and what its chest pays, the next move that the answer
 names, potions without a step for them, the rest that automatic play does, and moves that are refused. @@ANNOUNCED_FAULTS@@ of the runtime
 faults below belong to the first six trials and @@HAND_FAULTS@@ to the others. None of the new rules has a proof.
+
+### Attributes and the bonuses of gear
+
+In the original a point of Vitality is worth more than any other, and Luck does nothing in a fight. A later version of the
+TypeScript server has [14 more numbers](../../realm/online/NUMBERS.md#what-attributes-give) in the table for that, and three attributes that
+the original does not know: Spirit, Speed and Perception. It also rolls [other bonuses](../../realm/online/GEAR.md) for gear. This server does both.
+With the original's numbers a point gives what it gives there, so the replay needs no exception for attributes.
+Eight more numbers say what two and three pieces of a [jewellery set](../../realm/online/NUMBERS.md#jewellery-sets) give. The original has no such sets,
+and with its numbers they give nothing.
+The bonuses have no such number. So the steps of the replay in which a piece gets one are named differences.
+
+[Ten trials](../../realm/online/trial/attributes.py) change the numbers between two actions and work out what each of them must give then: for
+health and rest, stamina and mana, the finds of a trip, gems and the workshop. Their heroes fight monsters on the road, in training and in
+rooms, duel with others, and meet raids and two world bosses. The trials count critical and second hits, blows that glance and blows that miss.
+A room that is fought by hand must keep the numbers of its start, and a raid those of each room's first round.
+One hero wears two and three pieces of every jewellery set, and their bonus must count in fights, in the Arena, at a rock, at the forge and in the workshop.
+@@ATTRIBUTE_FAULTS@@ of the runtime faults below belong to these trials, and @@STAT_PROOFS@@ of the proof faults to
+[a second hit and a glancing blow](../../realm/online/shared/stats/CONTRACT.md). The bonuses of gear have their trial with the next three.
 
 ### Five repairs
 
@@ -400,7 +421,7 @@ The [checks](controls.py) in the [saved plan](results/baseline.json) require @@P
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
-the handling of broken expeditions, the rules for a shared world and the shared numbers.
+the handling of broken expeditions, the rules for a shared world, the shared numbers and what attributes give.
 The [settlement trial](../../realm/online/trial/settle.py) must detect a doubled treasury
 reward, a level change logged before the contract that earned it, and points for a guild without its lock. The storm
 faults change stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
@@ -484,8 +505,9 @@ recordings of 150 steps each. Our separate tally shows three without a differenc
 one of these, `walk-guild-26`, our tenth published suite. In the other 35 we counted one to 15 differing steps
 each for reasons of the same kinds. In three we also found the Death Mark fault.
 
-Later repairs and answers with more fields gave seven of the ten suites [named differences](differences.json):
-`walk-fights-1` in 46 steps, because every duel now names the gear of the opponent, and six others in two to six steps.
+Later repairs, answers with more fields and other [bonuses of gear](#attributes-and-the-bonuses-of-gear) gave seven of the ten suites
+[named differences](differences.json): `walk-fights-1` in 46 steps, because every duel now names the gear of the opponent, and six
+others in two to nine steps.
 
 Four of the `found-*` suites keep short examples of faults from the walks. We saw each of them differ at the affected
 steps on `a8626e42`, which lacks those repairs. `found-old` belongs to [an older world](#an-older-world) and `found-twins`
@@ -595,6 +617,7 @@ The original could not encode the guild's `xp` in JSON. An attacker who beats an
 the saved result, and the win counts. The original tried to update a missing `pvpWins` field after saving the match.
 Gear from hidden caches has its bonuses, the raid shop sells its items, the raid bestiary counts, and friends can spar
 ([five repairs](#five-repairs)).
+Gear gets other bonuses with its rarity ([attributes and the bonuses of gear](#attributes-and-the-bonuses-of-gear)).
 Some numbers can change while the game runs ([shared numbers](#shared-numbers)).
 Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on
 database locks, and in a shared world also on the locks of the original in Redis.
@@ -608,7 +631,7 @@ recruitment gives `NO_THEMES`.
 
 An [earlier run](results/observations.json) of @@OBSERVED_SUITES@@ suites on `@@SERIES@@` had only differences listed
 at the time, before the service suites. In the default order the [current](differences.json) list has @@FIELDS@@ fields at @@CHANGED@@
-steps, and @@LATER_FIELDS@@ more for the [later version](#shared-numbers). The earlier run had @@SEEN@@.
+steps, and @@LATER_FIELDS@@ more for the [later versions](#shared-numbers). The earlier run had @@SEEN@@.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
 A log does not name its build, so the commits are the author's word.

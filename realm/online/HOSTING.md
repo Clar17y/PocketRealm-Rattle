@@ -131,8 +131,8 @@ That commit lacks the [shared numbers](NUMBERS.md#the-table), the
 [items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items), the [raids for one player](COMPANIONS.md), the
 [scenes on the road](ROADS.md#the-tables) and the two tables of the [announced attacks](ANNOUNCED.md#the-two-tables-are-the-switch).
 Its later version has migrations for all of them.
-One of them also changes gear, monsters and four of the numbers to a
-[better balance](../../online/balance/README.md), and that page tells how to bring the original's values back.
+The newest ones also change gear, monsters and 17 of the numbers to a
+[better balance](../../online/balance/README.md), and that page tells how to bring most of the original's values back.
 If you use no later version, add the items, the numbers, the companions and the tables of the scenes and of the announced attacks
 once with these five files. A world that is already open needs [another order](#from-a-version-without-the-shared-numbers).
 
@@ -179,8 +179,8 @@ network time for the whole request at a steady 20 ms per wait.
 
 | Request | Waits | Network time at 20 ms |
 |---|---:|---:|
-| Boss round, 40 fighters | 259 | 5.18 s |
-| Boss round, 64 fighters | 403 | 8.06 s |
+| Boss round, 40 fighters | 261 | 5.22 s |
+| Boss round, 64 fighters | 405 | 8.10 s |
 | Boss round, 40 fighters who all sign up again | 342 | 6.84 s |
 | Boss round, 64 fighters who all sign up again | 534 | 10.68 s |
 | Expedition, 64 members clearing room one | 1429 | 28.58 s |
@@ -771,8 +771,9 @@ docker rm realm
 
 Finish manual room fights before an update or a return to an earlier version. A fight that an earlier version saved,
 or continues, takes equal potions of two templates from the first one only. An earlier version cannot continue a fight
-saved here if the hero carries a stamina potion of 30 or 60. It shows the first rounds of a fight in another form if that began here with the
-tables of the [announced attacks](ANNOUNCED.md), and the website does not understand them.
+saved here if it does not know the [numbers for attributes](NUMBERS.md#what-attributes-give), or if the hero carries a stamina potion of 30 or 60.
+It shows the first rounds of a fight in another form if that began here with the tables of the [announced attacks](ANNOUNCED.md), and the
+website does not understand them.
 
 Check whether your host starts the replacement before stopping the old process. Pause player requests and
 drain the old process before routing traffic to the new one. Two processes can accept the same automatic room
@@ -870,6 +871,40 @@ sed -n '/^INSERT INTO "game_numbers"/,/;$/p' realm/online/numbers.sql | sed '$ s
    [letters](mail/CONTRACT.md#what-the-letters-say) show pictures that a website from before PocketRealm's pull request 396
    does not have, and a website from before its pull request 392 goes on showing the prices that it was built with.
 
+### From a version with six attributes
+
+Later versions roll the [bonuses of gear](GEAR.md) by other rules. No number turns these on, so they count from the first start.
+Fourteen new [numbers for attributes](NUMBERS.md#what-attributes-give) make health, dodging, critical hits and Luck count for more or less and open
+Spirit, Speed and Perception. They begin with values at which nothing changes.
+
+1. Finish rooms that are fought by hand, and update every server of the world together. An earlier one goes on rolling the old
+   bonuses and ignores the new numbers.
+2. Add the rows that are missing with the command [above](#from-a-version-with-the-shared-numbers) and run `online check`.
+3. Lower the Luck of the gear before Luck counts in a fight. The original's gear can give 34 Luck without any bonus, and that alone would make half of
+   all hits critical. PocketRealm's migration
+   [`20270101170000_new_item_values`](https://github.com/Clar17y/PocketRealm/blob/main/packages/database/prisma/migrations/20270101170000_new_item_values/migration.sql)
+   has new values for 92 pieces. It changes only those that still have the values of the [balanced version](../../online/balance/README.md), so that one comes first.
+4. Then set the numbers, all at once. These are the ones that PocketRealm plays with since 1 January 2027. They were chosen together in
+   simulated fights, so don't take only some of them:
+
+```sql
+UPDATE game_numbers SET value = chosen.value FROM (VALUES
+    ('HP_CONSTANTS.HP_PER_VITALITY', 3), ('HP_CONSTANTS.HP_PER_LEVEL', 1), ('HP_CONSTANTS.REST_HEAL_SHARE', 0.024),
+    ('CHARACTER_CONSTANTS.CRIT_CHANCE_PER_LUCK', 0.015), ('CHARACTER_CONSTANTS.PROFESSION_LUCK_PER_LUCK', 1),
+    ('COMBAT_CONSTANTS.GLANCING_BLOW_DAMAGE', 0.5),
+    ('WORLD_EVENT_CONSTANTS.BOSS_ATTACKS_CAN_MISS', 1), ('WORLD_EVENT_CONSTANTS.BOSS_DAMAGE_MULTIPLIER', 1.5),
+    ('CHARACTER_CONSTANTS.STAMINA_AND_MANA_PER_SPIRIT', 5), ('CHARACTER_CONSTANTS.REGEN_PER_SPIRIT', 0.3),
+    ('CHARACTER_CONSTANTS.DOUBLE_HIT_CHANCE_PER_SPEED', 0.0125), ('CHARACTER_CONSTANTS.INITIATIVE_PER_SPEED', 0.5),
+    ('CHARACTER_CONSTANTS.FIND_BONUS_PER_PERCEPTION', 0.03)
+) AS chosen(key, value) WHERE game_numbers.key = chosen.key;
+```
+
+   It changes 13 rows. `MAX_FIND_BONUS` keeps its 0.6. A database with PocketRealm's newest migrations has all of this already.
+5. A point is worth something else then. So give everybody an [Attribute Reset Scroll](NUMBERS.md#gear-that-asks-for-an-attribute) or its price.
+
+Before a return to an earlier version set the numbers back to the originals in [the table](NUMBERS.md#the-table). An earlier server ignores
+points in the three new attributes. They stay in the row only if the database has PocketRealm's trigger `keep_other_attributes`.
+
 ### From a version without the raids for one player
 
 1. Make the [two tables](COMPANIONS.md#the-two-tables), with the migration of the TypeScript server or else with
@@ -903,6 +938,28 @@ the targets of the old ones are lost. So in this order:
    request 421 no moves by hand.
 
 If the tables are there already, step 1 is enough.
+
+### From a version without jewellery sets
+
+Later versions count [jewellery sets](NUMBERS.md#jewellery-sets). Eight new numbers say what they give, and they begin at 0.
+
+1. Update every server of the world together. An earlier one doesn't count the sets, and its `online check` calls the nine new pieces unknown.
+2. PocketRealm's migration
+   [`20270101220000_add_jewellery_sets`](https://github.com/Clar17y/PocketRealm/blob/main/packages/database/prisma/migrations/20270101220000_add_jewellery_sets/migration.sql)
+   adds nine pieces of gear with their recipes and drops. Three of them are jewellery, and without these nobody can wear three pieces of Stone, Wind or Fortune.
+   It also adds the rows of the eight numbers and sets them to what PocketRealm plays with.
+3. In a database that no later original migrates, add the rows with the command [above](#from-a-version-with-the-shared-numbers) and set them like this:
+
+```sql
+UPDATE game_numbers SET value = chosen.value FROM (VALUES
+    ('JEWELLERY_SET_CONSTANTS.MIGHT_SMALL_BONUS', 2), ('JEWELLERY_SET_CONSTANTS.MIGHT_BIG_BONUS', 6),
+    ('JEWELLERY_SET_CONSTANTS.STONE_SMALL_BONUS', 6), ('JEWELLERY_SET_CONSTANTS.STONE_BIG_BONUS', 20),
+    ('JEWELLERY_SET_CONSTANTS.WIND_SMALL_BONUS', 1), ('JEWELLERY_SET_CONSTANTS.WIND_BIG_BONUS', 4),
+    ('JEWELLERY_SET_CONSTANTS.FORTUNE_SMALL_BONUS', 2), ('JEWELLERY_SET_CONSTANTS.FORTUNE_BIG_BONUS', 8)
+) AS chosen(key, value) WHERE game_numbers.key = chosen.key;
+```
+
+4. Run `online check`.
 
 ### Take over a world with outside services
 

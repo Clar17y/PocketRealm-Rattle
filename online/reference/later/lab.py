@@ -37,11 +37,15 @@ class Version(NamedTuple):
 RAIDS = ("GET /api/v1/raids", "POST /api/v1/raids", "POST /api/v1/raids/fight", "POST /api/v1/raids/abandon")
 VERSIONS = (
     Version("e2cd7987a4bf57dd9d96787b65567ccd16eddcd4", ("later-costs", "later-raid-sets"), ("numbers.sql",)),
+    Version("57454bf0dba20f8b2b9f43237ea98d0f1e4be5c4", ("later-attributes", "later-bonuses"), ("numbers.sql",), (), ("skills", "equipment")),
     Version("e2bb7535e678e36c16064f05d87127edbab73c94", ("later-companions",), ("numbers.sql", "companions.sql"), RAIDS),
     Version("0266d7eeac597dc4926b7c831b6b3e185e3d66c8", ("later-scenes",), ("numbers.sql", "road_scenes.sql"),
             ("GET /api/v1/road-scenes/current", "POST /api/v1/road-scenes/choose"), ("skills",)),
     Version("16803c940ce66e98469706b6fc670f4d9bcc2714", ("later-announced",),
             ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql"), RAIDS, ("skills",)),
+    Version("a3775dd4b2682c8a6976311fc3e47e04290c4401", ("later-jewellery",),
+            ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql"), (),
+            ("skills", "equipment", "durabilityLost", "attacker", "defender")),
 )
 
 

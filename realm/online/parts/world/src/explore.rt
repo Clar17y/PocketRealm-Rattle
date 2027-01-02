@@ -37,6 +37,13 @@ pub(super) fn resources(tx: &mut Tx<'_>, zone: &str) -> Work<Vec<(ResourceNode, 
     Ok(nodes)
 }
 
+/// The level of the skill that this resource asks for. None if the zone does not have it.
+fn trade(tx: &mut Tx<'_>, player: &str, zone: &str, id: &str) -> Work<Option<i32>> {
+    let nodes = resources(tx, zone)?;
+    let Some((node, _)) = nodes.iter().find(|p| p.0.id == id) else { return Ok(None) };
+    onlinegrowth::skill_level(tx, player, zones::gathering_skill(&node.skill_required)).map(Some)
+}
+
 /// Whether the player has killed one of this family in this zone.
 fn known(tx: &mut Tx<'_>, player: &str, zone: &str, family: &str) -> Work<bool> {
     Ok(!tx.ask("SELECT 1 FROM player_bestiary b JOIN mob_family_members f ON f.mob_template_id=b.mob_template_id
@@ -219,6 +226,7 @@ impl World {
     pub(super) fn explore_ahead(&self, tx: &mut Tx<'_>, req: &Request) {
         let (player, zone) = (self.player.as_str(), req.zone.as_str());
         tx.soon(|tx| onlineevents::check_activity(tx, player));
+        tx.soon(|tx| onlinenumbers::read(tx));
         onlinepools::ahead(tx, player, true, false);
         onlinebag::state_ahead(tx, player);
         tx.soon(|tx| whereabouts(tx, player));
@@ -245,12 +253,25 @@ impl World {
         tx.soon(|tx| onlineturns::state(tx, player));
         tx.soon(|tx| onlinetax::rate(tx, player));
         tx.soon(|tx| onlinegrowth::premium(tx, player));
-        tx.soon(|tx| onlinenumbers::read(tx));
+    }
+
+    /// Names what needs the time or an answer of the first packet, so that it travels together with the rows of the numbers.
+    fn start_ahead(&self, tx: &mut Tx<'_>, req: &Request) {
+        let (player, zone) = (self.player.as_str(), req.zone.as_str());
+        onlinefighters::prepare_ahead(tx, player);
+        onlinefighters::potions_ahead(tx, player);
+        if let Some(id) = &req.prospect { tx.soon(|tx| trade(tx, player, zone, id)); }
+        tx.soon(|tx| onlineevents::schedule::exploration_due(tx));
+        self.offer_ahead(tx, zone);
+        // Nearly every trip meets somebody.
+        ambush::ahead(tx, player, zone, false);
     }
 
     fn start(&self, tx: &mut Tx<'_>, req: &Request, dues: &mut Dues) -> Work<Done> {
         let player = &self.player;
-        let Some(hp) = onlinepools::hp(tx, player)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
+        self.start_ahead(tx, req);
+        let numbers = onlinenumbers::read(tx)?;
+        let Some(hp) = onlinepools::hp(tx, player, &numbers)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
         if hp.recovering { return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering")); }
         if let Err(error) = onlinebag::assert_not_over_encumbered(tx, player)? {
             return Ok(refused(&error, &self.request));
@@ -269,17 +290,7 @@ impl World {
         }
         let families = site::load(tx, &req.zone)?;
         let nodes = resources(tx, &req.zone)?;
-        // What needs the time or an answer from above.
-        onlinefighters::prepare_ahead(tx, player);
-        onlinefighters::potions_ahead(tx, player, hp.max);
-        if let Some((node, _)) = nodes.iter().find(|p| Some(&p.0.id) == req.prospect.as_ref()) {
-            tx.soon(|tx| onlinegrowth::skill_level(tx, player, zones::gathering_skill(&node.skill_required)));
-        }
-        tx.soon(|tx| onlineevents::schedule::exploration_due(tx));
-        self.offer_ahead(tx, &req.zone);
-        // Nearly every trip meets somebody.
-        ambush::ahead(tx, player, &req.zone, false);
-        let prepared = onlinefighters::prepare(tx, player, None, &hp)?;
+        let prepared = onlinefighters::prepare(tx, player, None, &hp, &numbers)?;
         // Preparation can create skill allocations. The original keeps them even when a later check refuses.
         let reject = |mut answer: Done| { answer.save_refusal = true; answer };
         let buffs = onlinegrowth::combat_buffs(tx, player)?;
@@ -329,8 +340,8 @@ impl World {
         if area.tracking.is_some() { spawn *= 0.75; }
         let premium = onlinegrowth::premium(tx, player)?;
         let exit = if area.exits.is_empty() { 0.0 } else { area.zone.zone_exit_chance.unwrap_or_default() };
-        let numbers = if guided { None } else { Some(onlinenumbers::read(tx)?) };
-        let finds = numbers.map(|numbers| numbers.finds(spawn, target.is_some(), premium));
+        let perception = prepared.progression.extra.perception;
+        let finds = if guided { None } else { Some(numbers.finds(spawn, target.is_some(), premium, perception)) };
         let masks = tape(&mut tx.rng, turns, finds, exit, area.progress.percent)?;
         if masks.iter().any(|mask| mask & 1 != 0) { ambush::ahead(tx, player, &req.zone, false); }
         let mut found = Discoveries::default();
@@ -426,7 +437,7 @@ impl World {
             let description = format!("You explored the {} for {turns} turns but found nothing of interest.", area.zone.name);
             found.events.push(object! { "turn": turns, "type": "hidden_cache", "description": description, "details": object! {} });
         }
-        let updates = self.combat_updates(tx, battle.kills, Some(&battle.granted))?;
+        let updates = self.combat_updates(tx, battle.kills, Some(&battle.granted), &numbers)?;
         let shown = before.saturating_add(add);
         let progress = object! { "turnsExplored": f64::from(shown), "percent": onlineground::percent(shown, goal),
             "turnsToExplore": goal.map(f64::from) };
@@ -440,7 +451,7 @@ impl World {
         put(&mut body, "explorationProgress", progress);
         put(&mut body, "tax", onlinetax::info(&tax)?);
         if !battle.quests.is_empty() { put(&mut body, "questProgress", Json::List(battle.quests)); }
-        if let (Some(numbers), false) = (numbers, aborted) {
+        if !guided && !aborted {
             let [each, _] = numbers.scenes();
             if let Some(scene) = self.meet(tx, "explore", &area.zone, each, turns)? { put(&mut body, "roadScene", scene); }
         }
@@ -480,7 +491,7 @@ mod tests {
             (0xaec3a85f, 500, false, vec![(103, 2), (210, 1), (434, 1)]),
         ] {
             let mut rng = Draw { x: seed, count: 0 };
-            let finds = onlinenumbers::Numbers::default().finds(1.0, prospect, false);
+            let finds = onlinenumbers::Numbers::default().finds(1.0, prospect, false, 0);
             let masks = tape(&mut rng, turns, Some(finds), 0.0001, 0.0).unwrap();
             let hits: Vec<_> = (1..=turns).zip(masks).filter(|pair| pair.1 != 0).collect();
             assert_eq!(hits, expected);

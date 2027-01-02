@@ -113,8 +113,8 @@ inside() {
 build() {
     [[ -z $built ]] || return 0
     local program begun=$SECONDS
-    # A build that fails stays in the log of the step that needed it.
-    inside bazel --batch --ignore_all_rc_files test --test_output=errors --build_event_json_file="$box/tests.json" \
+    # A build that fails stays in the log of the step that needed it, with everything that is refused.
+    inside bazel --batch --ignore_all_rc_files test --keep_going --test_output=errors --build_event_json_file="$box/tests.json" \
         --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/online/... //realm/storage/... //realm/foreign/... \
         //realm/{api,friends,mail,pvp}/probe:probe 2>&1 | tee "$log"
     bin=$tree/bazel-bin/realm

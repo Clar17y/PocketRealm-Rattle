@@ -245,10 +245,10 @@ def bot_catalogue():
                 end, = [i for i, row in enumerate(rows) if row["name"] == "refused"]
                 rows = rows[:end + 1]
             result[name] = {"calls" if name.startswith("pure-") else "steps": len(rows)}
-            if name == "pair-trouble":
-                projected = bot_replay.paired(bot)[name]
+            if name in bot_replay.PAIRED:
+                projected = bot_replay.paired(bot, name)[name]
                 changed = {str(i): row["name"] for i, (row, new) in enumerate(zip(rows, projected, strict=True), 1) if row != new}
-                if changed != bot_replay.TROUBLE["steps"]:
+                if changed != bot_replay.PAIRED[name][0]["steps"]:
                     raise ValueError("wrong paired bot changes")
                 result[name]["named"] = len(changed)
     if "pair-trouble" not in result:
@@ -299,7 +299,7 @@ def assignment(script, name):
 
 # These scripts name their cases in a list.
 LISTED = ("check.py", "people.py", "hall.py", "link.py", "shared_world.py", "shared_numbers.py", "shared_costs.py", "raid_sets.py",
-          "companions.py", "repairs.py", "beside.py", "scenes.py", "trips.py", "announced.py", "by_hand.py")
+          "attributes.py", "companions.py", "repairs.py", "beside.py", "scenes.py", "trips.py", "announced.py", "by_hand.py")
 
 
 def trial_cases():

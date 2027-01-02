@@ -46,13 +46,14 @@ impl World {
             return Ok(self.error(400, "NO_CURRENT_ZONE", "Player has no current zone"));
         };
         if dest == from { return Ok(self.error(400, "ALREADY_IN_ZONE", "Already in this zone")); }
-        let hp = onlinepools::hp(tx, &self.player)?.ok_or(Fault::BadRow)?;
+        let numbers = onlinenumbers::read(tx)?;
+        let hp = onlinepools::hp(tx, &self.player, &numbers)?.ok_or(Fault::BadRow)?;
         if hp.recovering || hp.current == 0 { return Ok(self.error(400, "IS_RECOVERING", "Cannot travel while recovering")); }
         let free = rowbase::text(row, 1)?.as_deref() == Some(dest);
-        self.available(tx, |tx| self.depart(tx, &from, dest, free, hp, dues))
+        self.available(tx, |tx| self.depart(tx, &from, dest, free, hp, &numbers, dues))
     }
 
-    fn depart(&self, tx: &mut Tx<'_>, from: &str, dest: &str, free: bool, hp: onlinepools::Hp,
+    fn depart(&self, tx: &mut Tx<'_>, from: &str, dest: &str, free: bool, hp: onlinepools::Hp, numbers: &Numbers,
         dues: &mut Dues) -> Work<Done> {
         if let Err(error) = onlinebag::assert_not_over_encumbered(tx, &self.player)? {
             return Ok(refused(&error, &self.request));
@@ -77,7 +78,6 @@ impl World {
         // The chance of a turn for a road scene, and the turns. The free way back has none.
         let mut scenes = (0.0, 0);
         if !free {
-            let numbers = onlinenumbers::read(tx)?;
             let town = origin.zone_type == "town";
             let base = if town { destination.travel_cost } else { origin.travel_cost };
             let discount = onlinetax::modifiers(tx, &self.player)?.travel_cost_reduction;
@@ -96,10 +96,10 @@ impl World {
             spent = cost;
             let [_, each] = numbers.scenes();
             scenes = (each, fare);
-            let hits = if town { Vec::new() } else { road(&mut tx.rng, &numbers, fare) };
+            let hits = if town { Vec::new() } else { road(&mut tx.rng, numbers, fare) };
             if !hits.is_empty() {
                 ambush::ahead(tx, &self.player, from, true);
-                let prepared = onlinefighters::prepare(tx, &self.player, None, &hp)?;
+                let prepared = onlinefighters::prepare(tx, &self.player, None, &hp, numbers)?;
                 let mut party = ambush::Party::new(prepared, hp, None, from);
                 let progress = onlineground::exploration(tx, &self.player, from)?;
                 let tiers = site::tiers(&origin)?;
@@ -146,7 +146,7 @@ impl World {
             let counters = [("totalTurnsSpent", spent), ("totalDeaths", u32::from(respawn.is_some()))];
             onlineprogress::achieve(tx, &self.player, &counters, Some(&keys), &families, &mut live)?;
         }
-        let mut updates = self.combat_updates(tx, kills, (!free && !aborted).then_some(&grants))?;
+        let mut updates = self.combat_updates(tx, kills, (!free && !aborted).then_some(&grants), numbers)?;
         put(&mut updates, "currentZoneId", Json::from(id));
         let mut body = object! {
             "zone": object! { "id": id, "name": name, "zoneType": kind },

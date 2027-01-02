@@ -1,0 +1,104 @@
+#![dialect(Rust)]
+
+//! The rules whose numbers can change while the game runs. At the original's numbers each of them is the original's.
+use super::*;
+
+/// The original's numbers, in the order of the page and of `Rules`.
+pub const ORIGINAL: [f64; 14] = [5.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6];
+
+/// The points in the attributes that the original does not know.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extra {
+    pub spirit: u32,
+    pub speed: u32,
+    pub perception: u32,
+}
+
+impl Extra {
+    pub fn sum(&self) -> u32 { self.spirit.saturating_add(self.speed).saturating_add(self.perception) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rules {
+    pub health_per_vitality: f64,
+    pub health_per_level: f64,
+    pub rest_share: f64,
+    pub critical_per_luck: f64,
+    pub profession_luck: f64,
+    /// What is left of a blow that always hits if somebody dodges it. At 1 nobody dodges it.
+    pub glancing: f64,
+    pub boss_misses: bool,
+    pub boss_damage: f64,
+    pub pool_per_spirit: f64,
+    pub regen_per_spirit: f64,
+    pub double_per_speed: f64,
+    pub initiative_per_speed: f64,
+    pub find_per_perception: f64,
+    pub most_find: f64,
+}
+
+impl Default for Rules {
+    fn default() -> Self { Self::of(ORIGINAL) }
+}
+
+impl Rules {
+    pub fn of(numbers: [f64; 14]) -> Self {
+        let [health_per_vitality, health_per_level, rest_share, critical_per_luck, profession_luck, glancing, boss_misses,
+            boss_damage, pool_per_spirit, regen_per_spirit, double_per_speed, initiative_per_speed, find_per_perception,
+            most_find] = numbers;
+        Self {
+            health_per_vitality, health_per_level, rest_share, critical_per_luck, profession_luck, glancing,
+            boss_misses: boss_misses > 0.0, boss_damage, pool_per_spirit, regen_per_spirit, double_per_speed,
+            initiative_per_speed, find_per_perception, most_find,
+        }
+    }
+
+    /// The most health of somebody with these points and this much health from gear.
+    pub fn maximum(&self, level: u32, vitality: u32, gear: u32) -> u32 {
+        (100.0 + f64::from(level) * self.health_per_level + f64::from(vitality) * self.health_per_vitality + f64::from(gear)) as u32
+    }
+
+    /// The health that a turn of rest and a second bring back. None if both follow Vitality, as in the original.
+    pub fn healing(&self, maximum: u32) -> Option<(f64, f64)> {
+        let turn = f64::from(maximum) * self.rest_share;
+        (self.rest_share > 0.0).then_some((turn, turn * 0.2))
+    }
+
+    /// What gear and both kinds of Luck add to the chance of a critical hit.
+    pub fn critical(&self, gear: f64, luck: u32, gear_luck: f64) -> f64 {
+        gear + (f64::from(luck) + gear_luck) * self.critical_per_luck
+    }
+
+    /// The Luck of somebody who crafts or gathers.
+    pub fn profession(&self, gear: f64, luck: u32) -> f64 { gear + f64::from(luck) * self.profession_luck }
+
+    /// What a fight does not know from the original's stats. They have the initiative of Evasion already.
+    pub fn edge(&self, evasion: u32, extra: &Extra) -> Edge {
+        let (spirit, speed) = (f64::from(extra.spirit), f64::from(extra.speed));
+        let initiative = (f64::from(evasion) / 10.0 + speed * self.initiative_per_speed) as u32;
+        Edge {
+            speed: initiative.saturating_sub(evasion / 10),
+            double: MaybeNan::new(speed * self.double_per_speed),
+            pool: (spirit * self.pool_per_spirit) as u32,
+            regen: MaybeNan::new(spirit * self.regen_per_spirit),
+        }
+    }
+
+    /// How many times as often somebody finds encounter sites, resource nodes and hidden caches.
+    pub fn finding(&self, perception: u32) -> f64 {
+        1.0 + (f64::from(perception) * self.find_per_perception).min(self.most_find)
+    }
+
+    /// The lowest or highest damage of a world boss.
+    pub fn bossed(&self, damage: u32) -> u32 { (f64::from(damage) * self.boss_damage).round() as u32 }
+
+    /// Whether players can put points into this attribute.
+    pub fn offers(&self, attribute: &str) -> bool {
+        match attribute {
+            "spirit" => self.pool_per_spirit > 0.0,
+            "speed" => self.double_per_speed > 0.0,
+            "perception" => self.find_per_perception > 0.0,
+            _ => true,
+        }
+    }
+}

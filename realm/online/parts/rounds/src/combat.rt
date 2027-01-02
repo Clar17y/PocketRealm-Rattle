@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 pub struct Profile {
     pub attributes: onlinegrowth::Stats,
+    pub extra: onlinegrowth::Extra,
     pub melee: u32,
     pub ranged: u32,
     pub magic: u32,
@@ -23,9 +24,9 @@ pub fn profiles(tx: &mut Tx<'_>, ids: &Vec<String>) -> Work<BTreeMap<String, Pro
     for row in &rows {
         let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
         let raw = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
-        let attributes = onlinegrowth::normalize(&json::read(raw.as_bytes()).ok_or(Fault::BadRow)?)?;
+        let (attributes, extra) = onlinegrowth::normalize(&json::read(raw.as_bytes()).ok_or(Fault::BadRow)?)?;
         let level = |at| -> Work<u32> { Ok(rowbase::int(row, at)?.unwrap_or(1).clamp(1, 100) as u32) };
-        result.insert(id, Profile { attributes, melee: level(2)?, ranged: level(3)?, magic: level(4)? });
+        result.insert(id, Profile { attributes, extra, melee: level(2)?, ranged: level(3)?, magic: level(4)? });
     }
     Ok(result)
 }
@@ -51,12 +52,14 @@ pub fn slots(raw: &[CombatTemplateSlot]) -> Vec<rotations::Slot> {
     raw.iter().map(slot).collect()
 }
 
-pub fn stats(hp: u32, skill: &str, level: u32, a: &onlinegrowth::Stats, e: &onlinegear::Stats) -> damage::Player {
+pub fn stats(hp: u32, skill: &str, level: u32, a: &onlinegrowth::Stats, e: &onlinegear::Stats, rules: &onlinegrowth::Rules)
+    -> damage::Player
+{
     let mode = match skill { "ranged" => 1, "magic" => 2, _ => 0 };
     let bounded = |v: f64| (v as u32).min(1_000_000);
     damage::player(mode, mode, level.min(100), level.min(100), level.min(100),
         bounded(e.attack), bounded(e.ranged_power), bounded(e.magic_power),
         a.strength.min(160), a.dexterity.min(160), a.intelligence.min(160), bounded(e.accuracy), hp.min(1_000_000), hp.min(1_000_000),
         bounded(e.armor), bounded(e.magic_defence), bounded(e.dodge), a.evasion.min(160),
-        MaybeNan::new(e.crit_chance), MaybeNan::new(e.crit_damage))
+        MaybeNan::new(rules.critical(e.crit_chance, a.luck, e.luck)), MaybeNan::new(e.crit_damage))
 }

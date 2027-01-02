@@ -3,7 +3,10 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "onlinefoes",
     const_eval = True,
-    test_deps = ["//realm/online/shared/plans:onlineplans"],
+    test_deps = [
+        "//realm/online/shared/plans:onlineplans",
+        "//realm/online/shared/stats:onlinestats",
+    ],
     deps = [
         "//prefixes:prefixes",
         "//realm/json:json",

@@ -1,12 +1,15 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 # The fights with monsters of //realm/tactics, built once more for the sums that this server takes for the worn gear,
-# for the potions that an older world keeps and for enemies that announce their strong attacks.
+# for the potions that an older world keeps, for enemies that announce their strong attacks, and for what Speed and Spirit give.
 genrule(
     name = "sources",
     srcs = [
         "announced.rt",
         "announced.sed",
+        "edge.rt",
+        "edge.sed",
+        "edge_tests.rt",
         "//realm/online/shared/hand:bottles.sed",
         "//realm/tactics:tactics_files",
     ],
@@ -22,8 +25,10 @@ genrule(
         for file in $(OUTS); do
             sed -f $(location //realm/online/shared/hand:bottles.sed) -f $(location announced.sed) \\
                 -e 's/styles::rewarded(/onlinehand::rewarded(/;s/outfit::awarded(/onlinehand::awarded(/' \\
-                "realm/tactics/$${file#$(RULEDIR)/}" > "$$file"
+                "realm/tactics/$${file#$(RULEDIR)/}" | sed -f $(location edge.sed) > "$$file"
         done
+        cat $(location announced.rt) $(location edge.rt) >> $(location src/lib.rt)
+        cat $(location edge_tests.rt) >> $(location src/tests.rt)
         grep -q 'onlinehand::rewarded(' $(location src/lib.rt)
         grep -q 'onlinehand::awarded(' $(location src/lib.rt)
         grep -Fq 'index == NO_POTION || index > 16 {' $(location src/lib.rt)
@@ -31,14 +36,17 @@ genrule(
         for call in 'pub mob_strong: bool,' 'mob_strong: false, cleansed:' 'power: 100, strong: false,' 'rule.power = mob.power;' \\
             'Pattern { spells, rounds,' 'spells[i] = Some(s);' '= p.spells[' 'tells: Option<&Tells>,' 'let sight = watch(' \\
             'Some(t) => choose(t, turn,' 'stagger(state, &step);' 'might, true, None)?;' 'might, record, None)?;' \\
-            'wits: Option<&onlineplans::Wits>,' '= prepare(rotation,' 'used: 2 + flag(wits.is_some()),' 'stock, tells.as_ref())?;'; do
+            'wits: Option<&onlineplans::Wits>,' '= prepare(rotation,' 'used: 2 + flag(wits.is_some()),' 'stock, tells.as_ref())?;' \\
+            'pub edge: onlinestats::Edge,' 'edge: onlinestats::plain()' 'double: might.edge.double,' \\
+            'saturating_add(might.edge.speed);' 'strike(actor, target,' 'twice(state, step, limits, actor, target, rule'; do
             grep -Fq "$$call" $(location src/lib.rt)
         done
         grep -q 'might, record, None)$$' $(location src/lib.rt)
         if grep -Fq 'let mob = cast(pattern, turn, has(' $(location src/lib.rt); then exit 1; fi
-        grep -Fq 'MAX_EVENTS: usize = 901;' $(location src/journal.rt)
+        if grep -Eq '(energy|magic)[.]maximum[),]' $(location src/lib.rt); then exit 1; fi
         grep -Fq 'Cure, Warning,' $(location src/journal.rt)
-        cat $(location announced.rt) >> $(location src/lib.rt)
+        grep -Fq 'Again,' $(location src/journal.rt)
+        grep -Fq 'MAX_EVENTS: usize = 1001;' $(location src/journal.rt)
     """,
 )
 
@@ -66,6 +74,7 @@ rattle_library(
         "//realm/guildworks:guildworks",
         "//realm/online/shared/hand:onlinehand",
         "//realm/online/shared/plans:onlineplans",
+        "//realm/online/shared/stats:onlinestats",
         "//realm/outfit:outfit",
         "//realm/roster:roster",
         "//realm/rotations:rotations",

@@ -5,9 +5,9 @@ pub const SECOND: u32 = 2;
 
 /// A hit can land once more on an enemy that still stands. The second one has its own damage against the same armour
 /// and leaves no effect.
-fn twice(who: u32, action: u32, percent: u32, attack: Attack, foe: &mut Foe, report: &mut Report) -> u32 {
+fn twice(who: u32, action: u32, chance: F, attack: Attack, foe: &mut Foe, report: &mut Report) -> u32 {
     if foe.hp == 0 { return 0; }
-    let (lands, word) = onlinesets::again(percent, report.seed);
+    let (lands, word) = onlinestats::again(chance, report.seed);
     report.seed = word;
     if !lands { return 0; }
     let (rolled, hit, mark, last) = land(attack, word);

@@ -1,20 +1,24 @@
 # Rules that only a later version has
 
 The original at `49b2bb4e` sells three raid sets and promises bonuses for them, but no code gives any. Whoever wants to change
-what an action costs or how much a trip finds has to change its code. Raids need a guild, no trip ever asks the player for a decision,
-and most monsters strike without a warning.
+what an action costs or how much a trip finds has to change its code. It knows six attributes, and the bonuses of its gear often
+don't fit the piece. Raids need a guild, no trip ever asks the player for a decision, and most monsters strike without a warning.
 Later versions of the TypeScript server changed all of that, by the same rules as our server: [the numbers and the sets](../../../realm/online/NUMBERS.md),
+[the bonuses of gear](../../../realm/online/GEAR.md),
 [the raids for one player](../../../realm/online/COMPANIONS.md), [the scenes](../../../realm/online/ROADS.md) and
 [the announced attacks](../../../realm/online/ANNOUNCED.md).
-So here those later versions are the yardstick. They played five cases, and other servers can play them again with the same clock and the same dice.
+So here those later versions are the yardstick. They played eight cases, and other servers can play them again with the same clock and the same dice.
 
 | Recording | Steps | Version | Play |
 | --- | --- | --- | --- |
 | [later-costs](later-costs.mjs) | 42 | [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4) | Everything that costs turns at other prices, two Arena fights with another K-factor, and four trips with other chances |
 | [later-raid-sets](later-raid-sets.mjs) | 53 | The same | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 single rounds, the others with Auto-Resolve |
+| [later-attributes](later-attributes.mjs) | 115 | [`57454bf0`](https://github.com/Clar17y/PocketRealm/commit/57454bf0dba20f8b2b9f43237ea98d0f1e4be5c4) | Four heroes with nine attributes at work: health and rest, fights, rooms, duels, two world bosses, trips, mining, the workshop and a raid |
+| [later-bonuses](later-bonuses.mjs) | 46 | The same | Every way to a piece of gear with bonuses: a monster's loot, caches, the workshop, the forge and a gift from the office |
 | [later-companions](later-companions.mjs) | 58 | [`e2bb7535`](https://github.com/Clar17y/PocketRealm/commit/e2bb7535e678e36c16064f05d87127edbab73c94) | An archer begins five raids. Companions help to win two of them, the first round by round and the second room by room, and the third is given up. Alone the archer loses the fourth and gives the fifth up |
 | [later-scenes](later-scenes.mjs) | 71 | [`0266d7ee`](https://github.com/Clar17y/PocketRealm/commit/0266d7eeac597dc4926b7c831b6b3e185e3d66c8) | Explorations and journeys meet scenes, one option brings every kind of outcome, and two players fight and mine in the same zone, one of them under the effects of a scene |
 | [later-announced](later-announced.mjs) | 144 | [`16803c94`](https://github.com/Clar17y/PocketRealm/commit/16803c940ce66e98469706b6fc670f4d9bcc2714) | Four heroes react to announced attacks, choose whom they hit and pick moves by hand: in camps, against single monsters, on trips, in practice, in duels, in three raids and against a world boss |
+| [later-jewellery](later-jewellery.mjs) | 68 | [`a3775dd4`](https://github.com/Clar17y/PocketRealm/commit/a3775dd4b2682c8a6976311fc3e47e04290c4401) | Four heroes wear the four jewellery sets: health, fights, duels, a trip, mining, the workshop, the forge, a world boss and a raid |
 
 [lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and with the tables that each
 version has more: one for the [shared numbers](../../../realm/online/numbers.sql), two for the
@@ -24,8 +28,10 @@ So it compares the same things: answers, live messages and all changed rows. Eve
 numbers count, nobody can hire a companion and nobody meets a scene, until the case adds them.
 [environment.json](environment.json) names the commits and the images that made the recordings.
 
-The last two versions work an action out in memory and read the skills of a player before they change one. The original reads them
-afterwards. None of them asks the database for an order, so in the cases by those two versions their order does not count.
+`57454bf0`, `0266d7ee`, `16803c94` and `a3775dd4` work an action out in memory and read the skills of a player before they change one. The
+original reads them afterwards. None of them asks the database for an order, so in the cases by those four versions their order does not count.
+Neither does the order of a player's gear in the three cases by `57454bf0` and `a3775dd4`. In the one by `a3775dd4` that includes the gear
+that wears off in a fight, because there the heroes wear more than one piece.
 
 ## Run
 
@@ -34,9 +40,9 @@ Then, from the root of this repository, with `GAME` as a repository that contain
 command also the later commits:
 
 ```
-python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets later-companions later-scenes later-announced
-python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets later-companions later-scenes later-announced
-python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets later-companions later-scenes later-announced
+python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced later-jewellery
+python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced later-jewellery
+python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets later-attributes later-bonuses later-companions later-scenes later-announced later-jewellery
 python -B -m unittest online.reference.later.test_lab
 ```
 
@@ -44,7 +50,7 @@ The first command lets the later versions play their own recordings again. The s
 The third one records the cases anew. The image of `e2cd7987` is built from the image of the original, without a network.
 The others have newer packages and get them from the registry, like the original's.
 The [complete check of our server](../../server/REPORT.md) plays these recordings too. It accepts one [named difference](../../server/differences.json)
-in each of the three duels of `later-costs`: our server and still later versions also say [what the opponent wears](../../../realm/online/parts/people/CONTRACT.md#sparring-and-arena).
+in each duel of `later-costs` and `later-attributes`: our server and still later versions also say [what the opponent wears](../../../realm/online/parts/people/CONTRACT.md#sparring-and-arena).
 
 ## What the other prices and chances show
 
@@ -79,6 +85,34 @@ The monsters of the last three rooms begin with a third of their usual health, b
 One raid with one set of dice cannot show every case. [raid_sets.py](../../../realm/online/trial/raid_sets.py) tries other percentages, half a set,
 broken gear and gear that comes off or goes on during a raid. The [tests of the fight](../../../realm/online/shared/hand/raidfight/sets_tests.rt) try
 Counter, the second hit and the splash each by itself.
+
+## What the nine attributes show
+
+All fourteen numbers have a value with which every attribute does something, and most are those of PocketRealm.
+Only the limit of the finds is lower, because PocketRealm keeps the original's.
+
+- A hero puts one point into each of the nine attributes and gets all nine back for a scroll. The office sets them too.
+- Everybody's health, stamina and mana come back with a minute, with a short rest and with a long one. The estimates say the same as the rest.
+- An archer, a dodger and a mage fight a beast that bites and a queen who casts spells. The archer falls once and gets up again.
+- An elite and a mini-boss have blows that never miss. 6 of them glance off the heroes who dodge well, and do half the damage.
+- The Arena, a friend, a training fight, and the look at an opponent. In the room, the duels and the raid some blows hit twice, and others are critical.
+- Two world bosses play the four rounds that they repeat. Some of their attacks miss. A spell for everybody never does, but it can glance off.
+- Three heroes make the same trip with the same dice. The one with 20 Perception finds four things, the one with 9 three, and the one with none two.
+  A journey has nothing but ambushes, so Perception changes nothing there.
+- Luck helps at the rock and in the workshop: without the points the same dice would have made a rare sword and three common ones.
+- Four heroes conquer the first room of a raid in single rounds and the second one at once.
+
+The trial [attributes.py](../../../realm/online/trial/attributes.py) tries the limits, numbers that change between two actions, and what happens without them.
+
+## What the bonuses of gear show
+
+- A monster leaves twelve pieces: once in a bag with room for them, and once outside of a full one.
+- 31 hidden caches hold ten pieces of gear, five of them with bonuses that go by the level and the weight class of the piece.
+- Three batches of five pieces from the workshop. All five are different, because nothing else could tell them apart.
+- A sword, a satchel, a charm and a helm go through the forge until they are legendary, and then once more to draw all bonuses again.
+  Two of them begin with a bonus that their slot no longer offers. They keep it until then.
+- The office gives away 53 legendary pieces of 19 kinds. All twelve bonuses come up, and the piece that nobody can wear has none.
+- Vex describes his two shields by their rows. The Arena counts only the strongest of the three kinds of power on a piece.
 
 ## What the raids for one player show
 
@@ -142,3 +176,17 @@ hero's plan names the moves of the whole party.
 One case with one set of dice cannot show every limit. [announced.py](../../../realm/online/trial/announced.py) and
 [by_hand.py](../../../realm/online/trial/by_hand.py) try them, and the
 [worked examples](../../../realm/online/shared/plans/CONTRACT.md#the-worked-examples) have a case for every rule.
+
+## What the jewellery sets show
+
+All eight numbers have a value, and no two of them are equal. Without them 33 of the 68 steps would end differently.
+
+- Each of the four heroes puts on another set, piece by piece. The second piece of the set for health gives 21 points, and the third one 24 more.
+- Everybody looks at the power of another hero, trains, and fights a beast. Two of them fight in the Arena.
+- The archer's charm breaks in the fight with the beast. From then on the other two pieces give the small bonus: whoever looks at the archer sees a power
+  of 154 instead of 172. So nine ambushes of a trip meet an archer with the small bonus.
+- Luck helps at the rock, in the workshop and at the forge. Without the set the same dice would have made two common swords instead of one.
+- Two rounds of a world boss, and two rooms of a raid: the first one in seven single rounds and the second one at once.
+
+Three of the pieces are as new as the sets, so the case adds them to the original's world.
+The trial [attributes.py](../../../realm/online/trial/attributes.py) tries two and three pieces of each set, a broken one and pieces of several sets.

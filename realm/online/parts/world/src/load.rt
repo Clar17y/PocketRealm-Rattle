@@ -27,7 +27,8 @@ pub(super) fn might(prep: &fighters::Prepared, buffs: &onlinegrowth::CombatBuffs
     let armor = prep.equipment.armor;
     let (_, _, raised) = onlinegrowth::apply_combat(buffs, 0.0, 0.0, armor)?;
     let defence = if road { prep.guild.defense_boost } else if raised > armor { raised / armor - 1.0 } else { 0.0 };
-    Ok(tactics::Might { damage: MaybeNan::new(prep.guild.combat_damage), defence: MaybeNan::new(defence), ..tactics::alone() })
+    Ok(tactics::Might { damage: MaybeNan::new(prep.guild.combat_damage), defence: MaybeNan::new(defence), edge: prep.edge(),
+        ..tactics::alone() })
 }
 
 pub(super) fn play(tx: &mut Tx<'_>, username: &str, hp: u32, prep: &fighters::Prepared,

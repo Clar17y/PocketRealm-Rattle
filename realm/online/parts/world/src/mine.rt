@@ -5,6 +5,7 @@ use super::*;
 use core::num::MaybeNan as F;
 use gathering::Node;
 use onlinebag::{Field, Granted};
+use onlinenumbers::Numbers;
 
 fn normalized(name: &str) -> String { name.split_whitespace().collect::<Vec<_>>().join("_").to_lowercase() }
 
@@ -19,12 +20,13 @@ fn template(tx: &mut Tx<'_>, kind: &str) -> Work<Option<(String, bool)>> {
 }
 
 fn gems(tx: &mut Tx<'_>, player: &str, node: &Node, level: i32, premium: bool, actions: u32,
-    ids: &mut Granted) -> Work<Option<(Json, Json)>> {
+    ids: &mut Granted, numbers: &Numbers) -> Work<Option<(Json, Json)>> {
     let Some(name) = cache::gem(&node.skill, node.level) else { return Ok(None) };
     let rows = tx.ask("SELECT id FROM item_templates WHERE item_type='resource' AND name=$1::text LIMIT 1", &[&name])?;
     let Some(r) = rows.get(0) else { return Ok(None) };
     let id = string(r, 0)?;
-    let luck = onlinegear::stats(tx, player)?.luck;
+    let own = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes.luck;
+    let luck = numbers.rules().profession(onlinegear::stats(tx, player, numbers)?.luck, own);
     let p = rolls::gem(level.max(0) as u32, node.level.max(0) as u32, luck as u32, u32::from(premium));
     let chance = f64::from_bits(p.to_bits());
     let n = (0..actions).filter(|_| tx.rng.unit() < chance).count();
@@ -40,9 +42,9 @@ fn gems(tx: &mut Tx<'_>, player: &str, node: &Node, level: i32, premium: bool, a
 }
 
 impl World {
-    fn inventory(&self, tx: &mut Tx<'_>, ids: Granted) -> Work<Json> {
-        let mut data = onlinebag::updates(tx, &self.player, &[Field::Skills, Field::CharacterProgression,
-            Field::Resources, Field::InventoryUsedSlots, Field::MaterialTotals])?;
+    fn inventory(&self, tx: &mut Tx<'_>, ids: Granted, numbers: &Numbers) -> Work<Json> {
+        let mut data = onlinebag::updates_at(tx, &self.player, &[Field::Skills, Field::CharacterProgression,
+            Field::Resources, Field::InventoryUsedSlots, Field::MaterialTotals], numbers)?;
         for (key, list) in [("inventoryAdded", ids.new_item_ids), ("inventoryUpdated", ids.updated_item_ids)] {
             if list.is_empty() { continue; }
             let items = onlinebag::items(tx, &list, None)?;
@@ -59,7 +61,8 @@ impl World {
 
     pub(super) fn mine(&self, tx: &mut Tx<'_>, id: &str, offer: u32, dues: &mut Dues) -> Work<Done> {
         let player = self.player.as_str();
-        let Some(hp) = onlinepools::hp(tx, player)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
+        let numbers = onlinenumbers::read(tx)?;
+        let Some(hp) = onlinepools::hp(tx, player, &numbers)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
         if hp.recovering {
             return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering"));
         }
@@ -75,7 +78,7 @@ impl World {
         if level < node.level {
             return Ok(self.error(400, "INSUFFICIENT_LEVEL", "Insufficient level to gather this resource"));
         }
-        let cost = onlinenumbers::read(tx)?.cost(onlinenumbers::Cost::Gathering);
+        let cost = numbers.cost(onlinenumbers::Cost::Gathering);
         if offer < cost { return Ok(self.error(400, "INVALID_TURNS", &format!("Minimum is {cost} turns"))); }
         let Some((resource, stackable)) = template(tx, &node.kind)? else {
             let message = format!("No resource item template found for resourceType={}", node.kind);
@@ -122,14 +125,14 @@ impl World {
         let quests = onlineprogress::track(tx, player, "gather_actions", actions, &Default::default())?;
         let mut ids = Granted::default();
         if existing { ids.updated_item_ids.push(stack.item_id.clone()); } else { ids.new_item_ids.push(stack.item_id.clone()); }
-        let crit = gems(tx, player, &node, level, premium, actions, &mut ids)?;
+        let crit = gems(tx, player, &node, level, premium, actions, &mut ids, &numbers)?;
         let mut keys = vec!["totalGatheringActions"];
         if grant.new_level > 0 { keys.push("highestSkillLevel"); }
         if i64::from(grant.character_level_after) > i64::from(grant.character_level_before) { keys.push("highestCharacterLevel"); }
         let mut live = Vec::new();
         let counters = [("totalGatheringActions", actions), ("totalTurnsSpent", actual)];
         onlineprogress::achieve(tx, player, &counters, Some(&keys), &[], &mut live)?;
-        let updates = self.inventory(tx, ids)?;
+        let updates = self.inventory(tx, ids, &numbers)?;
         let xp = action::xp(&grant);
         let depleted = plan.depleted == 1;
         let limited = plan.unclamped > left as u32;

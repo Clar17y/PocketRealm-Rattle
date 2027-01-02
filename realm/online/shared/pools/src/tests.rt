@@ -1,0 +1,112 @@
+#![dialect(Rust)]
+
+use super::*;
+use onlinegrowth::{Extra, Rules};
+
+fn original() -> Rules { Rules::default() }
+fn hp(vitality: u32, gear: u32, stored: u32, age: u64, down: bool) -> Option<resources::Pool> {
+    vital(&original(), 30, vitality, gear, stored, age, down)
+}
+fn energy(melee: u32, ranged: u32, evasion: u32, magic: u32, s_age: u64, m_age: u64) -> (resources::Pool, resources::Pool) {
+    rules::energy(melee, ranged, evasion, magic, 0, MaybeNan::new(0.0), 0, 0, s_age, m_age).unwrap()
+}
+fn real(n: MaybeNan<f64>) -> f64 { f64::from_bits(n.to_bits()) }
+fn fields(p: &resources::Pool) -> (u32, u32, [u64; 3], u32, u32, u32) {
+    (p.level, p.maximum, [p.passive, p.combat, p.per_turn].map(|rate| rate.to_bits()), p.current, p.recovery_cost, p.exit_hp)
+}
+
+/// The original's own pool and rest. A loop proves nothing about its numbers, so these two look at the limits again.
+fn original_pool(kind: u32, level: u32, gear: u32, stored: u32, age: u64, down: bool) -> Option<resources::Pool> {
+    if kind > 2 || level > 160 || gear > 65_535 || stored > 1_000_000 { return None; }
+    Some(resources::read_at_level(kind, level, gear, stored, onlinegrowth::elapsed(age), if down { 1 } else { 0 }))
+}
+fn original_rest(kind: u32, level: u32, max: u32, current: u32, turns: u32) -> Option<resources::Rest> {
+    if kind > 2 || level > 160 || (kind > 0 && level > 100)
+        || max == 0 || max > 1_000_000 || current > max || turns > 95_042 { return None; }
+    Some(resources::rest_at_level(kind, level, max, current, turns))
+}
+
+#[test]
+fn independent_caps_and_clocks() {
+    assert_eq!(hp(0, 4, 1000, 0, false).unwrap().current, 104);
+    let down = hp(0, 4, 0, u64::MAX, true).unwrap();
+    assert_eq!((down.current, down.exit_hp, down.recovery_cost), (0, 26, 104));
+    let (s, m) = energy(20, 20, 1, 20, 0, u64::MAX);
+    assert_eq!((s.maximum, m.maximum, m.current), (139, 110, 110));
+    assert_eq!(heal(&s, 10, true).unwrap().value, 89);
+    assert_eq!(heal(&m, 10, true).unwrap().used, 0);
+    assert_eq!(hp(0, 150, 1000, 0, false).unwrap().current, 250);
+    assert_eq!(hp(160, 65535, 0, 0, false).unwrap().maximum, 66435);
+    assert!(hp(0, 65536, 0, 0, false).is_none());
+    assert!(hp(161, 0, 0, 0, false).is_none());
+}
+
+/// Every level, with amounts and times around the limits.
+#[test]
+fn the_originals_numbers_give_the_originals_pools() {
+    for level in 0..=160u32 {
+        for (gear, stored, age) in [(0, 0, 0), (4, 1, 999), (25, 99, 1_000), (137, 250, 61_234), (65_535, 70_000, 86_400_000), (7, 40, u64::MAX)] {
+            for down in [false, true] {
+                let cap = 100 + 5 * level + gear;
+                let expected = original_pool(0, level, gear, stored.min(cap), age, down).unwrap();
+                assert_eq!(fields(&hp(level, gear, stored, age, down).unwrap()), fields(&expected), "{level} {gear}");
+            }
+        }
+        if (1..=100).contains(&level) {
+            for (stored, age) in [(0, 0), (12, 1_999), (399, 77_777), (1_000, 5), (3, u64::MAX)] {
+                let (s, m) = rules::energy(level, level, level, level, 0, MaybeNan::new(0.0), stored, stored, age, age).unwrap();
+                for (kind, pool) in [(1, s), (2, m)] {
+                    let expected = original_pool(kind, level, 0, stored.min(pool.maximum), age, false).unwrap();
+                    assert_eq!(fields(&pool), fields(&expected), "{level} {kind}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_originals_numbers_give_the_originals_rest() {
+    for kind in 0..=2u32 {
+        for level in 1..=100u32 {
+            let empty = original_pool(kind, level, 0, 0, 0, false).unwrap();
+            for current in [0, 1, empty.maximum / 3, empty.maximum - 1, empty.maximum] {
+                for turns in [0, 1, 2, 7, 40, 95_042] {
+                    let now = rules::heal(empty.per_turn, empty.maximum, current, turns, kind > 0).unwrap();
+                    let then = original_rest(kind, level, empty.maximum, current, turns).unwrap();
+                    assert_eq!((now.used, real(now.credit).to_bits(), real(now.restored).to_bits()),
+                        (then.used, real(then.credit).to_bits(), real(then.restored).to_bits()), "{kind} {level} {current} {turns}");
+                }
+            }
+        }
+    }
+}
+
+/// The values are those of the TypeScript server at the same numbers.
+#[test]
+fn a_share_of_the_maximum_heals_whole_points() {
+    let rules = Rules { health_per_vitality: 3.0, health_per_level: 1.0, rest_share: 0.024, ..original() };
+    let pool = vital(&rules, 20, 15, 12, 60, 10_500, false).unwrap();
+    assert_eq!((pool.maximum, pool.exit_hp, pool.recovery_cost), (177, 44, 177));
+    assert_eq!((real(pool.per_turn), real(pool.passive)), (177.0 * 0.024, 177.0 * 0.024 * 0.2));
+    assert_eq!(pool.current, 60 + (10.5 * (177.0 * 0.024 * 0.2)) as u32);
+    let some = heal(&pool, 10, true).unwrap();
+    assert_eq!((some.used, some.credit, some.value), (10, 42.0, pool.current + 42));
+    let all = heal(&pool, 95_042, true).unwrap();
+    assert_eq!((all.value, all.used), (177, (f64::from(177 - pool.current) / (177.0 * 0.024)).ceil() as u32));
+    // A point of Vitality is worth nothing at 0, and everybody still has 100.
+    let bare = Rules { health_per_vitality: 0.0, ..original() };
+    assert_eq!(vital(&bare, 20, 160, 0, 0, 0, false).unwrap().maximum, 100);
+    let most = Rules { health_per_vitality: 20.0, health_per_level: 20.0, ..original() };
+    assert_eq!(vital(&most, 100, 160, 65_535, 0, 0, false).unwrap().maximum, 70_835);
+}
+
+#[test]
+fn spirit_widens_both_pools() {
+    let rules = Rules { pool_per_spirit: 5.0, regen_per_spirit: 0.3, ..original() };
+    let edge = rules.edge(0, &Extra { spirit: 12, speed: 50, perception: 0 });
+    let (s, m) = rules::energy(20, 20, 2, 20, edge.pool, edge.regen, 1_000, 30, 0, 4_000).unwrap();
+    assert_eq!((s.maximum, s.current, m.maximum, m.current), (100 + 14 * 3 + 60, 202, 50 + 20 * 3 + 60, 30 + (4.0 * (0.5 + 20.0 * 0.015)) as u32));
+    assert_eq!((real(s.combat), real(s.per_turn)), (10.0 + 14.0 * 0.2 + 12.0 * 0.3, 5.0 + 14.0 * 0.3 + 12.0 * 0.3));
+    assert_eq!((real(m.combat), real(m.per_turn)), (5.0 + 20.0 * 0.15 + 12.0 * 0.3, 3.0 + 20.0 * 0.2 + 12.0 * 0.3));
+    assert_eq!(real(s.passive), 1.0 + 14.0 * 0.02);
+}

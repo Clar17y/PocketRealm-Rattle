@@ -7,8 +7,8 @@ It takes the arguments of that laboratory, and two more that need --server:
     --earlier PROGRAM   measures an earlier Rattle server too, with the same settings
     --alone             leaves PocketRealm's server out
 
-A later version reads the shared numbers, so the database gets their table.
-The test empties it together with all others before it loads its players, and every server counts with the original's numbers.
+A later version has more tables, so the database gets those of the measured one.
+The test empties them together with all others before it loads its players, and every server counts with the original's numbers.
 """
 import argparse
 from pathlib import Path

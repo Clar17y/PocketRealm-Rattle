@@ -1,0 +1,58 @@
+//! What the nine attributes give at the numbers that every server shares: "What attributes give" in `realm/online/NUMBERS.md`.
+//! At the original's numbers nothing here changes a fight or draws a word.
+
+mod rules;
+#[cfg(test)]
+mod tests;
+
+pub use rules::{Extra, ORIGINAL, Rules};
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use wilds::{draw, next};
+
+ghost { use Rattle.wilds.specs as W };
+
+type F = MaybeNan<f64>;
+
+/// What a hero brings into a fight on top of the original's rules.
+#[derive(Clone, Copy)]
+pub struct Edge {
+    /// More initiative.
+    pub speed: u32,
+    /// The chance that a hit lands twice.
+    pub double: MaybeNan<f64>,
+    /// More maximum stamina and as much more maximum mana.
+    pub pool: u32,
+    /// More stamina and as much more mana back in each round.
+    pub regen: MaybeNan<f64>,
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ W.fp n }
+{
+    FloatCast::cast(n)
+}
+
+/// A hero of the original.
+pub fn plain() -> Edge { Edge { speed: 0, double: fp(0), pool: 0, regen: fp(0) } }
+
+/// Whether a hit lands a second time, and the last word drawn. Without a chance nobody draws a word.
+#[total]
+pub fn again(chance: F, seed: u32) -> (bool, u32)
+    ensures exact { result ≡ specs.again chance seed }
+{
+    let word = next(seed);
+    if fp(0) < chance { (draw(word) < chance, word) } else { (false, seed) }
+}
+
+/// What an attack that always hits still does to somebody who dodges it.
+#[total]
+pub fn glancing(damage: u32, share: F) -> u32
+    ensures exact { result ≡ specs.glancing damage share }
+    ensures least { 1 ≤ result }
+{
+    let part: u32 = FloatCast::cast(fp(damage) * share);
+    part.max(1)
+}

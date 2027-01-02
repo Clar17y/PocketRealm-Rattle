@@ -42,15 +42,18 @@ struct Bout<'a> {
     weapon_skill: String,
     other_style: String,
     start: [u32; 3],
+    /// What the later attributes give to both.
+    edges: [onlinestats::Edge; 2],
 }
 
 impl<'a> Bout<'a> {
-    fn prepare(tx: &mut Tx<'_>, actor: &'a str, target: &'a str, name: &'a str, other: &'a str, hp: &onlinepools::Hp)
-        -> Work<Self>
+    fn prepare(tx: &mut Tx<'_>, actor: &'a str, target: &'a str, name: &'a str, other: &'a str, hp: &onlinepools::Hp,
+        numbers: &Numbers) -> Work<Self>
     {
-        let a = fighters::practice(tx, actor, hp.gear)?;
-        let gear = onlinegear::stats(tx, target)?;
-        let b = fighters::practice(tx, target, gear)?;
+        let a = fighters::practice(tx, actor, hp.gear, numbers)?;
+        let gear = onlinegear::stats(tx, target, numbers)?;
+        let b = fighters::practice(tx, target, gear, numbers)?;
+        let edges = [a.edge(), b.edge()];
         let left = load::kit(&a)?;
         let right = load::kit(&b)?;
         // An empty hand displays melee, but direct combat uses the strongest skill.
@@ -62,13 +65,14 @@ impl<'a> Bout<'a> {
         };
         Ok(Self {
             actor, target, name, other, left, right, style: a.attack_skill, weapon_skill, other_style: b.attack_skill,
-            start: [hp.current, a.resources.stamina.current, a.resources.mana.current],
+            start: [hp.current, a.resources.stamina.current, a.resources.mana.current], edges,
         })
     }
 
     fn play(&self, tx: &mut Tx<'_>, spar: bool) -> Work<(pvp::Fight, Json, Option<&'a str>)> {
-        let a = pvp::fighter(&self.left).map_err(|_| Fault::BadRow)?;
-        let b = pvp::fighter(&self.right).map_err(|_| Fault::BadRow)?;
+        let [edge, other] = self.edges;
+        let a = pvp::gifted(&self.left, edge).map_err(|_| Fault::BadRow)?;
+        let b = pvp::gifted(&self.right, other).map_err(|_| Fault::BadRow)?;
         let f = pvp::fight(&a, self.start, &b, tx.rng.x).map_err(|_| Fault::BadRow)?;
         tx.rng.x = f.seed;
         let winner = match f.outcome { pvp::WIN => Some(self.actor), pvp::LOSS => Some(self.target), _ => None };
@@ -85,16 +89,16 @@ fn gear(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
 
 pub fn spar(tx: &mut Tx<'_>, actor: &str, name: &str, id: &str, req: &str) -> Work<Done> {
     let friend = match crate::friends::friend(tx, actor, id)? { Ok(f) => f, Err(r) => return Ok(refused(&r, req)) };
-    let Some(hp) = onlinepools::hp(tx, actor)? else { return Ok(missing_player(req)); };
+    let numbers = onlinenumbers::read(tx)?;
+    let Some(hp) = onlinepools::hp(tx, actor, &numbers)? else { return Ok(missing_player(req)); };
     if hp.recovering { return Ok(err_done(req, 400, "IS_RECOVERING", "Cannot spar while recovering")); }
     if onlinenews::is_blocked(tx, &friend.id, actor)? {
         return Ok(err_done(req, 400, "BLOCKED", "Cannot spar with this player"));
     }
     // All characters of the friend are locked, except one that is newer than the plan.
     if !tx.players.contains(&friend.id) { return Err(Fault::Replan); }
-    let cost = onlinenumbers::read(tx)?.cost(Cost::Spar);
-    if let Err(r) = onlinepools::debit(tx, actor, cost)? { return Ok(refused(&r, req)); }
-    let bout = Bout::prepare(tx, actor, &friend.id, name, &friend.name, &hp)?;
+    if let Err(r) = onlinepools::debit(tx, actor, numbers.cost(Cost::Spar))? { return Ok(refused(&r, req)); }
+    let bout = Bout::prepare(tx, actor, &friend.id, name, &friend.name, &hp, &numbers)?;
     let (fight, combat, winner) = bout.play(tx, true)?;
     let [left, right] = fight.hp;
     let body = if fight.outcome == pvp::WIN {
@@ -111,22 +115,24 @@ pub fn spar(tx: &mut Tx<'_>, actor: &str, name: &str, id: &str, req: &str) -> Wo
     }))
 }
 
-fn power(tx: &mut Tx<'_>, player: &str) -> Work<f64> {
-    let g = onlinegear::stats(tx, player)?;
-    let a = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes;
+fn power(tx: &mut Tx<'_>, player: &str, numbers: &Numbers) -> Work<f64> {
+    let g = onlinegear::stats(tx, player, numbers)?;
+    let p = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?;
+    let a = p.attributes;
     let skill = tx.ask("SELECT COALESCE(sum(level),0)::bigint FROM player_skills
         WHERE player_id=$1 AND skill_type IN ('melee','ranged','magic')", &[&player])?;
     let levels = rowbase::big(skill.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
-    let base = [a.vitality, a.strength, a.dexterity, a.intelligence, a.luck, a.evasion];
-    let value = g.attack + g.ranged_power + g.magic_power + g.armor + g.magic_defence + g.health + g.dodge + g.accuracy
+    let base = [a.vitality, a.strength, a.dexterity, a.intelligence, a.luck, a.evasion, p.extra.spirit, p.extra.speed, p.extra.perception];
+    // Gear for every style has all three powers, but an attack uses only one of them.
+    let power = g.attack.max(g.ranged_power).max(g.magic_power);
+    let value = power + g.armor + g.magic_defence + g.health + g.dodge + g.accuracy
         + base.into_iter().map(f64::from).sum::<f64>() + levels as f64;
     if !value.is_finite() { return Err(Fault::BadRow); }
     Ok(value)
 }
 
-fn scout(tx: &mut Tx<'_>, actor: &str, name: &str, target: &str, level: u32, req: &str) -> Work<Done> {
-    let cost = onlinenumbers::read(tx)?.cost(Cost::Scout);
-    if let Err(r) = onlinepools::debit(tx, actor, cost)? { return Ok(refused(&r, req)); }
+fn scout(tx: &mut Tx<'_>, actor: &str, name: &str, target: &str, level: u32, numbers: &Numbers, req: &str) -> Work<Done> {
+    if let Err(r) = onlinepools::debit(tx, actor, numbers.cost(Cost::Scout))? { return Ok(refused(&r, req)); }
     let gear = tx.ask("SELECT max(t.weight_class) FILTER (WHERE e.slot='chest'),
         max(t.required_skill) FILTER (WHERE e.slot='main_hand' AND t.required_skill IN ('melee','ranged','magic'))
         FROM player_equipment e JOIN items i ON e.item_id=i.id JOIN item_templates t ON t.id=i.template_id
@@ -137,7 +143,7 @@ fn scout(tx: &mut Tx<'_>, actor: &str, name: &str, target: &str, level: u32, req
     let template = fighters::active_template(tx, target)?.slots;
     let plan: Vec<_> = template.iter().map(|s| rotations::plain(rotations::lookup(&s.action_id))).collect();
     let [offensive, defensive, supportive] = pvp::breakdown(&plan);
-    let resources = onlinepools::resources(tx, target, None)?.ok_or(Fault::BadRow)?;
+    let resources = onlinepools::resources(tx, target, None, numbers)?.ok_or(Fault::BadRow)?;
     let mut trees = [0u32; 4];
     if let Json::Object(fields) = onlinegrowth::skill_points(tx, target)?.allocations {
         for (key, _) in fields {
@@ -160,8 +166,8 @@ fn scout(tx: &mut Tx<'_>, actor: &str, name: &str, target: &str, level: u32, req
     onlinenews::notify_player(tx, target, onlinenews::Notice::Scout(name))?;
     Ok(json(200, &object! {
         "combatLevel": level, "attackStyle": style.as_deref().unwrap_or("melee"), "armorClass": armor.as_deref().unwrap_or("none"),
-        "powerRating": power(tx, target)?, "myPowerRating": power(tx, actor)?, "templateInfo": info,
-        "stateUpdates": onlinebag::updates(tx, actor, &[Field::Resources])?
+        "powerRating": power(tx, target, numbers)?, "myPowerRating": power(tx, actor, numbers)?, "templateInfo": info,
+        "stateUpdates": onlinebag::updates_at(tx, actor, &[Field::Resources], numbers)?
     }))
 }
 
@@ -192,7 +198,8 @@ fn keep(mut stop: Done) -> Done { stop.save_refusal = true; stop }
 fn attempt(tx: &mut Tx<'_>, actor: &str, name: &str, scout_only: bool, target: &str, was_close: bool, req: &str) -> Work<Done> {
     let no = |code, message| err_done(req, 400, code, message);
     if !scout_only && actor == target { return Ok(no("SELF_CHALLENGE", "Cannot challenge yourself")); }
-    let Some(hp) = onlinepools::hp(tx, actor)? else { return Ok(missing_player(req)); };
+    let numbers = onlinenumbers::read(tx)?;
+    let Some(hp) = onlinepools::hp(tx, actor, &numbers)? else { return Ok(missing_player(req)); };
     if hp.recovering {
         return Ok(no("IS_RECOVERING", if scout_only { "Cannot scout while recovering" } else { "Cannot challenge while recovering" }));
     }
@@ -203,7 +210,7 @@ fn attempt(tx: &mut Tx<'_>, actor: &str, name: &str, scout_only: bool, target: &
     }
     if scout_only {
         let Some(other) = player(tx, target)? else { return Ok(err_done(req, 404, "NOT_FOUND", "Target player not found")); };
-        return scout(tx, actor, name, target, other.level, req);
+        return scout(tx, actor, name, target, other.level, &numbers, req);
     }
     if me.level < pvp::LEVEL { return Ok(no("INSUFFICIENT_LEVEL", "Must be character level 10+")); }
     let now = tx.now;
@@ -220,11 +227,10 @@ fn attempt(tx: &mut Tx<'_>, actor: &str, name: &str, scout_only: bool, target: &
     let since = now.saturating_sub(604_800_000);
     let revenge = !tx.ask("SELECT 1 FROM pvp_matches WHERE attacker_id=$1 AND defender_id=$2
         AND created_at>=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms' LIMIT 1", &[&target, &actor, &since])?.is_empty();
-    let bout = Bout::prepare(tx, actor, target, name, &other.name, &hp)?;
+    let bout = Bout::prepare(tx, actor, target, name, &other.name, &hp, &numbers)?;
     if !close {
         return Ok(keep(err_done(req, 409, "OUT_OF_BRACKET", "Target moved outside your rating bracket")));
     }
-    let numbers = onlinenumbers::read(tx)?;
     let price = price(&numbers, revenge);
     if let Err(r) = onlinepools::debit(tx, actor, price)? { return Ok(keep(refused(&r, req))); }
     challenge(tx, &bout, &a, &b, me.admin, &other, revenge, &numbers)
@@ -304,7 +310,7 @@ fn challenge(tx: &mut Tx<'_>, bout: &Bout<'_>, a: &PvpRating, b: &PvpRating, adm
         "attackerStartHp": start, "attackerStartStamina": energy, "attackerStartMana": magic,
         "attackerKnockedOut": false, "fleeOutcome": escape,
         "durability": object! { "attacker": Json::List(left), "defender": Json::List(right) },
-        "stateUpdates": onlinebag::updates(tx, actor, &fields)?
+        "stateUpdates": onlinebag::updates_at(tx, actor, &fields, numbers)?
     });
     // The pinned original stops here if the attacker beats another player. REPAIRS.md
     let [dealt, received] = fight.damage;

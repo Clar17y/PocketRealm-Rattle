@@ -19,11 +19,19 @@ TROUBLE = {
     "after": "Keep both cards and only the saved registration.",
     "reference": "Leave the card in place and hold its claim.",
 }
+WORN = {
+    "suite": "pair-notices",
+    "steps": {"15": "attack"},
+    "before": None,
+    "after": {"defenderGear": {"off_hand": "Wayfinder Buckler"}},
+    "reference": "In step 15 of `pair-notices` the answer to a challenge also names what the defender wears.",
+}
 
 
 def check_paired(changes, contract):
     paired = [g for g in changes if g["suite"].startswith("pair-")]
-    if paired != [TROUBLE] or TROUBLE["reference"] not in " ".join(contract.split()):
+    contract = " ".join(contract.split())
+    if paired != [WORN, TROUBLE] or any(change["reference"] not in contract for change in paired):
         raise ValueError("missing or unknown paired bot difference")
 
 
@@ -86,11 +94,28 @@ def retained_cards(rows):
     return rows
 
 
-def paired(source):
+def named_gear(rows):
+    """Add the field that the original got after the recordings."""
+    (number, name), = WORN["steps"].items()
+    row = rows[int(number) - 1]
+    answer = row["web"]["json"]
+    if row["name"] != name or row["web"]["route"] != "POST /pvp/challenge" or answer.keys() & WORN["after"].keys():
+        raise ValueError("wrong recorded challenge")
+    answer.update(WORN["after"])
+    return rows
+
+
+PAIRED = {"pair-notices": (WORN, named_gear), "pair-trouble": (TROUBLE, retained_cards)}
+
+
+def paired(source, *names):
+    """Copies of the recordings of the pair with their named changes, all of them or only NAMES."""
     check_paired(json.loads(DIFFERENCES.read_text(encoding="utf8")), CONTRACT.read_text(encoding="utf8"))
-    name = TROUBLE["suite"]
-    with gzip.open(source / f"pairs/recordings/{name}.json.gz") as stream:
-        return {name: retained_cards(json.load(stream))}
+    suites = {}
+    for name in names or PAIRED:
+        with gzip.open(source / f"pairs/recordings/{name}.json.gz") as stream:
+            suites[name] = PAIRED[name][1](json.load(stream))
+    return suites
 
 
 def reply(number, content):
@@ -112,7 +137,7 @@ def apply_replies(suites, changes, contract):
     seen = set()
     for group in changes:
         suite = group["suite"]
-        if suite == TROUBLE["suite"]:
+        if suite in PAIRED:
             continue
         steps = group["steps"]
         reference = group["reference"]

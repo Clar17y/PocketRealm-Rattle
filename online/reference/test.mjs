@@ -201,6 +201,11 @@ async function checks() {
       [at + '/0/id', at + '/1/id'])
   }
   assert.equal((await paths({ inventory: [sword, plank] }, { inventory: [plank, sword] })).length, 4)
+  // A log in the database repeats such a list, and its order counts as little there.
+  const log = (...inventoryAdded) => reply({}, [{ table: 'logs', before: null, after: { id: third, result: { inventoryAdded } } }])
+  const logs = (a, b) => replies(new Comparator({ known: [id, other, third] }, [{ name: 'logs', keys: ['id'] }]), a, b)
+  assert.deepEqual(await logs(log(sword, plank), log(plank, sword)), [])
+  assert.equal((await logs(log(sword, plank), log({ ...plank, quantity: 3 }, sword))).length, 1)
   // A name that the candidate gave to an item in an earlier step counts as known, too.
   const renamed = new Comparator({}, [{ name: 'items', keys: ['id'] }])
   const fourth = '00000000-0000-4000-8000-000000000004'

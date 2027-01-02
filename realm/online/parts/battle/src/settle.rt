@@ -41,9 +41,11 @@ impl Battle {
         Ok(())
     }
 
-    pub(super) fn updates(&self, tx: &mut Tx<'_>, wear: &[onlinegear::Loss], potions: onlinebag::Consumed) -> Work<Json> {
+    pub(super) fn updates(&self, tx: &mut Tx<'_>, wear: &[onlinegear::Loss], potions: onlinebag::Consumed,
+        numbers: &onlinenumbers::Numbers) -> Work<Json>
+    {
         use onlinebag::Field::*;
-        let mut updates = onlinebag::updates(tx, &self.player, &[Hp, Skills, Resources, CharacterProgression, Buffs])?;
+        let mut updates = onlinebag::updates_at(tx, &self.player, &[Hp, Skills, Resources, CharacterProgression, Buffs], numbers)?;
         let mut ids = Vec::new();
         for id in wear.iter().map(|l| &l.item_id).chain(potions.partially_consumed_ids.iter()) {
             if !ids.contains(id) { ids.push(id.clone()); }

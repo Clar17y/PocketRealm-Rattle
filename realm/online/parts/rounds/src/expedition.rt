@@ -82,8 +82,8 @@ pub fn member(m: &Member, name: &str) -> Work<Json> {
     })
 }
 
-fn updated(tx: &mut Tx<'_>, m: &Member, name: &str, fields: &[Field]) -> Work<Done> {
-    let updates = onlinebag::updates(tx, &m.player_id, fields)?;
+fn updated(tx: &mut Tx<'_>, m: &Member, name: &str, fields: &[Field], numbers: &onlinenumbers::Numbers) -> Work<Done> {
+    let updates = onlinebag::updates_at(tx, &m.player_id, fields, numbers)?;
     Ok(json(200, &object! { "member": member(m, name)?, "stateUpdates": updates }))
 }
 
@@ -225,10 +225,11 @@ impl Rounds {
     }
 }
 
-pub fn pools(tx: &mut Tx<'_>, player: &str) -> Work<(i32, i32)> {
+pub fn pools(tx: &mut Tx<'_>, player: &str, numbers: &onlinenumbers::Numbers) -> Work<(i32, i32)> {
     let p = crate::combat::profiles(tx, &vec![player.to_string()])?.remove(player).ok_or(Fault::BadRow)?;
     let (stamina, mana) = crate::rules::pools(p.melee, p.ranged, p.magic, p.attributes.evasion);
-    Ok((stamina as i32, mana as i32))
+    let more = numbers.rules().edge(p.attributes.evasion, &p.extra).pool;
+    Ok((stamina.saturating_add(more) as i32, mana.saturating_add(more) as i32))
 }
 
 pub fn cooldown(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<()> {
@@ -380,10 +381,10 @@ impl Rounds {
         if party.iter().any(|m| m.player_id == self.player) {
             return Ok(self.fail(400, "ALREADY_SIGNED_UP", "Already signed up for this expedition"));
         }
-        let hp = onlinepools::hp(tx, &self.player)?.ok_or(Fault::BadRow)?;
+        let hp = onlinepools::hp(tx, &self.player, &numbers)?.ok_or(Fault::BadRow)?;
         if hp.recovering { return Ok(self.fail(400, "IS_RECOVERING", "Cannot sign up while recovering")); }
         if party.len() >= raidfight::ROSTER { return Ok(self.fail(409, "ROUND_FULL", "Expedition is full")); }
-        let (stamina, mana) = pools(tx, &self.player)?;
+        let (stamina, mana) = pools(tx, &self.player, &numbers)?;
         let cost = numbers.cost(onlinenumbers::Cost::Raid);
         if let Err(error) = onlinepools::debit(tx, &self.player, cost)? { return Ok(refused(&error, &self.request)); }
         let most = raid_stats::worn(tx, &self.player, &numbers, hp.max)?.1 as i32;
@@ -391,21 +392,21 @@ impl Rounds {
             expedition_id: e.id.clone(), player_id: self.player.clone(), current_hp: most, max_hp: most,
             current_stamina: stamina, max_stamina: stamina, current_mana: mana, max_mana: mana, ..Default::default()
         }.create(tx, &[])?;
-        updated(tx, &m, &name, &[Field::Resources])
+        updated(tx, &m, &name, &[Field::Resources], &numbers)
     }
 
     fn revive(&self, tx: &mut Tx<'_>, m: &mut Member) -> Work<Done> {
         if !m.is_knocked_out { return Ok(self.fail(400, "NOT_KNOCKED_OUT", "Not knocked out")); }
-        let hp = onlinepools::hp(tx, &self.player)?.ok_or(Fault::BadRow)?;
+        let numbers = onlinenumbers::read(tx)?;
+        let hp = onlinepools::hp(tx, &self.player, &numbers)?.ok_or(Fault::BadRow)?;
         let names = tx.ask("SELECT username FROM players WHERE id=$1::text", &[&self.player])?;
         let name = rowbase::text(names.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
         if let Err(error) = onlinepools::debit(tx, &self.player, 500)? { return Ok(refused(&error, &self.request)); }
-        let numbers = onlinenumbers::read(tx)?;
         m.is_knocked_out = false;
         m.max_hp = raid_stats::worn(tx, &self.player, &numbers, hp.max)?.1 as i32;
         m.current_hp = (f64::from(m.max_hp) * 0.3).floor() as i32;
         tx.ask("UPDATE guild_expedition_members SET is_knocked_out=false,current_hp=$2::integer,max_hp=$3::integer WHERE id=$1::text",
             &[&m.id, &m.current_hp, &m.max_hp])?;
-        updated(tx, m, &name, &[Field::Hp, Field::Resources])
+        updated(tx, m, &name, &[Field::Hp, Field::Resources], &numbers)
     }
 }
