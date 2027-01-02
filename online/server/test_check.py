@@ -556,7 +556,7 @@ class Records(unittest.TestCase):
             "slow_page": "AssertionError('slow page reversed the phase')",
             "any_bonus": "AssertionError('a bonus that is not on offer')",
             "flat_loot": "AssertionError((6, [('tail', 4), ('tooth', 2)]))",
-            "foreign_loot": "AssertionError((1, [('tail', 1), ('tooth', 2)]))",
+            "foreign_loot": "AssertionError((1, [('tail', 8), ('tooth', 1)]))",
             "cheap_start": "AssertionError({'run': {'state': 'fighting'}, 'turns': {'previousTurns': 1000, 'spent': 1, 'currentTurns': 999}})",
             "quiet_hand": "AssertionError({'outcome': 'ongoing', 'floor': 1, 'byHand': False, 'found': [], 'payout': None})",
             "quiet_monsters": "AssertionError(('announced before the first round', {'telegraphs': [], 'rounds': [], 'byHand': False}))",

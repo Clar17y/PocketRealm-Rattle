@@ -205,7 +205,7 @@ CASES = {
     "dungeon.py": {
         "any_bonus": ("descends", r"AssertionError\('a bonus that is not on offer'\)"),
         "flat_loot": ("spoils", r"AssertionError\(\(6, \[\('tail', 4\), \('tooth', 2\)\]\)\)"),
-        "foreign_loot": ("spoils", r"AssertionError\(\(\d+, \[\('(tail|tooth)', \d+\)(, \('(tail|tooth)', \d+\))?\]\)\)"),
+        "foreign_loot": ("spoils", r"AssertionError\(\(1, \[\('tail', 8\), \('tooth', 1\)\]\)\)"),
         "cheap_start": ("by_hand", r"AssertionError\(\{.*'spent': 1,.*\}\)"),
         "quiet_hand": ("by_hand", r"AssertionError\(\{'outcome': 'ongoing', .*'byHand': False, 'found': .*\}\)"),
         "quiet_monsters": ("announces", r"AssertionError\(\('announced before the first round', \{'telegraphs': \[\], .*\}\)\)"),

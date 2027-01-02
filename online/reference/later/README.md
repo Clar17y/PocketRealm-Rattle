@@ -19,8 +19,8 @@ So here those later versions are the yardstick. They played ten cases, and other
 | [later-companions](later-companions.mjs) | 58 | [`e2bb7535`](https://github.com/Clar17y/PocketRealm/commit/e2bb7535e678e36c16064f05d87127edbab73c94) | An archer begins five raids. Companions help to win two of them, the first round by round and the second room by room, and the third is given up. Alone the archer loses the fourth and gives the fifth up |
 | [later-scenes](later-scenes.mjs) | 71 | [`0266d7ee`](https://github.com/Clar17y/PocketRealm/commit/0266d7eeac597dc4926b7c831b6b3e185e3d66c8) | Explorations and journeys meet scenes, one option brings every kind of outcome, and two players fight and mine in the same zone, one of them under the effects of a scene |
 | [later-announced](later-announced.mjs) | 144 | [`16803c94`](https://github.com/Clar17y/PocketRealm/commit/16803c940ce66e98469706b6fc670f4d9bcc2714) | Four heroes react to announced attacks, choose whom they hit and pick moves by hand: in camps, against single monsters, on trips, in practice, in duels, in three raids and against a world boss |
-| [later-dungeon](later-dungeon.mjs) | 121 | [`14761c22`](https://github.com/Clar17y/PocketRealm/commit/14761c22441d278330aab14764efcbd8f86597b0) | Three heroes in the endless dungeon: one goes down 33 floors with a plan, one fights by hand, and one is too weak |
-| [later-dungeon-attributes](later-dungeon-attributes.mjs) | 47 | The same | Two heroes in the dungeon by the numbers of the live game: a mage clears twelve floors with a plan, and an archer three by hand |
+| [later-dungeon](later-dungeon.mjs) | 106 | [`4740f56e`](https://github.com/Clar17y/PocketRealm/commit/4740f56ea5c46a5061a6af6985ed3eadaecbc150) | Three heroes in the endless dungeon: one goes down 25 floors with a plan, one fights by hand, and one is too weak |
+| [later-dungeon-attributes](later-dungeon-attributes.mjs) | 45 | The same | Two heroes in the dungeon by the numbers of the live game: a mage clears eight floors with a plan, and an archer three by hand |
 | [later-jewellery](later-jewellery.mjs) | 68 | [`a3775dd4`](https://github.com/Clar17y/PocketRealm/commit/a3775dd4b2682c8a6976311fc3e47e04290c4401) | Four heroes wear the four jewellery sets: health, fights, duels, a trip, mining, the workshop, the forge, a world boss and a raid |
 
 [lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and with the tables that each
@@ -185,14 +185,17 @@ One case with one set of dice cannot show every limit. [announced.py](../../../r
 
 ## What the dungeon shows
 
-- A hero with a plan clears 33 floors and falls on the next one. On the way the hero takes each of the twelve bonuses at least once, and meets
-  three elites and three mini-bosses. The plan wards and counters hard blows, and hits everybody when there are three or more.
+- A hero with a plan clears 25 floors and falls on the next one. On the way the hero takes each of the twelve bonuses at least once, one of
+  them seven times, and meets three elites and two mini-bosses. The plan wards and counters hard blows, and hits everybody when there are
+  three or more.
+- Every floor pays what its own monsters carry: skeletons leave bones and wolves their fangs. That makes five things on the first floor
+  and 98 on the last one.
 - A second hero has a higher level, so the same monsters are stronger. This one fights two floors by hand: with the plan, with a target, with
   moves and with a potion. In the middle of the first fight the same plan is saved again, which changes nothing. Then it is changed, and that
   counts like a move by hand. Before the first round of the second fight a change is free.
 - A third hero is too weak, runs away with a bonus for the bag, comes back and falls. Of seven hides five are left the first time, and four
   the second time.
-- A counter or a ward costs a monster its next move 11 times.
+- A counter or a ward costs a monster its next move 10 times.
 - Every request is refused outside of a run. Twelve more refusals come from a request at the wrong moment, an unknown name, a knock-out or
   too few turns.
 - The price of a fight comes from the table, a task counts the kills, a guild makes its member learn faster, and an event of the world above
@@ -210,9 +213,9 @@ have a case for every rule that only counts.
 
 The numbers for attributes are those with which PocketRealm plays since 1 January 2027.
 
-- A mage has 253 stamina and 245 mana, much of it from Spirit, and both come back faster. Frost Nova strikes every monster, and 25 blows
+- A mage has 253 stamina and 245 mana, much of it from Spirit, and both come back faster. Frost Nova strikes every monster, and 17 blows
   are critical. Perception finds nothing down here.
-- An archer fights three floors by hand, the 13th and the 14th among them. Ten hits land twice, because of Speed.
+- An archer fights three floors by hand, the 13th and the 14th among them. Eight hits land twice, because of Speed.
 - Both are healthier by their level, and less by each point of Vitality, than the original's rule would make them.
 
 What happens when the numbers change during a run is a case of [dungeon.py](../../../realm/online/trial/dungeon.py).

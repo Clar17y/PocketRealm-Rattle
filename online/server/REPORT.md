@@ -210,7 +210,7 @@ three bonuses after each floor and a ranking. This server plays it by the [same 
 and a run can go on at another server between two floors. Its three tables are not in the original's database, so the replay of the original's
 recordings runs without them. Its monsters [announce their strong attacks](#announced-attacks) in every world.
 
-In [the first case](../reference/later/README.md#what-the-dungeon-shows) that the later version recorded, one hero goes down 33 floors with a plan, one
+In [the first case](../reference/later/README.md#what-the-dungeon-shows) that the later version recorded, one hero goes down 25 floors with a plan, one
 fights by hand and one is too weak. In [the second one](../reference/later/README.md#what-the-dungeon-shows-with-nine-attributes) two heroes
 have all nine attributes. This server repeats every roll, every find and every place in the ranking.
 

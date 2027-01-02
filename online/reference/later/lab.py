@@ -45,7 +45,7 @@ VERSIONS = (
             ("GET /api/v1/road-scenes/current", "POST /api/v1/road-scenes/choose"), ("skills",)),
     Version("16803c940ce66e98469706b6fc670f4d9bcc2714", ("later-announced",),
             ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql"), RAIDS, ("skills",)),
-    Version("14761c22441d278330aab14764efcbd8f86597b0", ("later-dungeon", "later-dungeon-attributes"),
+    Version("4740f56ea5c46a5061a6af6985ed3eadaecbc150", ("later-dungeon", "later-dungeon-attributes"),
             ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql", "trial/dungeon.sql"),
             ("GET /api/v1/dungeon", *(f"POST /api/v1/dungeon/{step}" for step in ("enter", "fight", "start", "round", "bonus", "leave"))),
             ("skills",), ("fight",)),

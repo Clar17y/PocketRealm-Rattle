@@ -16,13 +16,13 @@ const NUMBERS = {
 }
 const HEROES = {
   // A mage with deep wells and sharp eyes, which find nothing more down here. The plan alone, and its spell strikes every monster.
-  a: { level: 20, gear: { main_hand: 'Elderwood Staff', chest: 'Silk Robe' }, skill: 'magic',
+  a: { level: 20, gear: { main_hand: 'Elderwood Staff', chest: 'Silk Robe' }, skills: ['magic'],
     points: { vitality: 50, intelligence: 50, luck: 15, spirit: 30, perception: 15 },
     learned: ['magic_fire_bolt', 'magic_frost_nova', 'magic_minor_heal'],
     moves: [below('hp', 60, 'minor_heal', 'frost_nova'), { actionId: 'frost_nova' }, below('mana', 30, 'use_mana_potion', 'frost_nova')],
     reactions: [when('magic_announced', 20, 'ward'), when('physical_announced', 20, 'counter')] },
   // An archer with quick hands and good luck. By hand, so every number of a fight has to fit into sixteen digits.
-  b: { level: 20, gear: { main_hand: 'Willow Warbow', chest: 'Warg Hide Coat' }, skill: 'ranged',
+  b: { level: 20, gear: { main_hand: 'Willow Warbow', chest: 'Warg Hide Coat' }, skills: ['ranged'],
     points: { vitality: 40, dexterity: 50, luck: 20, spirit: 10, speed: 40 },
     learned: ['ranged_aimed_shot', 'ranged_barbed_arrow', 'ranged_volley'],
     moves: [{ actionId: 'volley' }, { actionId: 'defend' }], reactions: [when('physical_announced', 1, 'counter')] },
@@ -32,7 +32,7 @@ const HEROES = {
 export default async function (stage) {
   const { db, users } = stage
   const { findTemplate, giveItem } = itemFixtures(db)
-  const { ok, arrive } = visitors(stage, 40)
+  const { ok, arrive } = visitors(stage, 0, 40)
   await db.gameNumber.createMany({ data: Object.entries(NUMBERS).map(([key, value]) =>
     ({ key, value, lowest: 0, highest: 10000, whole: Number.isInteger(value), note: 'Trial' })) })
   for (const [who, hero] of Object.entries(HEROES)) await arrive(who, hero)
@@ -49,10 +49,10 @@ export default async function (stage) {
   // A plan that lives on mana.
   const { run: full } = await ok('enter', 'a', 'enter')
   assert.deepEqual([full.maxStamina, full.maxMana], [full.stamina, full.mana])
-  for (let floor = 1; floor <= 12; floor++) {
+  for (let floor = 1; floor <= 8; floor++) {
     const report = await ok('floor-' + floor, 'a', 'fight')
     note(report)
-    if (report.outcome === 'defeated') break
+    assert.equal(report.outcome, 'cleared', 'floor ' + floor)
     await ok('bonus-' + floor, 'a', 'bonus', { bonusId: report.run.bonusOffer[floor % 3] })
   }
   assert(seen.has('critical') && !seen.has('twice'))

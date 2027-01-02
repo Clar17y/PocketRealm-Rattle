@@ -3,26 +3,24 @@ import { draws, itemFixtures, levelXp, stateFixtures } from '../fixtures.mjs'
 
 const IRON = { main_hand: 'Iron Longsword', head: 'Iron Helm', chest: 'Iron Breastplate', gloves: 'Iron Gauntlets', legs: 'Iron Greaves',
   boots: 'Iron Boots' }
-const LEATHER = { main_hand: 'Willow Warbow', head: 'Warg Hide Cap', chest: 'Warg Hide Coat', gloves: 'Warg Hide Gloves',
-  legs: 'Warg Hide Leggings', boots: 'Warg Hide Boots' }
 export const below = (resource, threshold, thenActionId, actionId) => ({ actionId, conditionType: 'resource_below', resource, threshold, thenActionId })
 export const when = (conditionType, threshold, actionId) => ({ actionId, conditionType, threshold })
 const WARD = when('magic_announced', 1, 'ward'), COUNTER = when('physical_announced', 1, 'counter')
 const HEROES = {
   // The plan alone gets far. Its blows strike every monster.
-  a: { level: 14, gear: IRON, points: { vitality: 50, strength: 60, dexterity: 25, luck: 15 }, skill: 'melee',
+  a: { level: 14, gear: IRON, points: { vitality: 50, strength: 60, dexterity: 25, luck: 15 }, skills: ['melee'],
     learned: ['melee_cleave', 'melee_whirlwind'],
     moves: [below('hp', 45, 'use_hp_potion', 'cleave'), { actionId: 'whirlwind' }, below('stamina', 30, 'defend', 'cleave')],
     reactions: [when('magic_announced', 20, 'ward'), when('physical_announced', 20, 'counter'), when('enemies_at_least', 3, 'whirlwind')] },
   // Chooses the moves and the targets. The plan knows nothing of the shots, and answers what is announced.
-  b: { level: 20, gear: LEATHER, points: { vitality: 50, dexterity: 70, evasion: 16 }, skill: 'ranged',
+  b: { level: 20, gear: { ...IRON, main_hand: 'Willow Warbow' }, points: { vitality: 50, dexterity: 70 }, skills: ['ranged', 'magic'],
     learned: ['ranged_aimed_shot', 'ranged_barbed_arrow'],
     moves: [{ actionId: 'normal_attack' }, { actionId: 'light_attack' }], reactions: [WARD, COUNTER] },
 }
 
 // Prisma writes only sixteen digits of a decimal into a column of JSON. After a round by hand the TypeScript server goes on with
-// 109.2 stamina where ours still has 109.19999999999999. So every number that a fight by hand keeps has to fit: the dice,
-// the stamina and, through the points for evasion, the chances to hit.
+// 109.2 stamina where ours still has 109.19999999999999. So every number that a fight by hand keeps has to fit: the dice, the
+// stamina, the mana and the chances to hit. Those above a half always do, and who fights in iron evades nobody.
 const fits = number => Number(number.toPrecision(16)) === number
 /** The same generator as in `determinism.cjs`. */
 function short(seed, numbers) {
@@ -32,14 +30,13 @@ function short(seed, numbers) {
 
 export const inOrder = parts => parts.map((part, sortOrder) => ({ ...part, sortOrder }))
 
-/** What the visits have in common: their heroes, and requests with dice of their own. A round by hand needs fewer `numbers` than this. */
-export function visitors({ db, users, call, refuse }, numbers = 20) {
+/** What the visits have in common: their heroes, and requests with dice of their own. Another `asked` gives other dice. A round by hand
+ * needs fewer `numbers` than this. */
+export function visitors({ db, users, call, refuse }, asked, numbers = 20) {
   const { setLevel } = stateFixtures(db)
   const { findTemplate, giveItem } = itemFixtures(db)
   const plan = (playerId, slots, reactions = []) => db.combatTemplate.create({ data: { playerId, name: 'Dungeon', isActive: true,
     slots: { create: inOrder(slots) }, reactions: { create: inOrder(reactions) } } })
-  // Every request has dice of its own.
-  let asked = 0
   const dice = () => {
     let seed
     do seed = Math.imul(++asked, 0x9e3779b1) >>> 0; while (!short(seed, numbers))
@@ -54,7 +51,7 @@ export function visitors({ db, users, call, refuse }, numbers = 20) {
     return answer
   }
   const no = (status, code, name, who, step, body) => refuse(status, code, name, who, route(step), body, dice())
-  const arrive = async (who, { level, gear, points, skill, learned, moves, reactions }) => {
+  const arrive = async (who, { level, gear, points, skills, learned, moves, reactions }) => {
     const user = users[who], playerId = user.id
     await setLevel(user, level)
     await db.player.update({ where: { id: playerId }, data: {
@@ -64,8 +61,8 @@ export function visitors({ db, users, call, refuse }, numbers = 20) {
       await db.playerEquipment.update({ where: { playerId_slot: { playerId, slot } }, data: { itemId } })
     }
     await db.skillPointAllocation.create({ data: { playerId, allocations: Object.fromEntries(learned.map(id => [id, 1])) } })
-    // With this skill alone a round gives back exactly 11 stamina.
-    await db.playerSkill.deleteMany({ where: { playerId, skillType: { not: skill } } })
+    // One of these skills alone gives back exactly 11 stamina in a round, and together with magic 12 stamina and 7.25 mana.
+    await db.playerSkill.deleteMany({ where: { playerId, skillType: { notIn: skills } } })
     await db.playerSkill.updateMany({ where: { playerId }, data: { level: 15, xp: levelXp(15) } })
     user.plan = (await plan(playerId, moves, reactions)).id
     await giveItem(playerId, (await findTemplate('Minor Health Potion')).id, { quantity: 5 })
@@ -78,7 +75,7 @@ export default async function (stage) {
   const { db, users, call, now } = stage, { a, b, c } = users
   const { setTurns, setRecovering } = stateFixtures(db)
   const { findTemplate } = itemFixtures(db)
-  const { ok, no, plan, arrive } = visitors(stage)
+  const { ok, no, plan, arrive } = visitors(stage, 125)
   // Between two fights the case can change a run. During one every server keeps the fight in a form of its own.
   const give = (who, data) => db.dungeonRun.update({ where: { playerId: users[who].id }, data })
 
@@ -196,9 +193,11 @@ export default async function (stage) {
   const fall = await ok('c-falls', 'c', 'fight')
   assert.deepEqual([fall.outcome, fall.payout?.loot.map(item => item.quantity)], ['defeated', [4, 1]])
 
-  // The ranking with the computer players, and the history of fights.
+  // The ranking with the computer players, and the history of fights. The clock stands still, so each fight gets a time of its own.
   await ok('ranking-with-a-place', 'a')
   await ok('ranking-without-one', 'c')
+  for (const { id, result } of await db.activityLog.findMany({ where: { playerId: a.id } }))
+    await db.activityLog.update({ where: { id }, data: { createdAt: new Date(now.getTime() - 1000 * (60 - result.room)) } })
   const { logs } = await call('history', 'a', 'GET /combat/logs?source=dungeon_floor&pageSize=5', undefined, { expected: '200' })
   await call('history-of-a-floor', 'a', 'GET /combat/logs/' + logs[0].logId, undefined, { expected: '200' })
 }
