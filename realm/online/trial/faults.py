@@ -233,6 +233,15 @@ CASES = {
         "last_floor": ("ranking", r"AssertionError\(\[\(1, '[0-9a-f-]+3', False, 99\), \(2, '[0-9a-f-]+', True, \d+\)\]\)"),
         "plain_loot": ("seasons", r"AssertionError\('white'\)"),
     },
+    "chests.py": {
+        "any_monster": ("beaten", r"AssertionError\(\('spiders', \['coin', 'fur', 'potion', 'sac', 'shell', 'silk'\]\)\)"),
+        "gone_monsters": ("beaten", r"AssertionError\(\('spiders', \['coin', 'fur', 'potion', 'sac', 'shell', 'silk'\]\)\)"),
+        "foreign_zone": ("beaten", r"AssertionError\(\('spiders', \['fur', 'potion', 'sac', 'silk'\]\)\)"),
+        "foreign_family": ("beaten", r"AssertionError\(\('spiders', \['coin', 'potion', 'sac', 'silk'\]\)\)"),
+        "first_monster": ("beaten", r"AssertionError\(\('both', \['coin', 'fur', 'potion', 'sac', 'silk'\]\)\)"),
+        "bare_monster": ("beaten", r"AssertionError\(\('oozes', \['potion'\]\)\)"),
+        "any_guarantee": ("known", r"AssertionError\(\('silk', \d+\)\)"),
+    },
     "scenes.py": {
         "blind_tables": ("without", r"AssertionError\('a scene from nowhere'\)"),
         "blind_effects": ("without", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}\)\)"),
@@ -443,7 +452,10 @@ BARE = "&onlinenumbers::Numbers::default()"
 RULES = {
     "parts/hero/src/profile.rt": [("open_attributes", "!rules.offers(name)", "false")],
     "shared/growth/src/lib.rt": [("hidden_points", "points > 0 || rules.offers(name)", "rules.offers(name)")],
-    "shared/ground/src/rewards.rt": [("foreign_loot", "carrier == mob", "true")],
+    "shared/ground/src/rewards.rt": [
+        ("foreign_loot", "carrier == mob", "true"), ("any_monster", "mobs.contains(mob)", "true"),
+        ("first_monster", "beaten.one(&mut tx.rng)", "beaten.mobs.first()"), ("bare_monster", 'own.iter().any(|d| d.kind == "resource")', "true"),
+        ("any_guarantee", "signature && own.iter().any(|d| d.preferred())", "false")],
     "shared/pools/src/lib.rt": [
         ("fixed_health", "rules.maximum(level, vitality, gear)", "100 + 5 * vitality + gear"), ("old_rest", "rules.healing(maximum)", "None"),
         ("fixed_wells", "numbers.rules().edge(stats.evasion, &extra)", "onlinegrowth::Rules::default().edge(stats.evasion, &extra)"),
@@ -512,6 +524,11 @@ def change(path, text):
         text = either(text, "broken_jewels", query, replace(query, ",1)>0", ",1)>=0"))
         text = either(text, "one_set", "sets::set(&name)", "sets::set(&name).map(|_| 0)")
         return either(text, "last_wear", "self.current.unwrap_or(f64::from(max_dur))", "self.saved.0.unwrap_or(f64::from(max_dur))")
+    if path == "shared/ground/src/rewards.rt":
+        query = literal(text, "SELECT d.item_template_id,d.mob_template_id")
+        return replace(text, query, f'(if {switch("foreign_zone")} {{ {replace(query, "m.zone_id=$2::text", "true")} }} '
+                                    f'else if {switch("foreign_family")} {{ {replace(query, "f.mob_family_id=$1::text", "$1::text IS NOT NULL")} }} '
+                                    f'else {{ {query} }})')
     if path == "shared/growth/src/lib.rt":
         known = "let (saved, before) = (known.saved, known.now);"
         text = replace(text, known, f'{known}\n        let before = if {switch("last_xp")} {{ saved.clone() }} else {{ before }};')
@@ -565,6 +582,8 @@ def change(path, text):
     if path == "parts/battle/src/clear.rt":
         now = f"{READ}.cost(onlinenumbers::Cost::Fight)"
         text = either(text, "late_price", 'uint(base, "turnCost")?', now)
+        defeated = "mobs.iter().filter(|m| m.status == Status::Defeated).map("
+        text = replace(text, defeated, replace(defeated, "m.status", f'{switch("gone_monsters")} || m.status'))
         text = either(text, "risen", "f.by_hand && !won", "!won")
         return replace(text, "else { 50 }", f'else if {switch("older_price")} {{ {now} }} else {{ 50 }}')
     if path == "parts/rounds/src/boss.rt":

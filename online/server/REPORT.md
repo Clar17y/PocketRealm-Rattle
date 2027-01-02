@@ -286,6 +286,20 @@ One hero wears two and three pieces of every jewellery set, and their bonus must
 30 of the runtime faults below belong to these trials, and 4 of the proof faults to
 [a second hit and a glancing blow](../../realm/online/shared/stats/CONTRACT.md). The bonuses of gear have their trial with the next three.
 
+### Chests by beaten monsters
+
+In the original the chest of a camp holds what the whole family has there, whoever was beaten. A nest full of beetles can pay with the
+tails of rats. In a later version of the TypeScript server every roll first draws one of the beaten monsters, and then something that this
+one can leave. This server fills its chests by [the same rule](../../realm/online/shared/ground/CONTRACT.md#who-fills-a-chest), from the same tables as before.
+
+Each roll takes one more draw. So some camps of older recordings end with another chest here. These steps are named differences, and so are
+later ones, in which the bag holds other amounts. One raid goes on in another way, because its hero drinks a potion from such a chest. In
+[the case](../reference/later/README.md#what-the-chests-show) that the later version recorded, this server opens every chest alike.
+
+[Two trials](../../realm/online/trial/chests.py) open chests with so many rolls that luck cannot hide a mistake: after monsters of one kind
+and of two, after one that leaves nothing of its own, and for the material that a family is known for. 7 of the runtime faults below
+belong to them. The rule has no proof.
+
 ### Five repairs
 
 The original gives gear from hidden caches a rarity without its bonuses, and its raid shop sells nothing. A win over another
@@ -346,7 +360,7 @@ guilds get their points in the same way.
 
 ### Trials and faults
 
-52 [trial scripts](steps.py) run in 81 fresh databases.
+53 [trial scripts](steps.py) run in 82 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
@@ -395,7 +409,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 143 edits to fail at the intended proof clause,
-97 harmless edits to build and 321 runtime faults to be seen (8 by `announced.py`, 30 by `attributes.py`, 23 by `beside.py`, 14 by `by_hand.py`, 26 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 28 by `dungeon.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 16 by `repairs.py`, 9 by `rounds.py`, 15 by `scenes.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
+97 harmless edits to build and 328 runtime faults to be seen (8 by `announced.py`, 30 by `attributes.py`, 23 by `beside.py`, 14 by `by_hand.py`, 26 by `check.py`, 7 by `chests.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 28 by `dungeon.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 16 by `repairs.py`, 9 by `rounds.py`, 15 by `scenes.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
@@ -483,9 +497,9 @@ recordings of 150 steps each. Our separate tally shows three without a differenc
 one of these, `walk-guild-26`, our tenth published suite. In the other 35 we counted one to 15 differing steps
 each for reasons of the same kinds. In three we also found the Death Mark fault.
 
-Later repairs, answers with more fields and other [bonuses of gear](#attributes-and-the-bonuses-of-gear) gave seven of the ten suites
-[named differences](differences.json): `walk-fights-1` in 46 steps, because every duel now names the gear of the opponent, and six
-others in two to nine steps.
+Later repairs, answers with more fields, other [bonuses of gear](#attributes-and-the-bonuses-of-gear) and [other chests](#chests-by-beaten-monsters)
+gave seven of the ten suites [named differences](differences.json): `walk-fights-1` in 46 steps, because every duel now names the gear
+of the opponent, `walk-fights-5` in 27, most of them with a chest or with what the bag holds after one, and five others in three to seven steps.
 
 Four of the `found-*` suites keep short examples of faults from the walks. We saw each of them differ at the affected
 steps on `a8626e42`, which lacks those repairs. `found-old` belongs to [an older world](#an-older-world) and `found-twins`
@@ -588,6 +602,7 @@ the saved result, and the win counts. The original tried to update a missing `pv
 Gear from hidden caches has its bonuses, the raid shop sells its items, the raid bestiary counts, and friends can spar
 ([five repairs](#five-repairs)).
 Gear gets other bonuses with its rarity ([attributes and the bonuses of gear](#attributes-and-the-bonuses-of-gear)).
+The chest of a camp goes by the monsters that were beaten there ([chests by beaten monsters](#chests-by-beaten-monsters)).
 Some numbers can change while the game runs ([shared numbers](#shared-numbers)).
 Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on
 database locks, and in a shared world also on the locks of the original in Redis.
@@ -600,8 +615,8 @@ recruitment gives `NO_THEMES`.
 ### Named replay differences
 
 An [earlier run](results/observations.json) of 71 suites on `a04b8f78` had only differences listed
-at the time, before the service suites. In the default order the [current](differences.json) list has 2317 fields at 214
-steps, and 7 more for the [later versions](#shared-numbers). The earlier run had 1027 at 82, with `casino` (stored bets) and `seasons` (season tie) in the other order.
+at the time, before the service suites. In the default order the [current](differences.json) list has 2463 fields at 240
+steps, and 993 more for the [later versions](#shared-numbers). The earlier run had 1027 at 82, with `casino` (stored bets) and `seasons` (season tie) in the other order.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
 A log does not name its build, so the commits are the author's word.
@@ -642,6 +657,8 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `closed` | `bet-busy` | The late bet sees betting closed after settlement. |
 | `closed` | `bad-loot` | The malformed Redis session has no corresponding stored loot. |
 | `closed` | `bad-loot-restored` | The repeated claim still sees no session. |
+| `combat` | `auto-resolve-room-2-clear` | The chest holds Rat Tail (11), Rat Pelt (8) and Minor Health Potion (1), in the recording Rat Pelt (9) and Rat Tail (11). |
+| `combat` | `manual-round-4` | The chest holds Rat Tail (3), in the recording Rat Tail (4). |
 | `conquest` | `bestiary-a`, `bestiary-b` | Counts the monsters that the guild has defeated in its raid. The original saves every kill, but its page looks for each under another name and shows none. |
 | `conquest` | `tokens-a`, `tokens-b` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
 | `contention` | `competing-turns` | Three serialized exchanges spend 10, 11 and 12 turns in that order. Only the two intermediate replies change. Final gold and turns agree. |
@@ -660,6 +677,8 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `found-fights` | `spar` | The accounts of these two players are no friends. Nobody fights, pays or gets a letter. |
 | `found-odd` | `too-large` | A fight plan with a place above 2147483647 is refused before anything is written. The original fails at the database. |
 | `found-odd` | `change` | The same place in a change of the plan. |
+| `found-old` | `round-4` | The chest holds Rat Tail (5), in the recording Rat Pelt (3). |
+| `found-twins` | `round-6` | The chest holds Rat Pelt (4), in the recording Rat Tail (4). |
 | `friends` | `friends-block-c-blocks-a` | Blocking removes the single pending request, leaving no reverse row to delete. |
 | `friends` | `friends-request-mutual-race` | Only one direction is pending. The second sender sees ALREADY_PENDING. |
 | `friends` | `friends-mail-inbox-b` | The letter of the spar is in the mailbox too. Both letters have the same time in the laboratory, and this one was saved first. |
@@ -680,8 +699,21 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `interruptions` | `check-room` | The failed expedition and its knocked-out member are visible after the due step. The original tries the retired theme again. |
 | `interruptions` | `check-due` | The page closes the due expedition with a retired theme, logs one failure and reports no active run. The original returns NO_THEMES and leaves it due. |
 | `interruptions` | `resumed` | The saved first round resumes with its damage, resources and log. Skills already exist. |
+| `later-announced` | `a-meets-sprite`, `a-meets-golem`, `b-meets-dryad`, `c-meets-knight`, `d-meets-spirit`, `a-explores`, `c-explores`, `LONE-round-8`, `hired-rest`, `hired-alone` | The bag and the totals include what an earlier chest gave. |
+| `later-announced` | `d-room-3-all` | The chest holds Dryad Thread (14), Sprite Dust (51), Greater Health Potion (2) and Focused Mana Potion (1), in the recording Dryad Thread (16), Sprite Dust (44), Focused Mana Potion (2) and Greater Health Potion (1). |
+| `later-announced` | `a-room-3-rest` | The chest holds Sprite Dust (40), Dryad Thread (19) and Greater Health Potion (2), in the recording Sprite Dust (51), Dryad Thread (13), Focused Mana Potion (2) and Greater Health Potion (1). |
+| `later-announced` | `c-room-3` | The chest holds Sprite Dust (51), Dryad Thread (16), Greater Health Potion (6) and Focused Mana Potion (3), in the recording Dryad Thread (20), Sprite Dust (52), Greater Health Potion (6) and Focused Mana Potion (3). |
+| `later-announced` | `b-room-3` | The chest holds Sprite Dust (67), Dryad Thread (10), Focused Mana Potion (3), Greater Health Potion (1) and Ethereal Robes (1), in the recording Sprite Dust (42), Dryad Thread (24), Greater Health Potion (1) and Focused Mana Potion (2). |
+| `later-announced` | `LONE-room-3` | The hero drinks a stronger potion from an earlier chest in the sixth round, so the raid goes on in another way. |
+| `later-announced` | `LONE-raid` | This is the raid of `LONE-room-3` with its other rounds. |
 | `later-attributes` | `challenge`, `revenge`, `mage`, `spar` | The answer also names what the defender wears. The recorded version has no such field. |
+| `later-attributes` | `by-hand-15` | The chest holds Warg Hide (10) and Wolf Fang (2), in the recording Warg Hide (9) and Wolf Fang (3). |
 | `later-costs` | `spar`, `challenge`, `revenge` | The answer also names what the defender wears. The recorded version has no such field. |
+| `later-costs` | `mine`, `mine-in-an-event`, `explore`, `track`, `prospect`, `champion` | The bag and the totals include what an earlier chest gave. |
+| `later-costs` | `room` | The chest holds Rat Pelt (4), in the recording Rat Tail (4). |
+| `later-costs` | `by-hand-5` | The chest holds Rat Tail (5), in the recording Rat Tail (4) and Rat Hide Gloves (1). |
+| `later-scenes` | `explore-without-fog`, `mine-b`, `into-the-wild`, `to-town`, `away-from-it` | The bag and the totals include what an earlier chest gave. |
+| `later-scenes` | `room-b` | The chest holds Rat Tail (4), in the recording Rat Pelt (3). |
 | `outside` | `link`, `link-again` | A code no bot issued gets an invalid-code reply instead of a missing-key error. |
 | `push-arena` | `challenge-unnoticed` | The answer also names what the defender wears. The recorded version has no such field. |
 | `push-arena` | `challenge` | The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees. The answer also names what the defender wears. |
@@ -704,6 +736,8 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `pvp` | `challenge-a-vs-b`, `challenge-admin-d-vs-b-1`, `challenge-admin-d-vs-b-2` | The answer also names what the defender wears. The recorded version has no such field. |
 | `pvp` | `race-challenge-c` | The second match sees rating 1015. Both wins count. Three former zone members miss the Gladiator message. The answer also names what the defender wears. |
 | `questing` | `defend-arena-1`, `defend-arena-2` | The answer also names what the defender wears. The recorded version has no such field. |
+| `questing` | `clear-tough-mouse-2`, `mine-1`, `mine-2` | The bag and the totals include what an earlier chest gave. |
+| `questing` | `clear-tough-mouse-1` | The chest holds Rat Pelt (3), in the recording Rat Pelt (4). |
 | `questing` | `craft-swords-1` | The original takes two more draws for each sword that is better than a common one. So from the second of them on the swords of this batch have other rarities and bonuses. |
 | `questing` | `craft-swords-2` | The original takes two more draws for each sword that is better than a common one. So from the second of them on the swords of this batch have other rarities and bonuses. None of them is rare now, so there is no badge, no announcement and no progress in the quest for good work. |
 | `questing` | `craft-swords-3` | The original takes two more draws for each sword that is better than a common one. So from the second of them on the swords of this batch have other rarities and bonuses. One is rare, the first one of this player. So the badge and the announcement come here and not one batch earlier. |
@@ -737,11 +771,16 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `walk-crowd-9` | `23-spar`, `56-spar` | The original does not find the friendship. Here the two friends fight. |
 | `walk-crowd-9` | `39-exchange`, `124-exchange`, `151-exchange` | This player has paid 200 turns for a spar. |
 | `walk-fights-1` | `17-challenge`, `18-challenge`, `24-challenge`, `27-challenge`, `33-challenge`, `45-spar`, `48-spar`, `59-challenge`, `61-spar`, `70-spar`, `71-spar`, `74-challenge`, `79-spar`, `80-spar`, `88-spar`, `89-spar`, `100-challenge`, `101-spar`, `104-challenge`, `121-spar`, `124-spar`, `137-spar`, `142-challenge`, `146-challenge`, `167-challenge`, `173-challenge`, `174-challenge`, `180-challenge`, `183-spar`, `191-spar`, `194-challenge`, `211-spar`, `231-spar`, `236-spar`, `241-challenge`, `246-challenge`, `253-spar`, `266-challenge`, `267-spar`, `272-spar`, `281-challenge`, `284-spar`, `286-spar`, `291-challenge`, `297-challenge`, `300-spar` | The answer also names what the defender wears. The recorded version has no such field. |
-| `walk-fights-5` | `98-auto-resolve`, `144-auto-resolve` | Each enemy that the missed blow jumps to has its ID, in the answer and in the saved history. |
+| `walk-fights-5` | `98-auto-resolve` | Each enemy that the missed blow jumps to has its ID, in the answer and in the saved history. |
+| `walk-fights-5` | `144-auto-resolve` | Each enemy that the missed blow jumps to has its ID, in the answer and in the saved history. The chest holds Rat Tail (5), in the recording Rat Pelt (2). |
+| `walk-fights-5` | `163-fight`, `175-fight`, `204-fight`, `225-fight`, `235-fight`, `239-fight`, `240-fight`, `248-auto-resolve`, `268-fight`, `277-fight`, `283-track`, `295-round`, `299-fight`, `301-fight` | The bag and the totals include what an earlier chest gave. |
+| `walk-fights-5` | `263-round` | The chest holds Rat Pelt (2), in the recording Rat Tail (5). |
+| `walk-fights-5` | `210-auto-resolve`, `284-auto-resolve` | The chest holds Rat Tail (4), in the recording Rat Tail (3). |
+| `walk-fights-5` | `140-auto-resolve` | The chest holds Rat Tail (5), in the recording Rat Tail (3). |
 | `walk-fights-5` | `74-pending`, `205-pending` | The legendary dagger that waits has all four bonuses of its slot. In the original critical damage came twice, and the critical chance was missing. |
-| `walk-fights-5` | `297-fight` | The uncommon dagger of the monster has accuracy in place of Luck. |
+| `walk-fights-5` | `297-fight` | The uncommon dagger of the monster has accuracy in place of Luck. The bag and the totals include what an earlier chest gave. |
 | `walk-fights-5` | `4-fight`, `12-fight`, `183-track` | The uncommon dagger of the monster has critical damage in place of accuracy. |
-| `walk-fights-5` | `256-discard` | This is the dagger of step 12 with its critical damage. |
+| `walk-fights-5` | `256-discard` | This is the dagger of step 12 with its critical damage. The bag and the totals include what an earlier chest gave. |
 | `walk-guild-26` | `85-sweep`, `98-abandon` | After the sign-up a member put on gear with less health, so there are 20 points more than the maximum. In the original Regeneration takes them away and counts as -20. Here nobody begins a round with more. |
 | `walk-guild-26` | `74-smith` | Both uncommon robes have other bonuses. `inventoryAdded` is compared in the order of its values, so the pieces change places there. |
 | `walk-guild-26` | `58-forge` | The reroll gives the vest dodge in place of Luck. |

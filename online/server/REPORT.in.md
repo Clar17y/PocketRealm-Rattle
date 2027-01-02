@@ -192,14 +192,16 @@ server of the database reads. Somebody can change them while the game runs. The 
 too, as for all other monsters. The original at `49b2bb4e` has these numbers in its code, asks for no points and knows no such
 table. So the replay runs without it, and this server then uses the original's numbers. The table begins with them too.
 
-Later versions of the TypeScript server read the same table. They recorded [ten cases](../reference/later/README.md): one with
+Later versions of the TypeScript server read the same table. They recorded [eleven cases](../reference/later/README.md): one with
 other prices, another K-factor and other chances, one with a whole raid, two with [nine attributes and the bonuses of gear](#attributes-and-the-bonuses-of-gear),
 one with [raids for one player](#raids-for-one-player), one with [scenes on the road](#scenes-on-the-road), one with
-[announced attacks](#announced-attacks), two in the [endless dungeon](#the-endless-dungeon) and one with the
-[jewellery sets](../../realm/online/NUMBERS.md#jewellery-sets). This server plays them again.
+[announced attacks](#announced-attacks), two in the [endless dungeon](#the-endless-dungeon), one with the
+[jewellery sets](../../realm/online/NUMBERS.md#jewellery-sets) and one with the [chests of camps](#chests-by-beaten-monsters). This server plays them again.
 Of their @@LATER_STEPS@@ steps @@LATER_EQUAL@@ match completely: every answer, message and changed row.
-The other @@LATER_NAMED@@ are duels of the first and the third case. There this server also
-[names the opponent's gear](../../realm/online/parts/people/CONTRACT.md#sparring-and-arena), as still later versions do.
+The other @@LATER_NAMED@@ have two reasons. In the duels of the first and the third case this server also
+[names the opponent's gear](../../realm/online/parts/people/CONTRACT.md#sparring-and-arena), as still later versions do. And four of
+the older cases have camps whose chest still [went by the whole family](#chests-by-beaten-monsters). There the chest holds something else,
+and so does the bag after it.
 
 [Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
 every ambush of 40 roads for each of four chances with the dice, sign up below and at a raised level, and fight raids
@@ -308,6 +310,20 @@ A room that is fought by hand must keep the numbers of its start, and a raid tho
 One hero wears two and three pieces of every jewellery set, and their bonus must count in fights, in the Arena, at a rock, at the forge and in the workshop.
 @@ATTRIBUTE_FAULTS@@ of the runtime faults below belong to these trials, and @@STAT_PROOFS@@ of the proof faults to
 [a second hit and a glancing blow](../../realm/online/shared/stats/CONTRACT.md). The bonuses of gear have their trial with the next three.
+
+### Chests by beaten monsters
+
+In the original the chest of a camp holds what the whole family has there, whoever was beaten. A nest full of beetles can pay with the
+tails of rats. In a later version of the TypeScript server every roll first draws one of the beaten monsters, and then something that this
+one can leave. This server fills its chests by [the same rule](../../realm/online/shared/ground/CONTRACT.md#who-fills-a-chest), from the same tables as before.
+
+Each roll takes one more draw. So some camps of older recordings end with another chest here. These steps are named differences, and so are
+later ones, in which the bag holds other amounts. One raid goes on in another way, because its hero drinks a potion from such a chest. In
+[the case](../reference/later/README.md#what-the-chests-show) that the later version recorded, this server opens every chest alike.
+
+[Two trials](../../realm/online/trial/chests.py) open chests with so many rolls that luck cannot hide a mistake: after monsters of one kind
+and of two, after one that leaves nothing of its own, and for the material that a family is known for. @@CHEST_FAULTS@@ of the runtime faults below
+belong to them. The rule has no proof.
 
 ### Five repairs
 
@@ -525,9 +541,9 @@ recordings of 150 steps each. Our separate tally shows three without a differenc
 one of these, `walk-guild-26`, our tenth published suite. In the other 35 we counted one to 15 differing steps
 each for reasons of the same kinds. In three we also found the Death Mark fault.
 
-Later repairs, answers with more fields and other [bonuses of gear](#attributes-and-the-bonuses-of-gear) gave seven of the ten suites
-[named differences](differences.json): `walk-fights-1` in 46 steps, because every duel now names the gear of the opponent, and six
-others in two to nine steps.
+Later repairs, answers with more fields, other [bonuses of gear](#attributes-and-the-bonuses-of-gear) and [other chests](#chests-by-beaten-monsters)
+gave seven of the ten suites [named differences](differences.json): `walk-fights-1` in 46 steps, because every duel now names the gear
+of the opponent, `walk-fights-5` in 27, most of them with a chest or with what the bag holds after one, and five others in three to seven steps.
 
 Four of the `found-*` suites keep short examples of faults from the walks. We saw each of them differ at the affected
 steps on `a8626e42`, which lacks those repairs. `found-old` belongs to [an older world](#an-older-world) and `found-twins`
@@ -638,6 +654,7 @@ the saved result, and the win counts. The original tried to update a missing `pv
 Gear from hidden caches has its bonuses, the raid shop sells its items, the raid bestiary counts, and friends can spar
 ([five repairs](#five-repairs)).
 Gear gets other bonuses with its rarity ([attributes and the bonuses of gear](#attributes-and-the-bonuses-of-gear)).
+The chest of a camp goes by the monsters that were beaten there ([chests by beaten monsters](#chests-by-beaten-monsters)).
 Some numbers can change while the game runs ([shared numbers](#shared-numbers)).
 Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on
 database locks, and in a shared world also on the locks of the original in Redis.

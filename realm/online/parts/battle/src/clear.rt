@@ -21,6 +21,7 @@ fn chest(tx: &mut Tx<'_>, site: &EncounterSite, mobs: &[Occupant], modes: &[Json
         family_id: site.mob_family_id.clone(), total_rooms: site.total_rooms.max(1) as u32,
         auto_resolved_bonus_rooms: modes.iter().filter(|m| matches!(m.get("mode"), Some(Json::Text(s)) if s == "auto")).count() as u32,
         zone_id: Some(site.zone_id.clone()), available_slots: Some(slots), elites: count("elite"), mini_bosses: count("mini_boss"),
+        beaten: mobs.iter().filter(|m| m.status == Status::Defeated).map(|m| m.template_id.clone()).collect(),
     };
     let reward = onlineground::chest(tx, &site.player_id, &request)?;
     // The locked site may already have a new mobs value after decay.

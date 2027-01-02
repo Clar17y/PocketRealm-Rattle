@@ -584,6 +584,13 @@ class Records(unittest.TestCase):
             "unpaid_kills": "AssertionError(\"the guild's contract\")",
             "last_floor": "AssertionError([(1, '49b2bb4e-0003', False, 99), (2, '49b2bb4e-0125', True, 28)])",
             "plain_loot": "AssertionError('white')",
+            "any_monster": "AssertionError(('spiders', ['coin', 'fur', 'potion', 'sac', 'shell', 'silk']))",
+            "gone_monsters": "AssertionError(('spiders', ['coin', 'fur', 'potion', 'sac', 'shell', 'silk']))",
+            "foreign_zone": "AssertionError(('spiders', ['fur', 'potion', 'sac', 'silk']))",
+            "foreign_family": "AssertionError(('spiders', ['coin', 'potion', 'sac', 'silk']))",
+            "first_monster": "AssertionError(('both', ['coin', 'fur', 'potion', 'sac', 'silk']))",
+            "bare_monster": "AssertionError(('oozes', ['potion']))",
+            "any_guarantee": "AssertionError(('silk', 17))",
             "unchecked_seat": "AssertionError(('unchecked seat', 200, 800))",
             "wait_expiry": "AssertionError('kill waits behind expiry')",
             "old_room": "AssertionError(('old room', 200, 950))",
@@ -1135,15 +1142,16 @@ class Records(unittest.TestCase):
                     check.validate(entries, self.base, "test")
         equal = sum(replay[name]["steps"] - replay[name]["changed"] for name in self.base["suites"])
         self.assertIn(f"In the replay {equal} steps match completely.", report)
-        # Two later versions lack only the gear of the opponent, in seven duels.
+        # Two later versions lack the gear of the opponent, in seven duels. Four fill the chests of camps by the original's rule.
         later = self.base["later"]
         self.assertEqual({name: replay[name]["changed"] for name in later},
-                         {"later-announced": 0, "later-attributes": 4, "later-bonuses": 0, "later-companions": 0, "later-costs": 3,
-                          "later-dungeon": 0, "later-dungeon-attributes": 0, "later-jewellery": 0, "later-raid-sets": 0, "later-scenes": 0})
+                         {"later-announced": 16, "later-attributes": 5, "later-bonuses": 0, "later-chests": 0, "later-companions": 0,
+                          "later-costs": 11, "later-dungeon": 0, "later-dungeon-attributes": 0, "later-jewellery": 0, "later-raid-sets": 0,
+                          "later-scenes": 6})
         steps_of_later = sum(case["steps"] for case in later.values())
-        self.assertIn(f"Of their {steps_of_later} steps {steps_of_later - 7} match completely", report)
-        self.assertIn("The other 7 are duels", report)
-        self.assertIn("steps, and 7 more for the [later versions](#shared-numbers)", report)
+        self.assertIn(f"Of their {steps_of_later} steps {steps_of_later - 38} match completely", report)
+        self.assertIn("The other 38 have two reasons.", report)
+        self.assertIn("steps, and 993 more for the [later versions](#shared-numbers)", report)
         for name in later:
             more = {key: replay[name][key] + 1 for key in ("fields", "changed")}
             with self.subTest(name=name), patch.dict(replay, {name: replay[name] | more}):

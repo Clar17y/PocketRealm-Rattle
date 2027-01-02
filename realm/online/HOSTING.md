@@ -981,6 +981,18 @@ says that it is closed there. It ignores the three new tables. So the order does
 
 There is no switch. With this version and the tables the dungeon is open.
 
+### From a version with the original's chests
+
+Later versions fill the chest of an encounter site by [the monsters that were beaten](shared/ground/CONTRACT.md#who-fills-a-chest).
+An earlier one still pays what the whole family has there, so beside it the loot depends on the server that opens the chest.
+The database needs no change for that, and the order doesn't matter.
+
+PocketRealm's migration
+[`20270102140000_give_three_sites_their_own_chests`](https://github.com/Clar17y/PocketRealm/blob/main/packages/database/prisma/migrations/20270102140000_give_three_sites_their_own_chests/migration.sql)
+gives Vermin in Cave Entrance, Goblins in Deep Mines and Treants in Ancient Grove rows of their own in `chest_drop_tables`.
+Every version reads them at once. Without them these three camps pay with the materials of another zone, and a beaten
+Cavern Beetle still leaves the pelt of a rat.
+
 ### Take over a world with outside services
 
 1. Apply the original migrations through the pinned version and repeat the grants above. Include all 87 game

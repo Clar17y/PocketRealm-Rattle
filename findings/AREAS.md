@@ -173,7 +173,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/mail/pure` | 2 | 1 | 178 | 7 | 1 | 17 |
 | `realm/online/mail` | 0 | 0 | 99 | 0 | 1 | 13 |
 | `realm/online/parts/awards` | 4 | 2 | 2,436 | 7 | 1 | 289 |
-| `realm/online/parts/battle` | 1 | 1 | 3,254 | 4 | 1 | 760 |
+| `realm/online/parts/battle` | 1 | 1 | 3,255 | 4 | 1 | 760 |
 | `realm/online/parts/discord/desk` | 3 | 1 | 57 | 0 | 1 | 24 |
 | `realm/online/parts/discord/member/pure` | 7 | 3 | 210 | 0 | 1 | 61 |
 | `realm/online/parts/discord/member` | 0 | 0 | 573 | 0 | 0 | 8 |
@@ -207,7 +207,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/shared/fighters` | 1 | 2 | 1,197 | 5 | 1 | 169 |
 | `realm/online/shared/foes` | 0 | 0 | 353 | 0 | 1 | 138 |
 | `realm/online/shared/gear` | 2 | 1 | 281 | 4 | 1 | 74 |
-| `realm/online/shared/ground` | 1 | 7 | 536 | 4 | 1 | 55 |
+| `realm/online/shared/ground` | 1 | 7 | 576 | 4 | 1 | 55 |
 | `realm/online/shared/growth` | 2 | 2 | 615 | 5 | 1 | 122 |
 | `realm/online/shared/hand` | 4 | 5 | 102 | 0 | 1 | 108 |
 | `realm/online/shared/news/pure` | 3 | 7 | 407 | 0 | 1 | 109 |

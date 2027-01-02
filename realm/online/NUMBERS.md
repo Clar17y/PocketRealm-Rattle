@@ -327,8 +327,8 @@ If the server has no such answer, the website shows its own.
 - The scene [`sets`](../../online/together/scenarios/sets.mjs) does the same with the bonuses of the raid sets, and [`costs`](../../online/together/scenarios/costs.mjs)
   with prices, the K-factor and the chances of exploring, also for a room and a boss that have already begun.
 - The later original recorded [a whole raid in raid sets, everything that costs turns at other prices, what the nine attributes
-  give, and four heroes in the jewellery sets](../../online/reference/later/README.md). The Rattle server plays these games again. Only seven duels differ there, because its
-  answer also says what the opponent wears.
+  give, and four heroes in the jewellery sets](../../online/reference/later/README.md). The Rattle server plays these games again. Besides the
+  [chests of camps](shared/ground/CONTRACT.md#who-fills-a-chest) only seven duels differ there, because its answer also says what the opponent wears.
 - The two chances of a scene have [checks of their own](ROADS.md#how-it-is-checked).
 - [raid_sets.py](trial/raid_sets.py) fights raids with other percentages, half a set, broken gear and gear that comes off or goes on during a raid.
 - [shared_numbers.py](trial/shared_numbers.py) plays roads, sign-ups, raids and gear on the Rattle server alone: without the table, with each limit, with forbidden and missing values, and with other rows in the middle of a raid.

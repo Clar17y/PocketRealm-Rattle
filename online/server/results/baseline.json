@@ -128,7 +128,7 @@
     }
   },
   "capacity": 64,
-  "changed": 214,
+  "changed": 240,
   "client": {
     "commit": "f9cd6f89d1423695806cc7320c71807d98fb471c",
     "files": 77,
@@ -145,8 +145,8 @@
       "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
     }
   },
-  "differences": "8d623acf176f2e39b85c822a65ed29a97139e113e1fa087426644aa77b78c330",
-  "fields": 2317,
+  "differences": "b386194591c0e3ca58c09b57fe865f5302ff018095e1915fbb2b8f440f24ad7c",
+  "fields": 2463,
   "later": {
     "later-announced": {
       "sha256": "db38a265cd7bb7a0ee3d66a9b589f21d23e0f1bc3930e0b085c98b58093bf489",
@@ -159,6 +159,10 @@
     "later-bonuses": {
       "sha256": "2aa1f5203e0a4e76ddac2b58040155a425aba295a272aeedc39f8f0b8c00cefb",
       "steps": 46
+    },
+    "later-chests": {
+      "sha256": "bcb568449c48ede3afdb37f3ccdfe6891b44c856ba2150b4d1d564581528d4f1",
+      "steps": 21
     },
     "later-companions": {
       "sha256": "eeabec2df089c4c71d5a5ccaa326d075a14308f2e5658ed5dfc5a6709e270c88",
@@ -301,6 +305,15 @@
       "unlocked": "alone",
       "visit": "traces",
       "wake": "farewell"
+    },
+    "chests.py": {
+      "any_guarantee": "known",
+      "any_monster": "beaten",
+      "bare_monster": "beaten",
+      "first_monster": "beaten",
+      "foreign_family": "beaten",
+      "foreign_zone": "beaten",
+      "gone_monsters": "beaten"
     },
     "companions.py": {
       "any_raid": "outdated",
@@ -1631,7 +1644,7 @@
       "steps": 301
     }
   },
-  "template": "2e273fb191a52e76afdde36ac29db9fc2ab325bfd2e595c6333c683813990b90",
+  "template": "6d9c4188d3871d66cf9e05798ace9d71c8b72585f408181f9487f9f91af85958",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000
