@@ -4,6 +4,8 @@
 
 The [overall report](README.md) describes the local game. The server is a second program. Its [own report](../online/server/REPORT.md) lists every check and every named difference, and a [guide](../realm/online/HOSTING.md) says how to host it.
 
+**The report is a draft at the moment.** Until the complete check of the present sources has passed, the results of checks and the size of the program on this page are those of the [last release](https://github.com/Clar17y/PocketRealm-Rattle/blob/9a1e16ed6a4cf3c6bf64ec93b8d71489ee066a96/online/server/REPORT.md). The rules and the counts of lines are those of the present sources.
+
 ## Can the original's website run on it?
 
 Yes, in our tests. One program and one PostgreSQL database take the place of the original's web server, its worker threads and its Redis store.
@@ -20,7 +22,7 @@ Yes, in our tests. One program and one PostgreSQL database take the place of the
 
 ## What is proved, and what is only tested?
 
-The server has 68<!--=server_crates--> packages with 49,773<!--=server_code_lines--> lines of Rattle and 119<!--=server_clauses--> [clauses](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) of its own, which are statements that the compiler checks. For the rules of the game it uses 51<!--=server_rule_crates--> of the local game's 75<!--=game_crates--> rule packages. They hold 1,947<!--=server_rule_clauses--> clauses.
+The server has 68<!--=server_crates--> packages with 49,924<!--=server_code_lines--> lines of Rattle and 119<!--=server_clauses--> [clauses](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) of its own, which are statements that the compiler checks. For the rules of the game it uses 51<!--=server_rule_crates--> of the local game's 75<!--=game_crates--> rule packages. They hold 1,947<!--=server_rule_clauses--> clauses.
 
 | Part | What stands behind it |
 |---|---|
@@ -35,7 +37,7 @@ The server has 68<!--=server_crates--> packages with 49,773<!--=server_code_line
 | The clients for PostgreSQL, Redis and encrypted connections | Written by others: [77<!--=foreign_files--> files](../realm/foreign/openrattle/README.md) with 33,933<!--=foreign_lines--> lines. Their own proofs are switched off in our build. Two independent automated reviews reported no backdoor, and no person read every line. |
 | Agreement with the original | Compared on recordings and with random players, never proved. |
 
-Of the server's own lines 44,415<!--=server_unproved_lines--> are in the [easier dialect](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) that the application of the local game uses too. There the compiler checks the stated conditions of every rule that is called. Beyond that it proves only what a few functions state about themselves: their clauses and, where they are marked as total, that they always return and never stop the program, short of running out of memory.
+Of the server's own lines 44,566<!--=server_unproved_lines--> are in the [easier dialect](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) that the application of the local game uses too. There the compiler checks the stated conditions of every rule that is called. Beyond that it proves only what a few functions state about themselves: their clauses and, where they are marked as total, that they always return and never stop the program, short of running out of memory.
 
 In the last full check 66<!--=server_test_targets--> test programs passed, and both server programs were byte for byte the ones that the proof tool had accepted, without an unproved assumption.
 
@@ -47,7 +49,7 @@ In the last full check 66<!--=server_test_targets--> test programs passed, and b
 | Recorded suites: the [recorded original](../online/reference/README.md) as the judge | [Lists in the wrong order](https://github.com/Clar17y/PocketRealm-Rattle/commit/fdb6652e88ce732e508118e9e2ba00e8a557b9a3), [missing fields](https://github.com/Clar17y/PocketRealm-Rattle/commit/c00d4189b513e73ef17dc843a24faea77838f16c), and administrators' orders that [answered `404`](https://github.com/Clar17y/PocketRealm-Rattle/commit/72a18b9a40ddb422fdbf0238ede0edba24d8679f). They also showed that the original's database driver [keeps only 16<!--=stored_digits--> significant digits](https://github.com/Clar17y/PocketRealm-Rattle/commit/3de0cb0d6c4485bbd8091ce3a510fa2625d7a5a2) of a number in the history of a fight. | [Fights](../realm/online/parts/battle/CONTRACT.md) |
 | Independent automated readers of the code | Faults that cost players a victory, blocked a whole season or kept everybody else out, see below. | The trials named below, and [one of the repairs](https://github.com/Clar17y/PocketRealm-Rattle/commit/4cac7bb2eb5a36461672ecbd1771952358da28be) |
 | Storms: up to 200<!--=storm_players_many--> simulated players act at once while the server is killed twice | In one run 54<!--=storm_busy_explorations--> explorations and 32<!--=storm_busy_bets--> bets were refused as "busy". At that time all explorations shared one queue, and all bets another. The checks of the database found nothing wrong. The same run passed when it was repeated, and again after both queues had been changed. | [Storm record](../realm/online/trial/STORM.md) |
-| Deliberate faults | The complete check must catch 143<!--=server_proof_faults--> changes at the named clause and 320<!--=server_runtime_faults--> faults in the running server or its data. | [Server report](../online/server/REPORT.md#trials-and-faults) |
+| Deliberate faults | The complete check of the last release caught 143<!--=server_proof_faults--> changes at the named clause and 320<!--=server_runtime_faults--> faults in the running server or its data. | [Server report](../online/server/REPORT.md#trials-and-faults) |
 | The original's website, step by step in a real browser | [Eight addresses](https://github.com/Clar17y/PocketRealm-Rattle/commit/bb1f93db4f543e8a480fb6b21394eefef6e51dda) that the website asks for were missing, and so were the letters for a new or forgotten password. Some answers had their fields in another order. | [Recordings of the eight](../online/reference/verification/README.md), [letters](../realm/online/mail/CONTRACT.md), [order of fields](../realm/online/trial/order.py) |
 | An evening in real browsers | Two kinds of fights that ended with an error, see below. It also showed [what each server does worse](#what-did-each-server-do-worse) when something goes wrong around it. | [Server report](../online/server/REPORT.md#what-each-method-found) |
 | Random players | About twenty faults. Most were small: a word in a log, the order of a list, which of two refusals comes first. One ended every fight of a hero with certain gear, see below. | About half of them in the [server report](../online/server/REPORT.md#what-each-method-found) |
@@ -215,10 +217,10 @@ Explorations asked the database for more on the Rattle server that we measured. 
 
 | Written for the server | Lines |
 |---|---:|
-| The server itself, without tests | 49,773<!--=server_code_lines--> |
-| Its tests in Rattle | 10,300<!--=server_test_lines--> |
+| The server itself, without tests | 49,924<!--=server_code_lines--> |
+| Its tests in Rattle | 10,353<!--=server_test_lines--> |
 | Its rules, and proofs that were written out | 273<!--=server_spec_lines--> and 350<!--=server_proof_lines--> |
-| Trials, comparison and release check in Python | 29,295<!--=server_driver_lines--> |
+| Trials, comparison and release check in Python | 29,320<!--=server_driver_lines--> |
 | Programs for the trials in Rattle, no part of the server | 2,286<!--=server_trial_lines--> |
 | [Libraries](../online/base/REPORT.md) for it, most of them released before | 5,480<!--=online_code_lines-->, with 902<!--=online_spec_lines--> of rules and 1,749<!--=online_proof_lines--> of proofs |
 | Taken over from others: the clients for PostgreSQL and Redis with their encryption | 33,933<!--=foreign_lines--> |
@@ -227,7 +229,7 @@ The server is larger than the application of the local game with its 41,116<!--=
 
 **Time.** The first commit in [the server's folder](https://github.com/Clar17y/PocketRealm-Rattle/commits/main/realm/online) is from `2026-12-26 16:36` UTC, the last one before its first release from `2026-12-28 12:36`. That is elapsed time with several automated workers side by side. The recordings of the original and most libraries existed before. Nobody measured the effort.
 
-**Machine.** One proof [can take](../scripts/verify-server.sh) 12<!--=proof_threads--> threads and 20<!--=proof_gib--> GiB of memory. A build with all proofs and tests from an empty folder [took](../online/server/REPORT.md#what-the-checks-establish) 40<!--=build_minutes--> minutes on an earlier commit. That commit went through the complete check from nothing, with all trials, the replay and the deliberate faults, in a little more than two hours. A build of it in another folder gave the same two programs, byte for byte. The logs of both builds and of that check are unpublished. The present program has 12.4<!--=program_mib--> MiB.
+**Machine.** One proof [can take](../scripts/verify-server.sh) 12<!--=proof_threads--> threads and 20<!--=proof_gib--> GiB of memory. A build with all proofs and tests from an empty folder [took](../online/server/REPORT.md#what-the-checks-establish) 40<!--=build_minutes--> minutes on an earlier commit. That commit went through the complete check from nothing, with all trials, the replay and the deliberate faults, in a little more than two hours. A build of it in another folder gave the same two programs, byte for byte. The logs of both builds and of that check are unpublished. The program of the last release has 12.4<!--=program_mib--> MiB.
 
 ## What remains unproved, untested or outside?
 

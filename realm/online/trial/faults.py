@@ -40,6 +40,7 @@ CASES = {
         "late_failure": ("packed", r"AssertionError\(\('random', .*\)\)"),
         "kept_draws": ("packed", r"AssertionError\(\('random', .*\)\)"),
         "late_page": ("view", r"AssertionError\(\[.*'error Busy 55P03 SELECT pg_advisory_xact_lock\(.*'\]\)"),
+        "refused_times": ("latency", r"AssertionError\(\[\[.*'DELETE /inventory/:id', '1', '0', '79'\].*\]\)"),
     },
     "faults.py": {
         "unarmed": ("unarmed", r"AssertionError\(\('ranged', 'damageByScalingStat', .*\)\)"),
@@ -425,6 +426,7 @@ REPAIRS = {
     "shared/settle/src/lib.rt": ("old_bonus", "book.risen && tx.shared()", "false"),
     "parts/rounds/src/rest.rt": ("early_room", "self.fallen.take()", "None"),
     "parts/office/src/casino.rt": ("double_credit", "amount.to_string()", "(2 * amount).to_string()"),
+    "parts/office/src/speed.rt": ("refused_times", "(400..500).contains(&status)", "false"),
     "parts/battle/src/start.rt": ("fixed_fight", READ, ORIGINAL),
     "parts/world/src/estimate.rt": ("fixed_estimate", READ, ORIGINAL),
     "parts/world/src/mine.rt": ("fixed_gathering", READ, ORIGINAL),
@@ -909,9 +911,9 @@ def check():
     def run(script, which, *cases):
         if script in ("payments.py", "discord_links.py", "push.py", "shared_world.py", "link.py"):
             fresh_players()
-        # A week trial can wait across Monday midnight and the original's first fifteen minutes.
+        # A week trial can wait across Monday midnight and the original's first fifteen minutes, and `latency` waits for a full minute.
         weekly = {"crowns", "mondays", "seasonal", "interrupted_week"}
-        timeout = 1400 if script == "shared_world.py" and weekly.intersection(cases) else 160
+        timeout = 1400 if script == "shared_world.py" and weekly.intersection(cases) else 240 if "latency" in cases else 160
         return subprocess.run([sys.executable, "-B", script, "./bin/faulty", *cases],
                               env=dict(os.environ, TRIAL_FAULT=which), text=True, capture_output=True, timeout=timeout)
 

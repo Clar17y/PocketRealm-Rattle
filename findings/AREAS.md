@@ -158,7 +158,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/online/app` | 2 | 1 | 2,607 | 8 | 1 | 343 |
+| `realm/online/app` | 2 | 1 | 2,625 | 8 | 1 | 343 |
 | `realm/online/base` | 0 | 0 | 402 | 0 | 0 | 21 |
 | `realm/online/desk` | 16 | 6 | 166 | 30 | 153 | 32 |
 | `realm/online/door` | 0 | 0 | 1,136 | 0 | 1 | 521 |
@@ -182,7 +182,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/parts/goods` | 4 | 2 | 2,758 | 8 | 1 | 75 |
 | `realm/online/parts/hall` | 0 | 0 | 2,242 | 0 | 0 | 68 |
 | `realm/online/parts/hero` | 0 | 0 | 774 | 0 | 1 | 51 |
-| `realm/online/parts/office` | 3 | 1 | 3,693 | 8 | 1 | 457 |
+| `realm/online/parts/office` | 3 | 1 | 3,826 | 8 | 1 | 510 |
 | `realm/online/parts/people` | 1 | 1 | 1,792 | 5 | 1 | 188 |
 | `realm/online/parts/rounds` | 2 | 3 | 4,658 | 4 | 1 | 598 |
 | `realm/online/parts` | 0 | 0 | 24 | 0 | 0 | 0 |

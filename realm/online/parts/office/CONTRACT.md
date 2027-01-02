@@ -217,6 +217,19 @@ Reports average the stored lag values.
 
 Entry shares the purchase list with GET /admin/premium/purchases/:playerId after the administrator guard.
 
+## The speed of all servers
+
+A page of PocketRealm compares how quickly its servers answer and how many players they have. All of them measure by
+[the same rules](https://github.com/Clar17y/PocketRealm/blob/main/docs/reference/server-speed.md), which are younger than the
+recordings. [speed.rt](src/speed.rt) repeats the names of requests and the steps of time from there, and its tests have the same examples.
+
+- `measure` takes the method, the route pattern, the status and the elapsed time of every request. A refusal doesn't count, and a
+  failure only adds to the failures.
+- Once a minute the application takes everything with `take_speeds`, and `save_speeds` adds it to the minute that has just ended, in one
+  row for each of the four sizes. If that fails, `keep_speeds` puts it back, and it counts with the next minute.
+- Only PocketRealm's migration makes the two tables `server_speeds` and `server_players`. Without them, or without the right to change
+  them, the numbers are dropped. This server never deletes a row there. The TypeScript server does that for all.
+
 ## Comparison limits
 
 - The closed suite installs a Redis resolver lock. The database worker has no such lock to observe.

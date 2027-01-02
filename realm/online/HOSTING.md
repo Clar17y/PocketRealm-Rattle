@@ -146,6 +146,9 @@ The [endless dungeon](parts/battle/CONTRACT.md#the-endless-dungeon) has three ta
 `20270101190000_add_endless_dungeon` makes. Without that migration run [dungeon.sql](trial/dungeon.sql) once in the same way.
 If they are missing, only the requests of the dungeon fail.
 
+Its migration `20270102140000_measure_server_speed` makes two tables for a page that [compares the speed of all
+servers](parts/office/CONTRACT.md#the-speed-of-all-servers). Without them this server doesn't save its numbers, and everything else works.
+
 Then run this in the database `realm` as `realm_owner`, and once more after new migrations or after one of these files:
 
 ```sql

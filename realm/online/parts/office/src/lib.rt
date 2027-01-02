@@ -12,10 +12,12 @@ mod merge;
 mod wheel;
 
 use season::{Change, Page};
+mod speed;
 mod support;
 
 pub use admin::{flush_latency, record_latency};
 pub use casino::due_roulette;
+pub use speed::{keep_speeds, measure, save_speeds, take_speeds};
 
 use api::routes::{Method, Route};
 use api::{Input, Refusal};

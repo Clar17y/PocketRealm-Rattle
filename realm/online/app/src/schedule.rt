@@ -245,6 +245,7 @@ pub fn periodic(board: &Arc<Board>, publish: &Publish, bell: &Bell, slot: Slot, 
             if let Some(flush) = onlineoffice::flush_latency(now, sessions, players, memory) {
                 submit(board, publish, bell, Trace::background("-", "latency"), flush);
             }
+            save_speeds(board, now, players);
             return;
         }
         Slot::Cleanup | Slot::Retention => return,
@@ -255,6 +256,21 @@ pub fn periodic(board: &Arc<Board>, publish: &Publish, bell: &Bell, slot: Slot, 
         return;
     };
     submit(board, publish, bell, trace, job(seed));
+}
+
+/// A minute without requests and players saves nothing, so that the database can go to sleep.
+fn save_speeds(board: &Board, now: u64, players: usize) {
+    let measured = onlineoffice::take_speeds();
+    if measured.is_empty() && players == 0 { return; }
+    let (trace, unsaved) = (Trace::background("-", "speeds"), measured.clone());
+    let own = trace.clone();
+    if board.put(onlineoffice::save_speeds(measured.clone(), now, players), move |result| if let Err(failure) = result {
+        own.failed(&failure);
+        onlineoffice::keep_speeds(unsaved);
+    }).is_err() {
+        trace.crowded();
+        onlineoffice::keep_speeds(measured);
+    }
 }
 
 pub fn submit(board: &Board, publish: &Publish, bell: &Bell, trace: Trace, job: Job) {
