@@ -1,0 +1,94 @@
+#![dialect(Rust)]
+
+//! A player's run: how the table keeps it, and how the player sees it.
+use super::*;
+use fight::Fight;
+use loot::Loot;
+
+pub(super) struct Run {
+    /// The week in which it began. It stays in that week's dungeon.
+    pub week: String,
+    /// The player's level of that moment. The monsters keep to it.
+    pub level: u32,
+    /// The floor that comes next or is being fought. While the player is choosing a bonus, the one they have just cleared.
+    pub floor: u32,
+    /// `ready`, `fighting` or `choosing`.
+    pub state: String,
+    pub now: Vitals,
+    pub bonuses: Bonuses,
+    pub loot: Loot,
+    /// The fight in the form of the server that began it. Only while fighting.
+    pub fight: Option<Json>,
+    /// Goes up with every change, also by another server.
+    step: i32,
+}
+
+pub(super) fn find(tx: &mut Tx<'_>, player: &str) -> Work<Option<Run>> {
+    let rows = tx.ask("SELECT week,level,floor,state,hp,stamina,mana,bonuses::text,loot::text,fight::text,step
+        FROM dungeon_runs WHERE player_id=$1::text", &[&player])?;
+    let Some(row) = rows.get(0) else { return Ok(None) };
+    let word = |index| -> Work<String> { rowbase::text(row, index)?.ok_or(Fault::BadRow) };
+    let count = |index| -> Work<u32> { Ok(rowbase::int(row, index)?.ok_or(Fault::BadRow)?.max(0) as u32) };
+    let (Json::List(bonuses), Json::List(loot)) = (parse(&word(7)?)?, parse(&word(8)?)?) else { return Err(Fault::BadRow) };
+    Ok(Some(Run {
+        week: word(0)?, level: count(1)?, floor: count(2)?, state: word(3)?,
+        now: Vitals { hp: count(4)?, stamina: count(5)?, mana: count(6)? },
+        bonuses: numbers::known(&bonuses), loot: loot::read(&loot)?,
+        fight: rowbase::text(row, 9)?.as_deref().map(parse).transpose()?,
+        step: rowbase::int(row, 10)?.ok_or(Fault::BadRow)?,
+    }))
+}
+
+/// The player's run, if it is in one of these states. The second of two requests at the same moment comes too late,
+/// even if the first has left the run in the same state.
+pub(super) fn require(act: &Battle, tx: &mut Tx<'_>, states: &[&str]) -> Step<Run> {
+    let late = act.order.as_ref().is_some_and(|order| order.overlaps());
+    match find(tx, &act.player)? {
+        Some(run) if !late && states.contains(&run.state.as_str()) => Ok(run),
+        None if !late => refuse(404, "NO_DUNGEON_RUN", "You are not in the dungeon"),
+        _ => refuse(409, "DUNGEON_CHANGED", "Your run has moved on. Take another look at it."),
+    }
+}
+
+/// Saves a run at its next step. Every server holds the player for that, so nobody else can be faster from here on.
+pub(super) fn save(tx: &mut Tx<'_>, player: &str, run: &Run) -> Work<()> {
+    let bonuses = onlineparts::encode(&Json::List(names(&run.bonuses)));
+    let loot = onlineparts::encode(&Json::List(loot::write(&run.loot)));
+    let fight = run.fight.as_ref().map(onlineparts::encode);
+    let Vitals { hp, stamina, mana } = run.now;
+    let saved = tx.ask("UPDATE dungeon_runs SET floor=$3::integer,state=$4::text,hp=$5::integer,stamina=$6::integer,mana=$7::integer,
+        bonuses=$8::text::jsonb,loot=$9::text::jsonb,fight=$10::text::jsonb,step=step+1 WHERE player_id=$1::text AND step=$2::integer",
+        &[&player, &run.step, &(run.floor as i32), &run.state, &(hp as i32), &(stamina as i32), &(mana as i32), &bonuses, &loot, &fight])?;
+    if saved.rows_affected() != Some(1) { return Err(Fault::Replan); }
+    Ok(())
+}
+
+pub(super) fn end(tx: &mut Tx<'_>, player: &str, run: &Run) -> Work<()> {
+    let gone = tx.ask("DELETE FROM dungeon_runs WHERE player_id=$1::text AND step=$2::integer", &[&player, &run.step])?;
+    if gone.rows_affected() != Some(1) { return Err(Fault::Replan); }
+    Ok(())
+}
+
+/// The player's own maximums, without the bonuses of a run.
+pub(super) fn maximums(tx: &mut Tx<'_>, player: &str, shared: &Numbers) -> Work<Vitals> {
+    let p = onlinepools::load(tx, player)?.ok_or(Fault::BadRow)?;
+    let pools = onlinepools::resources_from(tx, &p, None, shared)?;
+    Ok(Vitals { hp: onlinepools::hp_from(tx, &p, shared)?.max, stamina: pools.stamina.max, mana: pools.mana.max })
+}
+
+/// A run as the player sees it. `fight` is missing if it goes on at another website, which alone can end it.
+pub(super) fn view(tx: &mut Tx<'_>, player: &str, run: &Run, fight: Option<&Fight>, shared: &Numbers) -> Step<Json> {
+    let most = match fight { Some(fight) => fight.maximums()?, None => maximums(tx, player, shared)? };
+    let cap = numbers::max_hp(most.hp, &run.bonuses);
+    let choosing = run.state == "choosing";
+    let depth = if choosing { run.floor } else { run.floor.saturating_sub(1) };
+    let next = floors::floor(tx, &run.week, numbers::below(depth))?;
+    let offer = if choosing { floors::floor(tx, &run.week, depth)?.offer } else { Vec::new() };
+    Ok(object! {
+        "week": run.week.clone(), "level": run.level, "state": run.state.clone(), "depth": depth,
+        "player": object! { "hp": run.now.hp.min(cap), "maxHp": cap, "stamina": run.now.stamina.min(most.stamina),
+            "maxStamina": most.stamina, "mana": run.now.mana.min(most.mana), "maxMana": most.mana },
+        "bonuses": names(&run.bonuses), "bonusOffer": names(&offer), "loot": loot::describe(tx, &run.loot)?,
+        "nextFloor": floors::view(tx, &next, run.level, shared)?, "fight": fight.map(|fight| fight.view()).transpose()?
+    })
+}

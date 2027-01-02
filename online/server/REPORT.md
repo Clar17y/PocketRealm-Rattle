@@ -203,6 +203,25 @@ option once. Effects count for one player and for nobody else, until they end. A
 the zone by a journey, a teleport, a hearthstone or a knockout, and the way back does not bring it back. A scene that only a
 newer server understands stays out. 15 of the runtime faults below belong to these trials.
 
+### The endless dungeon
+
+A later version of the TypeScript server has a dungeon whose floors get harder. It is the same for everybody for a week, with a choice of
+three bonuses after each floor and a ranking. This server plays it by the [same rules](../../realm/online/parts/battle/CONTRACT.md#the-endless-dungeon),
+and a run can go on at another server between two floors. Its three tables are not in the original's database, so the replay of the original's
+recordings runs without them. Its monsters [announce their strong attacks](#announced-attacks) in every world.
+
+In [the first case](../reference/later/README.md#what-the-dungeon-shows) that the later version recorded, one hero goes down 25 floors with a plan, one
+fights by hand and one is too weak. In [the second one](../reference/later/README.md#what-the-dungeon-shows-with-nine-attributes) two heroes
+have all nine attributes. This server repeats every roll, every find and every place in the ranking.
+
+[Nineteen trials](../../realm/online/trial/dungeon.py) make the tables and drop them again. They play floors by the plan, by hand and through two
+servers, leave, run away and lose, and compare the loot, the turns, the potions and the gear with what was there before. On five floors
+they count what each monster drops. Of two
+requests at the same moment one counts, and two players who reach a floor together find the same monsters. Whoever changes the plan in the
+middle of a fight is paid like somebody who chose a move. A fight by hand keeps what the attributes gave at its start. The places of the
+computer players are worked out a second time. 28 of the runtime faults below belong to these trials. The history can show the
+dungeon's fights alone, so the message that lists its filters is longer than in the recording, which is a named difference.
+
 ### Bonuses of the raid sets
 
 The original sells three sets of armour for raids and promises a bonus for two and for four pieces, but no code gives one.
@@ -327,7 +346,7 @@ guilds get their points in the same way.
 
 ### Trials and faults
 
-51 [trial scripts](steps.py) run in 80 fresh databases.
+52 [trial scripts](steps.py) run in 81 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
@@ -376,7 +395,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 143 edits to fail at the intended proof clause,
-97 harmless edits to build and 292 runtime faults to be seen (8 by `announced.py`, 30 by `attributes.py`, 23 by `beside.py`, 14 by `by_hand.py`, 25 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 16 by `repairs.py`, 9 by `rounds.py`, 15 by `scenes.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
+97 harmless edits to build and 320 runtime faults to be seen (8 by `announced.py`, 30 by `attributes.py`, 23 by `beside.py`, 14 by `by_hand.py`, 25 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 28 by `dungeon.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 16 by `repairs.py`, 9 by `rounds.py`, 15 by `scenes.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
@@ -581,7 +600,7 @@ recruitment gives `NO_THEMES`.
 ### Named replay differences
 
 An [earlier run](results/observations.json) of 71 suites on `a04b8f78` had only differences listed
-at the time, before the service suites. In the default order the [current](differences.json) list has 2316 fields at 213
+at the time, before the service suites. In the default order the [current](differences.json) list has 2317 fields at 214
 steps, and 7 more for the [later versions](#shared-numbers). The earlier run had 1027 at 82, with `casino` (stored bets) and `seasons` (season tie) in the other order.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
@@ -730,6 +749,7 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `walk-guild-26` | `37-forge` | The upgrade gives the belt space in place of Luck, and `addedBonusStats` names it. |
 | `walk-odd-6` | `311-type-2` | The answer also names what the defender wears. The recorded version has no such field. |
 | `walk-odd-6` | `151-sensible` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
+| `walk-odd-6` | `387-source-padded` | The history can also show the fights in the endless dungeon alone, so the list of its filters has one entry more. |
 | `walk-trade-2` | `107-grant` | All three rare blades get other bonuses. `inventoryAdded` is compared in the order of its values, so the pieces change places there. |
 | `walk-trade-2` | `6-outfits`, `230-expedition-shop`, `278-expedition-shop` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
 | `walk-trade-2` | `138-craft` | The third staff has magic power in place of accuracy. |

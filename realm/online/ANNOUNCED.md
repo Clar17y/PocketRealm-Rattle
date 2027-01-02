@@ -26,6 +26,9 @@ the tables, or if one of these rights is missing, it fights as before: the same 
 Until then it refuses a template with a reaction or a target with 400 `INVALID_INPUT` and changes nothing, because it has no place
 for them. `GET /api/v1/templates/active` has no `reactions`, and by that the website knows that it must not offer them.
 
+The [endless dungeon](parts/battle/CONTRACT.md#the-endless-dungeon) came after these rules. So its monsters announce their attacks in every
+world, and only the reactions and the targets of a template wait for the tables.
+
 A fight by hand that began before keeps the moves of its monsters to the end of the room. The next room, and every other fight,
 follows the new rules. Reactions and targets count at once.
 
@@ -46,7 +49,7 @@ world bosses and duels draw nothing more.
 | --- | --- |
 | What a template does in the next round and whom it hits | [shared/plans](shared/plans/CONTRACT.md) |
 | Reading templates with both tables | [shared/fighters/src/template.rt](shared/fighters/src/template.rt) |
-| Camps | [parts/battle/siteplay/announced.rt](parts/battle/siteplay/announced.rt) |
+| Camps and the dungeon | [parts/battle/siteplay/announced.rt](parts/battle/siteplay/announced.rt) |
 | Single monsters on trips, in open fights and in practice | [shared/hand/tactics/announced.rt](shared/hand/tactics/announced.rt) |
 | Raids | [shared/hand/raidfight/announced.rt](shared/hand/raidfight/announced.rt) |
 | World bosses | [parts/rounds/src/boss_resolve.rt](parts/rounds/src/boss_resolve.rt) |
@@ -62,6 +65,8 @@ uses, and stops if the text that they replace is gone.
   with a friend, the Arena, three raids and a world boss. The Rattle server plays it again without a difference.
 - [The worked examples](shared/plans/examples/src/examples.json) of the contract. The later original writes them with its own code, and the
   tests of each kind of fight here play them.
+- It also recorded [a visit to the dungeon](../../online/reference/later/README.md#what-the-dungeon-shows), with reactions of a plan and with
+  one that changes in the middle of a fight. [dungeon.py](trial/dungeon.py) tries the same with and without the two tables.
 - [announced.py](trial/announced.py) plays on the Rattle server alone: the tables come while it runs, each right is missing once, templates
   are saved, changed and refused, a reaction is tried at its threshold and one below, and a monster loses a move.
 - [by_hand.py](trial/by_hand.py) tries the moves by hand: what counts as one, what it costs, and what a player can't pick.

@@ -128,7 +128,7 @@
     }
   },
   "capacity": 64,
-  "changed": 213,
+  "changed": 214,
   "client": {
     "commit": "f9cd6f89d1423695806cc7320c71807d98fb471c",
     "files": 77,
@@ -145,8 +145,8 @@
       "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
     }
   },
-  "differences": "82c7ee0e9c8b8fa032b3e69053e57e9a972480be0a45bd01971700ab55da2d27",
-  "fields": 2316,
+  "differences": "8d623acf176f2e39b85c822a65ed29a97139e113e1fa087426644aa77b78c330",
+  "fields": 2317,
   "later": {
     "later-announced": {
       "sha256": "db38a265cd7bb7a0ee3d66a9b589f21d23e0f1bc3930e0b085c98b58093bf489",
@@ -167,6 +167,14 @@
     "later-costs": {
       "sha256": "15400084ec7dc3da8eb250d6fe46e1462bab38ca1f60e21ede9133c388d19610",
       "steps": 42
+    },
+    "later-dungeon": {
+      "sha256": "5e3949d20645e48964f350a8b27d8c24696a65f8872d6b45207a94ac40b2abdc",
+      "steps": 106
+    },
+    "later-dungeon-attributes": {
+      "sha256": "7ccd68d513abe2142fc3b6578e09f619f1e2cd05bf244842554fc9348988e5f0",
+      "steps": 45
     },
     "later-jewellery": {
       "sha256": "c7f32ee4a1f899287c58fbf5483c0173219ef7012edec49cf8c567998ae1fd5f",
@@ -317,6 +325,36 @@
       "repeat_duel": "duels",
       "reuse_code": "code_lifetime",
       "season_rank": "ranking"
+    },
+    "dungeon.py": {
+      "any_bonus": "descends",
+      "bare_hero": "strengths",
+      "blind_view": "announces",
+      "cheap_start": "by_hand",
+      "drunk_twice": "potions",
+      "early_plan": "announces",
+      "endless_potions": "potions",
+      "fixed_floor": "prices",
+      "fixed_run": "strengths",
+      "flat_loot": "spoils",
+      "foreign_fight": "elsewhere",
+      "foreign_loot": "spoils",
+      "full_repeats": "defeats",
+      "last_floor": "ranking",
+      "lost_leader": "floors",
+      "lost_rest": "full",
+      "own_floors": "floors",
+      "plain_loot": "seasons",
+      "quiet_hand": "by_hand",
+      "quiet_monsters": "announces",
+      "second_answer": "twice",
+      "spared_gear": "flees",
+      "stubborn_plan": "announces",
+      "unpaid_kills": "earns",
+      "unseen_plan": "announces",
+      "weary_hero": "refused",
+      "whole_defeat": "defeats",
+      "whole_flight": "leaves"
     },
     "faults.py": {
       "balance": "saved_balance",
@@ -1592,7 +1630,7 @@
       "steps": 301
     }
   },
-  "template": "91a5394b321b887ce4436d5816b8ba1dda279cc97fda9201ca188589249ef6af",
+  "template": "2e273fb191a52e76afdde36ac29db9fc2ab325bfd2e595c6333c683813990b90",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000

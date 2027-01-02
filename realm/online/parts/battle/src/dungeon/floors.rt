@@ -1,0 +1,185 @@
+#![dialect(Rust)]
+
+//! The floors of a week and their monsters. Whoever gets to a floor first rolls it, also on another server. From then on it
+//! is the same for everybody.
+use super::*;
+use core::num::MaybeNan;
+use numbers::{Kind, Values};
+use std::collections::HashMap;
+
+struct Place { slot: u32, template: String, role: String, prefix: Option<String> }
+
+pub(super) struct Floor {
+    pub number: u32,
+    family: String,
+    pub family_name: String,
+    mobs: Vec<Place>,
+    pub offer: Bonuses,
+}
+
+struct Family { id: String, members: Vec<(String, String)> }
+
+impl Family {
+    fn all(&self, role: &str) -> Vec<&str> {
+        self.members.iter().filter(|(_, own)| own == role || (own == "boss" && role == "mini_boss"))
+            .map(|(template, _)| template.as_str()).collect()
+    }
+}
+
+/// How high a role stands. The fight kernel counts like this, and so do the finds. `boss` is an older name of a mini-boss.
+pub(super) fn rank(role: &str) -> u32 { match role { "elite" => 1, "mini_boss" | "boss" => 2, _ => 0 } }
+
+fn pick<T: Copy>(list: &[T], draw: f64) -> Option<T> { list.get((draw * list.len() as f64) as usize).copied() }
+
+/// What waits on a floor and what its bonuses are. None if no family has an ordinary monster.
+fn roll<'a>(number: u32, families: &'a [Family], mut draw: impl FnMut() -> f64) -> Option<(&'a str, Vec<Place>, Bonuses)> {
+    let open: Vec<&Family> = families.iter().filter(|f| !f.all("trash").is_empty()).collect();
+    let family = pick(&open, draw())?;
+    let ordinary = family.all("trash");
+    let (sizes, leader): (&[u32], _) = match numbers::leader(number) {
+        0 => (&[2, 3, 4], None), 1 => (&[1, 2], Some("elite")), _ => (&[1, 2], Some("mini_boss")),
+    };
+    let mut mobs = Vec::new();
+    for _ in 0..pick(sizes, draw())? { mobs.push((pick(&ordinary, draw())?, "trash")); }
+    if let Some(role) = leader {
+        let leaders = family.all(role);
+        mobs.push((pick(if leaders.is_empty() { &ordinary } else { &leaders }, draw())?, role));
+    }
+    let mut places = Vec::new();
+    for (slot, (template, role)) in mobs.into_iter().enumerate() {
+        let prefix = foes::PREFIXES.get(prefixes::roll(MaybeNan::new(draw())) as usize).copied().filter(|name| !name.is_empty());
+        places.push(Place { slot: slot as u32, template: template.into(), role: role.into(), prefix: prefix.map(String::from) });
+    }
+    let mut offer = Vec::new();
+    for kind in [Kind::Might, Kind::Guard, Kind::Fortune] {
+        offer.push(pick(&numbers::BONUSES.iter().filter(|b| b.kind == kind).collect::<Vec<_>>(), draw())?);
+    }
+    Some((&family.id, places, offer))
+}
+
+fn find(tx: &mut Tx<'_>, week: &str, number: u32) -> Work<Option<Floor>> {
+    let rows = tx.ask("SELECT f.mob_family_id,m.name,f.mobs::text,f.bonus_offer::text FROM dungeon_floors f
+        JOIN mob_families m ON m.id=f.mob_family_id WHERE f.week=$1::text AND f.floor=$2::integer", &[&week, &(number as i32)])?;
+    let Some(row) = rows.get(0) else { return Ok(None) };
+    let column = |index| -> Work<String> { rowbase::text(row, index)?.ok_or(Fault::BadRow) };
+    let (Json::List(mobs), Json::List(offer)) = (parse(&column(2)?)?, parse(&column(3)?)?) else { return Err(Fault::BadRow) };
+    let mobs = mobs.iter().map(|m| Ok(Place { slot: uint(m, "slot")?, template: text(m, "mobTemplateId")?.to_string(),
+        role: text(m, "role")?.to_string(), prefix: text(m, "prefix").ok().map(String::from) })).collect::<Work<Vec<_>>>()?;
+    Ok(Some(Floor { number, family: column(0)?, family_name: column(1)?, mobs, offer: numbers::known(&offer) }))
+}
+
+fn families(tx: &mut Tx<'_>) -> Work<Vec<Family>> {
+    let mut families: Vec<Family> = Vec::new();
+    for row in &tx.ask("SELECT m.mob_family_id,m.mob_template_id,m.role FROM mob_family_members m
+        JOIN mob_templates t ON t.id=m.mob_template_id WHERE t.season_id IS NULL ORDER BY m.mob_family_id,m.mob_template_id", &[])? {
+        let column = |index| -> Work<String> { rowbase::text(row, index)?.ok_or(Fault::BadRow) };
+        let (id, member) = (column(0)?, (column(1)?, column(2)?));
+        match families.last_mut() {
+            Some(family) if family.id == id => family.members.push(member),
+            _ => families.push(Family { id, members: vec![member] }),
+        }
+    }
+    Ok(families)
+}
+
+pub(super) fn floor(tx: &mut Tx<'_>, week: &str, number: u32) -> Step<Floor> {
+    if let Some(floor) = find(tx, week, number)? { return Ok(floor); }
+    let families = families(tx)?;
+    let Some((family, mobs, offer)) = roll(number, &families, || tx.rng.unit()) else {
+        return refuse(503, "DUNGEON_EMPTY", "The dungeon is empty");
+    };
+    let mobs = mobs.into_iter().map(|m| object! { "slot": m.slot, "mobTemplateId": m.template, "role": m.role, "prefix": m.prefix })
+        .collect::<Vec<_>>();
+    // Somebody else can get there at the same moment. The first one counts.
+    tx.ask("INSERT INTO dungeon_floors(week,floor,mob_family_id,mobs,bonus_offer)
+        VALUES($1::text,$2::integer,$3::text,$4::text::jsonb,$5::text::jsonb) ON CONFLICT DO NOTHING",
+        &[&week, &(number as i32), &family, &onlineparts::encode(&Json::List(mobs)),
+            &onlineparts::encode(&Json::List(names(&offer)))])?;
+    find(tx, week, number)?.ok_or(Stop::Failed(Fault::BadRow))
+}
+
+/// The monsters of a floor like those of a room, as strong as the floor is deep and as the player's level asks for.
+pub(super) fn party(tx: &mut Tx<'_>, floor: &Floor, level: u32) -> Work<Vec<Json>> {
+    let ids: Vec<String> = floor.mobs.iter().map(|m| m.template.clone()).collect();
+    let mut known = HashMap::new();
+    for row in &tx.ask("SELECT t.id,z.name,(SELECT m.role FROM mob_family_members m
+            WHERE m.mob_family_id=$1::text AND m.mob_template_id=t.id ORDER BY m.role LIMIT 1)
+        FROM mob_templates t JOIN zones z ON z.id=t.zone_id WHERE t.id=ANY($2::text[])", &[&floor.family, &ids])? {
+        let zone = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        known.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, (zone, rowbase::text(row, 2)?.unwrap_or_default()));
+    }
+    let sql = format!("{} WHERE id=ANY($1::text[])", rows::mob_templates::TABLE.select());
+    let templates = rowbase::map_rows(&tx.ask(&sql, &[&ids])?, Mob::read)?;
+    let mut party = Vec::new();
+    for place in &floor.mobs {
+        let Some(row) = templates.iter().find(|row| row.id == place.template) else { continue };
+        let (zone, family_role) = known.get(&row.id).ok_or(Fault::BadRow)?;
+        let mob = load::mob(row, zone, 1.0, 1.0)?;
+        let modifier = sites::prefix(place.prefix.as_deref());
+        let s = frontier::stats(mob, modifier, 0);
+        let own = Values { hp: s.hp, accuracy: s.accuracy, defence: s.defence, magic_defence: s.magic_defence, evasion: s.evasion,
+            low: s.low, high: s.high, xp: s.xp };
+        let v = numbers::scale(own, row.level.max(0) as u32, family_role, level, floor.number);
+        let rank = rank(&place.role);
+        let (label, hp, xp) = match rank { 1 => ("Elite ", 160, 140), 2 => ("Mini-Boss ", 240, 200), _ => ("", 100, 100) };
+        party.push(object! { "slot": place.slot, "mobId": format!("encounter-mob-{}", place.slot), "mob": mob.id,
+            "template": row.id.clone(), "name": row.name.clone(), "role": place.role.clone(), "rank": rank, "prefix": place.prefix.clone(), "modifier": modifier,
+            "display": foes::display(&format!("{label}{}", row.name), place.prefix.as_deref()),
+            "cap": wilds::promoted(v.hp, hp, 1), "xp": wilds::promoted(v.xp, xp, 1),
+            "stats": vec![v.accuracy, v.defence, v.magic_defence, v.evasion, v.low, v.high, s.magic] });
+    }
+    Ok(party)
+}
+
+/// The monsters before the fight, as the website shows them.
+pub(super) fn healthy(party: &[Json]) -> Work<Vec<Json>> {
+    party.iter().map(|m| Ok(object! { "mobId": text(m, "mobId")?, "slot": uint(m, "slot")?,
+        "name": load::variant(text(m, "name")?, uint(m, "modifier")?), "prefix": text(m, "prefix").ok(), "role": text(m, "role")?,
+        "hp": uint(m, "cap")?, "maxHp": uint(m, "cap")? })).collect()
+}
+
+pub(super) fn cost(party: &[Json], shared: &Numbers) -> u32 {
+    shared.cost(onlinenumbers::Cost::Fight).saturating_mul(party.len() as u32)
+}
+
+pub(super) fn view(tx: &mut Tx<'_>, floor: &Floor, level: u32, shared: &Numbers) -> Work<Json> {
+    let party = party(tx, floor, level)?;
+    Ok(object! { "floor": floor.number, "mobFamilyName": floor.family_name.clone(), "mobs": healthy(&party)?,
+        "turnCost": cost(&party, shared) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn family(id: &str, members: &[(&str, &str)]) -> Family {
+        Family { id: id.into(), members: members.iter().map(|(template, role)| (template.to_string(), role.to_string())).collect() }
+    }
+
+    fn rolled(number: u32, families: &[Family], draw: f64) -> (String, Vec<(String, String)>, Vec<&'static str>) {
+        let (id, places, offer) = roll(number, families, || draw).unwrap();
+        assert!(places.iter().enumerate().all(|(i, m)| m.slot as usize == i));
+        (id.to_string(), places.into_iter().map(|m| (m.template, m.role)).collect(), offer.iter().map(|b| b.id).collect())
+    }
+
+    #[test]
+    fn a_floor_has_one_family_a_leader_and_three_bonuses() {
+        let families = [family("lonely", &[("king", "mini_boss")]),
+            family("rats", &[("rat", "trash"), ("big", "trash"), ("chief", "elite")]),
+            family("wolves", &[("alpha", "boss"), ("wolf", "trash")])];
+        let pair = |template: &str, role: &str| (template.to_string(), role.to_string());
+        let (low, high) = (0.0, 0.999_999);
+        let (family, mobs, offer) = rolled(1, &families, low);
+        assert_eq!((family.as_str(), mobs), ("rats", vec![pair("rat", "trash"); 2]));
+        assert_eq!(offer, ["keen_edge", "stone_skin", "second_wind"]);
+        let (family, mobs, offer) = rolled(3, &families, high);
+        assert_eq!((family.as_str(), mobs), ("wolves", vec![pair("wolf", "trash"); 4]));
+        assert_eq!(offer, ["battle_rhythm", "mending", "safe_bag"]);
+        assert_eq!(rolled(5, &families, low).1, [pair("rat", "trash"), pair("chief", "elite")]);
+        assert_eq!(rolled(10, &families, high).1, [pair("wolf", "trash"), pair("wolf", "trash"), pair("alpha", "mini_boss")]);
+        // Without a leader of its own, an ordinary monster of the family leads.
+        assert_eq!(rolled(15, &families, high).1.last(), Some(&pair("wolf", "elite")));
+        assert!(roll(1, &families[..1], || 0.5).is_none());
+        assert!(roll(1, &[], || 0.5).is_none());
+    }
+}

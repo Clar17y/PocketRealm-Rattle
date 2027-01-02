@@ -21,16 +21,17 @@ for (const [, method, path, guards, head] of readFileSync(new URL('../api/src/ro
   table.set(`${method.toUpperCase()} ${path}`, guards.replace(/Limit\(\w+\)/g, '').match(/\w+/g) ?? []);
 }
 assert.equal(heads.size, table.size);
-// The original has these only since January 2027. The recordings and the pinned source are older.
-for (const route of ['GET /api/v1/raids', 'POST /api/v1/raids', 'POST /api/v1/raids/abandon', 'POST /api/v1/raids/fight']) {
+// The original has the raids for one player, the road scenes (realm/online/ROADS.md) and the endless dungeon only since January
+// 2027. The recordings and the pinned source are older.
+for (const route of ['GET /api/v1/raids', 'POST /api/v1/raids', 'POST /api/v1/raids/abandon', 'POST /api/v1/raids/fight',
+  'GET /api/v1/road-scenes/current', 'POST /api/v1/road-scenes/choose', 'GET /api/v1/dungeon',
+  ...['bonus', 'enter', 'fight', 'leave', 'round', 'start'].map(name => 'POST /api/v1/dungeon/' + name)]) {
   assert(table.delete(route), route);
 }
 const known = JSON.parse(readFileSync(join(folder, 'routes.json')));
 const names = {authenticate: 'SignedIn', requireActiveSeason: 'Season', requireAdmin: 'Admin'};
 const inventory = [...known.included, ...Object.keys(known.excluded)].sort();
-// Road scenes belong to a later original (realm/online/ROADS.md).
-const laterRoutes = ['GET /api/v1/road-scenes/current', 'POST /api/v1/road-scenes/choose'];
-assert.deepEqual([...table.keys()].sort(), [...inventory, ...laterRoutes].sort());
+assert.deepEqual([...table.keys()].sort(), inventory);
 for (const [route, guards] of Object.entries(known.guards)) assert.deepEqual(table.get(route), guards.map(name => names[name]), route);
 
 const plan = routes();
@@ -150,7 +151,8 @@ for (const file of readdirSync(folder).filter(name => name.endsWith('.json.gz'))
       answers.push({name: `${suite}/${name}`, error, route, deferred,
         marked: marked(route, byFields || deferred),
         isRoute: response.json !== undefined || response.status !== 404,
-        early: isEarly ? `${response.status}\t${JSON.stringify(response.json)}` : null});
+        // The history can also show the floors of the dungeon alone.
+        early: isEarly ? `${response.status}\t${JSON.stringify(response.json)}`.replace("'encounter_site_room' | ", "$&'dungeon_floor' | ") : null});
     });
   }
 }

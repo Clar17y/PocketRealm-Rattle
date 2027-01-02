@@ -132,6 +132,51 @@ for every server: what makes a fight one by hand, what that costs, requests, ans
 
 [rounds]: https://github.com/Clar17y/PocketRealm/blob/16803c940ce66e98469706b6fc670f4d9bcc2714/docs/reference/rounds-by-hand.md
 
+## The endless dungeon
+
+`/api/v1/dungeon` follows the [rules of a later original](https://github.com/Clar17y/PocketRealm/blob/main/docs/reference/endless-dungeon.md).
+`dungeonExamples.json` is a copy of the examples beside that original's engine, and the tests of `numbers.rt` go through all of them.
+All servers share the tables `dungeon_floors`, `dungeon_runs` and `dungeon_records`. The original makes them. Without that original
+run [dungeon.sql](../../trial/dungeon.sql) once. Nothing checks them at the start, so only the dungeon fails without them.
+
+A floor is a room with a `course`, which runs through the same code as [moves by hand](#moves-by-hand) in a camp. So a double knockout
+clears the floor, and after 100 rounds the monsters have won. The bonuses of the run change the hero before the fight, after the
+bonuses of the guild, and the rounds know nothing about them. HP, stamina and mana of the run stay in the dungeon. Potions come
+from the backpack, which is read again at every request. As in a world raid, one with an amount that the rules don't know stays
+there. `nextAction` names what the round will play, also if a potion is no use or the plan reacts.
+
+The monsters [announce their strong attacks](../../ANNOUNCED.md) in every world, also without the two tables for reactions and targets.
+There no plan has any, and the rest is the same. The first numbers that a fight draws are the moves with which the monsters
+start, in the order of the floor. `telegraphs` of a fight and of its rounds name what was announced before the first one. Everything later is in
+the log of the round before. A move of the player takes the place of the whole plan, so nothing reacts in that round. A target
+alone leaves the reactions.
+
+A fight keeps what the plan does, without the IDs of its parts. Another plan after the first round counts like a move by hand.
+Otherwise somebody could write a new one before every round and still be paid for a plan. The same one saved again is no
+other one, and a look at the fight keeps nothing. So whoever puts the old plan back before the next round has changed nothing.
+As in a room, it also keeps what the [attributes](../../NUMBERS.md#what-attributes-give) gave at its start. Between two floors the numbers of
+that moment count.
+
+The fight by hand is in `dungeon_runs.fight` with `"server": "rattle"`, and only this form is read here. A fight of another server is
+shown without its rounds, can't go on here (409 `DUNGEON_FIGHT_ELSEWHERE`) and can be left. So it is with a fight of an older
+version that kept it in another form, because unlike the fight in a room it never expires. Turns are paid when a fight begins.
+Its hits wear the gear when it ends or the player leaves it. Only a fight of another server that is left here doesn't, because
+nobody here knows its hits.
+
+Every request that changes a run checks and raises its `step`. Of two requests of one player at the same moment the second gets
+409 `DUNGEON_CHANGED`, here already because it waits behind the first one. Two that come through different servers meet
+at the player's row.
+
+The history keeps every decided fight with the source `dungeon_floor`. An unknown source is refused with a list that names it too.
+
+The monsters of a cleared floor drop what their rows in `drop_tables` name, one monster after the other and its rows in the order of
+their IDs. So the same dice find the same on every server. These monsters belong to the permanent realm, and a player of a season gets
+the season's items of the same names. `boss` is an older name of the role `mini_boss`, and the live database still has it.
+
+What a run leaves behind goes through the same steps as a chest. Loot without room waits in `rattle.pending_loot`, saved
+together with the end of the run. A monster that the roster doesn't know fails here, as in the rooms. The player can still leave.
+In a world without any ordinary monster 503 `DUNGEON_EMPTY` saves nothing of the request, also of one that has won a fight.
+
 ## Plans and practice
 
 The first template is active. After field validation, check the creation limit or edit

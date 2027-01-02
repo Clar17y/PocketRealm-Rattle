@@ -24,6 +24,8 @@ impl Order {
         *count = count.saturating_add(1);
         Self { key, overlap }
     }
+
+    pub fn overlaps(&self) -> bool { self.overlap }
 }
 
 impl Drop for Order {

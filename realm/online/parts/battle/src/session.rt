@@ -124,6 +124,7 @@ impl Room {
             h.defence = guildworks::boosted(h.defence, defence);
             h.magic_defence = guildworks::boosted(h.magic_defence, defence);
         }
+        if let Some(run) = base.get("dungeon") { dungeon::strengthen(&mut hero, run)?; }
         let mut party = Vec::new();
         for member in list(&base, "party")? {
             party.push(dens::Slot { mob: uint(member, "mob")?, role: uint(member, "rank")?,

@@ -20,3 +20,13 @@ impl Foe {
         Ok(())
     }
 }
+
+impl Hero {
+    /// The stamina and the mana that come back each round.
+    pub fn rates(&self) -> (F, F) { (self.energy, self.magic) }
+
+    pub fn pace(&mut self, stamina: F, mana: F) {
+        self.energy = stamina;
+        self.magic = mana;
+    }
+}

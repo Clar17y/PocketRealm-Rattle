@@ -144,7 +144,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/api` | 2 | 2 | 3,495 | 5 | 1 | 446 |
+| `realm/api` | 2 | 2 | 3,534 | 5 | 1 | 469 |
 | `realm/base64` | 5 | 4 | 91 | 59 | 174 | 45 |
 | `realm/bcrypt` | 14 | 13 | 322 | 140 | 363 | 95 |
 | `realm/frames` | 3 | 3 | 190 | 18 | 4 | 53 |
@@ -173,7 +173,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/mail/pure` | 2 | 1 | 178 | 7 | 1 | 17 |
 | `realm/online/mail` | 0 | 0 | 99 | 0 | 1 | 13 |
 | `realm/online/parts/awards` | 4 | 2 | 2,436 | 7 | 1 | 289 |
-| `realm/online/parts/battle` | 1 | 1 | 2,248 | 4 | 1 | 465 |
+| `realm/online/parts/battle` | 1 | 1 | 3,254 | 4 | 1 | 760 |
 | `realm/online/parts/discord/desk` | 3 | 1 | 57 | 0 | 1 | 24 |
 | `realm/online/parts/discord/member/pure` | 7 | 3 | 210 | 0 | 1 | 61 |
 | `realm/online/parts/discord/member` | 0 | 0 | 573 | 0 | 0 | 8 |
@@ -207,7 +207,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 | `realm/online/shared/fighters` | 1 | 2 | 1,197 | 5 | 1 | 169 |
 | `realm/online/shared/foes` | 0 | 0 | 353 | 0 | 1 | 138 |
 | `realm/online/shared/gear` | 2 | 1 | 281 | 4 | 1 | 74 |
-| `realm/online/shared/ground` | 1 | 7 | 482 | 4 | 1 | 55 |
+| `realm/online/shared/ground` | 1 | 7 | 536 | 4 | 1 | 55 |
 | `realm/online/shared/growth` | 2 | 2 | 615 | 5 | 1 | 122 |
 | `realm/online/shared/hand` | 4 | 5 | 102 | 0 | 1 | 108 |
 | `realm/online/shared/news/pure` | 3 | 7 | 407 | 0 | 1 | 109 |

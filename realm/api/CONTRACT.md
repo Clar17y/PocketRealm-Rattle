@@ -1,6 +1,7 @@
 # Checking a request
 
-The source is the API and shared constants at 49b2bb4e. [ROUTES.md](ROUTES.md) lists 284 operations, including the original 246.
+The source is the API and shared constants at 49b2bb4e. [ROUTES.md](ROUTES.md) lists 291 operations, including the original 246.
+Only later originals have two for scenes on the road, four for raids with companions and seven of the endless dungeon.
 The caller supplies a matched route, its decoded address, the parsed query and the JSON body.
 An absent or ignored body is an empty object. The HTTP reader handles malformed JSON, scalar bodies and byte limits.
 For repeated query keys supply one list of strings. Headers, token verification, seasons and counters belong to the caller.

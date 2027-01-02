@@ -554,6 +554,34 @@ class Records(unittest.TestCase):
             "one_realm": "AssertionError(('crowns by realm', [['permanent', 'character_level', '49b2bb4e-beef-4000-8000-000000000001']]))",
             "late_bet": "AssertionError(('late bet saved', 200, {'roundId': 'x'}))",
             "slow_page": "AssertionError('slow page reversed the phase')",
+            "any_bonus": "AssertionError('a bonus that is not on offer')",
+            "flat_loot": "AssertionError((6, [('tail', 4), ('tooth', 2)]))",
+            "foreign_loot": "AssertionError((1, [('tail', 8), ('tooth', 1)]))",
+            "cheap_start": "AssertionError({'run': {'state': 'fighting'}, 'turns': {'previousTurns': 1000, 'spent': 1, 'currentTurns': 999}})",
+            "quiet_hand": "AssertionError({'outcome': 'ongoing', 'floor': 1, 'byHand': False, 'found': [], 'payout': None})",
+            "quiet_monsters": "AssertionError(('announced before the first round', {'telegraphs': [], 'rounds': [], 'byHand': False}))",
+            "blind_view": "AssertionError(('the next move', {'actionId': 'normal_attack', 'intendedActionId': 'normal_attack'}))",
+            "stubborn_plan": "AssertionError(('a move by hand', {'action': 'light_attack'}))",
+            "unseen_plan": "AssertionError(('another template', [(False, False), (False, False), (False, False), (False, False)]))",
+            "early_plan": "AssertionError(('another template', [(True, True), (True, True), (True, True), (True, True)]))",
+            "fixed_floor": "AssertionError(('the next floor', {'floor': 1, 'mobFamilyName': 'Rats', 'turnCost': 100}))",
+            "fixed_run": "AssertionError(('the table', [170, 103, 53]))",
+            "bare_hero": "AssertionError(('start', None, 500, 'INTERNAL_ERROR'))",
+            "endless_potions": "AssertionError(('bottles', 1))",
+            "drunk_twice": "AssertionError({'outcome': 'ongoing', 'stateUpdates': {'inventoryUsedSlots': 0, 'inventoryRemoved': ['bottles']}})",
+            "whole_flight": "AssertionError(('fighting', {'payout': {'loot': [{'itemTemplateId': 'tail', 'quantity': 9}], 'pendingLootSessionId': None}}))",
+            "spared_gear": "AssertionError((False, 50.0, 50.0))",
+            "lost_rest": "AssertionError({'payout': {'loot': [], 'pendingLootSessionId': None}, 'stateUpdates': {}})",
+            "whole_defeat": "AssertionError({'loot': [{'itemTemplateId': 'tail', 'quantity': 9}], 'pendingLootSessionId': None})",
+            "full_repeats": "AssertionError({'loot': [{'itemTemplateId': 'tail', 'quantity': 8}], 'pendingLootSessionId': None})",
+            "second_answer": "AssertionError(('round', {'outcome': 'ongoing'}, (200, {'outcome': 'ongoing'})))",
+            "foreign_fight": "AssertionError(('', None, 500, 'INTERNAL_ERROR'))",
+            "lost_leader": "AssertionError(('the leader', 10, []))",
+            "own_floors": "AssertionError(({'floor': 2, 'turnCost': 150}, {'floor': 2, 'turnCost': 100}))",
+            "weary_hero": "AssertionError(('enter', (409, 'DUNGEON_RUN_EXISTS')))",
+            "unpaid_kills": "AssertionError(\"the guild's contract\")",
+            "last_floor": "AssertionError([(1, '49b2bb4e-0003', False, 99), (2, '49b2bb4e-0125', True, 28)])",
+            "plain_loot": "AssertionError('white')",
             "unchecked_seat": "AssertionError(('unchecked seat', 200, 800))",
             "wait_expiry": "AssertionError('kill waits behind expiry')",
             "old_room": "AssertionError(('old room', 200, 950))",
@@ -1109,7 +1137,7 @@ class Records(unittest.TestCase):
         later = self.base["later"]
         self.assertEqual({name: replay[name]["changed"] for name in later},
                          {"later-announced": 0, "later-attributes": 4, "later-bonuses": 0, "later-companions": 0, "later-costs": 3,
-                          "later-jewellery": 0, "later-raid-sets": 0, "later-scenes": 0})
+                          "later-dungeon": 0, "later-dungeon-attributes": 0, "later-jewellery": 0, "later-raid-sets": 0, "later-scenes": 0})
         steps_of_later = sum(case["steps"] for case in later.values())
         self.assertIn(f"Of their {steps_of_later} steps {steps_of_later - 7} match completely", report)
         self.assertIn("The other 7 are duels", report)

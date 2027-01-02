@@ -15,6 +15,7 @@ mod casino;
 mod chat;
 mod combat;
 mod crafting;
+mod dungeon;
 mod equipment;
 mod events;
 mod expedition;
@@ -72,6 +73,7 @@ checks! {
         get_buffs, get_equipment, get_skills, get_status, get_ladder, get_notifications,
         get_notifications_count, get_notifications_scouts, get_notifications_scouts_count, get_rating,
         get_quests, post_bonus, get_resources, get_seasons_active, get_archives, get_shop, get_skillpoints,
+        get_dungeon, dungeon_enter, dungeon_fight, dungeon_start, dungeon_leave,
         post_respec, get_templates, get_templates_active, get_cooldown, get_turns, get_exchanges, get_travel,
         get_health, get_live, get_ready, get_notifications_status, get_purchases, post_checkout, get_link,
         delete_link, stripe_hook, get_scene, get_raids],
@@ -174,6 +176,9 @@ checks! {
 
     crafting::post_craft,
     crafting::forge => [post_forge_reroll, post_forge_upgrade],
+
+    dungeon::dungeon_round,
+    dungeon::dungeon_bonus,
 
     equipment::post_equip,
     equipment::post_unequip,

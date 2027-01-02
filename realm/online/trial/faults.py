@@ -202,6 +202,36 @@ CASES = {
         "unknown_gear": ("known", r"AssertionError\('15 unknown items'\)"),
         "unknown_jewels": ("known", r"AssertionError\('9 unknown pieces'\)"),
     },
+    "dungeon.py": {
+        "any_bonus": ("descends", r"AssertionError\('a bonus that is not on offer'\)"),
+        "flat_loot": ("spoils", r"AssertionError\(\(6, \[\('tail', 4\), \('tooth', 2\)\]\)\)"),
+        "foreign_loot": ("spoils", r"AssertionError\(\(1, \[\('tail', 8\), \('tooth', 1\)\]\)\)"),
+        "cheap_start": ("by_hand", r"AssertionError\(\{.*'spent': 1,.*\}\)"),
+        "quiet_hand": ("by_hand", r"AssertionError\(\{'outcome': 'ongoing', .*'byHand': False, 'found': .*\}\)"),
+        "quiet_monsters": ("announces", r"AssertionError\(\('announced before the first round', \{'telegraphs': \[\], .*\}\)\)"),
+        "blind_view": ("announces", r"AssertionError\(\('the next move', \{'actionId': 'normal_attack', 'intendedActionId': 'normal_attack'\}\)\)"),
+        "stubborn_plan": ("announces", r"AssertionError\(\('a move by hand', \{'action': 'light_attack'\}\)\)"),
+        "unseen_plan": ("announces", r"AssertionError\(\('another template', \[(\(False, False\)(, )?){4}\]\)\)"),
+        "early_plan": ("announces", r"AssertionError\(\('another template', \[(\(True, True\)(, )?){4}\]\)\)"),
+        "fixed_floor": ("prices", r"AssertionError\(\('the next floor', \{'floor': 1, .*'turnCost': 100\}\)\)"),
+        "fixed_run": ("strengths", r"AssertionError\(\('the table', \[170, \d+, \d+\]\)\)"),
+        "bare_hero": ("strengths", r"AssertionError\(\('start', None, 500, 'INTERNAL_ERROR'\)\)"),
+        "endless_potions": ("potions", r"AssertionError\(\('bottles', 1\)\)"),
+        "drunk_twice": ("potions", r"AssertionError\(\{'outcome': 'ongoing', .*'inventoryRemoved': \['bottles'\]\}\}\)"),
+        "whole_flight": ("leaves", r"AssertionError\(\('fighting', \{'payout': \{'loot': \[\{.*'quantity': 9\}\], .*\}\)\)"),
+        "spared_gear": ("flees", r"AssertionError\(\(False, 50\.0, 50\.0\)\)"),
+        "lost_rest": ("full", r"AssertionError\(\{'payout': \{.*'pendingLootSessionId': None\}, 'stateUpdates': \{\}\}\)"),
+        "whole_defeat": ("defeats", r"AssertionError\(\{'loot': \[\{.*'quantity': 9\}\], 'pendingLootSessionId': None\}\)"),
+        "full_repeats": ("defeats", r"AssertionError\(\{'loot': \[\{.*'quantity': 8\}\], 'pendingLootSessionId': None\}\)"),
+        "second_answer": ("twice", r"AssertionError\(\('round', \{.*\}, \(200, \{.*\}\)\)\)"),
+        "foreign_fight": ("elsewhere", r"AssertionError\(\('', None, 500, 'INTERNAL_ERROR'\)\)"),
+        "lost_leader": ("floors", r"AssertionError\(\('the leader', 10, \[\]\)\)"),
+        "own_floors": ("floors", r"AssertionError\(\((\{'floor': 2, .*\}), (?!\1)\{'floor': 2, .*\}\)\)"),
+        "weary_hero": ("refused", r"AssertionError\(\('enter', \(409, 'DUNGEON_RUN_EXISTS'\)\)\)"),
+        "unpaid_kills": ("earns", r"""AssertionError\("the guild's contract"\)"""),
+        "last_floor": ("ranking", r"AssertionError\(\[\(1, '[0-9a-f-]+3', False, 99\), \(2, '[0-9a-f-]+', True, \d+\)\]\)"),
+        "plain_loot": ("seasons", r"AssertionError\('white'\)"),
+    },
     "scenes.py": {
         "blind_tables": ("without", r"AssertionError\('a scene from nowhere'\)"),
         "blind_effects": ("without", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}\)\)"),
@@ -350,9 +380,19 @@ def either(text, fault, old, new):
     return replace(text, old, f'(if {switch(fault)} {{ {new} }} else {{ {old} }})')
 
 
+def ahead(text, fault, line, old, new):
+    """Like `either`, with the expression in a line of its own before the one that uses it."""
+    return replace(text, line, f'let value = if {switch(fault)} {{ {new} }} else {{ {old} }};\n    {replace(line, old, "value")}')
+
+
 def literal(text, start):
     """The string of the source that begins like this, with its quotation marks."""
     return f'"{start}' + text.split(f'"{start}', 1)[1].split('"', 1)[0] + '"'
+
+
+def raw(text, start):
+    """The same for a string with quotation marks of its own."""
+    return f'r#"{start}' + text.split(f'r#"{start}', 1)[1].split('"#', 1)[0] + '"#'
 
 
 # The numbers of the shared table, and in their place the ones of the original.
@@ -389,13 +429,19 @@ REPAIRS = {
     "parts/world/src/estimate.rt": ("fixed_estimate", READ, ORIGINAL),
     "parts/world/src/mine.rt": ("fixed_gathering", READ, ORIGINAL),
     "parts/rounds/src/boss.rt": ("fixed_boss", READ, ORIGINAL),
+    "parts/battle/src/dungeon.rt": ("any_bonus", "offer.into_iter().find(|b| b.id == id)", "numbers::bonus(id)"),
+    "parts/battle/src/dungeon/fight.rt": ("quiet_hand", "action.is_some() || target.is_some()", "false"),
+    "parts/battle/src/dungeon/floors.rt": ("fixed_floor", "shared.cost(onlinenumbers::Cost::Fight)", "Numbers::default().cost(onlinenumbers::Cost::Fight)"),
+    "parts/battle/src/dungeon/loot.rt": ("lost_rest", "overflow.is_empty()", "true"),
+    "parts/battle/src/dungeon/run.rt": ("second_answer", "act.order.as_ref().is_some_and(|order| order.overlaps())", "false"),
 }
 
-# Each of these forgets one point, one number or one step of the rules for attributes and for the bonuses of gear.
+# Each of these forgets one point, one number or one step of the rules for attributes, for the bonuses of gear and for the dungeon.
 BARE = "&onlinenumbers::Numbers::default()"
 RULES = {
     "parts/hero/src/profile.rt": [("open_attributes", "!rules.offers(name)", "false")],
     "shared/growth/src/lib.rt": [("hidden_points", "points > 0 || rules.offers(name)", "rules.offers(name)")],
+    "shared/ground/src/rewards.rt": [("foreign_loot", "carrier == mob", "true")],
     "shared/pools/src/lib.rt": [
         ("fixed_health", "rules.maximum(level, vitality, gear)", "100 + 5 * vitality + gear"), ("old_rest", "rules.healing(maximum)", "None"),
         ("fixed_wells", "numbers.rules().edge(stats.evasion, &extra)", "onlinegrowth::Rules::default().edge(stats.evasion, &extra)"),
@@ -414,6 +460,12 @@ RULES = {
     "parts/battle/src/training.rt": [("plain_training", READ, ORIGINAL)],
     "parts/battle/src/session.rt": [
         ("plain_room", "gifted(&base)?", "(onlinestats::plain(), MaybeNan::new(1.0))"), ("sure_room", "prep.rules.glancing", "1.0")],
+    "parts/battle/src/dungeon/fight.rt": [("bare_hero", "session::gifts(&prep)", "Json::Null")],
+    "parts/battle/src/dungeon/floors.rt": [("lost_leader", '(own == "boss" && role == "mini_boss")', "false")],
+    "parts/battle/src/dungeon/loot.rt": [("flat_loot", "run.floor", "1")],
+    "parts/battle/src/dungeon/numbers.rt": [("full_repeats", "share * 0.5", "share")],
+    "parts/battle/src/dungeon/run.rt": [
+        ("fixed_run", "onlinepools::resources_from(tx, &p, None, shared)?", "onlinepools::resources_from(tx, &p, None, &Numbers::default())?")],
     "parts/people/src/duel.rt": [
         ("one_sided", "[a.edge(), b.edge()]", "[a.edge(), onlinestats::plain()]"),
         ("plain_opponent", "onlinegear::stats(tx, target, numbers)?", f"onlinegear::stats(tx, target, {BARE})?")],
@@ -608,12 +660,17 @@ def change(path, text):
     if path == "parts/battle/src/rounds.rt":
         text = either(text, "deaf_hand", 'target.is_some() && session::number(m, "slot").ok() == target', "false")
         text = either(text, "tired_promise", "siteplay::made(f, intended)", "intended")
-        text = either(text, "deaf_promise", "template.wits().unwrap_or_else(onlineplans::simple)", "onlineplans::simple()")
         text = either(text, "full_bag", "held.saturating_sub(*drunk)", "*held")
+        # The dungeon plays its rounds with the same code, so its trial has to notice these mistakes too.
+        for fault in "deaf_promise", "blind_view":
+            text = either(text, fault, "template.wits().unwrap_or_else(onlineplans::simple)", "onlineplans::simple()")
         return either(text, "own_target", 'text(target, "mobId")?', 'text(m, "mobId")?')
     if path == "parts/battle/src/session.rt":
-        text = either(text, "free_switch", "course.template != content", "false")
-        return either(text, "early_switch", "self.fight.rounds > 0", "true")
+        for fault in "free_switch", "unseen_plan":
+            text = either(text, fault, "course.template != content", "false")
+        for fault in "early_switch", "early_plan":
+            text = either(text, fault, "self.fight.rounds > 0", "true")
+        return text
     if path == "parts/battle/src/load.rt":
         return replace(text, "&plan, wits.as_ref(),", f'&plan, wits.as_ref().filter(|_| !({switch("old_hunt")})),')
     if path == "parts/battle/src/templates.rt":
@@ -652,6 +709,32 @@ def change(path, text):
                        "        let fresh = fighters::fresh(")
         return replace(text, "self.occupied() { return Ok(refusal); }",
                        f'self.occupied().filter(|_| !({switch("stray_round")})) {{ return Ok(refusal); }}')
+    if path == "parts/battle/src/dungeon.rt":
+        text = either(text, "weary_hero", "hp.recovering", "false")
+        text = either(text, "spared_gear", "fight::wear(tx, player, &room.fight)?", "Vec::new()")
+        return either(text, "whole_flight", 'run.state == "fighting"', "false")
+    if path == "parts/battle/src/dungeon/fight.rt":
+        text = either(text, "foreign_fight", "Ok(None)", "Err(Fault::BadRow)")
+        text = either(text, "quiet_monsters", 'siteplay::first(uint(monster, "rank")?, MaybeNan::new(tx.rng.unit()))', "0")
+        own = "(vec![rotations::plain(rotations::lookup(id))], {})"
+        text = either(text, "stubborn_plan", own.format("onlineplans::simple()"), own.format("wits(&fight.template)"))
+        packs = "fight.pack(tx, player)?;"
+        text = replace(text, packs + "\n        Ok(Some", f'if !({switch("drunk_twice")}) {{ {packs} }}\n        Ok(Some')
+        text = ahead(text, "cheap_start", 'let turns = pay(act, tx, fight.cost()?)?;\n    run.state', "fight.cost()?", "1")
+        text = ahead(text, "whole_defeat", "(payout, granted) = loot::pay(tx, player, &loot::kept(&run), slots)?;", "loot::kept(&run)", "run.loot.clone()")
+        text = either(text, "endless_potions", "onlinebag::deduct_potions(tx, player, consumed)?", "onlinebag::deduct_potions(tx, player, &[])?")
+        found = "let found = if cleared {"
+        text = replace(text, found, f'let season = season.filter(|_| !({switch("plain_loot")}));\n    {found}')
+        credit = 'dues.contracts.extend([("kill_count", killed), ("kill_family", killed)]);'
+        return replace(text, credit, f'if !({switch("unpaid_kills")}) {{ {credit} }}')
+    if path == "parts/battle/src/dungeon/floors.rt":
+        query = literal(text, "INSERT INTO dungeon_floors")
+        rolled = ",".join(f"{column}=EXCLUDED.{column}" for column in ("mob_family_id", "mobs", "bonus_offer"))
+        text = ahead(text, "own_floors", f"tx.ask({query},", query, replace(query, "DO NOTHING", f"(week,floor) DO UPDATE SET {rolled}"))
+        return replace(text, "= find(tx, week, number)? {", f'= find(tx, week, number)?.filter(|_| !({switch("own_floors")})) {{')
+    if path == "parts/battle/src/dungeon/ranking.rt":
+        query = raw(text, 'INSERT INTO "dungeon_records"')
+        return ahead(text, "last_floor", f"tx.ask({query},", query, replace(query, 'WHERE "dungeon_records"."depth" < EXCLUDED."depth"', ""))
     if path == "parts/rounds/src/rest.rt":
         text = either(text, "no_resume", "!tx.shared()", "tx.shared()")
         # Keep the deadline live through rest and let the matching reopen succeed.

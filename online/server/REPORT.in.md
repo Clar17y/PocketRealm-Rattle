@@ -192,13 +192,14 @@ server of the database reads. Somebody can change them while the game runs. The 
 too, as for all other monsters. The original at `49b2bb4e` has these numbers in its code, asks for no points and knows no such
 table. So the replay runs without it, and this server then uses the original's numbers. The table begins with them too.
 
-Later versions of the TypeScript server read the same table. They recorded [eight cases](../reference/later/README.md): one with
+Later versions of the TypeScript server read the same table. They recorded [ten cases](../reference/later/README.md): one with
 other prices, another K-factor and other chances, one with a whole raid, two with [nine attributes and the bonuses of gear](#attributes-and-the-bonuses-of-gear),
 one with [raids for one player](#raids-for-one-player), one with [scenes on the road](#scenes-on-the-road), one with
-[announced attacks](#announced-attacks) and one with the [jewellery sets](../../realm/online/NUMBERS.md#jewellery-sets). This server plays them again.
+[announced attacks](#announced-attacks), two in the [endless dungeon](#the-endless-dungeon) and one with the
+[jewellery sets](../../realm/online/NUMBERS.md#jewellery-sets). This server plays them again.
 Of their @@LATER_STEPS@@ steps @@LATER_EQUAL@@ match completely: every answer, message and changed row.
 The other @@LATER_NAMED@@ are duels of the first and the third case. There this server also
-[names the opponent's gear](../../realm/online/parts/people/CONTRACT.md#sparring-and-arena), as the version of the last case does.
+[names the opponent's gear](../../realm/online/parts/people/CONTRACT.md#sparring-and-arena), as still later versions do.
 
 [Eleven trials](../../realm/online/trial/shared_numbers.py) change the table and the rows under a running server. They compare
 every ambush of 40 roads for each of four chances with the dice, sign up below and at a raised level, and fight raids
@@ -224,6 +225,25 @@ outcome of an option with unequal chances with the dice. A refused choice change
 option once. Effects count for one player and for nobody else, until they end. A scene that waits ends as soon as the player leaves
 the zone by a journey, a teleport, a hearthstone or a knockout, and the way back does not bring it back. A scene that only a
 newer server understands stays out. @@SCENE_FAULTS@@ of the runtime faults below belong to these trials.
+
+### The endless dungeon
+
+A later version of the TypeScript server has a dungeon whose floors get harder. It is the same for everybody for a week, with a choice of
+three bonuses after each floor and a ranking. This server plays it by the [same rules](../../realm/online/parts/battle/CONTRACT.md#the-endless-dungeon),
+and a run can go on at another server between two floors. Its three tables are not in the original's database, so the replay of the original's
+recordings runs without them. Its monsters [announce their strong attacks](#announced-attacks) in every world.
+
+In [the first case](../reference/later/README.md#what-the-dungeon-shows) that the later version recorded, one hero goes down 25 floors with a plan, one
+fights by hand and one is too weak. In [the second one](../reference/later/README.md#what-the-dungeon-shows-with-nine-attributes) two heroes
+have all nine attributes. This server repeats every roll, every find and every place in the ranking.
+
+[Nineteen trials](../../realm/online/trial/dungeon.py) make the tables and drop them again. They play floors by the plan, by hand and through two
+servers, leave, run away and lose, and compare the loot, the turns, the potions and the gear with what was there before. On five floors
+they count what each monster drops. Of two
+requests at the same moment one counts, and two players who reach a floor together find the same monsters. Whoever changes the plan in the
+middle of a fight is paid like somebody who chose a move. A fight by hand keeps what the attributes gave at its start. The places of the
+computer players are worked out a second time. @@DUNGEON_FAULTS@@ of the runtime faults below belong to these trials. The history can show the
+dungeon's fights alone, so the message that lists its filters is longer than in the recording, which is a named difference.
 
 ### Bonuses of the raid sets
 

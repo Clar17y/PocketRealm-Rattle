@@ -26,12 +26,14 @@ RULES = HERE.parents[2] / "realm/online"
 
 
 class Version(NamedTuple):
-    """A later version, the cases that it has played, what it has more than the original, and the lists that it gives in any order."""
+    """A later version, the cases that it has played, what it has more than the original, the lists that it gives in any order, and
+    the columns that every server fills in a form of its own."""
     commit: str
     suites: tuple[str, ...]
     tables: tuple[str, ...]
     routes: tuple[str, ...] = ()
     unordered: tuple[str, ...] = ()
+    private: tuple[str, ...] = ()
 
 
 RAIDS = ("GET /api/v1/raids", "POST /api/v1/raids", "POST /api/v1/raids/fight", "POST /api/v1/raids/abandon")
@@ -43,6 +45,10 @@ VERSIONS = (
             ("GET /api/v1/road-scenes/current", "POST /api/v1/road-scenes/choose"), ("skills",)),
     Version("16803c940ce66e98469706b6fc670f4d9bcc2714", ("later-announced",),
             ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql"), RAIDS, ("skills",)),
+    Version("4740f56ea5c46a5061a6af6985ed3eadaecbc150", ("later-dungeon", "later-dungeon-attributes"),
+            ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql", "trial/dungeon.sql"),
+            ("GET /api/v1/dungeon", *(f"POST /api/v1/dungeon/{step}" for step in ("enter", "fight", "start", "round", "bonus", "leave"))),
+            ("skills",), ("fight",)),
     Version("a3775dd4b2682c8a6976311fc3e47e04290c4401", ("later-jewellery",),
             ("numbers.sql", "companions.sql", "road_scenes.sql", "template_parts.sql"), (),
             ("skills", "equipment", "durabilityLost", "attacker", "defender")),
@@ -63,11 +69,22 @@ def tables(version):
     return "\n".join((RULES / name).read_text(encoding="utf8") for name in version.tables)
 
 
+def adapted(name, *changes):
+    """A file of the usual laboratory with other words in some places."""
+    text = (lab.HERE / name).read_text(encoding="utf8")
+    for usual, new in changes:
+        before, after = text.split(usual)
+        text = before + new + after
+    return text.encode()
+
+
 def storage(version):
-    """The usual laboratory expects the tables of the original. Here are more, and every suite begins with them empty."""
-    before, after = (lab.HERE / "storage.mjs").read_text(encoding="utf8").split("87, 'expected the original 87 tables'")
+    """The usual laboratory expects the tables of the original. Here are more, and every suite begins with them empty. Of a private
+    column it only tells whether there is something in it."""
     more = tables(version).count("CREATE TABLE ")
-    return f"{before}{87 + more}, 'expected the original 87 tables and {more} more'{after}".encode()
+    rows = "parse(data)" + "".join(f".map(row => row.{name} ? {{ ...row, {name}: 'private' }} : row)" for name in version.private)
+    return adapted("storage.mjs", ("87, 'expected the original 87 tables'", f"{87 + more}, 'expected the original 87 tables and {more} more'"),
+                   ("parse(data)", rows))
 
 
 def routes(version):
@@ -78,9 +95,10 @@ def routes(version):
 
 def comparison(version):
     """The original reads the skills of a player in the order of the database, after it has changed one. A later version that works
-    an action out in memory has read them before. Neither asks for an order."""
-    before, after = (lab.HERE / "compare.mjs").read_text(encoding="utf8").split("'inventoryUpdated'])")
-    return f"{before}{', '.join(map(repr, ('inventoryUpdated', *version.unordered)))}]){after}".encode()
+    an action out in memory has read them before. Neither asks for an order. And each server gives loot that waits an ID of its
+    own, which the dungeon tells inside of its payout."""
+    return adapted("compare.mjs", ("'inventoryUpdated'])", f"{', '.join(map(repr, ('inventoryUpdated', *version.unordered)))}])"),
+                   ("for (const res of step.responses) {", "for (const res of step.responses.flatMap(r => [r, { json: r?.json?.payout }])) {"))
 
 
 def files(version):

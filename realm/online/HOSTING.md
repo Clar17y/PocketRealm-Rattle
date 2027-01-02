@@ -142,6 +142,10 @@ psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sq
   'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
 ```
 
+The [endless dungeon](parts/battle/CONTRACT.md#the-endless-dungeon) has three tables of its own, which PocketRealm's migration
+`20270101190000_add_endless_dungeon` makes. Without that migration run [dungeon.sql](trial/dungeon.sql) once in the same way.
+If they are missing, only the requests of the dungeon fail.
+
 Then run this in the database `realm` as `realm_owner`, and once more after new migrations or after one of these files:
 
 ```sql
@@ -960,6 +964,19 @@ UPDATE game_numbers SET value = chosen.value FROM (VALUES
 ```
 
 4. Run `online check`.
+
+### From a version without the endless dungeon
+
+An earlier server answers 404 to the requests of the [dungeon](parts/battle/CONTRACT.md#the-endless-dungeon), and the website then
+says that it is closed there. It ignores the three new tables. So the order doesn't matter:
+
+1. Make the tables with PocketRealm's own migration, `add_endless_dungeon`. Without it use [dungeon.sql](trial/dungeon.sql).
+2. Repeat the `GRANT` commands of [Roles and tables](#roles-and-tables).
+3. Update the servers of the world, together or one after the other. All of them share the floors, the runs and the ranking. A
+   TypeScript server needs PocketRealm's pull request 424. An older one pays other loot and counts a repeated bonus in full.
+4. Update the website. One from before PocketRealm's pull request 414 has no way into the dungeon.
+
+There is no switch. With this version and the tables the dungeon is open.
 
 ### Take over a world with outside services
 
