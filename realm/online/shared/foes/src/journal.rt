@@ -6,13 +6,17 @@ use tactics::{Battle, Event, Kind, Step};
 
 fn actor(enemy: bool) -> &'static str { if enemy { "combatantB" } else { "combatantA" } }
 
-fn mob_id(name: &str) -> String {
-    match name {
+fn mob_id(s: &Step) -> String {
+    match s.mob_action {
         "Normal Attack" => "normal_attack".into(),
+        "Attack" => "trash_attack".into(),
+        "Heavy Blow" => "trash_heavy_blow".into(),
         "Defend" => "defend".into(),
-        _ => {
+        "Staggered" => "staggered".into(),
+        name => {
             let mut id = String::from("mob_spell_");
             for c in name.chars() { id.push(if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }); }
+            if s.mob_strong { id.push_str("_strong"); }
             id
         }
     }
@@ -20,8 +24,7 @@ fn mob_id(name: &str) -> String {
 
 fn interaction(s: &Step, action: &rotations::Action) -> String {
     let mut parts = Vec::new();
-    let spell = !matches!(s.mob_action, "Normal Attack" | "Defend");
-    if (s.action == 4 && !spell && s.mob_attack) || (s.action == 5 && spell) { parts.push("B blocked"); }
+    if (s.action == 4 && !s.mob_spell && s.mob_attack) || (s.action == 5 && s.mob_spell) { parts.push("B blocked"); }
     if s.mob_channel && action.category == "offensive" { parts.push("A channeling bonus"); }
     if action.channeling && s.mob_attack { parts.push("B channeling bonus"); }
     if s.action == 3 { parts.push("A defending"); }
@@ -92,29 +95,36 @@ fn drink(row: &mut Json, s: &Step, e: &Event, who: &str, name: &str, details: Ve
     format!("{who} drinks a {name}! +{} {label}", e.gain)
 }
 
-fn entry(e: &Event, s: &Step, player: &str, mob: &str, bottle: Option<&Bottle>) -> Work<Json> {
+fn entry(e: &Event, s: &Step, player: &str, mob: &str, bottle: Option<&Bottle>, named: bool) -> Work<Json> {
     let [hp, enemy] = e.hp;
     let (who, target) = if e.enemy { (mob, player) } else { (player, mob) };
     let action = rotations::action(s.action).ok_or(Fault::BadRow)?;
     let name = if e.enemy { s.mob_action } else { action.name };
-    let choice = !matches!(e.kind, Kind::Recovery | Kind::Harm | Kind::Cure);
+    let choice = !matches!(e.kind, Kind::Recovery | Kind::Harm | Kind::Cure | Kind::Warning);
     let mut row = object! {
         "round": e.round, "combatantAHpAfter": hp, "combatantBHpAfter": enemy,
         "combatantAStaminaAfter": f64::from_bits(e.stamina), "combatantBStaminaAfter": Json::Null,
         "combatantAManaAfter": f64::from_bits(e.mana), "combatantBManaAfter": Json::Null,
         "combatantAAction": if choice { action.id } else { "" },
-        "combatantBAction": if choice { mob_id(s.mob_action) } else { String::new() },
+        "combatantBAction": if choice { mob_id(s) } else { String::new() },
     };
-    let pinned = if e.enemy { s.mob_action == "Defend" } else { s.reason == 5 };
+    let forced = match (e.enemy, s.mob_action) {
+        (false, _) if s.reason == 5 => "pinned",
+        (true, "Defend") => "pinned",
+        (true, "Staggered") => "staggered",
+        _ => "",
+    };
     if choice {
+        if named { put(&mut row, "actionName", name); }
         put(&mut row, "wasExhausted", !e.enemy && s.exhausted);
         put(&mut row, "interactionResult", interaction(s, &action));
-        if pinned { put(&mut row, "forcedActionReason", "pinned"); }
+        if !forced.is_empty() { put(&mut row, "forcedActionReason", forced); }
     }
     put(&mut row, "actor", actor(e.enemy));
     put(&mut row, "actorName", who);
     put(&mut row, "action", match e.kind {
         Kind::Recovery => "regen", Kind::Harm | Kind::Cure | Kind::Spell => "spell", Kind::Stance => "defend",
+        Kind::Warning => "announce",
         Kind::Potion | Kind::NoPotion | Kind::NoTarget | Kind::Sick => if s.action == 9 { "cleanse" } else { "potion" },
         _ => "attack",
     });
@@ -146,8 +156,14 @@ fn entry(e: &Event, s: &Step, player: &str, mob: &str, bottle: Option<&Bottle>) 
             put(&mut row, "tickType", "hot_tick");
             format!("{} heals {who} for {} HP", e.tick, e.gain)
         }
-        Kind::Stance if pinned => format!("{who} is pinned and forced to defend!"),
+        Kind::Stance if forced == "pinned" => format!("{who} is pinned and forced to defend!"),
+        Kind::Stance if forced == "staggered" => format!("{who} is staggered and loses a move!"),
         Kind::Stance => format!("{who} uses {name}!"),
+        Kind::Warning => {
+            put(&mut row, "actionName", name);
+            put(&mut row, "announcement", object! { "damageType": if s.mob_spell { "magic" } else { "physical" }, "expectedDamage": e.damage });
+            format!("{who} is preparing {name}!")
+        }
         Kind::Spell => {
             put(&mut row, "spellName", name);
             if e.gain > 0 {
@@ -170,13 +186,14 @@ fn entry(e: &Event, s: &Step, player: &str, mob: &str, bottle: Option<&Bottle>) 
     Ok(row)
 }
 
-/// `drunk` has what each step drinks.
-pub fn render(battle: &Battle, player: &str, mob: &str, drunk: &[Option<&Bottle>]) -> Work<Vec<Json>> {
+/// `drunk` has what each step drinks. The original names only the moves that players have too, a later version (`named`) every
+/// move of a monster.
+pub fn render(battle: &Battle, player: &str, mob: &str, drunk: &[Option<&Bottle>], named: bool) -> Work<Vec<Json>> {
     let mut log = Vec::with_capacity(battle.events.len());
     for e in &battle.events {
         let index = e.round.checked_sub(1).ok_or(Fault::BadRow)? as usize;
         let step = battle.steps.get(index).ok_or(Fault::BadRow)?;
-        log.push(entry(e, step, player, mob, drunk.get(index).copied().flatten())?);
+        log.push(entry(e, step, player, mob, drunk.get(index).copied().flatten(), named)?);
     }
     fighters::map_log(&log)
 }

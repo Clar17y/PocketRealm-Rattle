@@ -127,17 +127,18 @@ the last command to fill them once with zones, items and bots.
 )
 ```
 
-That commit knows neither the [shared numbers](NUMBERS.md#the-table) nor the
-[items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items), the [raids for one player](COMPANIONS.md) nor the
-[scenes on the road](ROADS.md#the-tables).
+That commit lacks the [shared numbers](NUMBERS.md#the-table), the
+[items of the raid shop](REPAIRS.md#the-raid-shop-sells-its-fifteen-items), the [raids for one player](COMPANIONS.md), the
+[scenes on the road](ROADS.md#the-tables) and the two tables of the [announced attacks](ANNOUNCED.md#the-two-tables-are-the-switch).
 Its later version has migrations for all of them.
 One of them also changes gear, monsters and four of the numbers to a
 [better balance](../../online/balance/README.md), and that page tells how to bring the original's values back.
-If you use no later version, add the items, the numbers, the companions and the tables of the scenes once with these four files. A world that
-is already open needs [another order](#from-a-version-without-the-shared-numbers).
+If you use no later version, add the items, the numbers, the companions and the tables of the scenes and of the announced attacks
+once with these five files. A world that is already open needs [another order](#from-a-version-without-the-shared-numbers).
 
 ```sh
-psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sql -f realm/online/companions.sql -f realm/online/road_scenes.sql \
+psql -v ON_ERROR_STOP=1 -f realm/online/raid_shop.sql -f realm/online/numbers.sql -f realm/online/companions.sql \
+  -f realm/online/road_scenes.sql -f realm/online/template_parts.sql \
   'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
 ```
 
@@ -770,7 +771,8 @@ docker rm realm
 
 Finish manual room fights before an update or a return to an earlier version. A fight that an earlier version saved,
 or continues, takes equal potions of two templates from the first one only. An earlier version cannot continue a fight
-saved here if the hero carries a stamina potion of 30 or 60.
+saved here if the hero carries a stamina potion of 30 or 60. It shows the first rounds of a fight in another form if that began here with the
+tables of the [announced attacks](ANNOUNCED.md), and the website does not understand them.
 
 Check whether your host starts the replacement before stopping the old process. Pause player requests and
 drain the old process before routing traffic to the new one. Two processes can accept the same automatic room
@@ -886,6 +888,21 @@ ignores the effects that a choice has on a zone. So in this order:
 2. Repeat the `GRANT` commands of [Roles and tables](#roles-and-tables).
 3. Update every server of the world.
 4. [Raise the two chances](ROADS.md#switching-it-on). Until then they are 0.
+
+### From a version without announced attacks
+
+This version fights by the original's rules until the two tables of the [announced attacks](ANNOUNCED.md) are there. An earlier
+server ignores them. On its website monsters announce nothing, and a template plays only its steps. If a player saves new steps there,
+the targets of the old ones are lost. So in this order:
+
+1. Update every server of the world.
+2. Make the tables with PocketRealm's own migration, `add_template_reactions_and_aims`. Without it use [template_parts.sql](template_parts.sql).
+3. Repeat the `GRANT` commands of [Roles and tables](#roles-and-tables). From then on monsters announce their strong attacks.
+   No server needs a restart.
+4. Update the website. One from before PocketRealm's pull request 417 offers neither reactions nor targets, and one from before pull
+   request 421 no moves by hand.
+
+If the tables are there already, step 1 is enough.
 
 ### Take over a world with outside services
 

@@ -24,7 +24,7 @@ It queues the letter only after commit.
 
 ## What the checks establish
 
-The build requires 63 passing test targets, each server and bot program byte-for-byte equal to its verdict,
+The build requires 64 passing test targets, each server and bot program byte-for-byte equal to its verdict,
 and no verdict axiom files. The [queue rules](../../realm/online/desk/src/lib.rt) specify which job
 may run and when a write may be retried. Other proofs cover selected calculations such as turn
 bounds, bag space and email limits. Proofs apply to those functions under their stated assumptions.
@@ -227,11 +227,32 @@ orders in the same moment, an order from a page that still shows an older raid, 
 a connection that breaks at `COMMIT`, a companion whose row has gone, and the end of a season. 8 of the runtime faults below belong to them.
 In the laboratory above two servers fight one raid in turns and get the same orders in the same moment.
 
-### Four repairs
+### Announced attacks
+
+In a later version of the original every monster of a camp, an ambush or a practice fight announces its strong attack. A combat
+template can react to that, and each of its steps can choose whom to hit. This server fights by
+[the same rules](../../realm/online/ANNOUNCED.md) as soon as it finds the two tables in which that version keeps these parts of a
+template. The replay runs without them, so there it fights as the original does.
+
+With the same tables a player can pick moves and targets round by round in a camp. One pick of their own costs the bonus that the
+chest pays for a room won by the template alone. Automatic play then goes on with an open fight, where the original begins it anew.
+
+In [the case](../reference/later/README.md#what-the-announced-attacks-show) that the later version recorded, four heroes fight in
+camps, on trips, in practice, in duels, in three raids and against a world boss. This server repeats every roll of them.
+
+[Six trials](../../realm/online/trial/announced.py) let the tables come under a running server and take one right to them away after
+another. They save, change and refuse templates, and try a reaction at its threshold and one below. A counter has to cost a monster its
+next move, and the target that somebody chose by hand goes before the one of the template.
+[Seven more](../../realm/online/trial/by_hand.py) try what makes a fight one by hand and what its chest pays, the next move that the answer
+names, potions without a step for them, the rest that automatic play does, and moves that are refused. 8 of the runtime
+faults below belong to the first six trials and 14 to the others. None of the new rules has a proof.
+
+### Five repairs
 
 The original gives gear from hidden caches a rarity without its bonuses, and its raid shop sells nothing. A win over another
-player in the Arena ends in an error and counts for nothing. The raid bestiary never counts a kill. Later versions repair all four, and this server does
-[the same](../../realm/online/REPAIRS.md). The replay runs without the rows of the raid shop, so its list is empty there.
+player in the Arena ends in an error and counts for nothing. The raid bestiary never counts a kill, and two friends can never spar.
+Later versions repair all five, and this server does [the same](../../realm/online/REPAIRS.md). The replay runs without the rows of
+the raid shop, so its list is empty there.
 No recorded cache holds such gear. Two recordings have a win over another player. In `push-matches` the replay shows the
 achievement and the notice, and `challenge-revenge-b-vs-a` shows only the saved answer. In `conquest` two members of a guild look at
 the raid bestiary after a raid. All are named differences.
@@ -242,12 +263,12 @@ the rows. In the second two players, one of them
 in a season, buy all fifteen items. Names, prices and texts must be the ones that the original recorded, the bonuses those of
 the rows. The third runs the start check. 14 of the runtime faults below belong to these three. Three more belong to the
 Arena, two for the credit (`guild_credit` in [`people.py`](../../realm/online/trial/people.py)) and one for the notice
-(`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)).
+(`scout` in [`discord_desk.py`](../../realm/online/trial/discord_desk.py)). Two belong to the spar between two accounts (`duel_partners` in `people.py`).
 
 ### Explorations in one go
 
 An exploration asks for nearly everything that it needs with its first two packets, is worked out in memory and saves each
-changed row once. [The one that we count](../../realm/online/trial/STATEMENTS.md) sends 72 statements in 4 packets.
+changed row once. [The one that we count](../../realm/online/trial/STATEMENTS.md) sends 70 statements in 4 packets.
 Before, it sent 90 and waited after almost every one. [These rules](../../realm/online/works/CONTRACT.md#packets-of-an-action)
 say which statements may travel together and how long an answer may be remembered. Other actions wait less often than before,
 but still for most of their statements.
@@ -286,7 +307,7 @@ guilds get their points in the same way.
 
 ### Trials and faults
 
-48 [trial scripts](steps.py) run in 77 fresh databases.
+50 [trial scripts](steps.py) run in 79 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
@@ -335,7 +356,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 142 edits to fail at the intended proof clause,
-94 harmless edits to build and 233 runtime faults to be seen (23 by `beside.py`, 25 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 8 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 9 by `rounds.py`, 15 by `scenes.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
+96 harmless edits to build and 260 runtime faults to be seen (8 by `announced.py`, 23 by `beside.py`, 14 by `by_hand.py`, 25 by `check.py`, 8 by `companions.py`, 7 by `discord_desk.py`, 4 by `discord_links.py`, 13 by `faults.py`, 14 by `link.py`, 2 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 11 by `raid_sets.py`, 14 by `repairs.py`, 9 by `rounds.py`, 15 by `scenes.py`, 3 by `settle.py`, 20 by `shared_costs.py`, 14 by `shared_numbers.py`, 19 by `shared_world.py`, 10 by `storm.py`, 11 by `trips.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
@@ -379,7 +400,7 @@ on the older version.
 | Random players | The log of a room left out exhaustion and potions without healing. | `d9aa9a97` | Unit tests of the [battle part](../../realm/online/parts/battle/src/rounds.rt) |
 | Random players | The attacker's Arena totals by skill omitted damage over time. | `3080382c` | [Tests][people] |
 | Random players | Ambush logs said `Elite` whenever a message named an elite monster. The original says it only when the monster appears. | `109f2681` | Suites `found-roads` and `found-fights` |
-| Random players | A spar failed when the friendship's account IDs matched players belonging to other accounts. | `6add538a` | Suite `found-fights` |
+| Random players | A spar failed when the friendship's account IDs matched players belonging to other accounts. | `6add538a` | `duel_partners` in [`people.py`](../../realm/online/trial/people.py), since a spar [goes by the accounts](#four-repairs) |
 | Random players | An address that nobody can decode was refused before the session was asked for. | `8008ff5f`, `5f2bac51` | `check.py`, case `admission`, and suite `found-odd` |
 | Random players | A fight plan with a place above 2,147,483,647 was refused before its other faults. | `e41a0c64` | Suite `found-odd` |
 | Random players | Nodes that were found at the same moment came in another order. | `e40e0e4c` | Suite `found-trade` |
@@ -420,9 +441,11 @@ Nine of the 180 walks are published as suites, recorded again. Eight have at lea
 One of them, `walk-odd-limits`, follows a fixed list and no
 dice. We chose walks without a difference, so they do not show how often one differs. For the guilds we made 38 more
 recordings of 150 steps each. Our separate tally shows three without a difference. The original repeats
-one of these, `walk-guild-26`, our tenth published suite. Later repairs gave it, `walk-odd-6` and `walk-trade-2`
-[named differences](differences.json) in one to three steps. In the other 35 we counted one to 15 differing steps
+one of these, `walk-guild-26`, our tenth published suite. In the other 35 we counted one to 15 differing steps
 each for reasons of the same kinds. In three we also found the Death Mark fault.
+
+Later repairs and answers with more fields gave seven of the ten suites [named differences](differences.json):
+`walk-fights-1` in 46 steps, because every duel now names the gear of the opponent, and six others in two to six steps.
 
 Four of the `found-*` suites keep short examples of faults from the walks. We saw each of them differ at the affected
 steps on `a8626e42`, which lacks those repairs. `found-old` belongs to [an older world](#an-older-world) and `found-twins`
@@ -509,8 +532,8 @@ differences that this report or a contract names, and records that only the orig
 
 ## What changes
 
-We keep the [original quirks](../reference/FINDINGS.md) that extra gift fields buy only postage,
-sparring can confuse account and player IDs, and some refusals save earlier work.
+We keep the [original quirks](../reference/FINDINGS.md) that extra gift fields buy only postage
+and that some refusals save earlier work.
 **A refresh token also works as an access token until it expires, 30 days by default, even after a rotation,
 a logout, a change of the password or a password reset.** An open reset link stays valid for up to an hour
 after a change of the address or the password. Both stay because the comparison needs the same answers.
@@ -522,7 +545,8 @@ after a lost reply can cost turns in the next room. Guild spending cannot exceed
 Saving a guild specialization now returns success.
 The original could not encode the guild's `xp` in JSON. An attacker who beats another player in the Arena now gets
 the saved result, and the win counts. The original tried to update a missing `pvpWins` field after saving the match.
-Gear from hidden caches has its bonuses, the raid shop sells its items, and the raid bestiary counts ([four repairs](#four-repairs)).
+Gear from hidden caches has its bonuses, the raid shop sells its items, the raid bestiary counts, and friends can spar
+([five repairs](#five-repairs)).
 Some numbers can change while the game runs ([shared numbers](#shared-numbers)).
 Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on
 database locks, and in a shared world also on the locks of the original in Redis.
@@ -535,8 +559,8 @@ recruitment gives `NO_THEMES`.
 ### Named replay differences
 
 An [earlier run](results/observations.json) of 71 suites on `a04b8f78` had only differences listed
-at the time, before the service suites. In the default order the [current](differences.json) list has 1461 fields at 111
-steps. The earlier run had 1027 at 82, with `casino` (stored bets) and `seasons` (season tie) in the other order.
+at the time, before the service suites. In the default order the [current](differences.json) list has 1655 fields at 189
+steps, and 3 more for the [later version](#shared-numbers). The earlier run had 1027 at 82, with `casino` (stored bets) and `seasons` (season tie) in the other order.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
 A log does not name its build, so the commits are the author's word.
@@ -578,6 +602,7 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `conquest` | `bestiary-a`, `bestiary-b` | Counts the monsters that the guild has defeated in its raid. The original saves every kill, but its page looks for each under another name and shows none. |
 | `conquest` | `tokens-a`, `tokens-b` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
 | `contention` | `competing-turns` | Three serialized exchanges spend 10, 11 and 12 turns in that order. Only the two intermediate replies change. Final gold and turns agree. |
+| `contracts` | `defend-arena` | The answer also names what the defender wears. The recorded version has no such field. |
 | `craftlimits` | `salvage-batch-race` | The first caller salvages the batch. The other finds no eligible items. |
 | `craftlimits` | `salvage-race` | The first caller salvages the item. The other sees a missing item. |
 | `craftlimits` | `forge-reroll-sacrifice-race` | The second reroll sees the consumed sacrifice missing. |
@@ -586,10 +611,19 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `expedition` | `expedition-no-room-auto` | A refused auto-resolve keeps the deadline so the clock can end a broken run. The original clears it before reporting NO_ROOM. |
 | `expedition` | `expedition-shop-list` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
 | `expedition` | `expedition-shop-purchase-success` | The recording makes a row for this one item. The bonuses are in the row, and the bought item has none of its own. This row names two that no worn item counts. |
+| `finale` | `season-arena` | The answer also names what the defender wears. The recorded version has no such field. |
+| `found-fights` | `empty` | The accounts of these two players are no friends, so the turns no longer matter. |
+| `found-fights` | `spar` | The accounts of these two players are no friends. Nobody fights, pays or gets a letter. |
 | `found-odd` | `too-large` | A fight plan with a place above 2147483647 is refused before anything is written. The original fails at the database. |
 | `found-odd` | `change` | The same place in a change of the plan. |
 | `friends` | `friends-block-c-blocks-a` | Blocking removes the single pending request, leaving no reverse row to delete. |
 | `friends` | `friends-request-mutual-race` | Only one direction is pending. The second sender sees ALREADY_PENDING. |
+| `friends` | `friends-mail-inbox-b` | The letter of the spar is in the mailbox too. Both letters have the same time in the laboratory, and this one was saved first. |
+| `friends` | `friends-mail-unread-count-after-read-b` | The letter of the spar is still unread. |
+| `friends` | `friends-mail-unread-count-b` | The letter of the spar is unread too. |
+| `friends` | `friends-spar-recovering-refusal` | The original does not find the friendship. Here the attacker's recovery refuses the spar. |
+| `friends` | `friends-spar-insufficient-turns-refusal` | The original does not find the friendship. Here the empty turn bank refuses the spar. |
+| `friends` | `friends-spar-distinct-account-and-player-ids` | The original does not find the friendship. Here the two friends fight. The spar costs 200 turns, initializes the skills of both and sends a letter. |
 | `guild` | `guild-admin-treasury-vs-upgrade-race` | An administrator grants 5,000 turns to a treasury of 3,000 while the leader asks for an upgrade for 8,000. In the recorded order the upgrade comes first and is refused, and nothing differs. If the grant comes first, the upgrade succeeds and leaves zero. |
 | `guild` | `guild-disband-a` | Disband cannot delete the refused upgrade or its log. |
 | `guild` | `guild-upgrade-treasury-race` | Only one upgrade can spend the last 5,000 turns. The other is refused. |
@@ -602,25 +636,32 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `interruptions` | `check-room` | The failed expedition and its knocked-out member are visible after the due step. The original tries the retired theme again. |
 | `interruptions` | `check-due` | The page closes the due expedition with a retired theme, logs one failure and reports no active run. The original returns NO_THEMES and leaves it due. |
 | `interruptions` | `resumed` | The saved first round resumes with its damage, resources and log. Skills already exist. |
+| `later-costs` | `spar`, `challenge`, `revenge` | The answer also names what the defender wears. The recorded version has no such field. |
 | `outside` | `link`, `link-again` | A code no bot issued gets an invalid-code reply instead of a missing-key error. |
-| `push-arena` | `challenge` | The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees. |
+| `push-arena` | `challenge-unnoticed` | The answer also names what the defender wears. The recorded version has no such field. |
+| `push-arena` | `challenge` | The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees. The answer also names what the defender wears. |
 | `push-boss` | `defeat` | Player d has left the zone and receives only the world announcement. Four zone lines are missing. For current listeners the zone check changes delivery order and the matching of chat IDs. |
 | `push-catchup` | `list` | The zone check delays Boss Hunter chat. The defeat message and private notices can arrive first, changing the matching of chat IDs. |
 | `push-delivery` | `survivors` | After the 404 and 410 removals the ten-device limit admits two more endpoints and leaves five of the 15 survivors out. |
 | `push-delivery` | `mixed` | All 17 subscriptions have the same time. The ten selected endpoints include both devices that return 404 and 410. |
 | `push-expired` | `defeat` | Player d has left the zone and receives only the world announcement. Two zone lines are missing. For current listeners the zone check changes delivery order and the matching of chat IDs. |
-| `push-expired` | `attack` | The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees. |
+| `push-expired` | `attack` | The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees. The answer also names what the defender wears. |
 | `push-launch` | `no-room` | The refused order leaves next_round_at intact. The original clears it before answering NO_ROOM. |
-| `push-matches` | `beat-bot` | The achievement has come with the victory before. |
-| `push-matches` | `winner` | The original saved the win and then failed. The server returns the saved match, counts the win and sends the defender's notice. The cooldown agrees. |
-| `push-pvp` | `challenge-exact` | The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees. |
+| `push-matches` | `beat-bot` | The achievement has come with the victory before. The answer also names what the defender wears. |
+| `push-matches` | `draw`, `revenge` | The answer also names what the defender wears. The recorded version has no such field. |
+| `push-matches` | `winner` | The original saved the win and then failed. The server returns the saved match, counts the win and sends the defender's notice. The cooldown agrees. The answer also names what the defender wears. |
+| `push-pvp` | `challenge-exact` | The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees. The answer also names what the defender wears. |
 | `push-rounds` | `auto` | With no enemies left alive the last room ends without playing a round, adding a summary or allocating skill points. |
 | `push-spawn` | `ordinary-mob` | The server rejects a Field Mouse as a boss. It creates no event, encounter or audit row and sends no push. |
 | `push-wipe` | `wipe` | World chat announces the wipe before the Humbling Experience zone line. The order also changes the matching of chat IDs. |
-| `pvp` | `challenge-revenge-b-vs-a` | A saved victory returns 200. |
+| `pvp` | `challenge-revenge-b-vs-a` | A saved victory returns 200. The answer also names what the defender wears. |
 | `pvp` | `notif-read-all-c` | Both images of the acknowledged match retain the updated starting rating. |
-| `pvp` | `race-challenge-c` | The second match sees rating 1015. Both wins count. Three former zone members miss the Gladiator message. |
+| `pvp` | `challenge-a-vs-b`, `challenge-admin-d-vs-b-1`, `challenge-admin-d-vs-b-2` | The answer also names what the defender wears. The recorded version has no such field. |
+| `pvp` | `race-challenge-c` | The second match sees rating 1015. Both wins count. Three former zone members miss the Gladiator message. The answer also names what the defender wears. |
+| `questing` | `defend-arena-1`, `defend-arena-2` | The answer also names what the defender wears. The recorded version has no such field. |
 | `quests` | `quests-list-b`, `quests-list-init`, `quests-list-repeat`, `reroll-daily` | Daily quests use consecutive milliseconds to keep their draw order. The reference clock gives all three the same time. |
+| `ranks` | `auto` | Each enemy that the missed blow jumps to has its ID, in the answer and in the saved history. |
+| `ranks` | `miss` | Each enemy that the missed blow jumps to has its ID. |
 | `rechecks` | `abandon-in-progress` | Resolution holds the actor through settlement. Abandonment cannot interrupt the second read. |
 | `recovery` | `repair-outfit-twice` | After the extra rest one repair spends fifty turns. The second finds no damage. |
 | `recovery` | `recover-twice` | Only the first queued request recovers. The other sees NOT_RECOVERING. |
@@ -629,14 +670,24 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `rooms` | `concurrent-round-3` | Holding the bank lets the third round settle and grant loot. |
 | `rooms` | `concurrent-check` | The check sees one more XP and no active site after settlement. |
 | `seasons` | `admin-seasons-merge-1`, `auth-season-archives-a` | All 17 tied categories were archived at season end. B is first, A second, including A's account view. The recording had no cached ranks. |
-| `spar` | `contended-spar` | The locked bank allows the spar, initializes skills and spends 200 turns. |
-| `spar` | `fight` | The next fight inherits initialized skills and 200 fewer turns. |
+| `spar` | `contended-spar` | The locked bank allows the spar, initializes skills and spends 200 turns. The answer also names what the defender wears. |
+| `spar` | `fight` | The next fight inherits initialized skills and 200 fewer turns. The answer also names what the defender wears. |
 | `tavern` | `discover-neighbors` | The actor receives the exploration achievement before the discovery message. NPC responses are unchanged. |
-| `versions` | `pvp-challenge-a-vs-b` | BirchLeaf already announced Dedicated after the contested craft. The same achievement cooldown suppresses both Gladiator chat rows. |
-| `versions` | `admin-admin-turns-grant`, `boss-boss-signup-concurrent-ab`, `casino-exchange-success-a`, `combat-auto-resolve-room-1`, `combat-start-melee-victory`, `crafting-craft-no-turns`, `crafting-forge-reroll-no-turns-retry-3`, `crafting-salvage-batch-no-turns`, `crafting-salvage-no-turns-retry-2`, `expedition-expedition-recover-ko-success-retry-2`, `expedition-expedition-signup-2-b-retry-3`, `forage-hp-recover-success-retry-3`, `forage-hp-rest-success`, `forage-mine-partial`, `forage-resources-rest-stamina-retry-2`, `guild-guild-create-a`, `guild-guild-project-turns-player-a`, `inventory-repair-damaged-retry-2`, `inventory-repair-equipped-damaged`, `player-skillpoints-respec-success-retry-2`, `pvp-challenge-a-vs-b-retry-2`, `pvp-scout-b`, `quests-ach-claim-turns-retry-2`, `travel-explore` | The bank lock lets the action finish while other clients write. The original ran out of retries. |
+| `versions` | `pvp-challenge-a-vs-b` | BirchLeaf already announced Dedicated after the contested craft. The same achievement cooldown suppresses both Gladiator chat rows. The answer also names what the defender wears. |
+| `versions` | `admin-admin-turns-grant`, `boss-boss-signup-concurrent-ab`, `casino-exchange-success-a`, `combat-auto-resolve-room-1`, `combat-start-melee-victory`, `crafting-craft-no-turns`, `crafting-forge-reroll-no-turns-retry-3`, `crafting-salvage-batch-no-turns`, `crafting-salvage-no-turns-retry-2`, `expedition-expedition-recover-ko-success-retry-2`, `expedition-expedition-signup-2-b-retry-3`, `forage-hp-recover-success-retry-3`, `forage-hp-rest-success`, `forage-mine-partial`, `forage-resources-rest-stamina-retry-2`, `guild-guild-create-a`, `guild-guild-project-turns-player-a`, `inventory-repair-damaged-retry-2`, `inventory-repair-equipped-damaged`, `player-skillpoints-respec-success-retry-2`, `pvp-scout-b`, `quests-ach-claim-turns-retry-2`, `travel-explore` | The bank lock lets the action finish while other clients write. The original ran out of retries. |
 | `versions` | `travel-wild-travel` | The bank lock lets the action finish while other clients write. The original ran out of retries. Since `109f2681` the ambush log in `events` and `activity_logs` names the monster without its role. Since `29edbda6` the comparison sorts the new items in `stateUpdates`. |
+| `versions` | `pvp-challenge-a-vs-b-retry-2` | The bank lock lets the action finish while other clients write. The original ran out of retries. The answer also names what the defender wears. |
 | `versions` | `crafting-forge-upgrade-no-turns-retry-3` | The bank lock lets the action finish while other clients write. The original ran out of retries. The two unchanged sacrifice identities appear in reversed deletion order in this run. |
+| `walk-crowd-5` | `66-unread-count` | The letter of the first spar is unread. |
+| `walk-crowd-5` | `104-spar` | The original does not find the friendship. Here the two friends fight a second time. |
+| `walk-crowd-5` | `37-spar` | The original does not find the friendship. Here the two friends fight. |
+| `walk-crowd-9` | `297-inbox` | The letter of the first spar is in the mailbox too. Both letters have the same time in the laboratory, and this one was saved first. |
+| `walk-crowd-9` | `23-spar`, `56-spar` | The original does not find the friendship. Here the two friends fight. |
+| `walk-crowd-9` | `39-exchange`, `124-exchange`, `151-exchange` | This player has paid 200 turns for a spar. |
+| `walk-fights-1` | `17-challenge`, `18-challenge`, `24-challenge`, `27-challenge`, `33-challenge`, `45-spar`, `48-spar`, `59-challenge`, `61-spar`, `70-spar`, `71-spar`, `74-challenge`, `79-spar`, `80-spar`, `88-spar`, `89-spar`, `100-challenge`, `101-spar`, `104-challenge`, `121-spar`, `124-spar`, `137-spar`, `142-challenge`, `146-challenge`, `167-challenge`, `173-challenge`, `174-challenge`, `180-challenge`, `183-spar`, `191-spar`, `194-challenge`, `211-spar`, `231-spar`, `236-spar`, `241-challenge`, `246-challenge`, `253-spar`, `266-challenge`, `267-spar`, `272-spar`, `281-challenge`, `284-spar`, `286-spar`, `291-challenge`, `297-challenge`, `300-spar` | The answer also names what the defender wears. The recorded version has no such field. |
+| `walk-fights-5` | `98-auto-resolve`, `144-auto-resolve` | Each enemy that the missed blow jumps to has its ID, in the answer and in the saved history. |
 | `walk-guild-26` | `85-sweep`, `98-abandon` | After the sign-up a member put on gear with less health, so there are 20 points more than the maximum. In the original Regeneration takes them away and counts as -20. Here nobody begins a round with more. |
+| `walk-odd-6` | `311-type-2` | The answer also names what the defender wears. The recorded version has no such field. |
 | `walk-odd-6` | `151-sensible` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
 | `walk-trade-2` | `6-outfits`, `230-expedition-shop`, `278-expedition-shop` | The database of the recording has no rows of the fifteen items, so the list is empty. The original offers them, although nobody can buy one. |
 

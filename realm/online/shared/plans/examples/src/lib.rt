@@ -1,0 +1,7 @@
+//! The worked examples of the original for announced attacks, reactions and targets. `examples.json` is a copy of
+//! `apps/api/src/services/announcedAttacksExamples.json`, and `docs/reference/announced-attacks.md` there explains its lists.
+//! The tests of every package that follows these rules play their part of it.
+
+// With its root in the Rust dialect this package could do any IO, and the tests of the rules can't use such a one.
+mod reader;
+pub use reader::*;

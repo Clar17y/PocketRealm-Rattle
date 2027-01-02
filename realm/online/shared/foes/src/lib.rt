@@ -22,6 +22,11 @@ pub const PREFIXES: [&str; 11] = [
     "", "weak", "frail", "tough", "gigantic", "swift", "ferocious", "shaman", "venomous", "ancient", "spectral",
 ];
 
+/// What a potion is for, in the order of the actions that drink it.
+pub const POTIONS: [&str; 6] = ["hp", "stamina", "mana", "cleanse", "buff_defence", "buff_attack"];
+/// The first of these actions.
+const DRINK: u32 = 6;
+
 pub fn display(name: &str, prefix: Option<&str>) -> String {
     match prefix.and_then(|s| s.chars().next().map(|first| (first, s))) {
         Some((first, s)) => format!("{}{} {name}", first.to_ascii_uppercase(), s.get(1..).unwrap_or("")),
@@ -58,14 +63,18 @@ fn positive(value: i32) -> Work<u32> {
 /// The kind of a potion in the bag. Its stored amount decides, because a world keeps the amounts it was seeded with.
 pub fn kind(potion: &Json) -> Work<Option<u32>> {
     let Some(Json::Number(heal)) = potion.get("healAmount") else { return Err(Fault::BadRow); };
-    let action = match text(potion, "potionType")? {
-        "hp" => 6, "stamina" => 7, "mana" => 8, "cleanse" => 9, "buff_defence" => 10, "buff_attack" => 11,
-        _ => return Err(Fault::BadRow),
-    };
+    let wanted = text(potion, "potionType")?;
+    if !POTIONS.contains(&wanted) { return Err(Fault::BadRow); }
     Ok((0..17).find(|i| {
-        let (a, n, _) = tactics::draught(*i);
-        a == action && (a >= 9 || f64::from(n) == *heal)
+        let (action, n, _) = tactics::draught(*i);
+        purpose(*i) == Some(wanted) && (action >= 9 || f64::from(n) == *heal)
     }))
+}
+
+/// What the potions of this kind are for.
+pub fn purpose(kind: u32) -> Option<&'static str> {
+    let (action, _, _) = tactics::draught(kind);
+    POTIONS.get(action.checked_sub(DRINK)? as usize).copied()
 }
 
 pub fn stock(items: &[Json]) -> Work<([u32; 17], Vec<Bottle>)> {

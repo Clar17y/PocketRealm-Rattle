@@ -74,22 +74,15 @@ fn displaced(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<bool> {
     row.get_bool(0).ok().flatten().ok_or(Fault::BadRow)
 }
 
-fn plan(slots: &[fighters::Slot]) -> Work<Vec<rotations::Slot>> { slots.iter().map(fighters::slot).collect() }
-
 fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, site: &EncounterSite, zone: &str, modifiers: &onlineevents::Modifiers)
     -> Work<Vec<Json>>
 {
+    let announces = fighters::has_parts(tx)?;
     let mut result = Vec::new();
-    // Combat uses role order. Decay still consumes the stored slots in order.
-    let mut living = Vec::new();
-    for m in mobs.iter().filter(|m| m.room == room && m.status == Status::Alive) {
+    for m in onlineground::living(mobs, room) {
         let (rank, label) = match m.role.as_str() {
             "elite" => (1u32, "Elite "), "mini_boss" => (2, "Mini-Boss "), _ => (0, ""),
         };
-        living.push((rank, label, m));
-    }
-    living.sort_by_key(|(rank, _, m)| (*rank, m.slot));
-    for (rank, label, m) in living {
         let Some(row) = wild::find(tx, &m.template_id)? else { continue; };
         // A site from the administrator's desk holds the whole family, also its members from other zones.
         let home = if row.zone_id == site.zone_id { None } else {
@@ -102,9 +95,11 @@ fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, site: &EncounterSite, zo
         let low = foes::scaled(s.low, modifiers.mob_damage)?;
         let high = foes::scaled(s.high, modifiers.mob_damage)?;
         let stats = vec![s.accuracy, s.defence, s.magic_defence, s.evasion, low, high, s.magic];
-        result.push(object! { "slot": f64::from(m.slot), "mobId": format!("encounter-mob-{}", m.slot), "mob": mob.id,
+        let mut member = object! { "slot": f64::from(m.slot), "mobId": format!("encounter-mob-{}", m.slot), "mob": mob.id,
             "name": row.name.clone(), "role": m.role.clone(), "rank": rank, "prefix": m.prefix.clone(), "cap": cap, "xp": xp,
-            "display": foes::display(&format!("{label}{}", row.name), m.prefix.as_deref()), "modifier": modifier, "stats": stats });
+            "display": foes::display(&format!("{label}{}", row.name), m.prefix.as_deref()), "modifier": modifier, "stats": stats };
+        if announces { put(&mut member, "start", siteplay::first(rank, core::num::MaybeNan::new(tx.rng.unit()))); }
+        result.push(member);
     }
     Ok(result)
 }
@@ -112,6 +107,28 @@ fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, site: &EncounterSite, zo
 impl Battle {
     pub(super) fn discard(&self, tx: &mut Tx<'_>, id: &str) -> Work<()> {
         tx.ask("DELETE FROM rattle.room_fights WHERE player_id=$1::text AND site_id=$2::text", &[&self.player, &id])?;
+        self.forget(tx, id)
+    }
+
+    /// Ends the fight that is open here for automatic play, which goes on with it. A fight of the original begins anew, and so does
+    /// one that has expired or that `displaced` would end.
+    fn take(&self, tx: &mut Tx<'_>, id: &str) -> Work<Option<Room>> {
+        let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        let shared = tx.shared();
+        let ended = tx.ask("DELETE FROM rattle.room_fights f USING
+            (SELECT (SELECT active_encounter_site_id FROM players WHERE id=$1::text) IS DISTINCT FROM $2::text AS gone) p
+            LEFT JOIN encounter_sites s ON s.id=$2::text AND s.player_id=$1::text
+            WHERE f.player_id=$1::text AND f.site_id=$2::text
+            RETURNING CASE WHEN f.state->'course' IS NOT NULL AND f.expires_ms>$3::bigint AND NOT ($4::boolean
+            AND COALESCE(p.gone OR s.current_room<>(f.state#>>'{base,room}')::numeric,false)) THEN f.state::text END",
+            &[&self.player, &id, &now, &shared])?;
+        self.forget(tx, id)?;
+        let Some(row) = ended.get(0) else { return Ok(None); };
+        let Some(state) = rowbase::text(row, 0)? else { return Ok(None); };
+        Ok(Some(Room::resume(&parse(&state)?, tx.rng.x)?))
+    }
+
+    fn forget(&self, tx: &mut Tx<'_>, id: &str) -> Work<()> {
         if let Some(value) = self.observed.get().cloned() {
             let key = abroad(&self.player, id);
             tx.after_commit(move || if let Some(store) = onlinelink::shared() {
@@ -147,6 +164,7 @@ impl Battle {
         if manual && displaced(tx, &self.player, id)? {
             return Ok(self.no_fight("Your earlier fight has ended. Start the room again."));
         }
+        let taken = if manual { None } else { self.take(tx, id)? };
         // Neither a manual nor an automatic start may displace a live fight, even if the new site is missing.
         if tx.shared() {
             let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
@@ -167,13 +185,24 @@ impl Battle {
             if self.elsewhere.get() == Err(onlinelink::Away) { return Ok(self.unavailable()); }
         }
         sites::lockout(tx, &self.player, Some(id))?;
-        if manual {
-            if let Some(room) = Room::read(tx, &self.player, id)? { return room.start_reply(); }
-            if let Some(refusal) = self.occupied() {
-                if find(tx, &self.player, id)?.is_some() { return Ok(refusal); }
+        let open = if manual { Room::read(tx, &self.player, id)? } else { taken };
+        let mut done = match open {
+            Some(mut room) if room.course.is_some() => {
+                let template = fighters::active_template(tx, &self.player)?;
+                room.follow(&template);
+                if manual { return room.start_reply(Some(&template)); }
+                self.play_out(tx, id, room, &template, dues)?
             }
-        } else { self.discard(tx, id)?; }
-        let mut done = self.begin(tx, id, manual, dues)?;
+            Some(room) if manual => return room.start_reply(None),
+            _ => {
+                if manual {
+                    if let Some(refusal) = self.occupied() {
+                        if find(tx, &self.player, id)?.is_some() { return Ok(refusal); }
+                    }
+                }
+                self.begin(tx, id, manual, dues)?
+            }
+        };
         if !manual { sites::lockout(tx, &self.player, None)?; }
         if done.status >= 400 { done.save_refusal = true; }
         Ok(done)
@@ -207,7 +236,10 @@ impl Battle {
         let prep = fighters::prepare(tx, player, None, &hp)?;
         let levels = prep.scaling.levels;
         let (mask, worn) = fighters::gear(&prep);
-        let (stock, bottles) = foes::stock(&prep.potions)?;
+        let picks_moves = prep.template.wits().is_some();
+        // By hand the player can drink without a step for it in the template.
+        let potions = if manual && picks_moves { fighters::potions(tx, player, hp.max)? } else { prep.potions };
+        let (stock, bottles) = foes::stock(&potions)?;
         let s = prep.progression.attributes;
         let base = object! {
             "playerId": player, "username": self.username.clone(), "siteId": id, "siteName": site.name,
@@ -222,21 +254,41 @@ impl Battle {
                 .map(|b| object! { "index": b.index, "id": b.id, "name": b.name, "count": b.count }).collect::<Vec<_>>(),
             "hp": hp.current, "stamina": prep.resources.stamina.current, "mana": prep.resources.mana.current
         };
-        let mut room = Room::open(base, tx.rng.x, manual)?;
+        let mut room = Room::open(base, tx.rng.x, manual && !picks_moves)?;
+        if picks_moves { room.begin(&prep.template)?; }
         if manual {
             room.save(tx, player, id)?;
-            return room.start_reply();
+            return room.start_reply(Some(&prep.template));
         }
-        let slots = plan(&prep.template)?;
+        self.play_out(tx, id, room, &prep.template, dues)
+    }
+
+    /// Lets the template play until the room is decided, and settles it.
+    fn play_out(&self, tx: &mut Tx<'_>, id: &str, mut room: Room, template: &fighters::Template, dues: &mut Dues) -> Work<Done> {
+        let (slots, wits) = (template.plan()?, template.wits());
         let mut rounds = Vec::new();
-        while room.fight.outcome == 0 { rounds.push(room.play(tx, &slots, None)?); }
-        rounds::finish_effects(&mut rounds)?;
-        let reply = object! { "rounds": rounds, "initialMobs": room.initial(false)? };
+        while room.fight.outcome == 0 { rounds.push(room.play(tx, &slots, wits.as_ref(), None)?); }
+        let mut telegraphs = None;
+        if let Some(course) = &room.course {
+            // Those before this request too.
+            rounds = room.logs.clone();
+            telegraphs = Some(course.telegraphs.clone());
+        } else { rounds::finish_effects(&mut rounds)?; }
+        let mut reply = object! { "rounds": rounds, "initialMobs": room.initial(false)? };
+        if let Some(first) = telegraphs { put(&mut reply, "telegraphs", first); }
         self.finish_room(tx, id, &room, reply, dues)
     }
 
-    pub(super) fn advance(&self, tx: &mut Tx<'_>, id: &str, target: Option<f64>, dues: &mut Dues) -> Work<Done> {
+    /// Only the template can lead a fight of the original.
+    fn only_template(&self, action: &str) -> Done {
+        self.error(400, "VALIDATION_ERROR", &format!("action: Invalid enum value. Expected 'template', received '{action}'"))
+    }
+
+    pub(super) fn advance(&self, tx: &mut Tx<'_>, id: &str, action: Option<&str>, target: Option<f64>, dues: &mut Dues) -> Work<Done> {
         let player = self.player.as_str();
+        if let Some(name) = action {
+            if !fighters::has_parts(tx)? { return Ok(self.only_template(name)); }
+        }
         if displaced(tx, player, id)? { return Ok(self.missing()); }
         let Some(mut room) = Room::read(tx, player, id)? else {
             if let Some(refusal) = self.occupied() { return Ok(refusal); }
@@ -249,12 +301,25 @@ impl Battle {
         };
         // The room keeps the potions and the maximum of its start. Only the plan is new.
         let fresh = fighters::fresh(tx, player, room.fight.hero.stats.cap)?;
-        let mut reply = room.play(tx, &plan(&fresh.template)?, target)?;
+        room.follow(&fresh.template);
+        let (slots, wits) = match action {
+            Some(name) if room.course.is_none() => return Ok(self.only_template(name)),
+            Some(name) if fresh.actions.get(name).is_none() => {
+                return Ok(self.error(400, "UNKNOWN_ACTION", "You do not know this move"));
+            }
+            // It takes the place of a step, and the template goes on after it.
+            Some(name) => (vec![rotations::plain(rotations::lookup(name))], Some(onlineplans::simple())),
+            None => (fresh.template.plan()?, fresh.template.wits()),
+        };
+        if let Some(course) = &mut room.course { course.by_hand |= action.is_some() || target.is_some(); }
+        let mut reply = room.play(tx, &slots, wits.as_ref(), target)?;
+        if room.course.is_some() { reply = room.round_reply()?; }
         if room.fight.outcome == 0 {
             room.save(tx, player, id)?;
             put(&mut reply, "outcome", "ongoing");
             for key in ["defeated", "roomCleared", "siteCleared"] { put(&mut reply, key, false); }
             for key in ["fleeResult", "respawnedTo"] { put(&mut reply, key, Json::Null); }
+            room.show_next(&fresh.template, &mut reply)?;
             return Ok(json(200, &reply));
         }
         self.discard(tx, id)?;

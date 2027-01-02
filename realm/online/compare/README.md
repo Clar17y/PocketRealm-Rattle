@@ -34,6 +34,7 @@ Changed rows require the table and recorded primary key. Extra mutations without
 a recorded key require the exact operation and table and both complete row images.
 A version-4 UUID in an extra insert's after.id is bound to its matched path. References
 to it in the same step must point to the same insert, including in responses.
+A reference in a later step of the suite also names the step of that insert.
 
 A scalar or absence marker is compared directly. Larger objects and arrays use the
 SHA-256 of sorted, compact JSON as calculated by `compact`. These checks prevent a

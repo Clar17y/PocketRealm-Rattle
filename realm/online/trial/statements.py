@@ -109,6 +109,13 @@ class Meter(Proxy):
         self.cut(near, far)
 
 
+def newer(names):
+    """The tables that only later versions of the original have. Those that refer to others have to be emptied with them."""
+    for file in "numbers.sql", "road_scenes.sql", "template_parts.sql":
+        sql(Path(file).read_text())
+    names += ["combat_template_reactions", "combat_template_slot_aims", "player_road_scenes", "player_zone_effects", "road_scenes"]
+
+
 def report(label, meter):
     assert meter.total == meter.completed >= meter.waits > 0, (label, meter.total, meter.completed, meter.waits)
     print(f"| {label} | {meter.total} | {meter.waits} | {meter.held} | {meter.rows} |", flush=True)
@@ -149,15 +156,14 @@ def main():
     meter = Meter()
     meter.reset()
     load(names)
-    for file in "numbers.sql", "road_scenes.sql":
-        sql(Path(file).read_text())
-    # These refer to players and zones, so every load has to empty them too.
-    names += ["player_road_scenes", "player_zone_effects", "road_scenes"]
+    newer(names)
     with server("./standstill", meter.url, WORKERS=1, log=subprocess.DEVNULL) as s:
         s.tokens[who] = token(who, accountId=actor["accountId"], username=actor["username"])
         # Warm the worker and first visit outside the measured requests.
         assert s.ask("GET", "/api/v1/turns", who)[0] == 200
         assert s.ask("GET", "/api/v1/turns", who)[0] == 200
+        # The server looks for the tables of the templates until it has found them.
+        assert s.ask("GET", "/api/v1/templates/active", who)[0] == 200
         print("| Request | Statements | Waits | After lock | Rows read |\n|---|---:|---:|---:|---:|")
         for label, suite, step in CASES:
             request, expected = prepare(names, label, suite, step, who)

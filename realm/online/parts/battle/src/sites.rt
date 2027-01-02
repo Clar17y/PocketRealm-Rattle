@@ -120,13 +120,13 @@ pub(super) fn vitals(row: &Mob, slot: &onlineground::Mob, multiplier: f64) -> Wo
 fn preview(tx: &mut Tx<'_>, row: EncounterSite, state: Site, zone: String, family: String, cost: u32) -> Work<Json> {
     let (effects, _) = wild::modifiers(tx, &row.player_id, &row.zone_id, Some(&row.mob_family_id))?;
     let mut rooms = std::collections::BTreeMap::<i32, (u32, u32)>::new();
-    let mut current = Vec::new();
     for mob in &state.mobs {
         let counts = rooms.entry(mob.room).or_default();
+        counts.0 = counts.0.saturating_add(u32::from(mob.status == Status::Alive));
         counts.1 = counts.1.saturating_add(1);
-        if mob.status != Status::Alive { continue; }
-        counts.0 = counts.0.saturating_add(1);
-        if mob.room != row.current_room { continue; }
+    }
+    let mut current = Vec::new();
+    for mob in onlineground::living(&state.mobs, row.current_room) {
         let (name, hp) = if let Some(template) = wild::find(tx, &mob.template_id)? {
             let (hp, _) = vitals(&template, mob, effects.multipliers.mob_hp)?;
             (template.name, hp)

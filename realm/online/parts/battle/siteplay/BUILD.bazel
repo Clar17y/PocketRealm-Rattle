@@ -1,10 +1,12 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
-# Keep the room rules, tests and proofs together. Only this build accepts a saved enemy from the server and the
-# potions that an older world keeps.
+# Keep the room rules, tests and proofs together. Only this build accepts a saved enemy from the server, knows the
+# potions that an older world keeps and lets enemies announce their strong attacks.
 genrule(
     name = "sources",
     srcs = [
+        "announced.rt",
+        "announced.sed",
         "configure.rt",
         "//realm/online/shared/hand:bottles.sed",
         "//realm/siteplay:siteplay_files",
@@ -20,14 +22,22 @@ genrule(
     ],
     cmd = """
         for file in $(OUTS); do
-            sed -f $(location //realm/online/shared/hand:bottles.sed) \\
+            sed -f $(location //realm/online/shared/hand:bottles.sed) -f $(location announced.sed) \\
                 -e 's/tactics::/onlinetactics::/g' \\
                 -e 's/pub struct Tick {/pub struct Tick { pub skill: u32,/;s/Tick { foe, name:/Tick { foe, skill: a.skill, name:/' \\
                 "realm/siteplay/$${file#$(RULEDIR)/}" > "$$file"
         done
         grep -Fq 'Tick { foe, skill: a.skill, name:' $(location src/round.rt)
         grep -Fq 'index != data::NO_POTION {' $(location src/round.rt)
-        cat $(location configure.rt) >> $(location src/round.rt)
+        for call in 'pub start: Option<u32>,' 'start: None, accuracy:' 'match super::phase(foe.role, at) {' 'hindrance(&foe.effects).is_some(), f.hp)' \\
+            '= hindrance(&foe.effects).unwrap_or(' 'let spell = is_spell(foe, kind);' 'if is_plain(kind) {' '= force(kind, foe.role);' \\
+            'announces(foe, kind) {'; do
+            grep -Fq "$$call" $(location src/round.rt)
+        done
+        grep -Fq 'ATTACK | LIGHT => ' $(location src/data.rt)
+        grep -Fq 'STAGGERED => "Staggered",' $(location src/data.rt)
+        grep -Fq 'first, hero, made, open,' $(location src/lib.rt)
+        cat $(location configure.rt) $(location announced.rt) >> $(location src/round.rt)
     """,
 )
 
@@ -37,6 +47,10 @@ rattle_library(
     srcs = ["src/data.rt", "src/lib.rt", "src/round.rt", "src/tests.rt"],
     proofs = ["proofs/Invariants.antt", "proofs/Lib.antt"],
     specs = ["specs/Lib.antt"],
+    test_deps = [
+        "//realm/json:json",
+        "//realm/online/shared/plans/examples:planexamples",
+    ],
     deps = [
         "//actions:actions",
         "//curves:curves",
@@ -47,6 +61,7 @@ rattle_library(
         "//realm/attributes:attributes",
         "//realm/dens:dens",
         "//realm/online/shared/hand/tactics:onlinetactics",
+        "//realm/online/shared/plans:onlineplans",
         "//realm/outfit:outfit",
         "//realm/roster:roster",
         "//realm/rotations:rotations",

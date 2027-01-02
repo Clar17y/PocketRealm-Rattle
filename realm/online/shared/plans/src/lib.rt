@@ -1,0 +1,226 @@
+//! What a hero does in the next round and whom it hits: the step of the template, or the first of its reactions that
+//! applies. The rules are in CONTRACT.md.
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use rotations::{COUNT, Slot};
+
+#[cfg(test)]
+mod tests;
+
+type F = MaybeNan<f64>;
+const DEFEND: u32 = 3;
+
+/// A template has up to so many reactions.
+pub const REACTIONS: usize = 5;
+
+/// Whom a move on one enemy hits: the one with the least health, the one with the hardest blow, or the weakest of those
+/// that have announced something.
+pub const WEAKEST: u32 = 0;
+pub const STRONGEST: u32 = 1;
+pub const ANNOUNCING: u32 = 2;
+/// Their names in templates.
+pub const AIMS: [&str; 3] = ["weakest", "strongest", "announcing"];
+
+/// Conditions of a reaction that a step can't have. The first eight are those of a step.
+pub const PHYSICAL_ANNOUNCED: u32 = 9;
+pub const MAGIC_ANNOUNCED: u32 = 10;
+pub const ENEMIES_AT_LEAST: u32 = 11;
+pub const TARGET_HP_BELOW: u32 = 12;
+/// The names of all conditions in templates, from one on.
+pub const CONDITIONS: [&str; 12] = ["resource_below", "resource_above", "has_buff", "has_debuff", "no_buff", "no_debuff",
+    "any_debuff", "any_magic_dot", "physical_announced", "magic_announced", "enemies_at_least", "target_hp_below"];
+
+/// A move that takes the place of the step. It is the normal action of its slot, which has no other one.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Reaction {
+    pub slot: Slot,
+    pub aim: u32,
+}
+
+/// What a template has besides its steps. A step without an aim hits the weakest enemy.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Wits {
+    pub aims: Vec<u32>,
+    pub reactions: Vec<Reaction>,
+}
+
+/// The template of somebody who only follows the steps.
+pub fn simple() -> Wits { Wits { aims: Vec::new(), reactions: Vec::new() } }
+
+/// An enemy that still stands. High is its hardest blow without effects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Foe {
+    pub place: u32,
+    pub hp: u32,
+    pub cap: u32,
+    pub high: u32,
+}
+
+/// Something announced for this round. Without damage it does none to this hero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Warning {
+    pub place: u32,
+    pub magic: bool,
+    pub damage: Option<u32>,
+}
+
+/// What the hero sees of the other side. An enemy chosen by hand goes before every aim while it stands.
+#[derive(Drop)]
+pub struct Sight {
+    pub foes: Vec<Foe>,
+    pub warnings: Vec<Warning>,
+    pub chosen: Option<u32>,
+}
+
+/// An effect on the hero.
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pub name: &'static str,
+    pub buff: bool,
+    pub weakens: bool,
+    pub poisons: bool,
+}
+
+/// The hero before the move. Potions has a bit for each of the actions 6 to 11 that would do something now.
+/// Whoever is bound can't react.
+#[derive(Drop)]
+pub struct Me {
+    pub hp: u32,
+    pub hp_cap: u32,
+    pub stamina: MaybeNan<f64>,
+    pub stamina_cap: u32,
+    pub mana: MaybeNan<f64>,
+    pub mana_cap: u32,
+    pub marks: Vec<Mark>,
+    pub book: talents::Book,
+    pub potions: u32,
+    pub bound: bool,
+}
+
+/// Refused is a potion that can't be drunk while there is nothing else to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub action: u32,
+    pub aim: u32,
+    pub refused: bool,
+}
+
+#[total]
+fn fp(n: u32) -> F { FloatCast::cast(n) }
+
+pub fn is_potion(action: u32) -> bool { action >= 6 && action <= 11 }
+
+fn announces(sight: &Sight, place: u32) -> bool { sight.warnings.iter().any(|w| w.place == place) }
+
+/// Whom a move with this aim hits. The first of equals wins.
+pub fn target(sight: &Sight, aim: u32) -> Option<Foe> {
+    let mut announcing = false;
+    for foe in &sight.foes {
+        if sight.chosen == Some(foe.place) { return Some(*foe); }
+        if aim == ANNOUNCING && announces(sight, foe.place) { announcing = true; }
+    }
+    let mut best: Option<Foe> = None;
+    for foe in &sight.foes {
+        if announcing && !announces(sight, foe.place) { continue; }
+        let better = match best {
+            Some(b) => if aim == STRONGEST { foe.high > b.high } else { foe.hp < b.hp },
+            None => true,
+        };
+        if better { best = Some(*foe); }
+    }
+    best
+}
+
+/// The damage of an announced attack that hits, without luck: the middle of its owner's lowest and hardest blow with the
+/// percentages of the move and of the owner's rank, less the armour.
+pub fn expected(low: u32, high: u32, power: u32, share: u32, armour: u32) -> u32 {
+    let factor = (fp(power) / fp(100)) * (fp(share) / fp(100));
+    let raw: u32 = FloatCast::cast((fp(low) + fp(high)) / fp(2) * factor);
+    // A draw of one never lands a critical hit.
+    damage::mitigate_scaled(raw, armour, fp(1))
+}
+
+// The blows of one kind that are going to hit this hero, together against a part of the full health.
+fn threatened(magic: bool, threshold: u32, me: &Me, sight: &Sight) -> bool {
+    let mut any = false;
+    let mut total = 0u64;
+    for w in &sight.warnings {
+        if w.magic != magic { continue; }
+        if let Some(damage) = w.damage {
+            any = true;
+            total = total.saturating_add(damage as u64);
+        }
+    }
+    any && total.saturating_mul(100) >= (me.hp_cap as u64).saturating_mul(threshold as u64)
+}
+
+fn marked(slot: &Slot, me: &Me) -> u32 {
+    let mut named = false;
+    let mut buff = false;
+    let mut debuff = false;
+    let mut dot = false;
+    for m in &me.marks {
+        if m.name == slot.effect.as_str() {
+            named = true;
+            if m.buff { buff = true; }
+        }
+        if m.weakens { debuff = true; }
+        if m.poisons { dot = true; }
+    }
+    actions::condition(slot.condition, 0, 0, 0, u32::from(named), u32::from(buff), u32::from(debuff), u32::from(dot))
+}
+
+// One if the condition holds.
+fn holds(slot: &Slot, aim: u32, me: &Me, sight: &Sight) -> u32 {
+    match slot.condition {
+        0 => 0,
+        1 | 2 => {
+            let (current, cap) = match slot.resource {
+                0 => (fp(me.hp), me.hp_cap),
+                1 => (me.stamina, me.stamina_cap),
+                _ => (me.mana, me.mana_cap),
+            };
+            tactics::threshold(slot.condition, current, cap, slot.threshold)
+        }
+        PHYSICAL_ANNOUNCED => u32::from(threatened(false, slot.threshold, me, sight)),
+        MAGIC_ANNOUNCED => u32::from(threatened(true, slot.threshold, me, sight)),
+        ENEMIES_AT_LEAST => u32::from(sight.foes.len() >= slot.threshold as usize),
+        TARGET_HP_BELOW => match target(sight, aim) {
+            Some(foe) => tactics::threshold(1, fp(foe.hp), foe.cap, slot.threshold),
+            None => 0,
+        },
+        _ => marked(slot, me),
+    }
+}
+
+/// The move of a round counted from one. A step that costs too much comes back as it is, and the fight then defends and
+/// says why.
+pub fn decide(slots: &[Slot], wits: &Wits, round: u32, me: &Me, sight: &Sight) -> Choice {
+    let plain = rotations::plain(0);
+    let at = if slots.len() == 0 { 0 } else { round.saturating_sub(1) as usize % slots.len() };
+    let slot = slots.get(at).unwrap_or(&plain);
+    let aim = *wits.aims.get(at).unwrap_or(&WEAKEST);
+    let step = tactics::pick(slot, &me.book, holds(slot, aim, me, sight), false, me.stamina, me.mana);
+    let mut choice = Choice { action: step.intended, aim, refused: false };
+    if me.bound { return choice; }
+    let mut tired = step.reason != 0;
+    let mut other = if tired || step.alternate >= COUNT { None } else { Some(Choice { action: step.alternate, ..choice }) };
+    // From the last to the first, so that each reaction knows what happens without it.
+    for reaction in wits.reactions.iter().rev() {
+        let way = tactics::pick(&rotations::plain(reaction.slot.normal), &me.book, 0, false, me.stamina, me.mana);
+        if way.reason != 0 || holds(&reaction.slot, reaction.aim, me, sight) == 0 { continue; }
+        if tired {
+            other = Some(Choice { action: DEFEND, aim: WEAKEST, refused: false });
+        } else if !is_potion(choice.action) {
+            other = Some(choice);
+        }
+        // Without a potion to drink, another potion is no way out.
+        choice = Choice { action: reaction.slot.normal, aim: reaction.aim, refused: false };
+        tired = false;
+    }
+    if !tired && is_potion(choice.action) && me.potions & (1u32 << choice.action.min(31)) == 0 {
+        if let Some(way) = other { return way; }
+        choice.refused = true;
+    }
+    choice
+}

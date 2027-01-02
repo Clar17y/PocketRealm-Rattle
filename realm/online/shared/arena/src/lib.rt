@@ -14,7 +14,7 @@ pub fn ghost_fighter(tx: &mut Tx<'_>, player: &str) -> Work<pvp::Fighter> {
     let gear = onlinegear::stats(tx, player)?;
     let hand = fighters::main_hand(tx, player)?;
     let (mask, worn) = fighters::equipped(hand.as_deref(), &gear);
-    let slots = fighters::active_template(tx, player)?.iter().map(fighters::slot).collect::<Work<Vec<_>>>()?;
+    let template = fighters::active_template(tx, player)?;
     let allocations = tx.ask("SELECT allocations::text FROM skill_point_allocations WHERE player_id=$1", &[&player])?;
     let raw = allocations.get(0).map(|row| rowbase::text(row, 0)).transpose()?.flatten();
     let points = onlinegrowth::points([1; 15], raw.as_deref().unwrap_or("{}"))?;
@@ -22,7 +22,9 @@ pub fn ghost_fighter(tx: &mut Tx<'_>, player: &str) -> Work<pvp::Fighter> {
     let mut level = |skill| onlinegrowth::skill_level(tx, player, skill).map(|n| n.clamp(1, 100) as u32);
     let melee = level("melee")?;
     let form = styles::Form { ranged: level("ranged")?, magic: level("magic")?, broken: 0 };
-    pvp::fighter(&pvp::Loadout { stats, melee, form, mask, worn, slots, book }).map_err(|_| Fault::BadRow)
+    pvp::fighter(&pvp::Loadout {
+        stats, melee, form, mask, worn, slots: template.plan()?, wits: template.wits().unwrap_or_else(onlineplans::simple), book,
+    }).map_err(|_| Fault::BadRow)
 }
 
 pub fn entries(fight: &pvp::Fight, left: &str, right: &str) -> Work<Json> {

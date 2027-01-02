@@ -85,9 +85,6 @@ END $$;
 """
 
 FIXTURE = """
--- A pair per guild uses legacy equal IDs for sparring. Cascades preserve the registered accounts.
-UPDATE accounts a SET id=p.id FROM players p WHERE p.account_id=a.id AND p.username ~ '^Storm[0-9]+$'
-  AND substring(p.username from 6)::int%8 IN (0,1);
 CREATE TABLE storm.people AS
 SELECT id,account_id,substring(username from 6)::int AS n FROM players WHERE username ~ '^Storm[0-9]+$';
 ALTER TABLE storm.people ADD PRIMARY KEY (n);
@@ -564,8 +561,8 @@ class Storm:
         for n, sword, ore, leather, node, loot in kits:
             a = self.actors[int(n)]
             a.sword, a.ore, a.leather, a.node, a.loot = sword, ore, leather, node, loot
-        with ThreadPoolExecutor(6) as login:
-            list(login.map(self.login, [a for a in self.actors if a.n % GROUP < 2]))
+        # The first one is an administrator now, and the old token does not say so.
+        self.login(self.actors[0])
         for a in self.actors[2::10] or self.actors[:1]:
             a.extra = a.token
             self.login(a)
@@ -573,8 +570,8 @@ class Storm:
         self.wave(self.join)
         database("UPDATE guilds SET level=10,treasury_turns=100000;")
         self.wave(self.project, self.leaders)
-        for n, friend in database("""SELECT p.n,f.id FROM friendships f JOIN storm.people p ON p.id=f.sender_id
-                                      JOIN storm.people b ON b.id=f.receiver_id WHERE f.status='accepted'"""):
+        for n, friend in database("""SELECT p.n,f.id FROM friendships f JOIN storm.people p ON p.account_id=f.sender_id
+                                      JOIN storm.people b ON b.account_id=f.receiver_id WHERE f.status='accepted'"""):
             a = self.actors[int(n)]
             a.friend = a.peer.friend = friend
         self.connect_all()

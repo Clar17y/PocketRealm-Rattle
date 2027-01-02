@@ -354,6 +354,42 @@ fn optional_object_lists_preserve_order_and_report_each_bad_item()
 }
 
 #[test]
+fn reactions_know_more_conditions_than_steps()
+    panics_only_if { ⊤ }
+{
+    let edit = |body: &str| panics_only_if { ⊤ } { request(Method::Patch, "templates/example", "{}", body) };
+    let ward = r#"{"actionId":"ward","condition":{"type":"magic_announced","threshold":15},"aim":"announcing"}"#;
+    assert!(matches!(edit(&format!(r#"{{"reactions":[{ward}]}}"#)), Ok(Input::EditTemplate { slots: None, reactions: Some(all), .. })
+        if all.first().unwrap().condition.kind == "magic_announced" && all.first().unwrap().aim.as_deref() == Some("announcing")));
+    assert!(matches!(edit(r#"{"reactions":[]}"#), Ok(Input::EditTemplate { reactions: Some(all), .. }) if all.is_empty()));
+    let many = [ward; 6].join(",");
+    invalid(Method::Patch, "templates/example", "{}", &format!(r#"{{"reactions":[{many}]}}"#),
+        "reactions: Array must contain at most 5 element(s)");
+    invalid(Method::Patch, "templates/example", "{}", r#"{"reactions":[{"actionId":"ward","condition":{"type":"enemies_at_least"}}]}"#,
+        "reactions.0.condition: threshold is required for conditions about the enemies");
+    invalid(Method::Patch, "templates/example", "{}", r#"{"reactions":[{"actionId":"ward"}]}"#, "reactions.0.condition: Required");
+    let step = request(Method::Patch, "templates/example", "{}",
+        r#"{"slots":[{"actionId":"a","sortOrder":0,"condition":{"type":"target_hp_below","threshold":5},"thenActionId":"b"}]}"#);
+    assert!(error(step).unwrap().message.starts_with("slots.0.condition.type: Invalid enum value."));
+}
+
+#[test]
+fn a_round_takes_any_move_of_up_to_64_characters()
+    panics_only_if { ⊤ }
+{
+    let path = "combat/sites/49b2bb4e-0000-4000-8000-000000000002/round";
+    let round = |body: &str| panics_only_if { ⊤ } { request(Method::Post, path, "{}", body) };
+    for action in ["template", "ward", &"x".repeat(64)] {
+        let valid = round(&format!(r#"{{"action":"{action}","targetMobSlot":1}}"#));
+        assert!(matches!(valid, Ok(Input::SiteRound { action: Some(given), target_mob_slot: Some(1.0), .. }) if given == action));
+    }
+    assert!(matches!(round("{}"), Ok(Input::SiteRound { action: None, target_mob_slot: None, .. })));
+    invalid(Method::Post, path, "{}", r#"{"action":""}"#, "action: String must contain at least 1 character(s)");
+    invalid(Method::Post, path, "{}", &format!(r#"{{"action":"{}"}}"#, "x".repeat(65)), "action: String must contain at most 64 character(s)");
+    invalid(Method::Post, path, "{}", r#"{"action":1}"#, "action: Expected string, received number");
+}
+
+#[test]
 fn support_urls_and_strict_attachments()
     panics_only_if { ⊤ }
 {

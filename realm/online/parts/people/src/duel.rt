@@ -77,35 +77,37 @@ impl<'a> Bout<'a> {
     }
 }
 
+/// The website draws the defender with the names of what they wear. A broken item is still worn.
+fn gear(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
+    let worn = crate::friends::worn(tx, player)?;
+    Ok(Json::Object(worn.into_iter().filter_map(|(slot, (name, _))| name.map(|n| (slot, Json::Text(n)))).collect()))
+}
+
 pub fn spar(tx: &mut Tx<'_>, actor: &str, name: &str, id: &str, req: &str) -> Work<Done> {
-    // This older endpoint compares the *player* ID directly with the friendship's account IDs.
-    let rows = tx.ask("SELECT CASE WHEN sender_id=$2 THEN receiver_id ELSE sender_id END FROM friendships
-        WHERE id=$1 AND status='accepted' AND (sender_id=$2 OR receiver_id=$2)", &[&id, &actor])?;
-    let Some(row) = rows.get(0) else { return Ok(err_done(req, 404, "NOT_FOUND", "Friendship not found")); };
-    let target = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    let friend = match crate::friends::friend(tx, actor, id)? { Ok(f) => f, Err(r) => return Ok(refused(&r, req)) };
     let Some(hp) = onlinepools::hp(tx, actor)? else { return Ok(missing_player(req)); };
     if hp.recovering { return Ok(err_done(req, 400, "IS_RECOVERING", "Cannot spar while recovering")); }
-    if onlinenews::is_blocked(tx, &target, actor)? {
+    if onlinenews::is_blocked(tx, &friend.id, actor)? {
         return Ok(err_done(req, 400, "BLOCKED", "Cannot spar with this player"));
     }
-    let other = player(tx, &target)?.ok_or(Fault::BadRow)?;
-    if !tx.players.contains(&target) { return Err(Fault::Replan); }
+    // All characters of the friend are locked, except one that is newer than the plan.
+    if !tx.players.contains(&friend.id) { return Err(Fault::Replan); }
     let cost = onlinenumbers::read(tx)?.cost(Cost::Spar);
     if let Err(r) = onlinepools::debit(tx, actor, cost)? { return Ok(refused(&r, req)); }
-    let bout = Bout::prepare(tx, actor, &target, name, &other.name, &hp)?;
+    let bout = Bout::prepare(tx, actor, &friend.id, name, &friend.name, &hp)?;
     let (fight, combat, winner) = bout.play(tx, true)?;
     let [left, right] = fight.hp;
     let body = if fight.outcome == pvp::WIN {
         format!("{name} beat you in a friendly spar! They ended on {left} HP.")
     } else { format!("{name} lost to you in a friendly spar! You showed them who's boss.") };
-    let (sender_id, recipient_id) = crate::friends::accounts(tx, actor, &target)?.ok_or(Fault::BadRow)?;
+    let (sender_id, recipient_id) = crate::friends::accounts(tx, actor, &friend.id)?.ok_or(Fault::BadRow)?;
     friend_mails::FriendMail {
         sender_id, recipient_id,
         subject: "Friendly Spar Result".into(), body: onlinenews::sanitize_user_text(&body), is_system: true, ..Default::default()
     }.create(tx, &[friend_mails::IS_SYSTEM])?;
     Ok(json(200, &object! {
-        "winnerId": winner, "isDraw": winner.is_none(), "attackerName": name, "defenderName": other.name.as_str(),
-        "attackerHpRemaining": left, "defenderHpRemaining": right, "combat": combat
+        "winnerId": winner, "isDraw": winner.is_none(), "attackerName": name, "defenderName": friend.name.as_str(),
+        "defenderGear": gear(tx, &friend.id)?, "attackerHpRemaining": left, "defenderHpRemaining": right, "combat": combat
     }))
 }
 
@@ -132,7 +134,7 @@ fn scout(tx: &mut Tx<'_>, actor: &str, name: &str, target: &str, level: u32, req
     let row = gear.get(0).ok_or(Fault::BadRow)?;
     let armor = rowbase::text(row, 0)?;
     let style = rowbase::text(row, 1)?;
-    let template = fighters::active_template(tx, target)?;
+    let template = fighters::active_template(tx, target)?.slots;
     let plan: Vec<_> = template.iter().map(|s| rotations::plain(rotations::lookup(&s.action_id))).collect();
     let [offensive, defensive, supportive] = pvp::breakdown(&plan);
     let resources = onlinepools::resources(tx, target, None)?.ok_or(Fault::BadRow)?;
@@ -297,7 +299,8 @@ fn challenge(tx: &mut Tx<'_>, bout: &Bout<'_>, a: &PvpRating, b: &PvpRating, adm
         "matchId": saved.id.as_str(), "attackerId": actor, "defenderId": target, "attackerName": bout.name, "defenderName": bout.other,
         "winnerId": winner, "isDraw": winner.is_none(), "isRevenge": revenge, "turnsSpent": price,
         "attackerRating": x, "defenderRating": y, "attackerRatingChange": f64::from(delta), "defenderRatingChange": f64::from(opposite),
-        "attackerStyle": bout.style.as_str(), "defenderStyle": bout.other_style.as_str(), "combat": combat,
+        "attackerStyle": bout.style.as_str(), "defenderStyle": bout.other_style.as_str(), "defenderGear": gear(tx, target)?,
+        "combat": combat,
         "attackerStartHp": start, "attackerStartStamina": energy, "attackerStartMana": magic,
         "attackerKnockedOut": false, "fleeOutcome": escape,
         "durability": object! { "attacker": Json::List(left), "defender": Json::List(right) },

@@ -1,31 +1,31 @@
 # Rules that only a later version has
 
 The original at `49b2bb4e` sells three raid sets and promises bonuses for them, but no code gives any. Whoever wants to change
-what an action costs or how much a trip finds has to change its code. Raids need a guild, and no trip ever asks the player for a decision.
-Later versions of the TypeScript server give the bonuses and read those numbers from a table, and they have raids for one player and scenes
-on the road, all by the same rules as our server: [the numbers and the sets](../../../realm/online/NUMBERS.md),
-[the raids](../../../realm/online/COMPANIONS.md), [the scenes](../../../realm/online/ROADS.md).
-So here those later versions are the yardstick. They played four cases, and other servers can play them again with the same clock and the same dice.
+what an action costs or how much a trip finds has to change its code. Raids need a guild, no trip ever asks the player for a decision,
+and most monsters strike without a warning.
+Later versions of the TypeScript server changed all of that, by the same rules as our server: [the numbers and the sets](../../../realm/online/NUMBERS.md),
+[the raids for one player](../../../realm/online/COMPANIONS.md), [the scenes](../../../realm/online/ROADS.md) and
+[the announced attacks](../../../realm/online/ANNOUNCED.md).
+So here those later versions are the yardstick. They played five cases, and other servers can play them again with the same clock and the same dice.
 
-| Recording | Steps | Play |
-| --- | --- | --- |
-| [later-companions](later-companions.mjs) | 58 | An archer begins five raids. Companions help to win two of them, the first round by round and the second room by room, and the third is given up. Alone the archer loses the fourth and gives the fifth up |
-| [later-costs](later-costs.mjs) | 42 | Everything that costs turns at other prices, two Arena fights with another K-factor, and four trips with other chances |
-| [later-raid-sets](later-raid-sets.mjs) | 53 | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 single rounds, the others with Auto-Resolve |
-| [later-scenes](later-scenes.mjs) | 71 | Explorations and journeys meet scenes, one option brings every kind of outcome, and two players fight and mine in the same zone, one of them under the effects of a scene |
+| Recording | Steps | Version | Play |
+| --- | --- | --- | --- |
+| [later-costs](later-costs.mjs) | 42 | [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4) | Everything that costs turns at other prices, two Arena fights with another K-factor, and four trips with other chances |
+| [later-raid-sets](later-raid-sets.mjs) | 53 | The same | Four heroes in raid sets conquer the five rooms of a raid: the first in 35 single rounds, the others with Auto-Resolve |
+| [later-companions](later-companions.mjs) | 58 | [`e2bb7535`](https://github.com/Clar17y/PocketRealm/commit/e2bb7535e678e36c16064f05d87127edbab73c94) | An archer begins five raids. Companions help to win two of them, the first round by round and the second room by room, and the third is given up. Alone the archer loses the fourth and gives the fifth up |
+| [later-scenes](later-scenes.mjs) | 71 | [`0266d7ee`](https://github.com/Clar17y/PocketRealm/commit/0266d7eeac597dc4926b7c831b6b3e185e3d66c8) | Explorations and journeys meet scenes, one option brings every kind of outcome, and two players fight and mine in the same zone, one of them under the effects of a scene |
+| [later-announced](later-announced.mjs) | 144 | [`16803c94`](https://github.com/Clar17y/PocketRealm/commit/16803c940ce66e98469706b6fc670f4d9bcc2714) | Four heroes react to announced attacks, choose whom they hit and pick moves by hand: in camps, against single monsters, on trips, in practice, in duels, in three raids and against a world boss |
 
-`later-costs` and `later-raid-sets` are by the commit [`e2cd7987`](https://github.com/Clar17y/PocketRealm/commit/e2cd7987a4bf57dd9d96787b65567ccd16eddcd4),
-`later-companions` is by [`e2bb7535`](https://github.com/Clar17y/PocketRealm/commit/e2bb7535e678e36c16064f05d87127edbab73c94), and `later-scenes` is by
-[`0266d7ee`](https://github.com/Clar17y/PocketRealm/commit/0266d7eeac597dc4926b7c831b6b3e185e3d66c8).
 [lab.py](lab.py) is the [reference laboratory](../README.md) with the cases and the recordings of this folder and with the tables that each
 version has more: one for the [shared numbers](../../../realm/online/numbers.sql), two for the
-[raids](../../../realm/online/companions.sql) and three for the [scenes](../../../realm/online/road_scenes.sql).
+[raids](../../../realm/online/companions.sql), three for the [scenes](../../../realm/online/road_scenes.sql)
+and two for [reactions and targets](../../../realm/online/template_parts.sql).
 So it compares the same things: answers, live messages and all changed rows. Every case begins with these tables empty. Then the original's
 numbers count, nobody can hire a companion and nobody meets a scene, until the case adds them.
 [environment.json](environment.json) names the commits and the images that made the recordings.
 
-The last version works an action out in memory and reads the skills of a player before it changes one. The original reads them
-afterwards. Neither of them asks the database for an order, so in the case by that version their order does not count.
+The last two versions work an action out in memory and read the skills of a player before they change one. The original reads them
+afterwards. None of them asks the database for an order, so in the cases by those two versions their order does not count.
 
 ## Run
 
@@ -34,16 +34,17 @@ Then, from the root of this repository, with `GAME` as a repository that contain
 command also the later commits:
 
 ```
-python -B -m online.reference.later.lab --game GAME replay later-companions later-costs later-raid-sets later-scenes
-python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-companions later-costs later-raid-sets later-scenes
-python -B -m online.reference.later.lab --game GAME record later-companions later-costs later-raid-sets later-scenes
+python -B -m online.reference.later.lab --game GAME replay later-costs later-raid-sets later-companions later-scenes later-announced
+python -B -m online.reference.later.lab --game GAME --server PROGRAM replay later-costs later-raid-sets later-companions later-scenes later-announced
+python -B -m online.reference.later.lab --game GAME record later-costs later-raid-sets later-companions later-scenes later-announced
 python -B -m unittest online.reference.later.test_lab
 ```
 
 The first command lets the later versions play their own recordings again. The second one compares another program with them.
-The third one records the cases anew. The image of a later version is built from the image of the original, without a network.
-Only if its packages are others, as in `e2bb7535` and `0266d7ee`, it is built like the original, from the package registry.
-The [complete check of our server](../../server/REPORT.md) plays these recordings too and accepts no difference.
+The third one records the cases anew. The image of `e2cd7987` is built from the image of the original, without a network.
+The others have newer packages and get them from the registry, like the original's.
+The [complete check of our server](../../server/REPORT.md) plays these recordings too. It accepts one [named difference](../../server/differences.json)
+in each of the three duels of `later-costs`: our server and still later versions also say [what the opponent wears](../../../realm/online/parts/people/CONTRACT.md#sparring-and-arena).
 
 ## What the other prices and chances show
 
@@ -113,3 +114,31 @@ Both chances are 0.01 for each turn, so nearly every trip meets a scene.
   one. The way back does not bring it back.
 
 One case with one set of dice cannot show every limit. [scenes.py](../../../realm/online/trial/scenes.py) tries them.
+
+## What the announced attacks show
+
+- A template is created with targets and reactions and then changed: another name, other steps, no reactions, and all as before.
+  A reaction without its threshold, with an unknown move and with one that was not learned is refused and changes nothing.
+- Each hero plays the three rooms of a camp. They have ordinary monsters with blows and with magic, one with a prefix, an elite and a
+  mini-boss. Two heroes leave all of it to Auto-Resolve, one of them after a room that is lost by hand.
+- Who watches the template round by round, or lets Auto-Resolve play the rest, keeps the bonus of the room. That holds if the same
+  template is saved again in the middle. One move, one target or another template costs the bonus.
+- By hand the heroes drink a potion that no step of their template drinks, and another one too early after it. They ward, strike at a monster that
+  has fallen already, and sweep until they are too tired and defend. A move that they have not learned is refused.
+- After a defeat the monster that has fallen stays down, and the next fight is against the other two.
+- A counter or a ward costs a monster its next move 23 times in the camps and 22 times in the fights with one monster.
+- One template drinks without having a potion. Its reaction then leaves the step alone, and if that is a potion too, its other move comes.
+- Five fights with one monster, two trips with ambushes, two practice fights, a duel with a friend and one in the Arena. Nobody announces
+  anything in the duels, but the reactions to health and to the number of enemies count.
+- In the raid of one player the log says how hard an announced attack is going to strike. In the one with three, and beside hired companions,
+  it leaves that out until only one of them still stands. Beside the companions only the player's template reacts and aims.
+- A world boss with three fighters, for four rounds.
+
+The two raids of a guild begin with a round for everybody in the first room and then jump to a room whose monsters announce something. The one
+with companions begins there, and then once more with companions who have one health point left. All monsters of a guild's raid begin with
+fewer health points, because the parties are small. Its log takes the names of all moves from the plan of the first member, so that
+hero's plan names the moves of the whole party.
+
+One case with one set of dice cannot show every limit. [announced.py](../../../realm/online/trial/announced.py) and
+[by_hand.py](../../../realm/online/trial/by_hand.py) try them, and the
+[worked examples](../../../realm/online/shared/plans/CONTRACT.md#the-worked-examples) have a case for every rule.

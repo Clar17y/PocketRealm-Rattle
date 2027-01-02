@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Only tests use it.
+rattle_library(
+    name = "planexamples",
+    deps = [
+        "//realm/json:json",
+        "//realm/rotations:rotations",
+        "@rattle//library/std",
+    ],
+)

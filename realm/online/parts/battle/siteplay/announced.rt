@@ -1,0 +1,261 @@
+
+use core::num::casts::FloatCast;
+
+/// The attack that an enemy has announced for the next round, and what it does to the hero as things are now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Warning {
+    pub foe: u32,
+    pub kind: u32,
+    pub magic: bool,
+    pub damage: u32,
+}
+
+/// Where the moves of an enemy of this role begin, from a draw. Nobody can count them, and no finishing blow comes first.
+pub fn first(role: u32, sample: MaybeNan<f64>) -> u32 {
+    FloatCast::cast(sample * fp(if role == 0 { 3 } else { 4 }))
+}
+
+/// Whether this move of the enemy is one that it announces a round ahead.
+pub fn announces(foe: &Foe, kind: u32) -> bool {
+    kind == data::FINISH || (foe.start.is_some() && matches!(kind,
+        data::STRONG | data::VENOM | data::MAUL | data::CRUSH | data::LANCE | data::DRAIN | data::BACKSTAB))
+}
+
+/// Only these moves of an enemy can be dodged.
+fn is_plain(kind: u32) -> bool { matches!(kind, data::ATTACK | data::LIGHT | data::STRONG) }
+
+fn is_spell(foe: &Foe, kind: u32) -> bool {
+    if is_plain(kind) || kind == data::FINISH { foe.magic } else { casts(kind) }
+}
+
+// A light, a light and a strong attack do as much harm as three of before.
+fn force(kind: u32, role: u32) -> (u32, u32) {
+    match kind {
+        data::LIGHT => (70, 100),
+        data::STRONG => (160, 100),
+        _ => super::force(kind, role),
+    }
+}
+
+/// What costs the enemy its next move. The first of these effects gives the log its name.
+fn hindrance(effects: &[Active]) -> Option<u32> {
+    for a in effects {
+        if a.stat == "pinned" { return Some(data::PINNED); }
+        if a.stat == "staggered" { return Some(data::STAGGERED); }
+    }
+    None
+}
+
+/// What is announced for the next round. An enemy that is going to lose its move announces nothing.
+pub fn warnings(f: &Fight) -> Vec<Warning> {
+    let hero = &f.hero.stats;
+    let mut all = Vec::new();
+    let mut place = 0u32;
+    for foe in &f.foes {
+        place = place.saturating_add(1);
+        let kind = planned(foe, f.rounds.saturating_add(1));
+        if foe.hp == 0 || hindrance(&foe.effects).is_some() || !announces(foe, kind) { continue; }
+        let magic = is_spell(foe, kind);
+        let (up, down) = shift(&foe.effects, "attack");
+        let (low, high) = super::range(super::effective(foe.low, up, down),
+            super::effective(foe.high, up, down), percent(&foe.effects));
+        let (stat, base) = if magic { ("magicDefence", hero.magic_defence) } else { ("defence", hero.defence) };
+        let (up, down) = shift(&f.effects, stat);
+        let (power, share) = force(kind, foe.role);
+        let damage = onlineplans::expected(low, high, power, share, super::effective(base, up, down));
+        all.push(Warning { foe: place, kind, magic, damage });
+    }
+    all
+}
+
+/// The move that the template makes in the next round and the enemy that it hits, both as [`round`] takes them.
+/// Chosen is an enemy picked by hand, or zero.
+pub fn decide(f: &Fight, slots: &[Slot], wits: &onlineplans::Wits, chosen: u32) -> (u32, u32) {
+    let hero = &f.hero;
+    let mut sight = onlineplans::Sight { foes: Vec::new(), warnings: Vec::new(), chosen: Some(chosen) };
+    let mut place = 0u32;
+    for foe in &f.foes {
+        place = place.saturating_add(1);
+        if foe.hp > 0 { sight.foes.push(onlineplans::Foe { place, hp: foe.hp, cap: foe.cap, high: foe.high }); }
+    }
+    for w in warnings(f) {
+        sight.warnings.push(onlineplans::Warning { place: w.foe, magic: w.magic, damage: Some(w.damage) });
+    }
+    let mut marks = Vec::new();
+    for a in &f.effects {
+        marks.push(onlineplans::Mark { name: a.name, buff: a.gain > 0, weakens: weakens(a), poisons: poisons(a) });
+    }
+    let mut potions = 0u32;
+    for action in 6..12u32 {
+        if draught(f, action) != data::NO_POTION { potions |= 1u32 << action; }
+    }
+    let me = onlineplans::Me {
+        hp: f.hp, hp_cap: hero.stats.cap, stamina: f.stamina, stamina_cap: hero.stamina, mana: f.mana, mana_cap: hero.mana,
+        marks, book: UNLOCKED, potions, bound: false,
+    };
+    let choice = onlineplans::decide(slots, wits, f.rounds.saturating_add(1), &me, &sight);
+    let place = match onlineplans::target(&sight, choice.aim) { Some(foe) => foe.place, None => 0 };
+    (choice.action, place)
+}
+
+/// What comes of this move in the next round. Whoever is rooted or too tired for it defends.
+pub fn made(f: &Fight, action: u32) -> u32 {
+    if has(&f.effects, "rooted") { DEFEND } else { choose(f, &rotations::plain(action)).action }
+}
+
+#[cfg(test)]
+mod announced_tests {
+    #![dialect(Rust)]
+    use super::*;
+    use planexamples::{field, items, list, number, rows, text, whole, word};
+
+    const MOVES: [(&str, u32); 21] = [("trash_attack", data::LIGHT), ("trash_magic_attack", data::LIGHT), ("trash_heavy_blow", data::STRONG),
+        ("trash_magic_burst", data::STRONG), ("boss_physical_attack", data::ATTACK), ("boss_magic_attack", data::ATTACK),
+        ("boss_root", data::ROOT), ("boss_weaken", data::WEAKEN), ("boss_frenzy", data::FRENZY), ("mini_boss_weaken", data::WEAKEN),
+        ("elite_crushing_blow", data::CRUSH), ("elite_arcane_lance", data::LANCE), ("mini_boss_maul", data::MAUL),
+        ("mini_boss_arcane_lance", data::LANCE), ("mini_boss_execution_strike", data::FINISH), ("mini_boss_arcane_spike", data::FINISH),
+        ("staggered", data::STAGGERED), ("blocked", 1), ("dodged", 2), ("cleared", 1), ("defeated", 2)];
+
+    fn known(name: &str) -> u32 { MOVES.iter().find(|(known, _)| *known == name).unwrap().1 }
+
+    /// Its numbers already have the strength of its role.
+    fn enemy(entry: &json::Json) -> Foe {
+        let n = |name: &str| whole(entry, name).unwrap_or(0);
+        let role = match text(entry, "role") { "mini_boss" => 2, "elite" => 1, _ => 0 };
+        let family = match text(entry, "familyName") { "Wolves" => 3, "Treants" => 5, "Spirits" => 6, _ => 0 };
+        let magic = text(entry, "damageType") == "magic";
+        let (setup, special) = super::super::moves(0, family, 0, role, magic);
+        Foe { start: Some(0), mob: 0, role, prefix: 0, cap: n("hp"), hp: n("hp"), xp: 1, magic, effects: Vec::new(), accuracy: n("accuracy"),
+            defence: n("defence"), ward: n("magicDefence"), evasion: n("evasion"), low: n("damageMin"), high: n("damageMax"), setup, special }
+    }
+
+    fn fighter() -> Hero {
+        let all = list("fighter");
+        let (fighter, stats) = (&all[0], all[0].get("stats").unwrap());
+        let n = |name: &str| whole(stats, name).unwrap();
+        let real = |entry, name: &str| MaybeNan::new(field(entry, name).unwrap());
+        Hero {
+            stats: damage::Player { skill: 0, hp: n("hp"), cap: n("maxHp"), attack: n("attack"), accuracy: n("accuracy"), defence: n("defence"),
+                magic_defence: n("magicDefence"), dodge: n("dodge"), evasion: n("evasion"), low: n("damageMin"), high: n("damageMax"),
+                speed: n("speed"), magical: 0, crit_chance: real(stats, "critChance"), crit_damage: real(stats, "critDamage") },
+            stamina: whole(fighter, "maxStamina").unwrap(), mana: whole(fighter, "maxMana").unwrap(),
+            energy: real(fighter, "staminaRegenPerRound"), magic: real(fighter, "manaRegenPerRound"),
+        }
+    }
+
+    fn announced(f: &Fight) -> Vec<(u32, u32, bool, u32)> { warnings(f).iter().map(|w| (w.foe, w.kind, w.magic, w.damage)).collect() }
+
+    fn told(entry: &json::Json) -> Vec<(u32, u32, bool, u32)> {
+        items(entry, "announced").iter().map(rows).map(|w| (number(&w[0]).unwrap() as u32 + 1, known(word(&w[1])), word(&w[2]) == "magic",
+            number(&w[3]).unwrap() as u32)).collect()
+    }
+
+    /// Every list inside a list as numbers, with the number of each move and result.
+    fn plain(entry: &json::Json, name: &str) -> Vec<Vec<u32>> {
+        items(entry, name).iter().map(|row| rows(row).iter().map(|v| match number(v) { Some(n) => n as u32, None => known(word(v)) }).collect()).collect()
+    }
+
+    /// A list of this one thing, or an empty list.
+    fn only<T: Drop>(is_there: bool, thing: T) -> Vec<T> {
+        let mut list = Vec::new();
+        if is_there { list.push(thing); }
+        list
+    }
+
+    fn left(effects: &[Active]) -> Vec<(String, u32)> { effects.iter().map(|a| (a.name.to_string(), a.left)).collect() }
+
+    #[test]
+    fn enemies_repeat_the_moves_of_the_original() {
+        let all = list("movesInRooms");
+        assert_eq!(all.len(), 6);
+        for case in &all {
+            let mut foe = enemy(case);
+            let moves: Vec<_> = items(case, "moves").iter().map(|m| known(word(m))).collect();
+            let count = moves.len() as u32;
+            for (round, &kind) in (1..).zip(&moves) { assert_eq!(planned(&foe, round), kind); }
+            let strong: Vec<_> = (0..count).filter(|&i| announces(&foe, moves[i as usize])).collect();
+            assert_eq!(strong, planexamples::numbers(case.get("announced").unwrap()));
+            for row in items(case, "firstByRandomNumber") {
+                let row: Vec<_> = rows(row).iter().filter_map(number).collect();
+                let start = first(foe.role, MaybeNan::new(row[0]));
+                foe.start = Some(start);
+                assert_eq!(planned(&foe, 1), moves[row[1] as usize], "{}", row[0]);
+                for (round, &kind) in (1..).zip(&moves) { assert_eq!(planned(&foe, (round + count - start - 1) % count + 1), kind); }
+            }
+        }
+    }
+
+    #[test]
+    fn rooms_go_as_in_the_original() {
+        let all = list("rooms");
+        assert_eq!(all.len(), 6);
+        for case in &all {
+            let seed = whole(case, "seed").unwrap();
+            let mut stock = [0; 17];
+            stock[0] = items(case, "potions").len() as u32;
+            let stamina = whole(case, "stamina").unwrap();
+            let rat = [Place { mob: 0, role: 0, prefix: 0, room: 1 }];
+            let mut f = open(fighter(), &[], &rat, stamina, fighter().mana, &stock, seed, false).unwrap();
+            f.foes = items(case, "mobs").iter().map(enemy).collect();
+            for foe in &mut f.foes {
+                f.seed = next(f.seed);
+                foe.start = Some(first(foe.role, draw(f.seed)));
+            }
+            let firsts: Vec<_> = items(case, "firstMoves").iter().map(|m| known(word(m))).collect();
+            assert_eq!(f.foes.iter().map(|foe| planned(foe, 1)).collect::<Vec<_>>(), firsts);
+            assert_eq!(announced(&f), told(case));
+            let (slots, aims): (Vec<_>, Vec<_>) = planexamples::template(case, "slots").into_iter().unzip();
+            let reactions = planexamples::template(case, "reactions").into_iter().map(|(slot, aim)| onlineplans::Reaction { slot, aim }).collect();
+            let wits = onlineplans::Wits { aims, reactions };
+
+            for row in items(case, "rounds") {
+                let (action, place) = decide(&f, &slots, &wits, 0);
+                round(&mut f, &rotations::plain(action), place).unwrap();
+                let log = f.log.last().unwrap();
+                let a = rotations::action(log.action).unwrap();
+                let tired: Vec<_> = items(row, "tooTiredFor").iter().map(|id| rotations::lookup(word(id))).collect();
+                assert_eq!(only(log.reason != 0 && log.reason != ROOTED, log.intended), tired);
+                let hits: Vec<_> = log.strikes.iter().filter(|s| !s.jumped)
+                    .map(|s| (a.id, s.foe - 1, if s.landed { s.damage } else if sweeps(log.action) { 0 } else { log.strikes.iter().map(|s| s.damage).sum() })).collect();
+                let wanted: Vec<_> = items(row, "attacks").iter().map(rows)
+                    .map(|hit| (word(&hit[0]), number(&hit[1]).unwrap() as u32, number(&hit[2]).unwrap() as u32)).collect();
+                assert_eq!(hits, wanted);
+                let guards = a.category == "defensive" && tired.is_empty();
+                assert_eq!(only(guards, a.id), items(row, "defences").iter().map(word).collect::<Vec<_>>());
+                let healed: Vec<_> = items(row, "healed").iter().filter_map(number).collect();
+                assert_eq!(only(log.healed > 0, log.healed as f64), healed);
+                let moves: Vec<_> = log.replies.iter().map(|r| {
+                    let mut told = vec![r.foe - 1, r.kind];
+                    if r.result > 0 { told.push(if r.result == 3 { r.damage } else { r.result }); }
+                    told
+                }).collect();
+                assert_eq!(moves, plain(row, "moves"));
+                let pools: Vec<_> = rows(row.get("player").unwrap()).iter().filter_map(number).map(MaybeNan::new).collect();
+                assert_eq!((fp(f.hp), f.stamina, f.mana), (pools[0], pools[1], pools[2]));
+                assert_eq!(f.foes.iter().map(|foe| foe.hp).collect::<Vec<_>>(), planexamples::numbers(row.get("mobs").unwrap()));
+                let named = |v: &[json::Json]| (word(&v[0]).to_string(), number(&v[1]).unwrap() as u32);
+                assert_eq!(left(&f.effects), items(row, "playerEffects").iter().map(rows).map(named).collect::<Vec<_>>());
+                let on_foes: Vec<_> = (0..).zip(&f.foes).flat_map(|(slot, foe)| left(&foe.effects).into_iter().map(move |(name, left)| (slot, name, left))).collect();
+                let wanted: Vec<_> = items(row, "mobEffects").iter().map(rows).map(|v| {
+                    let (name, left) = named(&v[1..]);
+                    (number(&v[0]).unwrap() as u32, name, left)
+                }).collect();
+                assert_eq!(on_foes, wanted);
+                assert_eq!(announced(&f), told(row));
+            }
+            assert_eq!(f.outcome, known(text(case, "outcome")));
+            let mut word = seed;
+            for _ in 0..whole(case, "draws").unwrap() { word = next(word); }
+            assert_eq!(f.seed, word);
+        }
+    }
+
+    #[test]
+    fn a_fight_from_before_keeps_its_moves() {
+        let mut foe = enemy(&list("movesInRooms")[4]);
+        foe.start = None;
+        assert_eq!((1..=5).map(|round| announces(&foe, planned(&foe, round))).collect::<Vec<_>>(), [false, false, false, false, true]);
+        foe.role = 0;
+        assert_eq!((1..=3).map(|round| planned(&foe, round)).collect::<Vec<_>>(), [data::ATTACK; 3]);
+    }
+}

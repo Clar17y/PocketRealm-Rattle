@@ -1,6 +1,6 @@
 //! The typed arguments actually passed to the game. Omitted fields stay distinct from explicit nulls.
 use api::Input;
-use api::input::{Attachment, Condition, Slot};
+use api::input::{Attachment, Condition, Reaction, Slot};
 use json::Json;
 
 fn numbers(items: Vec<(String, f64)>) -> Json {
@@ -11,6 +11,7 @@ macro_rules! value {
     (attributes, $v:ident) => { numbers($v) };
     (constant_overrides, $v:ident) => { Json::Object($v.into_iter().map(|(k, v)| (k, numbers(v))).collect()) };
     (slots, $v:ident) => { Json::List($v.into_iter().map(slot).collect()) };
+    (reactions, $v:ident) => { Json::List($v.into_iter().map(reaction).collect()) };
     (attachments, $v:ident) => { Json::List($v.into_iter().map(attachment).collect()) };
     (condition, $v:ident) => { condition_fields($v) };
     ($name:ident, $v:ident) => { Json::from($v) };
@@ -29,8 +30,12 @@ fn condition_fields(Condition { kind, resource, threshold, effect_name }: Condit
     fields!(kind; resource, threshold, effect_name)
 }
 
-fn slot(Slot { sort_order, action_id, condition, then_action_id }: Slot) -> Json {
-    fields!(sort_order, action_id; condition, then_action_id)
+fn slot(Slot { sort_order, action_id, condition, then_action_id, aim }: Slot) -> Json {
+    fields!(sort_order, action_id; condition, then_action_id, aim)
+}
+
+fn reaction(Reaction { action_id, condition, aim }: Reaction) -> Json {
+    fields!(action_id, condition; aim)
 }
 
 fn attachment(Attachment { name, url, content_type, size_bytes }: Attachment) -> Json {
@@ -168,8 +173,8 @@ pub fn converted(input: Input) -> Option<(&'static str, Json)> {
         Ticket { privacy, category, area, title, description; expected_behavior, actual_behavior, reproduction_steps, screen,
             app_version, api_version, browser, device, request_id, sentry_event_id, attachments },
         UpdateTicket { public_id; status, note, github_issue_url, duplicate_ticket_ids, sensitivity_flags },
-        CreateTemplate { name, slots },
-        EditTemplate { id; name, slots },
+        CreateTemplate { name, slots; reactions },
+        EditTemplate { id; name, slots, reactions },
         Training { mob_template_id, prefix },
         Vex { exchange_key; target_item_id },
         Scene { key, option },

@@ -1,0 +1,50 @@
+
+fn when(action: u32, condition: u32, threshold: u32) -> onlineplans::Reaction {
+    let mut slot = rotations::plain(action);
+    slot.condition = condition;
+    slot.threshold = threshold;
+    onlineplans::Reaction { slot, aim: onlineplans::WEAKEST }
+}
+
+/// One enemy is always there.
+fn always(action: u32) -> onlineplans::Reaction { when(action, onlineplans::ENEMIES_AT_LEAST, 1) }
+
+/// The moves of somebody with these reactions against a wall, with the health of the wall before each of them.
+fn against_a_wall(steps: &[u32], reactions: Vec<onlineplans::Reaction>) -> Vec<(u32, bool, u32)> {
+    let wall = loadout(TOUGH, 50, plain(&[3]));
+    let mut hero = loadout([20, 20, 20, 20, 12, 12], 80, plain(steps));
+    hero.wits.reactions = reactions;
+    let mut before = fighter(&wall).unwrap().hp;
+    let mut moves = Vec::new();
+    for e in own(&clash(&hero, &wall, 5), false) {
+        if e.kind == Kind::Fall { continue; }
+        moves.push((e.action, e.exhausted, before));
+        before = e.hp[1];
+    }
+    moves
+}
+
+#[test]
+fn a_reaction_comes_before_the_step() {
+    for (reactions, second) in [
+        (vec![], 3), (vec![always(2)], 2), (vec![when(2, onlineplans::ENEMIES_AT_LEAST, 2)], 3),
+        (vec![when(2, onlineplans::PHYSICAL_ANNOUNCED, 0), always(0), always(2)], 0),
+    ] {
+        assert_eq!(against_a_wall(&[0, 3], reactions)[1].0, second);
+    }
+}
+
+#[test]
+fn a_reaction_sees_how_weak_the_other_one_is() {
+    let hp = fighter(&loadout(TOUGH, 50, plain(&[3]))).unwrap().hp;
+    let moves = against_a_wall(&[0], vec![when(3, onlineplans::TARGET_HP_BELOW, 50)]);
+    assert!(moves.iter().all(|&(action, _, before)| (action == 3) == (2 * before < hp)));
+    assert!(moves[0].0 == 0 && moves[99].0 == 3);
+}
+
+#[test]
+fn a_reaction_with_a_potion_leaves_the_step() {
+    // The step takes the place of the potion. Without one there is only Defend.
+    assert_eq!(against_a_wall(&[0, 3], vec![always(6)]), against_a_wall(&[0, 3], Vec::new()));
+    assert!(against_a_wall(&[6], Vec::new()).iter().all(|&(action, exhausted, _)| action == 3 && exhausted));
+}

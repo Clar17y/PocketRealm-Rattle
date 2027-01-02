@@ -67,7 +67,7 @@ pub fn worn(tx: &mut Tx<'_>, id: &str, numbers: &Numbers, most: u32) -> Work<(Bo
 
 /// A fighter at this moment, with plan and supplies.
 pub fn fresh(tx: &mut Tx<'_>, id: &str, numbers: &Numbers)
-    -> Work<(Fighter, Vec<onlinefighters::Slot>, Vec<Json>)>
+    -> Work<(Fighter, onlinefighters::Template, Vec<Json>)>
 {
     let mut whole = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?;
     let (sets, hp) = worn(tx, id, numbers, whole.max)?;
@@ -96,7 +96,7 @@ pub fn fresh(tx: &mut Tx<'_>, id: &str, numbers: &Numbers)
 
 /// Reuse the plan and supplies loaded with fresh stats. Only the stats survive a round.
 pub fn fighter(tx: &mut Tx<'_>, id: &str, e: &Run, first: bool, numbers: &Numbers)
-    -> Work<(Fighter, Vec<onlinefighters::Slot>, Vec<Json>)>
+    -> Work<(Fighter, onlinefighters::Template, Vec<Json>)>
 {
     let (now, run, room) = (tx.now, &e.id, e.current_room as u32);
     // An original that ends an attempt leaves our row. So in a shared world a row names its attempt and counts only for that one.

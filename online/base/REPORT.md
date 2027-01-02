@@ -29,7 +29,7 @@ the probe checked that a field error waited for the game to check the player's l
 were handled before field checks. No later game answer was compared.
 
 The [route table](../../realm/api/src/routes.rt) shares 138 field checks. The request library has
-21 unit tests and 2 result clauses. One clause specifies when a type error suppresses a refinement.
+23 unit tests and 2 result clauses. One clause specifies when a type error suppresses a refinement.
 The other requires eight bytes when the Discord code length check succeeds.
 Node supplies the fixture's account role or bot identity. The probe matches the route before decoding
 address fields and parses queries and ordinary JSON. The Stripe webhook bypasses JSON field parsing.

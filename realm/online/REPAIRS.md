@@ -1,6 +1,6 @@
-# Four repairs that both servers share
+# Five repairs that both servers share
 
-This server keeps the rules of the original, also the odd ones. On this page are four gaps that nobody wanted.
+This server keeps the rules of the original, also the odd ones. On this page are five gaps that nobody wanted.
 A later version of the original closes them, and this server closes them in the same way. Everything else stays as it was.
 
 ## Gear from hidden caches has its bonuses
@@ -50,3 +50,12 @@ In the original every raid monster stays undiscovered, whoever has defeated it. 
    finds now in `mob_templates`, while the original shows the one in its code.
 
 Kills from before the repair count, too.
+
+## Friends can spar
+
+A friendship is between two accounts. But the original's spar looks for the ID of the player in it, and no registration gives
+an account and its player the same ID. So every spar between two friends ends with 404 `Friendship not found`.
+
+1. The spar finds the accepted friendship by the account of the attacker. The opponent is the character that the friend plays at that moment.
+2. If the friend plays no character, the answer is the one for a missing friendship.
+3. The order of the checks, their answers, the price, the fight and the letter stay as they were: first the friendship, then the recovery of the attacker, a block by the friend and too few turns.

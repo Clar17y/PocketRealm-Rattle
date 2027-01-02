@@ -80,6 +80,11 @@ It matches before decoding path parameters. Malformed parameters cannot hide an 
 It distinguishes deferred validation when player locks take precedence over an invalid Arena target.
 The webhook body stays outside the field reader, even if the bytes are malformed JSON.
 Signature verification belongs to the server.
+Templates have two fields that only a later original has: their `reactions` and the `aim` of a step or a reaction. They belong to
+the [announced attacks](../online/ANNOUNCED.md). The schemas at the pin ignore them, so no comparison sends them, and api_test checks them.
+In a round of an encounter site the `action` can be any move of 1 to 64 characters, as in a later original. The schema at the
+pin takes only `template`. On a database without the tables of the later original the game refuses all others with the message of
+that schema.
 Eight of the original routes belong to push messages, payments and Discord. The website
 asks for them, so they are checked like the others. The schema comparison reads the
 inline unsubscribe expression and the Discord service schema at the pin. Push keys are checked

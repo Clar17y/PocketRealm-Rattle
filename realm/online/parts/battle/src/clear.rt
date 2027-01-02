@@ -92,6 +92,10 @@ impl Battle {
             object! { "outcome": "site_cleared", "rounds": Json::List(Vec::new()), "initialMobs": Json::List(Vec::new()),
                 "fleeResult": Json::Null, "respawnedTo": Json::Null }
         };
+        if !manual && fighters::has_parts(tx)? {
+            put(&mut reply, "telegraphs", Json::List(Vec::new()));
+            put(&mut reply, "byHand", false);
+        }
         let grant = deliver(tx, &self.player, Some(reward), &mut reply)?;
         self.room_updates(tx, &mut reply, grant, !manual, None)?;
         Ok(json(200, &reply))
@@ -113,6 +117,9 @@ impl Battle {
         let player = self.player.as_str();
         let f = &room.fight;
         let base = &room.base;
+        // One round was asked for, or else the rest of the fight.
+        let one_round = reply.get("roundLog").is_some();
+        let by_hand = room.course.as_ref().map_or(f.by_hand, |course| course.by_hand);
         let slots = onlinebag::state(tx, player)?.available_slots;
         let current = i32::try_from(uint(base, "room")?).map_err(|_| Fault::BadRow)?;
         let Some(site) = rooms::find(tx, player, id)?.filter(|s| s.current_room == current) else {
@@ -140,10 +147,10 @@ impl Battle {
                 if won { kills.push(m.prefix.clone()); xp = xp.checked_add(foe.xp).ok_or(Fault::BadRow)?; }
             }
         }
-        let mode = if f.by_hand { "manual" } else { "auto" };
+        let mode = if by_hand { "manual" } else { "auto" };
         let mut modes = strategy(&site)?;
         let advanced = !kills.is_empty();
-        if advanced { modes.push(object! { "room": f64::from(current), "mode": mode, "bonusEligible": !f.by_hand }); }
+        if advanced { modes.push(object! { "room": f64::from(current), "mode": mode, "bonusEligible": !by_hand }); }
         let next = mobs.iter().filter(|m| m.status == Status::Alive && m.room > current).map(|m| m.room).min();
         let cleared = advanced && next.is_none();
         let reward = if cleared { Some(chest(tx, &site, &mobs, &modes, slots)?) } else {
@@ -152,7 +159,7 @@ impl Battle {
             None
         };
         onlinebag::deduct_potions(tx, player, &room.consumed)?;
-        let rounds = if f.by_hand { Json::List(room.logs.clone()) } else { reply.get("rounds").cloned().ok_or(Fault::BadRow)? };
+        let rounds = match reply.get("rounds") { Some(all) => all.clone(), None => Json::List(room.logs.clone()) };
         let log = object! { "source": "encounter_site_room", "siteId": id, "siteName": text(base, "siteName")?,
             "mobFamilyName": text(base, "mobFamilyName")?, "mobFamilyId": site.mob_family_id, "zoneId": site.zone_id,
             "zoneName": text(base, "zoneName")?, "room": f64::from(current), "totalRooms": uint(base, "totalRooms")?,
@@ -163,9 +170,10 @@ impl Battle {
         onlinepools::set_all(tx, player, f64::from(f.hp), real(f.stamina), real(f.mana))?;
         let losses = onlinegear::degrade(tx, player, f.player_hits, f.mob_hits, 1.0)?;
         let defeated = matches!(f.outcome, 2 | 3);
-        let outcome = if cleared && !f.by_hand { "site_cleared" } else if defeated && !cleared { "defeated" } else { "cleared" };
+        let outcome = if cleared && !one_round { "site_cleared" } else if defeated && !cleared { "defeated" } else { "cleared" };
         put(&mut reply, "outcome", outcome);
-        if f.by_hand {
+        if room.course.is_some() { put(&mut reply, "byHand", by_hand); }
+        if one_round {
             put(&mut reply, "defeated", outcome == "defeated");
             put(&mut reply, "roomCleared", outcome == "cleared");
             put(&mut reply, "siteCleared", cleared);

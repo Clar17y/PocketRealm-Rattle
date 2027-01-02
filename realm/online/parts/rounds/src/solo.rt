@@ -293,24 +293,27 @@ impl Rounds {
     fn solo_party(&self, tx: &mut Tx<'_>, standing: &[&Json], target: u32, ally: Option<&str>) -> Work<Party> {
         let mut hired = companions(tx)?;
         let numbers = onlinenumbers::read(tx)?;
+        let announces = onlinefighters::has_parts(tx)?;
         let mut party = Party { names: Vec::new(), fighters: Vec::new(), bags: Vec::new() };
         for member in standing {
             let id = text(member, "playerId")?;
-            let (fighter, slots, stock, bag) = if id == self.player {
-                let (fighter, plan, potions) = raid_stats::fresh(tx, id, &numbers)?;
+            let (fighter, slots, wits, stock, bag) = if id == self.player {
+                let (fighter, template, potions) = raid_stats::fresh(tx, id, &numbers)?;
                 let (stock, bag) = raid_party::supplies(potions)?;
-                (fighter, combat::slots(&plan), stock, bag)
+                (fighter, combat::slots(&template.slots), template.wits(), stock, bag)
             } else {
                 let Some(at) = hired.iter().position(|c| c.id == id) else { continue };
                 let companion = hired.swap_remove(at);
-                (companion.fighter, companion.slots, [0; 17], Vec::new())
+                // A companion never reacts. But it fights under the same rules.
+                (companion.fighter, companion.slots, announces.then(onlineplans::simple), [0; 17], Vec::new())
             };
             let pool = |key| MaybeNan::new(f64::from(number(member, key).min(1_000)));
             let threat = match member.get("threatValue") { Some(Json::Number(n)) => (*n * 2.0) as i64, _ => 0 };
             party.names.push((id.into(), text(member, "username")?.into()));
             party.bags.push(bag);
             party.fighters.push(raidfight::Member {
-                hp: number(member, "currentHp").min(fighter.stats.cap), fighter, slots, stock, target, ally: NOBODY,
+                hp: number(member, "currentHp").min(fighter.stats.cap), fighter, slots, wits, aim: onlineplans::WEAKEST, stock,
+                target, ally: NOBODY,
                 stamina: pool("currentStamina"), mana: pool("currentMana"), threat: threat.clamp(-4_294_967_296, 4_294_967_296),
                 taunt: number(member, "tauntRoundsRemaining").min(2), turn: number(member, "templateRound").max(1),
                 active: raid_party::active(member.get("activeEffects"))?, dealt: 0, healed: 0,

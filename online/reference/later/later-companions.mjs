@@ -5,7 +5,7 @@ import { createRaidGear } from './later-raid-sets.mjs'
 // The rows of realm/online/companions.sql. Every case begins with an empty table.
 const columns = ['id', 'name', 'role', 'hp', 'accuracy', 'defence', 'magicDefence', 'dodge', 'damageMin', 'damageMax', 'damageType',
   'critChance', 'critDamage', 'stamina', 'staminaRegen', 'mana', 'manaRegen', 'actions']
-const COMPANIONS = [
+export const COMPANIONS = [
   ['torvin', 'Torvin Oakhelm', 'tank', 330, 32, 90, 50, 4, 12, 32, 'physical', 0.05, 0, 160, 22, 50, 5, ['taunt', 'power_strike']],
   ['ysolde', 'Ysolde Fairweather', 'healer', 200, 32, 30, 45, 12, 9, 25, 'magic', 0.05, 0, 100, 10, 180, 25, ['heal_ally', 'fire_bolt']],
   ['tamsin', 'Tamsin Reed', 'damage', 145, 34, 34, 15, 14, 10, 27, 'physical', 0.1, 0.1, 140, 16, 50, 5, ['aimed_shot']],
@@ -153,7 +153,7 @@ export default async function ({ db, users, call, refuse }) {
 }
 
 /** From this room on the monsters have only a part of their health. */
-async function weaken(db, id, room, part) {
+export async function weaken(db, id, room, part) {
   const { rooms } = await db.companionRaid.findUniqueOrThrow({ where: { id } })
   for (const mob of rooms.slice(room).flatMap(({ mobs }) => mobs)) mob.hp = mob.maxHp = Math.ceil(mob.maxHp / part)
   await db.companionRaid.update({ where: { id }, data: { rooms } })
