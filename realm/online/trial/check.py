@@ -1692,11 +1692,19 @@ def periodic(program):
 
 
 def latency(program):
-    """One sample per final response, even across the minute boundary. Store the pattern, never the submitted ID."""
+    """One sample per final response, even across the minute boundary. Store the pattern, never the submitted ID.
+    The tables for all servers don't count what was refused, and every minute belongs to a row of each size."""
     report = """SELECT method, route, sum(request_count), sum(success_count), sum(client_error_count), sum(server_error_count)
                 FROM api_latency_snapshots GROUP BY method, route ORDER BY method, route"""
     expected = [["DELETE", "/api/v1/inventory/:id", "1", "0", "1", "0"],
                 ["GET", "/api/v1/inventory", "2", "1", "0", "1"]]
+    speeds = """SELECT bucket_seconds, server, request, sum((SELECT sum(n) FROM unnest(histogram) AS n)), sum(failures),
+                       min(cardinality(histogram))
+                FROM server_speeds GROUP BY bucket_seconds, server, request ORDER BY bucket_seconds, request"""
+    online = """SELECT bucket_seconds, server, max(peak_players), sum(simulated_minutes),
+                       sum(player_minutes)::float8 / (SELECT count(*) FROM server_players WHERE bucket_seconds = 60)
+                FROM server_players GROUP BY bucket_seconds, server ORDER BY bucket_seconds"""
+    sizes = ("60", "900", "7200", "28800")
     assert sql(report) == []
     try:
         with server(program, ONLINE_TRIAL=0) as s:
@@ -1704,6 +1712,10 @@ def latency(program):
             leaving = signed_in(s, player(3), accountId="account-3")
             assert polling(s, leaving, "41") == "ok"
             polling(s)  # Engine.IO open without a Socket.IO sign-in
+            # The server runs without these tables too, and fills them from the next minute on.
+            sql(Path("server_speed.sql").read_text()
+                + "INSERT INTO player_blocks(id, blocker_id, blocked_id) VALUES ('latency', 'account-1', 'account-2')")
+            assert s.ask("DELETE", "/api/v1/friends/block/latency", player(1))[0] == 200
             path = "/api/v1/inventory"
             assert s.ask("DELETE", path + "/unmatched-item")[0] == 401
             assert s.ask("GET", path, player(1))[0] == 200
@@ -1726,8 +1738,17 @@ def latency(program):
                             FROM api_latency_snapshots""")
             assert gauges == [["3", "2", "0", "t"]], gauges
             print("latency gauges", gauges)
+            soon(speeds, [[size, "rattle", *row] for size in sizes
+                          for row in (["DELETE /friends/block/:id", "1", "0", "79"], ["GET", "1", "1", "79"])])
+            assert sql(online) == [[size, "rattle", "2", "0", "2"] for size in sizes], sql(online)
+            starts = sql("""SELECT bucket_seconds, bucket_start FROM server_speeds
+                            WHERE extract(epoch FROM bucket_start) % bucket_seconds > 0 OR extract(epoch FROM now())
+                                - extract(epoch FROM bucket_start) NOT BETWEEN 60 AND bucket_seconds + 150""")
+            assert starts == [], starts
     finally:
-        sql("DELETE FROM api_latency_snapshots WHERE action='inventory.action'")
+        sql("""DELETE FROM api_latency_snapshots WHERE action='inventory.action';
+               DELETE FROM player_blocks WHERE id='latency';
+               DROP TABLE IF EXISTS server_speeds, server_players""")
 
 
 def runs(program):

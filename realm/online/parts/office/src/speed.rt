@@ -1,0 +1,184 @@
+#![dialect(Rust)]
+
+//! How long this server takes to answer each kind of request, and how many players it has. A page of PocketRealm compares
+//! these numbers of all servers, so each of them measures by the rules of `docs/reference/server-speed.md` there.
+
+use super::*;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// The name of this server in the tables.
+const SERVER: &str = "rattle";
+
+/// Where the steps of time end, in microseconds: four for each doubling. Whatever takes longer goes into one more.
+const ENDS: [u32; 78] = [
+    50, 59, 71, 84, 100, 119, 141, 168, 200, 238, 283, 336, 400, 476, 566, 673, 800, 951, 1131, 1345, 1600, 1903, 2263, 2691, 3200,
+    3805, 4525, 5382, 6400, 7611, 9051, 10_763, 12_800, 15_222, 18_102, 21_527, 25_600, 30_444, 36_204, 43_054, 51_200, 60_887, 72_408,
+    86_108, 102_400, 121_775, 144_815, 172_216, 204_800, 243_550, 289_631, 344_431, 409_600, 487_099, 579_262, 688_862, 819_200, 974_198,
+    1_158_524, 1_377_725, 1_638_400, 1_948_397, 2_317_048, 2_755_449, 3_276_800, 3_896_794, 4_634_095, 5_510_899, 6_553_600, 7_793_588,
+    9_268_190, 11_021_797, 13_107_200, 15_587_175, 18_536_380, 22_043_595, 26_214_400, 31_174_351,
+];
+
+fn step(us: u32) -> usize { ENDS.iter().position(|end| us <= *end).unwrap_or(ENDS.len()) }
+
+/// The name under which all servers count a request. Everything that only reads counts together as `GET`.
+fn request_name(method: &str, route: &str) -> Option<String> {
+    let path = route.strip_prefix("/api/v1")?;
+    if !path.starts_with('/') || path.starts_with("/admin/") || path == "/server-speed" || matches!(method, "HEAD" | "OPTIONS") {
+        return None;
+    }
+    Some(if method == "GET" { method.to_string() } else { format!("{method} {path}") })
+}
+
+/// The answers to one kind of request: how many fell into each step of time, and how many were failures instead.
+#[derive(Clone)]
+pub struct Answers { histogram: Vec<u32>, failures: u32 }
+
+impl Answers {
+    fn none() -> Self { Self { histogram: vec![0; ENDS.len() + 1], failures: 0 } }
+
+    fn count(&mut self, failed: bool, us: u32) {
+        if failed {
+            self.failures = self.failures.saturating_add(1);
+        } else if let Some(count) = self.histogram.get_mut(step(us)) {
+            *count = count.saturating_add(1);
+        }
+    }
+
+    fn add(&mut self, other: &Answers) {
+        self.failures = self.failures.saturating_add(other.failures);
+        for (count, more) in self.histogram.iter_mut().zip(&other.histogram) { *count = count.saturating_add(*more); }
+    }
+}
+
+/// By the name of the request.
+pub type Measured = BTreeMap<String, Answers>;
+
+/// Everything since the last save.
+static MEASURED: Mutex<Measured> = Mutex::new(BTreeMap::new());
+
+pub fn measure(method: &str, route: &str, status: u16, elapsed: Duration) {
+    // A refusal is neither an answer nor a failure, because the server did nothing for it.
+    if (400..500).contains(&status) { return; }
+    let Some(name) = request_name(method, route) else { return };
+    let us = (elapsed.as_nanos() as f64 / 1000.0).round() as u32;
+    if let Ok(mut all) = MEASURED.lock() { all.entry(name).or_insert_with(Answers::none).count(status >= 500, us); }
+}
+
+pub fn take_speeds() -> Measured { MEASURED.lock().map(|mut all| std::mem::take(&mut *all)).unwrap_or_default() }
+
+/// What could not be saved counts together with the next minute.
+pub fn keep_speeds(unsaved: Measured) {
+    let Ok(mut all) = MEASURED.lock() else { return };
+    for (name, answers) in unsaved { all.entry(name).or_insert_with(Answers::none).add(&answers); }
+}
+
+/// Adds them to the minute that has just ended, together with everybody who is connected at its end.
+pub fn save_speeds(measured: Measured, now: u64, players: usize) -> Box<dyn Act + Send> {
+    let minute = (now / 60_000).saturating_sub(1).saturating_mul(60_000);
+    Box::new(SaveSpeeds {
+        minute: i64::try_from(minute).unwrap_or(i64::MAX),
+        players: i32::try_from(players).unwrap_or(i32::MAX),
+        measured,
+    })
+}
+
+struct SaveSpeeds { minute: i64, players: i32, measured: Measured }
+
+// Each minute belongs to a row of every size. All servers take the rows in this order, so they don't lock each other out.
+const SPEEDS: &str = "INSERT INTO public.server_speeds AS saved (bucket_seconds,bucket_start,server,request,histogram,failures)
+    SELECT size,date_bin(make_interval(secs=>size),TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms',TIMESTAMP '2000-01-01'),$2::text,
+        request,histogram,failures
+    FROM jsonb_to_recordset($3::text::jsonb) AS counted(request text,histogram integer[],failures integer)
+    CROSS JOIN unnest('{60,900,7200,28800}'::integer[]) AS size ORDER BY size,request
+    ON CONFLICT (bucket_seconds,bucket_start,server,request) DO UPDATE SET failures=saved.failures+excluded.failures,
+        histogram=ARRAY(SELECT before+added FROM unnest(saved.histogram,excluded.histogram)
+            WITH ORDINALITY AS pair(before,added,step) ORDER BY step)";
+const PLAYERS: &str = "INSERT INTO public.server_players AS saved (bucket_seconds,bucket_start,server,player_minutes,peak_players)
+    SELECT size,date_bin(make_interval(secs=>size),TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms',TIMESTAMP '2000-01-01'),$2::text,
+        $3::integer,$3::integer
+    FROM unnest('{60,900,7200,28800}'::integer[]) AS size ORDER BY size
+    ON CONFLICT (bucket_seconds,bucket_start,server) DO UPDATE SET player_minutes=saved.player_minutes+excluded.player_minutes,
+        peak_players=GREATEST(saved.peak_players,excluded.peak_players)";
+
+/// Only PocketRealm makes the two tables, and only its page reads them. Without them nobody misses the numbers.
+fn are_there(tx: &mut Tx<'_>) -> Work<bool> {
+    Ok(!tx.ask("SELECT 1 FROM unnest(ARRAY['SELECT','INSERT','UPDATE']) AS may
+        WHERE has_table_privilege(to_regclass('public.server_speeds'),may)
+        AND has_table_privilege(to_regclass('public.server_players'),may) HAVING count(*)=3", &[])?.is_empty())
+}
+
+impl Act for SaveSpeeds {
+    fn players(&self) -> &[String] { &[] }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        if are_there(tx)? {
+            let rows = self.measured.iter().map(|(request, answers)| object! {
+                "request": request.as_str(),
+                "histogram": Json::List(answers.histogram.iter().map(|count| Json::from(*count)).collect()),
+                "failures": answers.failures,
+            }).collect();
+            tx.tell(SPEEDS, &[&self.minute, &SERVER, &encode(&Json::List(rows))])?;
+            tx.tell(PLAYERS, &[&self.minute, &SERVER, &self.players])?;
+        }
+        Ok(no_content(Vec::new()))
+    }
+}
+
+/// With the examples of PocketRealm's `packages/shared/src/utils/serverSpeedExamples.json`.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_steps_as_on_the_other_servers() {
+        for (i, end) in ENDS.iter().enumerate() {
+            assert_eq!(f64::from(*end), (50.0 * 2f64.powf(i as f64 / 4.0)).round());
+        }
+        for (us, expected) in [(0, 0), (50, 0), (51, 1), (1000, 18), (25_600, 36), (25_601, 37), (31_174_351, 77), (31_174_352, 78)] {
+            assert_eq!(step(us), expected);
+        }
+    }
+
+    #[test]
+    fn the_same_names_as_on_the_other_servers() {
+        for (method, route, expected) in [
+            ("POST", "/api/v1/pvp/challenge", "POST /pvp/challenge"),
+            ("POST", "/api/v1/shop/purchase/:itemId", "POST /shop/purchase/:itemId"),
+            ("PATCH", "/api/v1/player/settings", "PATCH /player/settings"),
+            ("GET", "/api/v1/inventory/loot/:sessionId", "GET"),
+        ] {
+            assert_eq!(request_name(method, route), Some(expected.to_string()));
+        }
+        for (method, route) in [
+            ("GET", "/api/v1/server-speed"),
+            ("GET", "/api/v1/admin/analytics/latency"),
+            ("POST", "/api/v1/admin/events/:id/cancel"),
+            ("GET", "/health/live"),
+            ("HEAD", "/api/v1/inventory"),
+            ("GET", "-"),
+        ] {
+            assert_eq!(request_name(method, route), None);
+        }
+    }
+
+    #[test]
+    fn what_was_not_saved_counts_with_the_next_minute() {
+        let fight = |status, ms| measure("POST", "/api/v1/combat/start", status, Duration::from_millis(ms));
+        fight(200, 0);
+        fight(500, 0);
+        keep_speeds(take_speeds());
+        fight(201, 0);
+        fight(200, 1);
+        fight(429, 1);
+        let all = take_speeds();
+        assert_eq!(all.len(), 1);
+        let fights = all.get("POST /combat/start").unwrap();
+        let count = |step: usize| fights.histogram.get(step).copied();
+        assert_eq!((count(0), count(18), count(78), count(79), fights.failures), (Some(2), Some(1), Some(0), None, 1));
+        assert!(take_speeds().is_empty());
+    }
+}

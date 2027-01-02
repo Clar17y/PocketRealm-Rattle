@@ -514,6 +514,8 @@ class Records(unittest.TestCase):
             "late_failure": "AssertionError(('random', 'panicked'))",
             "kept_draws": "AssertionError(('random', 'panicked'))",
             "late_page": "AssertionError(['run kept-told 11 7 2', 'error Busy 55P03 SELECT pg_advisory_xact_lock(42::bigint)'])",
+            "refused_times": "AssertionError([['60', 'rattle', 'DELETE /friends/block/:id', '1', '0', '79'], "
+                             "['60', 'rattle', 'DELETE /inventory/:id', '1', '0', '79'], ['60', 'rattle', 'GET', '1', '1', '79']])",
             **dict.fromkeys(("old_places", "second_stack", "first_drop", "last_drop", "last_wear"),
                             "AssertionError('other rows in activity_logs, items')"),
             **dict.fromkeys(("last_xp", "endless_scroll"), "AssertionError('other rows in player_skills, players')"),
